@@ -26,10 +26,11 @@ async function fixture(t) {
         import './src/workspace.css'
         import './src/themes.css'
         import {TeamMap} from './src/office/TeamMap'
+        import {missionScope} from './src/missions/scope'
         const root = createRoot(document.getElementById('root'))
         window.opened = []
-        window.show = ([p, accounts]) => flushSync(() => root.render(
-          <TeamMap p={p} accounts={accounts} motion={false} open={panel => window.opened.push(panel)}/>
+        window.show = ([p, accounts, mission]) => flushSync(() => root.render(
+          <TeamMap p={p} scope={missionScope(p, mission)} accounts={accounts} motion={false} open={panel => window.opened.push(panel)}/>
         ))
       `,
     },
@@ -451,4 +452,119 @@ test('selected Map receipts show the exact account wait and keep recovery separa
   await refresh()
   assert.equal(await recovery.count(), 0)
   assert.match(await row(reply.text).innerText(), /Reply · Sent/)
+})
+
+test('paging a Map pair keeps pending exchanges, keyboard focus and mission boundaries intact', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, show } = app
+  await page.setViewportSize({ width: 320, height: 640 })
+  const p = demo()
+  const accounts = ['default', 'work'].map((id) => ({
+    id,
+    name: id,
+    provider: 'codex',
+    online: id === 'default',
+    signedIn: id === 'default',
+  }))
+  const [a, b] = p.workers
+  a.accountId = 'work'
+  const job = { id: 'job', worker: a.id, title: 'Inspect release', status: 'queued', at: 1, deps: [] }
+  const question = {
+    id: 'ask',
+    from: a.id,
+    to: b.id,
+    task: job.id,
+    kind: 'question',
+    text: 'Ready?',
+    result: 'Go ahead',
+    state: 'acted',
+    at: 2,
+  }
+  const reply = {
+    id: 'answer',
+    replyTo: question.id,
+    resume: job.id,
+    from: b.id,
+    to: a.id,
+    kind: 'message',
+    text: question.result,
+    state: 'sent',
+    at: 3,
+  }
+  const past = (i) => ({
+    id: 'past' + i,
+    task: job.id,
+    from: a.id,
+    to: b.id,
+    kind: 'message',
+    text: 'Update ' + i,
+    state: 'acted',
+    at: i + 4,
+  })
+  Object.assign(p, {
+    demo: false,
+    workers: [a, b],
+    events: [],
+    issues: [],
+    tasks: [job],
+    missions: [{ id: 'launch', goal: 'Launch', steps: [{ task: job.id }] }],
+    messages: [
+      { ...past(999), task: undefined, text: 'Other mission' },
+      ...Array.from({ length: 86 }, (_, i) => past(86 - i)),
+      reply,
+      question,
+    ],
+  })
+  const refresh = () => show(p, accounts, 'launch')
+  await refresh()
+  const inspector = page.locator('.map-inspector')
+  const rows = inspector.locator('.mi-row')
+  const more = inspector.getByRole('button', { name: /Show more/ })
+  const edge = page.locator('.team-map-link')
+  const key = page.keyboard
+  const pending = b.name + ' → ' + a.name + ' · Reply · Sent · Launch · Stage 1'
+  const pastLabel = a.name + ' → ' + b.name + ' · Message · Acted on · Launch · Stage 1'
+  const summary = [pending, pastLabel, pastLabel, '85 more links']
+  assert.equal(await edge.getAttribute('title'), summary.join('\n'))
+  const namedEdge = page.getByRole('button', { name: 'Reply · ' + summary.join(' '), exact: true })
+  assert.equal(await namedEdge.count(), 1)
+  await namedEdge.press('Enter')
+  assert.equal(await rows.count(), 42)
+  assert.equal(await inspector.getByText('Other mission').count(), 0)
+  assert.ok(await inspector.getByText('Ready?').isVisible())
+  assert.match(await page.locator(':focus').innerText(), /Reply · Sent · .*Stage 1 · Account offline/)
+  await key.press('Enter')
+  await key.press('Tab')
+  await key.press('Space')
+  await more.press('Enter')
+  const focused = page.locator(':focus .mi-snippet')
+  assert.equal(await focused.innerText(), 'Update 46')
+  // Push the exact focused row past the second page. It must still open by ID.
+  p.messages.unshift(...Array.from({ length: 45 }, (_, i) => past(150 - i)))
+  await refresh()
+  assert.ok((await edge.getAttribute('aria-label')).endsWith('130 more links'))
+  assert.equal(await focused.innerText(), 'Update 46')
+  await key.press('Enter')
+  await more.press('Space')
+  assert.equal(await focused.innerText(), 'Update 51')
+  await more.press('Enter')
+  assert.equal(await more.count(), 0)
+  assert.equal(await rows.count(), 133)
+  assert.equal(await inspector.getByText('Other mission').count(), 0)
+  assert.ok(await inspector.locator('.mi-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await key.press('Escape')
+  assert.ok(await edge.evaluate((el) => el === document.activeElement))
+  await key.press('Enter')
+  assert.equal(await rows.count(), 42)
+  p.messages = [reply, question]
+  await refresh()
+  const pairTitle = pending + '\n' + a.name + ' → ' + b.name + ' · Question · Acted on · Launch · Stage 1'
+  assert.equal(await edge.getAttribute('title'), pairTitle)
+  assert.equal(await edge.getAttribute('aria-label'), 'Reply · ' + pairTitle)
+  assert.deepEqual(await page.evaluate(() => window.opened), [
+    { kind: 'message', id: reply.id },
+    { kind: 'settings', tab: 'account' },
+    { kind: 'message', id: 'past46' },
+  ])
 })

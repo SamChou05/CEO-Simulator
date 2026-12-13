@@ -73,10 +73,12 @@ function readPending(): ResultMarker | undefined {
   }
 }
 
-function forget({ hash, intent }: ResultMarker) {
+function retire({ hash, intent }: ResultMarker, restore?: ResultMarker) {
   try {
     const pending = readPending()
-    if (pending?.hash === hash && pending.intent === intent) sessionStorage.removeItem(slot)
+    if (pending?.hash !== hash || pending.intent !== intent) return
+    if (restore) sessionStorage.setItem(slot, JSON.stringify({ hash: restore.hash, intent: restore.intent }))
+    else sessionStorage.removeItem(slot)
   } catch {
     /* The receipt is authoritative. */
   }
@@ -281,6 +283,7 @@ export function SendResult() {
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   const [uncertain, setUncertain] = useState(false)
+  const [rejectedPrior, rejectPrior] = useState<string>()
   const [rejectedOwner, rejectOwner] = useState<string>()
   const [rejectedContext, rejectContext] = useState<{ project: string; worker: string; context: string }>()
   const lock = useRef(false)
@@ -307,7 +310,9 @@ export function SendResult() {
     rejectedContext.worker === to &&
     (!serialized || rejectedContext.context === serialized)
   const contextChanged = confirmation?.context !== undefined && confirmation.context !== serialized
+  const priorKey = JSON.stringify([attempt?.id, destination, to, prior])
   const complete = !!(
+    rejectedPrior !== priorKey &&
     !hold &&
     !contextRejected &&
     source &&
@@ -343,9 +348,11 @@ export function SendResult() {
     setError(message)
   }
   function finish(sent: Review, packet: Request, id: string) {
-    forget(packet)
     lock.current = false
+    // A late refresh can finish after Escape. Keep the marker until the
+    // receipt can be shown, so reopening Send can still find the assignment.
     if (!live.current) return
+    retire(packet)
     setReceipt({
       project: sent.target.project,
       task: id,
@@ -493,6 +500,7 @@ export function SendResult() {
     complete && !pending && !sending && !changed && (!contextChanged || uncertain) && foreground !== false
   async function assign() {
     if (lock.current || !confirmation || !request || !canAssign) return
+    const displaced = readPending() ?? marker
     lock.current = true
     setSending(true)
     setError('')
@@ -510,10 +518,20 @@ export function SendResult() {
         throw new Error('The assignment receipt was incomplete.')
       finish(confirmation, request, result.task)
     } catch (e) {
-      if (live.current && lock.current) {
-        const message = e instanceof Error ? e.message : 'Could not confirm the assignment.'
+      const message = e instanceof Error ? e.message : 'Could not confirm the assignment.'
+      const rejected = (e as { rejected?: boolean } | null)?.rejected
+      if (lock.current && rejected && message.startsWith('Prior assignments changed.')) {
+        // A stale review with different fields has a new intent. Its
+        // definitive rejection must not replace a still-unseen receipt.
+        const restore = displaced?.intent !== request.intent ? displaced : undefined
+        retire(request, restore)
+        if (!live.current) return
+        setMarker(restore)
+        rejectPrior(priorKey)
+        back(message)
+      } else if (live.current && lock.current) {
         if (message.startsWith('Destination context changed') && confirmation.context) {
-          forget(request)
+          retire(request)
           setMarker(undefined)
           // A replay can have a newer snapshot than the rejected operation.
           rejectContext({
@@ -530,7 +548,7 @@ export function SendResult() {
           back(message)
         } else if (message.startsWith('Destination agent settings changed.')) {
           // A stale review was definitively rejected, even if SSE is late.
-          forget(request)
+          retire(request)
           setMarker(undefined)
           rejectOwner(confirmation.expectedOwner)
           back(message)
@@ -627,7 +645,7 @@ export function SendResult() {
                 type="button"
                 className="rd-btn"
                 onClick={() => {
-                  forget(marker)
+                  retire(marker)
                   openProjectTask(match.project.id, match.task.id)
                 }}
               >

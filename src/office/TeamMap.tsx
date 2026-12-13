@@ -56,6 +56,15 @@ function label(link: Link) {
   return labels[link.kind]
 }
 
+// Use the inspector's ranked, scoped links. Keep the tooltip and accessible
+// name to four lines even when the pair has years of receipts.
+function edgeTitle(links: Link[]) {
+  const shown = links.length > 4 ? links.slice(0, 3) : links
+  const lines = shown.map((link) => [link.heading, link.state].join(' · '))
+  if (links.length > shown.length) lines.push(links.length - shown.length + ' more links')
+  return lines.join('\n')
+}
+
 type EdgesProps = Pick<Props, 'p' | 'motion'> & {
   routes: ReturnType<typeof mapRoutes>
   selected?: string
@@ -122,7 +131,7 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
           first.receipt.text.length <= 9
             ? first.receipt.text
             : undefined
-        const title = links.map((link) => [link.heading, link.state].join(' · ')).join('\n')
+        const title = edgeTitle(links)
         return (
           <button
             type="button"

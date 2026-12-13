@@ -1139,6 +1139,95 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
     },
   )
 
+  // Model a server commit while both the original reply and stream were
+  // lost. The tab initially reopens on the last pre-commit snapshot.
+  async function reopenBeforeUpdate(t) {
+    const f = await setup(t)
+    f.control.drop = true
+    await f.whole()
+    await f.assign.click()
+    await f.button('Retry assignment').waitFor()
+    const marker = await pending(f)
+    const saved = f.target.tasks.pop()
+    await f.open()
+    f.target.tasks.push(saved)
+    f.control.drop = false
+    return { f, marker, saved }
+  }
+
+  await t.test(
+    'leaving an exact retry before its refresh resolves preserves the unseen receipt',
+    async (t) => {
+      const { f, marker, saved } = await reopenBeforeUpdate(t)
+      const started = Promise.withResolvers()
+      const release = Promise.withResolvers()
+      await f.page.route('**/api/state', async (route) => {
+        started.resolve()
+        await release.promise
+        return route.fallback()
+      })
+      await f.whole()
+      await f.assign.click()
+      await started.promise
+      try {
+        await f.page.keyboard.press('Escape')
+        await f.button('Send to another project').waitFor()
+      } finally {
+        release.resolve()
+      }
+      await f.modal.getByRole('button', { name: /^Open destination task/ }).waitFor()
+      assert.deepEqual(await pending(f), marker)
+      await f.button('Send to another project').click()
+      await f.button('Open assigned task').waitFor()
+      await f.modal.getByText(saved.id, { exact: true }).waitFor()
+      assert.deepEqual(f.actions[1], { ...f.actions[0], key: f.actions[1].key })
+      assert.equal(f.target.tasks.length, 1)
+    },
+  )
+
+  await t.test('a 503 with the same wording allows retry with the original intent', async (t) => {
+    const f = await setup(t)
+    await f.page.route(
+      '**/api/action',
+      (route) =>
+        route.fulfill({ status: 503, json: { error: 'Prior assignments changed. Refresh and retry.' } }),
+      { times: 1 },
+    )
+    await f.whole()
+    await f.assign.click()
+    await f.button('Retry assignment').waitFor()
+    const current = await pending(f)
+    assert.ok(current)
+    assert.equal(f.target.tasks.length, 0)
+    await f.button('Retry assignment').click()
+    await f.button('Open assigned task').waitFor()
+    assert.equal(f.target.tasks.length, 1)
+    assert.equal(f.actions[0].intent, current.intent)
+  })
+
+  await t.test('a rejected stale review cannot displace the original pending receipt', async (t) => {
+    const { f, marker, saved } = await reopenBeforeUpdate(t)
+    f.control.expectedError = /Prior assignments changed/
+    await f.button('Use full result').click()
+    await f.choose()
+    await f.label('Expected result').fill(expected + ' after integration')
+    await f.review.click()
+    await f.assign.click()
+    await f.modal.getByText(/Prior assignments changed/).waitFor()
+    assert.notEqual(f.actions[1].intent, marker.intent)
+    assert.deepEqual(await pending(f), marker)
+    assert.equal(await f.button('Retry assignment').count(), 0)
+    assert.equal(await f.review.isDisabled(), true)
+    await f.publish()
+    await f.button('Open assigned task').waitFor()
+    await f.modal.getByText(saved.id, { exact: true }).waitFor()
+    await f.review.click()
+    await f.button('Assign again').waitFor()
+    await f.modal.getByRole('alert').getByText(saved.id, { exact: true }).waitFor()
+    assert.equal(f.actions.length, 2)
+    assert.equal(f.target.tasks.length, 1)
+  })
+
   await t.test(
     'a pre-upgrade tab can explicitly retry an identical request without a second assignment',
     async (t) => {
