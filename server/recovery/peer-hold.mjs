@@ -73,13 +73,13 @@ function receipts(p, candidates) {
  * @param {Project} p
  * @param {import('../../src/types').Task & {peer?: boolean}} t
  * @param {import('../../src/types').Attempt & {dismissedQuestion?: string | boolean}} attempt
+ * @param {boolean} [verifiedRevision] Only a verified Send back accounts for the continuation.
  * @returns {PeerHold | undefined}
  */
-export function peerHold(p, t, attempt) {
+export function peerHold(p, t, attempt, verifiedRevision = false) {
   const related = !!(
     t.parent ||
     t.peer ||
-    t.continuation ||
     attempt.dismissedQuestion ||
     attempt.deliveries?.length ||
     attempt.deferred?.length ||
@@ -102,7 +102,7 @@ export function peerHold(p, t, attempt) {
     total++
     if (identifier(m.id)) candidates.set(m.id, { m, linked, count: 0 })
   }
-  if (!total && !related) return
+  if (!total && !related && (!t.continuation || verifiedRevision)) return
   return {
     project: p.id,
     task: t.id,
@@ -111,7 +111,7 @@ export function peerHold(p, t, attempt) {
     turn: /** @type {string} */ (attempt.turn),
     messages: receipts(p, candidates),
     total,
-    related,
+    related: related || !!t.continuation,
     ...(hasLinked && { hasLinked: true }),
   }
 }

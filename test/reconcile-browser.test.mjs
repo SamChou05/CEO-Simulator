@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { revisionContinuation } from '../server/revision-input.mjs'
 import { peerHold } from '../server/recovery/peer-hold.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 
@@ -508,3 +509,46 @@ for (const kind of ['task', 'issue']) {
     assert.deepEqual(calls, [])
   })
 }
+
+test('a first Send back needs a current revision proof and no other peer hold', async (t) => {
+  const f = await setup(t, 'issue')
+  if (!f) return
+  const { page, p, task, show, button, press, preview, calls } = f
+  const revision = 'a'.repeat(64)
+  const [attempt] = task.attempts
+  task.continuation = revisionContinuation('Check the timestamp.')
+  task.attempts.unshift({ ...attempt, id: 'first', turn: 'first-turn', status: 'completed' })
+  attempt.recovery = { thread: 'thread', task: task.id, version: 'v1', revision }
+  await show()
+  await press('Check turn')
+  const changed = page.getByText(/recovery details changed/i)
+  for (const proof of [undefined, 'b'.repeat(64)]) {
+    preview.revisionProof = proof
+    await press(inspect)
+    await changed.waitFor()
+    assert.ok(await button(send).isHidden())
+  }
+  preview.revisionProof = revision
+  await press(inspect)
+  await button(send).waitFor()
+  attempt.recovery.revision = 'c'.repeat(64)
+  await show()
+  await changed.waitFor()
+  assert.ok(await button(send).isHidden())
+  attempt.recovery.revision = revision
+  await show()
+  await press(inspect)
+  await button(send).waitFor()
+  p.messages.push({
+    id: 'late',
+    kind: 'message',
+    to: task.worker,
+    at: 202,
+    state: 'sent',
+    body: 'One more change',
+  })
+  await show()
+  await changed.waitFor()
+  assert.ok(await button(send).isHidden())
+  assert.ok(calls.every(({ type }) => ['readRecovery', 'reviewRecovery'].includes(type)))
+})

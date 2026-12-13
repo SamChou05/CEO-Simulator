@@ -11,6 +11,7 @@ import { unique } from '../records'
 import { agentName } from './moveEndpoint'
 import { kinds } from './format'
 import { MoveReplies, useMoveReplies } from './MoveReplies'
+import { PriorMoveNote } from './PriorMoveNote'
 import { MoveBriefHold } from './MoveBriefHold'
 import { useMoveOutcomes } from './MoveOutcomes'
 import type { Message, MoveNote, Project, Task, Worker } from '../types'
@@ -30,6 +31,7 @@ const limit = 2000
 type Note = Omit<MoveNote, 'worker'>
 
 export function ResumeSharing({ task }: { task: Task }) {
+  const { p } = usePanel()
   if (
     task.moveNote ||
     task.resultFilter ||
@@ -38,24 +40,36 @@ export function ResumeSharing({ task }: { task: Task }) {
   )
     return null
   const last = task.attempts?.at(-1)
-  const omitted = last?.moveNote?.omitResults
+  const move =
+    last?.worker === task.worker && last.moveNote?.worker === task.worker ? last.moveNote : undefined
+  const omitted = move?.omitResults
   const results = Array.isArray(omitted) && omitted.some((id) => task.deps.includes(id))
   const skipped =
-    last?.worker === task.worker &&
-    ((last.moveNote?.worker === task.worker &&
-      (last.moveNote.skipDeferred === true || !!last.moveNote.onlyDeferred?.length)) ||
-      (last.resultFilter?.worker === task.worker && validResultFilter(task, last.resultFilter)))
-  const consumed = last?.worker === task.worker && validResultBrief(task, last.resultBrief)
-  if (!results && !skipped && !consumed) return null
+    move?.skipDeferred === true ||
+    !!move?.onlyDeferred?.length ||
+    (last?.worker === task.worker &&
+      last.resultFilter?.worker === task.worker &&
+      validResultFilter(task, last.resultFilter))
+  const consumed =
+    move?.holdForBrief === true || (last?.worker === task.worker && validResultBrief(task, last.resultBrief))
+  const owner = move && unique(p.workers, task.worker)
+  if (!results && !skipped && !consumed && !owner) return null
   return (
-    <p className="rd-warn" style={{ flexBasis: '100%' }}>
-      {results && 'Resume includes prerequisite excerpts omitted on the previous attempt. '}
-      {skipped &&
-        'Resume can receive queued messages. The delivery choice applied only to the previous attempt. '}
-      {consumed &&
-        'Resume won’t pause for guidance changes. The check applied only to the first submission. '}
-      Check Run history before retrying.
-    </p>
+    <>
+      {owner && !owner.archived && (
+        <PriorMoveNote task={task} to={owner} name={agentLabel(p.workers, owner) ?? owner.name} />
+      )}
+      {(results || skipped || consumed) && (
+        <p className="rd-warn" style={{ flexBasis: '100%' }}>
+          {results && 'Resume includes prerequisite excerpts omitted on the previous attempt. '}
+          {skipped &&
+            'Resume can receive queued messages. The delivery choice applied only to the previous attempt. '}
+          {consumed &&
+            'Resume won’t pause for guidance changes. The check applied only to the first submission. '}
+          Check Run history before retrying.
+        </p>
+      )}
+    </>
   )
 }
 
@@ -175,6 +189,7 @@ export function PendingContinuationNote({
   }
   if (!raw) return null
   const owner = raw.worker === task.worker && unique(p.workers, task.worker)
+  const recipient = owner && agentLabel(p.workers, owner)
   const note = pendingMoveNote({ moveNote: raw, deps })
   const removed = raw.omitResults?.filter((id) => !deps.includes(id))
   const skip = note?.skipDeferred === true
@@ -195,7 +210,7 @@ export function PendingContinuationNote({
           {owner && (
             <>
               {' '}
-              Shown for <bdi>{owner.name}</bdi> only.
+              Shown for <bdi>{recipient}</bdi> only.
             </>
           )}
         </p>
@@ -206,20 +221,20 @@ export function PendingContinuationNote({
           <MoveBriefHold task={task} owner={owner} />
         ) : (
           <p>
-            The next attempt for <bdi>{owner.name}</bdi> pauses if shared guidance changes.
+            The next attempt for <bdi>{recipient}</bdi> pauses if shared guidance changes.
           </p>
         ))}
       {invalid && <p className="rd-warn">Queued message selection unverified.</p>}
       {!invalid && skip && owner && (
         <p>
           This task’s next attempt will leave queued messages for later, including any that arrive before it
-          starts. Another eligible task or resume for <bdi>{owner.name}</bdi> can receive them.
+          starts. Another eligible task or resume for <bdi>{recipient}</bdi> can receive them.
         </p>
       )}
       {!invalid && selected && owner && (
         <details>
           <summary>
-            Only selected queued messages ({selected.length}) for <bdi>{owner.name}</bdi>
+            Only selected queued messages ({selected.length}) for <bdi>{recipient}</bdi>
           </summary>
           <p>
             These messages were eligible when selected. Only those still eligible at the next attempt can be
@@ -251,8 +266,8 @@ export function PendingContinuationNote({
             'These options won’t follow a new owner.'
           ) : (
             <>
-              For <bdi>{owner.name}</bdi>’s next attempt only. It won’t follow a new owner. See Run history
-              for previously submitted notes.
+              For <bdi>{recipient}</bdi>’s next attempt only. It won’t follow a new owner. See Run history for
+              previously submitted notes.
             </>
           )}
         </p>
@@ -421,6 +436,7 @@ export function ReassignAction({
           }
         />
       )}
+      {to && recipient && <PriorMoveNote task={task} to={to} name={recipient} />}
       {saved && !to && (
         <p role="status">Choose the same agent to review your draft. Choosing another clears it.</p>
       )}

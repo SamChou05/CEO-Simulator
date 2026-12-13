@@ -1,5 +1,7 @@
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { assignmentInput, revisionFeedback } from '../revision-input.mjs'
+import { revisionBinding } from './revision.mjs'
 import { withMoveNote } from '../move-note.mjs'
 import { assignmentVersion } from '../assignment-version.mjs'
 import { requestDigest } from '../request-digest.mjs'
@@ -10,7 +12,7 @@ import { matchesDeferredChoice } from '../deferred-messages.mjs'
 import { accountId, belongsTo } from '../accounts/routing.mjs'
 import { reservationCheckout } from '../worker-location.mjs'
 import { workerKey } from '../usage/budget.mjs'
-import { identifier } from './identity.mjs'
+import { identifier, isCleanCheckout } from './identity.mjs'
 import { peerHold } from './peer-hold.mjs'
 
 export { identifier }
@@ -37,14 +39,7 @@ function one(rows, key) {
 
 export function cleanCheckout(state) {
   requireRecovery(
-    state?.dirty === false &&
-      !state.error &&
-      typeof state.branch === 'string' &&
-      !!state.branch.trim() &&
-      state.branch.length <= 256 &&
-      !/[\p{Cc}\p{Cf}]/u.test(state.branch) &&
-      typeof state.revision === 'string' &&
-      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(state.revision),
+    isCleanCheckout(state),
     'Recovery requires a recorded clean checkout and a current clean checkout on the same branch and revision.',
   )
   return { branch: state.branch, revision: state.revision, dirty: false }
@@ -89,7 +84,7 @@ function requestOnOtherAccount(c, w, request) {
   )
 }
 
-function noPendingWork(c, p, w, t, attempt, cwd) {
+function noPendingWork(c, p, w, t, attempt, cwd, revision) {
   requireRecovery(
     !Object.values(p.calls).some((row) => row?.steer?.attempt === attempt.id),
     'This turn had a steering request. Review its conversation and delivery separately.',
@@ -112,7 +107,7 @@ function noPendingWork(c, p, w, t, attempt, cwd) {
       ![...c.inflight.keys()].some((key) => JSON.parse(key)[0] === p.id),
     busy,
   )
-  const hold = peerHold(p, t, attempt)
+  const hold = peerHold(p, t, attempt, !!revision)
   if (hold) throw new RecoveryPeerHold(hold)
 }
 
@@ -232,20 +227,57 @@ export function recoveryScope(c, p, a) {
       ),
     'Only a single interruption without an outstanding or expired request or stop can be recovered.',
   )
-  noPendingWork(c, p, w, t, attempt, cwd)
+  const revision = binding.revision
+  const proof = revision && revisionBinding(p, t, attempt)
+  if (revision !== undefined || revisionFeedback(t))
+    requireRecovery(
+      revision && proof?.digest === revision,
+      'Could not verify the original review and unchanged checkout for this revision. Inspect the conversation and checkout manually.',
+    )
+  noPendingWork(c, p, w, t, attempt, cwd, revision)
   const before = cleanCheckout(attempt.before)
-  return { t, w, attempt, hold, cwd, before, thread: binding.thread, connection: c.connectionFor(w) }
+  // Re-create the pre-dispatch input. Including this interruption would
+  // incorrectly prepend Resume instructions to the historical revision.
+  const input = revision && assignmentInput({ ...t, attempts: t.attempts.slice(0, -1) })
+  const prompt = input ? input.text : withMoveNote(t.title, attempt.moveNote)
+  return {
+    t,
+    w,
+    attempt,
+    hold,
+    cwd,
+    before,
+    prompt,
+    chat: input ? input.chat : prompt,
+    previous: proof?.previous,
+    thread: binding.thread,
+    connection: c.connectionFor(w),
+  }
 }
 
 // Sync can already have inserted the final reply. Only its exact provider ID
 // may be reused, and a conflicting completed reply must never be overwritten.
-export function checkChat({ w, t, attempt }, { item, reply }) {
+export function checkChat({ w, t, chat, attempt, previous }, { item, reply }) {
   const input = one(w.chat, attempt.id)
   const matches = w.chat.filter((row) => row.id === item)
   const [row] = matches
+  if (previous) {
+    const original = one(w.chat, t.attempts[0].id)
+    const from = w.chat.indexOf(original)
+    const at = w.chat.indexOf(input)
+    requireRecovery(
+      original.role === 'user' &&
+        original.text === t.title &&
+        from < at &&
+        !w.chat.slice(from + 1).some((r) => r !== input && (r.role === 'user' || r.role === 'peer')) &&
+        (!row || w.chat.indexOf(row) > at) &&
+        !w.chat.slice(at + 1).some((r) => r !== row && r.completedReply),
+      changed,
+    )
+  }
   requireRecovery(
     input.role === 'user' &&
-      input.text === withMoveNote(t.title, attempt.moveNote) &&
+      input.text === chat &&
       (!matches.length ||
         (matches.length === 1 &&
           row.role === 'agent' &&

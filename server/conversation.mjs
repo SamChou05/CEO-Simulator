@@ -1,3 +1,5 @@
+import { identifier } from './attempt-evidence.mjs'
+import { check } from './validation.mjs'
 import { id } from './store.mjs'
 import { finalText, visibleItem } from './turn-output.mjs'
 
@@ -27,7 +29,16 @@ export function addReply(w, key, text, { delta, planning, phase } = {}) {
   else delete row.completedReply
 }
 
+const ambiguous = 'A chat message ID is missing, invalid or conflicting. Saved history is unchanged.'
+
+function claim(ids, key) {
+  check(identifier(key) && !ids.has(key), ambiguous)
+  ids.add(key)
+  return key
+}
+
 export function conversation(turns, batches) {
+  const ids = new Set()
   const messages = []
   for (const turn of turns) {
     const at = (turn.startedAt || 0) * 1000
@@ -37,17 +48,21 @@ export function conversation(turns, batches) {
           .filter((c) => c.type === 'text')
           .map((c) => c.text)
           .join('\n')
+        // A client ID links the local bubble. A distinct native ID still
+        // belongs to this input and cannot also identify a citable reply.
+        const key = claim(ids, it.clientId ?? it.id)
+        if (it.id != null && it.id !== key) claim(ids, it.id)
         const batch = batches?.get(turn.id)
         if (batch && (it.clientId === batch || (!it.clientId && text.startsWith(batchIntro)))) {
           batches.delete(turn.id)
           continue
         }
-        messages.push({ id: it.clientId || it.id, role: 'user', text: text || 'Attachment', at })
+        messages.push({ id: key, role: 'user', text: text || 'Attachment', at })
       }
       if (it.type === 'agentMessage' && visibleItem(it)) {
         const completed = (!turn.status || turn.status === 'completed') && finalText(it)
         messages.push({
-          id: it.id,
+          id: claim(ids, it.id),
           role: 'agent',
           text: it.text,
           at,
@@ -71,8 +86,15 @@ export function receiptBatches(p, w) {
 }
 
 export function reconcileChat(p, w, messages) {
-  const previous = new Map(w.chat.map((c) => [c.id, c]))
-  const known = new Set(messages.map((c) => c.id))
+  const previous = new Map()
+  for (const row of w.chat) {
+    // Local receipt keys can be caller-provided strings, including spaces.
+    // They must be unique here but need not be valid provider item IDs.
+    check(typeof row?.id === 'string' && row.id.trim() && !previous.has(row.id), ambiguous)
+    previous.set(row.id, row)
+  }
+  const known = new Set()
+  for (const row of messages) claim(known, row.id)
   const manual = w.chat.filter((c) => !known.has(c.id))
   const plans = new Set(
     p.tasks.flatMap((t) =>
@@ -81,6 +103,14 @@ export function reconcileChat(p, w, messages) {
   )
   const merged = messages.map((c) => {
     const local = previous.get(c.id)
+    // Codex represents peer deliveries as user inputs. Never promote a
+    // local user or peer row to a provider reply (or the reverse).
+    check(
+      !local ||
+        local.role === c.role ||
+        (local.role === 'peer' && c.role === 'user' && local.text === c.text),
+      ambiguous,
+    )
     if (c.role === 'agent') {
       // Provider item IDs, never similar text, identify a reply. Keep its
       // original time, but a refreshed body invalidates previous citations.

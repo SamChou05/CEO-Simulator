@@ -5,13 +5,12 @@ import type { Issue } from '../types'
 import { usePanel } from './context'
 import { reviewReason } from './format'
 import { Block, Rich } from './Panel'
-import { ResultEvidence, reviewedAttempt } from './ResultEvidence'
+import { ResultEvidence } from './ResultEvidence'
 import './ResultEvidence.css'
 
 export function ResultReview({ issue }: { issue: Issue }) {
   const { p, open, foreground } = usePanel()
   const task = unique(p.tasks, issue.task)
-  const attempt = task && reviewedAttempt(p, task, issue)
   const warning = reviewReason(issue.reason, task?.expected)
   return (
     <>
@@ -42,7 +41,7 @@ export function ResultReview({ issue }: { issue: Issue }) {
           {p.demo ? (
             <p className="rd-muted">Demo only. No real checkout was checked.</p>
           ) : task ? (
-            <ResultEvidence task={task} attempt={attempt} />
+            <ResultEvidence task={task} issue={issue} />
           ) : (
             <p className="rd-muted" role="status">
               Check evidence unavailable.{' '}

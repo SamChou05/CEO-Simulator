@@ -4,6 +4,7 @@ import { matchesDeferredChoice, reserveDeferred } from './deferred-messages.mjs'
 import { pendingResultBrief } from './move-brief-gate.mjs'
 import { pendingMoveNote } from './move-note.mjs'
 import { validResultFilter } from './result-filter.mjs'
+import { revisionBinding } from './recovery/revision.mjs'
 import { requestDigest } from './request-digest.mjs'
 import { runCharge, workerKey } from './usage/budget.mjs'
 import { usageStarted } from './usage/index.mjs'
@@ -90,6 +91,8 @@ export function saveDispatch(c, p, w, submission) {
       if (skippedDeferred !== undefined) attempt.skippedDeferred = skippedDeferred
       if (task && w.provider !== 'claude' && w.codex && !attempt.planning && !attempt.deferred) {
         attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
+        const revision = revisionBinding(p, task, attempt)
+        if (revision) attempt.recovery.revision = revision.digest
         if (skippedDeferred !== undefined) attempt.recovery.skippedDeferred = skippedDeferred
         if (attempt.resultFilter) attempt.recovery.resultFilter = requestDigest(attempt.resultFilter)
         if (attempt.resultBrief) attempt.recovery.resultBrief = requestDigest(attempt.resultBrief)

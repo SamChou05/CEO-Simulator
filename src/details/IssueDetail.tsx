@@ -588,7 +588,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
               </p>
             )}
             {resume.panel}
-            {!overlap && t && <ResumeSharing task={t} />}
+            {!overlap && t && t.worker === i.worker && <ResumeSharing task={t} />}
             {i.stop && !checkingOrActive && (
               <p className="rd-muted" style={{ flexBasis: '100%' }}>
                 Dismiss and Resume can both start queued work for {name(p, i.worker)}.

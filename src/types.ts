@@ -109,6 +109,8 @@ export type TokenBreakdown = {
   reasoningTokens: number
 }
 export type Attempt = {
+  planning?: boolean
+  recovery?: { task: string; thread: string; version: string; revision?: string }
   provider?: Account['provider']
   resultBrief?: ResultBrief
   resultFilter?: ResultFilter
