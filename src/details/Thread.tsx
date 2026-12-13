@@ -49,6 +49,7 @@ import { turnActivity } from '../office/TurnActivity'
 import './thread-activity.css'
 import { markRepliesRead } from '../office/unread'
 import { useChatDraft, useLocalText } from '../localDrafts'
+import { receiptMatches } from './receiptThread'
 import { replyIndex } from './replyIndex'
 import { ForkHistory, hasForkSource, replyForkPanel, useForkOrigin } from './ReplyFork'
 import { blocksWorker, priorityIssue, currentTask, destination, by as byId } from '../model'
@@ -210,7 +211,8 @@ export function Thread({ w }: { w: Worker }) {
   const activityTab = useRef<HTMLButtonElement>(null)
   // Jumping to current work must not reopen a previous log's details.
   const [skippedEvent, setSkippedEvent] = useState<string>()
-  const activitySource = panel.source === skippedEvent ? undefined : panel.source
+  const fromReceipt = 'peerOrigin' in panel
+  const activitySource = fromReceipt || panel.source === skippedEvent ? undefined : panel.source
   const focus = useRef<HTMLElement>(null)
   const revealedOrigin = useRef<HTMLElement>(null)
   const popover = useRef<HTMLDivElement>(null)
@@ -290,14 +292,18 @@ export function Thread({ w }: { w: Worker }) {
   }, [p, w, tasks, messages])
   const canFork = codex && !running && hasForkSource(p, w)
   const { sourceItem: requested, warning } = useForkOrigin(w, replies)
-  const sourceItem = useMemo(() => unique(chat, requested), [chat, requested])
+  const sourceItem = useMemo(() => {
+    if (!requested || !receiptMatches(panel, p, w, byMessage.get(requested))) return
+    return unique(chat, requested)
+  }, [chat, requested, panel, p, w, byMessage])
   // Back needs the original button even when a burst rolls the tail forward.
   // Reuse the deep-link window so the intervening history can stay unmounted.
   const retained = useMemo(() => {
+    if (fromReceipt && receipt?.id === requested && !sourceItem) return
     const row = unique(chat, receipt?.id)
     if (row?.role === 'peer' && byMessage.has(row.id) && chat.indexOf(row) < chat.length - chatPageSize)
       return row
-  }, [chat, byMessage, receipt?.id])
+  }, [chat, byMessage, receipt?.id, fromReceipt, requested, sourceItem])
   const reference = useReplyReference(w.id, replies, tab === 'Chat')
   const history = useChatWindow(
     chat,
@@ -367,6 +373,7 @@ export function Thread({ w }: { w: Worker }) {
     // it is visible, then preserve any manual scroll on subsequent Back.
     if (panel.forkOrigin || sourceItem) {
       if (!sourceItem || foreground === false || revealedOrigin.current === focus.current) return
+      if (fromReceipt && !revealedOrigin.current) focus.current?.focus({ preventScroll: true })
       revealedOrigin.current = focus.current
     }
     if (sourceItem && focus.current) {
@@ -375,6 +382,8 @@ export function Thread({ w }: { w: Worker }) {
       focus.current.scrollIntoView({ block: oversized ? 'start' : 'center' })
       pinned.current = false
     } else if (area.current) {
+      if (fromReceipt && revealedOrigin.current === document.activeElement)
+        chatTab.current?.focus({ preventScroll: true })
       const overflow = area.current.scrollHeight - area.current.clientHeight
       pinned.current = overflow <= 0 || overflow > 95 || !!w.run
       area.current.scrollTop = pinned.current ? overflow : 0
@@ -848,7 +857,7 @@ export function Thread({ w }: { w: Worker }) {
                     data-find-row
                     data-find-hidden={hidden ? c.id : undefined}
                     ref={link}
-                    className="rd-outgoing"
+                    className={'rd-outgoing' + (source ? ' rd-highlight' : '')}
                     title={m.text}
                     onClick={(event) => inspectReceipt(event.currentTarget, m.id)}
                   >

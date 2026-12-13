@@ -57,7 +57,11 @@ Choose **Map** beside **Office** and **List**. Start with **Orbit** to see a sim
 
 By default the assignment is the largest label on the desk or card. Idle agents show their role. The smaller name stays with the agent. When available, model and reasoning effort describe the active turn. **Next** marks defaults for a future turn. The map inspector shows both when they differ. Small pins on the avatars distinguish recognized model families. Relay hides these indicators when the data is stale.
 
-From **Overview**, use **Back to** in the header to return to the last project and view visited in this tab, even with the sidebar closed.
+From **Overview**, use **Back to** in the header to return to the last project and view visited in this tab, even with the sidebar closed. The Map remembers the layer and selected worker or connection separately for each project and mission in this tab. If the worker or connection disappears, the selection clears.
+
+From **Messages**, open a peer receipt and choose **Show on Map** to focus that exact exchange, even in a long history. **Show on Map · All missions** clears the current project’s mission filter when it would hide the exchange. The shortcut stays hidden while you answer, prepare a handoff or inspect a receipt inside another panel.
+
+On a message receipt, select the sender or recipient to open their side of the exchange. The sender’s thread shows the outgoing message. The recipient’s thread can jump to the recorded delivery once it arrives. If Relay cannot locate a unique entry, it opens the conversation without highlighting one.
 
 - **All** shows each agent’s assignment and status. Select a card to trace its connections, review a blocker or draft a message. The chat icon opens the thread directly. Press Escape to clear the selection.
 - **Work** shows active delegation from lead to worker and dependencies from prerequisite to dependent. In Orbit, Bolt’s session API blocks Pip’s tests. Select their connection to find the question holding them up.

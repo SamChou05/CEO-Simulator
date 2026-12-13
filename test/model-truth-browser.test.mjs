@@ -174,6 +174,11 @@ test('Office, Map and List thread show confirmed next settings only on the assig
   assert.equal(await hint(mira).getAttribute('title'), 'Current turn · shared · medium reasoning')
   await view('Map')
   assert.equal(await hint(card).getAttribute('title'), 'Current turn · shared · medium reasoning')
+  // The same selection comes back with live settings, even across other views.
+  assert.equal(await card.getAttribute('aria-pressed'), 'true')
+  assert.match(await settings.innerText(), /Current turn\s+shared · medium reasoning/)
+  await card.press('Enter')
+  assert.equal(await card.getAttribute('aria-pressed'), 'false')
   await card.press('Enter')
   assert.match(
     await settings.innerText(),

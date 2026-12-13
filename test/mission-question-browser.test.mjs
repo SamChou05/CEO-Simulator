@@ -256,7 +256,9 @@ test('a mission question warns only for the selected profile and can still queue
   await receipt()
   assert.equal(await settingsLink.count(), 0)
   await page.evaluate((snapshot) => window.render({ snapshot, map: 'filtered' }), c.snapshot())
-  await page.getByRole('button', { name: 'Focus QA', exact: true }).press('Enter')
+  // Returning from the receipt restores the selected worker in this mission.
+  const selected = page.getByRole('button', { name: 'Focus QA', exact: true })
+  assert.equal(await selected.getAttribute('aria-pressed'), 'true')
   await page.getByText('Mission questions (1)').press('Enter')
   assert.match(await row.textContent(), /Received/)
   assert.doesNotMatch(await row.textContent(), /Account offline/)

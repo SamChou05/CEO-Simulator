@@ -23,6 +23,9 @@ import {
   UserRoundSearch,
   X,
 } from 'lucide-react'
+import { unique } from '../records'
+import { requestedPair, type MapRequest } from './mapMessage'
+import { mapVisitKey, readMapVisit, useRememberMap, type Layer, type Selection } from './mapVisit'
 import { displayRoster } from '../agentLabel'
 import type { MissionScope } from '../missions/scope'
 import type { Account, Project, Panel, Worker } from '../types'
@@ -40,12 +43,13 @@ type Props = {
   accounts?: Account[]
   open: (panel: Panel) => void
   scope?: MissionScope
+  request?: MapRequest
+  onRequestHandled?: (found: boolean) => void
   starter?: ReactNode
   motion: boolean
 }
 
 const layers = { All: Layers3, Work: GitFork, Messages: MessagesSquare, Files: FolderGit2 }
-type Layer = keyof typeof layers
 const edgeIcon = (link: Link) => (link.inbox ? Inbox : icons[link.kind])
 const labels = { delegation: 'Delegated', dependency: 'Blocks', handoff: 'Handoff', message: 'Message' }
 
@@ -194,10 +198,11 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
 const touches = (pair: Pair, id: string) => pair.links[0].a === id || pair.links[0].b === id
 
 export function TeamMap({ accounts, ...props }: Props) {
+  const visitKey = mapVisitKey(props.p, props.scope)
   const display = useMemo(() => displayRoster(props.p, props.scope), [props.p, props.scope])
   return (
     <MapAccounts.Provider value={{ accounts, lookup: mapAccounts(props.p, accounts) }}>
-      <Board {...props} p={display} />
+      <Board visitKey={visitKey} {...props} p={display} />
     </MapAccounts.Provider>
   )
 }
@@ -299,10 +304,23 @@ function AccountFinder({ workers, focus }: { workers: Worker[]; focus: (id: stri
   )
 }
 
-function Board({ p, open, scope, starter, motion }: Props) {
-  const [layer, setLayer] = useState<Layer>('All')
-  const [selection, select] = useState<{ worker?: string; pair?: string }>({})
-  const [expanded, expand] = useState(false)
+function Board({
+  p,
+  open,
+  scope,
+  starter,
+  motion,
+  visitKey,
+  request,
+  onRequestHandled,
+}: Props & { visitKey: string }) {
+  const [initial] = useState(() => readMapVisit(visitKey))
+  const [layer, setLayer] = useState<Layer>(initial.layer)
+  const [selection, select] = useState<Selection & { reveal?: MapRequest }>({
+    worker: initial.worker,
+    pair: initial.pair,
+  })
+  const [expanded, expand] = useState(initial.expanded)
   const viewport = useRef<HTMLDivElement>(null)
   const inspector = useRef<HTMLDivElement>(null)
   const keyboardEdge = useRef<HTMLButtonElement | null>(null)
@@ -324,8 +342,30 @@ function Board({ p, open, scope, starter, motion }: Props) {
         !w.archived && (!scope || scope.participants.has(w.id) || pairs.some((pair) => touches(pair, w.id))),
     )
     .sort((a, b) => Number(!!b.lead) - Number(!!a.lead))
-  const worker = workers.find((w) => w.id === selection.worker)
-  const pair = pairs.find((item) => item.key === selection.pair)
+  const worker = unique(p.workers, selection.worker) && workers.find((w) => w.id === selection.worker)
+  const candidate = pairs.find((item) => item.key === selection.pair)
+  const edge = candidate?.links[0]
+  const pair = edge && unique(p.workers, edge.a) && unique(p.workers, edge.b) ? candidate : undefined
+  // Hide an ambiguous pair while its roster is being refreshed. Only a
+  // missing connection should discard a live selection altogether.
+  const stale = !!((selection.worker && !worker) || (selection.pair && !candidate))
+  useLayoutEffect(() => {
+    if (!stale) return
+    keyboardEdge.current = null
+    select({})
+    expand(false)
+  }, [stale])
+  useRememberMap(visitKey, { layer, expanded: expanded && !stale, worker: worker?.id, pair: pair?.key })
+  // Consume each jump once. Only the layer and selected pair survive navigation.
+  useLayoutEffect(() => {
+    if (!request) return
+    const key = requestedPair(p, request, scope)
+    keyboardEdge.current = null
+    setLayer('Messages')
+    select(key ? { pair: key, reveal: request } : {})
+    expand(!!key)
+    onRequestHandled?.(!!key)
+  }, [request])
   const visible = worker ? pairs.filter((item) => touches(item, worker.id)) : pair ? [pair] : pairs
   const layout = mapLayout(
     workers.map((w) => w.id),
@@ -496,6 +536,8 @@ function Board({ p, open, scope, starter, motion }: Props) {
       </div>
       <div className="team-map-inspector" ref={inspector}>
         <MapInspector
+          key={selection.reveal?.frame}
+          revealMessage={selection.reveal?.id}
           p={p}
           workers={workers}
           pairs={visible}

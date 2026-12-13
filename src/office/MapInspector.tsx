@@ -1,4 +1,6 @@
 import {
+  Component,
+  createRef,
   Fragment,
   useContext,
   useLayoutEffect,
@@ -6,6 +8,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type Ref,
 } from 'react'
 import {
@@ -22,6 +25,7 @@ import {
   Waypoints,
   X,
 } from 'lucide-react'
+import { mapMessage } from './mapMessage'
 import { messagePairs } from '../../server/message-pairs.mjs'
 import { Avatar } from '../Avatar'
 import { confirmedNext, TurnSettings } from '../TurnSettings'
@@ -52,6 +56,7 @@ type Props = {
   pairs: Pair[]
   worker?: Worker
   pair?: Pair
+  revealMessage?: string
   open: (panel: Panel) => void
   focus: (id?: string) => void
   inspect: (key: string) => void
@@ -137,6 +142,7 @@ type Row = {
   replyReason?: string
   visit: () => void
   onFocus?: () => void
+  selected?: boolean
   reveal?: Ref<HTMLButtonElement>
 }
 
@@ -149,6 +155,7 @@ function ConnectionRow({
   replyReason,
   visit,
   onFocus,
+  selected,
   reveal,
 }: Row) {
   const Icon = link.queuePaused ? CirclePause : icons[link.kind]
@@ -164,6 +171,7 @@ function ConnectionRow({
     <button
       type="button"
       className="mi-row"
+      aria-current={selected || undefined}
       data-kind={link.kind}
       data-receipt={receipt}
       data-attention={alert && !sameRequest ? 'action' : waiting ? 'wait' : undefined}
@@ -205,11 +213,28 @@ function ConnectionRow({
   )
 }
 
+function requestedReceipt(p: MissionProject, pair: Pair, id: string, scope?: MissionScope) {
+  const m = mapMessage(p, id, scope)
+  if (!m) return
+  const [link, duplicate] = pair.links.filter((row) => row.message?.id === id)
+  if (
+    !duplicate &&
+    link?.message === m &&
+    link.receipt &&
+    link.target.kind === 'message' &&
+    link.target.id === id &&
+    link.a === m.from &&
+    link.b === m.to &&
+    pair.key === JSON.stringify([link.a, link.b].sort())
+  )
+    return link
+}
+
 const pageSize = 40
 
 // connectionOrder places acted receipts last. Keep every live route and
 // the original question for a pending reply, even deep in a scoped pair.
-function receiptPage(links: Link[], limit: number, focused?: string) {
+function receiptPage(links: Link[], limit: number, focused?: string, selected?: Link) {
   if (links.length <= limit) return { rows: links }
   const questions = new Set<string>()
   let next: string | undefined
@@ -218,11 +243,50 @@ function receiptPage(links: Link[], limit: number, focused?: string) {
       if (link.reply && link.message?.replyTo) questions.add(link.message.replyTo)
       return true
     }
-    if (questions.has(link.message.id) || limit-- > 0 || link.key === focused) return true
+    if (questions.has(link.message.id) || limit-- > 0 || link.key === focused || link === selected)
+      return true
     next ??= link.key
     return false
   })
   return { rows, next }
+}
+
+// Inspect only the focused button before React reorders its siblings. After
+// layout a displaced row and one manually scrolled away look identical.
+type Anchor = { row: Element; body: HTMLElement; offset: number }
+class ReceiptList extends Component<{ detail: boolean; children: ReactNode }> {
+  private list = createRef<HTMLDivElement>()
+
+  getSnapshotBeforeUpdate(): Anchor | null {
+    const row = document.activeElement
+    const list = this.list.current
+    if (!this.props.detail || !list || row?.parentElement !== list || !row.matches('.mi-row:focus-visible'))
+      return null
+    const body = list.parentElement
+    if (!body || document.hidden || body.closest('[inert], [aria-hidden="true"], [hidden]')) return null
+    const item = row.getBoundingClientRect()
+    const view = body.getBoundingClientRect()
+    if (item.top >= view.bottom || item.bottom <= view.top) return null
+    return { row, body, offset: item.top - view.top }
+  }
+
+  componentDidUpdate(_props: unknown, _state: unknown, before: Anchor | null) {
+    if (!before || before.row !== document.activeElement) return
+    const { row, body, offset } = before
+    if (body.closest('[inert], [aria-hidden="true"], [hidden]')) return
+    const view = body.getBoundingClientRect()
+    const item = row.getBoundingClientRect()
+    const shift = item.top - view.top - offset
+    if (view.height && shift) body.scrollTop += shift
+  }
+
+  render() {
+    return (
+      <div ref={this.list} className="mi-list" data-detail={this.props.detail || undefined}>
+        {this.props.children}
+      </div>
+    )
+  }
 }
 
 function ConnectionRows({
@@ -230,9 +294,10 @@ function ConnectionRows({
   scope,
   pair,
   pairs,
+  revealMessage,
   open,
   inspect,
-}: Pick<Props, 'p' | 'scope' | 'pair' | 'pairs' | 'open' | 'inspect'>) {
+}: Pick<Props, 'p' | 'scope' | 'pair' | 'pairs' | 'revealMessage' | 'open' | 'inspect'>) {
   const { accounts } = useContext(MapAccounts)
   const context = useMemo(() => {
     if (pair?.links.some((link) => link.message)) return receiptContext(p, accounts, scope)
@@ -243,7 +308,24 @@ function ConnectionRows({
   useLayoutEffect(() => {
     reveal.current?.focus()
   }, [history])
-  const page = pair && receiptPage(pair.links, history.limit, focused)
+  // A jump belongs to this project, mission, pair and entry. Keep just
+  // its identity across snapshots, never a stale message or a page offset.
+  const target = useMemo(
+    () => (pair && revealMessage ? requestedReceipt(p, pair, revealMessage, scope) : undefined),
+    [p, pair, revealMessage, scope],
+  )
+  const m = target?.message
+  const identity = m && JSON.stringify([m.from, m.to, m.at, m.kind])
+  const [original] = useState(identity)
+  const selected = identity === original ? target : undefined
+  const jump = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const row = jump.current
+    if (!row || document.activeElement === row) return
+    row.focus({ preventScroll: true })
+    if (document.activeElement === row) row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [])
+  const page = pair && receiptPage(pair.links, history.limit, focused, selected)
   // Multiple work links can point to one approval. Keep each route clickable
   // but highlight the decision once. Equal titles need not be the same issue.
   const seen = new Map<string, string>()
@@ -260,8 +342,10 @@ function ConnectionRows({
     return (
       <Fragment key={item.key}>
         <ConnectionRow
-          onFocus={pair ? () => keep(link.key) : undefined}
-          reveal={history.reveal === link.key ? reveal : undefined}
+          key={selected === link ? 'selected' : 'row'}
+          selected={selected === link}
+          onFocus={pair ? () => keep(selected === link ? undefined : link.key) : undefined}
+          reveal={selected === link ? jump : history.reveal === link.key ? reveal : undefined}
           accountWait={wait?.label}
           link={link}
           sameRequest={same}
@@ -436,7 +520,18 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
   )
 }
 
-export function MapInspector({ p, workers, pairs, worker, pair, open, focus, inspect, scope }: Props) {
+export function MapInspector({
+  p,
+  workers,
+  pairs,
+  worker,
+  pair,
+  open,
+  focus,
+  inspect,
+  scope,
+  revealMessage,
+}: Props) {
   const { lookup } = useContext(MapAccounts)
   const heading = useRef<HTMLHeadingElement>(null)
   // Keep keyboard focus inside the inspector when its triggering row disappears.
@@ -533,9 +628,10 @@ export function MapInspector({ p, workers, pairs, worker, pair, open, focus, ins
             Connections <span className="mi-count">{count}</span>
           </h4>
         )}
-        <div className="mi-list" data-detail={!!pair || undefined}>
+        <ReceiptList detail={!!pair}>
           <ConnectionRows
-            key={scope?.mission.id}
+            key={JSON.stringify([scope?.mission.id, revealMessage])}
+            revealMessage={revealMessage}
             p={p}
             scope={scope}
             pair={pair}
@@ -546,7 +642,7 @@ export function MapInspector({ p, workers, pairs, worker, pair, open, focus, ins
               inspect(key)
             }}
           />
-        </div>
+        </ReceiptList>
         {!count && (
           <div className="mi-empty">
             <Network size={21} aria-hidden />
