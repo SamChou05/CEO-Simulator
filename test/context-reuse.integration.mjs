@@ -8,6 +8,7 @@ import { Codex } from '../server/codex.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
 import { isolated, tool, until } from './helpers/codex-loopback.mjs'
+import { goalUsage } from '../src/usage/goalUsage.mjs'
 import { activeMarker, providerGroup } from './helpers/context-groups.mjs'
 
 const previousAnswer = 'Use 20 records per page.'
@@ -179,7 +180,7 @@ async function stop(client) {
 }
 
 async function trial(t, size, rows, grouped, { newer = 0, queries = [] } = {}) {
-  let p
+  let p, coordinator
   const { root, c, requests } = await isolated(
     t,
     script(
@@ -210,7 +211,7 @@ async function trial(t, size, rows, grouped, { newer = 0, queries = [] } = {}) {
     client.on('request', ({ method, params }) => {
       if (method === 'item/tool/call') tools.push(params)
     })
-    const coordinator = new Coordinator(db, client)
+    coordinator = new Coordinator(db, client)
     p = coordinator.projects[0]
     return (type, data) => coordinator.action({ type, key: id(), project: p.id, ...data })
   }
@@ -280,6 +281,15 @@ async function trial(t, size, rows, grouped, { newer = 0, queries = [] } = {}) {
     )
     assert.equal(pending.status, 'completed', p.issues.find((i) => !i.closed)?.title)
     await until(() => p.workers.every((w) => !w.run), 'all turns to finish')
+    // The deferred finding attached to B is not a new start. C's dedicated
+    // response belongs to B's goal. A's three requests stay with A.
+    const view = coordinator.snapshot().projects[0]
+    const writerUsage = goalUsage(view, first)
+    const builderUsage = goalUsage(view, second)
+    assert.deepEqual([writerUsage.starts, builderUsage.starts], [1, 3])
+    assert.equal(writerUsage.tokens, 3 * 4)
+    assert.equal(builderUsage.tokens, (requests.length - 3) * 4)
+    assert.equal(writerUsage.partial || builderUsage.partial, false)
     await stop(client)
     // Measure persisted receipts after the two real CLI processes have stopped.
     p = db.load()[0]

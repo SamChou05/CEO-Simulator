@@ -21,6 +21,7 @@ import { RecoveryOption } from './RecoveryOption'
 import { liveStop, pausedMove, PausedMoveNotice } from './StopReview'
 import { LinkedChecks } from '../preview/LinkedChecks'
 import { ResultLinks } from './ResultLinks'
+import { GoalUsage } from './GoalUsage'
 import { ReviewHistory } from './ReviewHistory'
 import { PendingRevision } from './PendingRevision'
 import { pendingRevision } from '../../server/revision-input.mjs'
@@ -605,6 +606,7 @@ export function TaskPanel() {
             <AttemptHistory p={p} open={open} attempts={t.attempts} commandTask={t.id} />
           </div>
         )}
+        {!p.demo && <GoalUsage key={JSON.stringify([p.id, t.id])} taskId={t.id} />}
         <RecoveryOption task={t} onHold={setStopHeld} held={stopHeld} />
         {t.status === 'completed' && t.result && !byId(p, t.worker)?.archived && (
           <button
