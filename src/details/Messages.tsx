@@ -1,3 +1,4 @@
+import { deliveryConnections } from '../messageWait'
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
 import { validDeferredId } from '../../server/deferred-messages.mjs'
 import { questionSource, sameQuestionSource, type QuestionSource } from '../../server/message-source.mjs'
@@ -25,13 +26,7 @@ import { DeferredReceipt, DeliveryTiming } from '../DeferredDelivery'
 import { label as name, status } from '../model'
 import type { Message, Project } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
-import {
-  deliveryConnection,
-  DeliveryWait,
-  DeliveryReviews,
-  RecipientQueue,
-  ReplyReceipt,
-} from './ReplyReceipt'
+import { DeliveryWait, DeliveryReviews, RecipientQueue, ReplyReceipt } from './ReplyReceipt'
 import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
 import { deliveryLabel, deliveryState, priorReceipt, unansweredMissionQuestion } from '../messageDelivery'
@@ -42,6 +37,7 @@ import { date, time, kinds } from './format'
 import { TaskRow } from './TaskRows'
 import { SharedPassage } from './ShareNote'
 import { TeamUpdate, TeamReceipts } from './TeamUpdate'
+import { QuestionAccount } from './QuestionAccount'
 
 function sourceLabel(p: Project, source: QuestionSource) {
   if (!source.task) return 'No linked task'
@@ -169,6 +165,9 @@ export function ComposeMessage() {
             </div>
           )}
           {recipient?.queuePaused && (question || !deferred) && <RecipientQueue worker={recipient} draft />}
+          {question && recipient && !missingSender && !recipient.queuePaused && (
+            <QuestionAccount worker={recipient} />
+          )}
           {current && source && sender && (
             <div className={'rd-box' + (changed || !title ? ' rd-callout' : '')} role="status">
               {changed && (
@@ -330,15 +329,15 @@ export function MessageDetail({ m }: { m: Message }) {
   const original = m.replyTo && links.question
   // Both receipt views use the same return delivery. Resolve its account
   // against the live project before applying display-only worker labels.
-  const returning =
-    links.reply?.resume && !links.replyHold && !links.paused
-      ? deliveryConnection(p, links.reply, panel.snapshot)
-      : undefined
+  const connection = deliveryConnections(p, panel.snapshot)
+  const returning = links.reply && !links.replyHold && !links.paused ? connection(links.reply) : undefined
   const result = m.result || (question && links.reply?.text)
   const held = links.hold
   const delivery = deliveryState(m)
   const unanswered = unansweredMissionQuestion(m)
   const queued = delivery === 'queued'
+  const waitingQuestion = question && (delivery === 'sent' || queued) && !held && !links.paused && !result
+  const questionWait = waitingQuestion ? connection(m) : undefined
   const withdrawn = delivery === 'withdrawn'
   const prior = priorReceipt(m)
   const names = prior
@@ -441,9 +440,7 @@ export function MessageDetail({ m }: { m: Message }) {
             <RecipientQueue worker={links.paused} message={m.replyTo && !original ? undefined : m} />
           </Context.Provider>
         )}
-        {question && m.from && delivery === 'sent' && !held && !links.paused && !result && (
-          <DeliveryWait wait={deliveryConnection(p, m, panel.snapshot)} />
-        )}
+        {waitingQuestion && (m.from || questionWait) && <DeliveryWait wait={questionWait} />}
         {original && returning && <DeliveryWait wait={returning} />}
         {delivery === 'retry' && !held && !links.paused && !returning && <RetryWait message={m} />}
         {queued && <Withdrawal message={m} origin={origin} />}

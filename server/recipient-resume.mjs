@@ -1,4 +1,4 @@
-import { threadAccountMismatch } from './accounts/routing.mjs'
+import { queueAccountMismatch } from './accounts/handles.mjs'
 import { identifier } from './attempt-evidence.mjs'
 import { missionVersion } from './missions/authority.mjs'
 import { pausedRecipientIndex } from './paused-recipient.mjs'
@@ -87,7 +87,7 @@ export function withRecipientResumes(p, messages, catalog, mismatch) {
 function currentVersions(c, p, target) {
   if (!identifier(target.worker) || !identifier(target.task ?? target.message) || c.runtimeWrites.hold(p))
     return
-  return resumeVersions(p, c.modelCatalog(), (w) => threadAccountMismatch(c.client, w), target)
+  return resumeVersions(p, c.modelCatalog(), (w) => queueAccountMismatch(c.client, w), target)
 }
 
 export function recipientResumeVersion(c, p, worker, id) {

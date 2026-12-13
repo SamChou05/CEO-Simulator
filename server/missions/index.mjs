@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { queueAccountMismatch } from '../accounts/handles.mjs'
 import { assignmentVersion, checkAssignmentVersion } from '../assignment-version.mjs'
 import { decisionRefs } from '../decision-gates.mjs'
 import { reviewMissionSource, validateMissionSource } from '../github/mission-source.mjs'
 import { checkReview } from '../project-notes.mjs'
+import { accountChangedNotice } from '../worker-profiles.mjs'
 import { checkMissionOwners } from './authority.mjs'
 import { actionFields, fields, readScheduleReview, settleSchedule, uuid } from './schedule-review.mjs'
 
@@ -171,7 +173,17 @@ function stage(p, mission, order, coordinator) {
       // pick accepts names too. Never let a name shadow a saved worker ID.
       const workers = project.workers.filter((w) => w.id === worker)
       check(workers.length === 1, 'Choose an active thread')
-      return coordinator.pick({ ...project, workers }, worker)
+      const owner = coordinator.pick({ ...project, workers }, worker)
+      // Offline owners can queue. A known identity conflict must not consume
+      // a proposal or schedule review, even for a later dependent stage.
+      if (!project.demo) {
+        check(
+          !queueAccountMismatch(coordinator.client, owner),
+          'This agent’s provider or thread account changed. Review the connection before launching.',
+        )
+        check(!coordinator.transport(owner).accountChanged, accountChangedNotice)
+      }
+      return owner
     },
     log(_project, worker, kind, text, ref, detail) {
       events.push({ id: randomUUID(), at: Date.now(), worker, kind, text, ref, detail })

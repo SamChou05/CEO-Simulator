@@ -1,5 +1,7 @@
 import { ChevronRight, FolderOutput } from 'lucide-react'
+import { resultIdentity } from './resultIdentity'
 import { isMoveBrief } from '../attention/workGate.mjs'
+import { turnAccounts } from '../TurnSettings'
 import type { Project, Task } from '../types'
 import { usePanel } from './context'
 import { eligibleResult } from './resultHandoff'
@@ -11,31 +13,19 @@ const empty: Project[] = []
 
 function TaskLink({ project, task, inbound = false }: Target & { inbound?: boolean }) {
   const { snapshot, openProjectTask } = usePanel()
-  const agent = project.workers.find((worker) => worker.id === task.worker)
+  const { agent, owner, profile, profileWarning } = resultIdentity(project, turnAccounts(snapshot))(
+    task,
+    inbound,
+  )
   if (!agent) return null
-  const duplicate = snapshot?.projects.some((p) => p.id !== project.id && p.name === project.name)
-  const repeated =
-    !inbound &&
-    project.tasks.some(
-      (other) =>
-        other !== task &&
-        other.worker === task.worker &&
-        other.title === task.title &&
-        other.handoff?.source?.project === task.handoff?.source.project &&
-        other.handoff?.source?.task === task.handoff?.source.task,
-    )
-  const identity = [
-    project.name,
-    agent.name,
-    agent.archived && 'Archived',
-    repeated && '#' + task.id.slice(0, 8),
-  ]
-    .filter(Boolean)
-    .join(' · ')
-  const path = duplicate ? project.cwd || project.id : undefined
+  const duplicates = snapshot?.projects.filter((p) => p.id !== project.id && p.name === project.name)
+  const identity = project.name + ' · ' + owner
+  const path = duplicates?.length
+    ? (!duplicates.some((p) => p.cwd === project.cwd) && project.cwd) || project.id
+    : undefined
+  const last = task.attempts?.at(-1)
   // Relay marks work as working while binding the thread. Only a confirmed
   // turn on this attempt establishes that the agent actually started it.
-  const last = task.attempts?.at(-1)
   const confirmed = last?.turn && last.status === 'working' && last.worker === agent.id && !last.endedAt
   const starting = task.status === 'working' && !confirmed
   const status = inbound ? undefined : starting ? 'starting' : task.status
@@ -53,6 +43,13 @@ function TaskLink({ project, task, inbound = false }: Target & { inbound?: boole
         <span className="rd-name">
           <bdi>{identity}</bdi>
         </span>
+        {profile && (
+          <>
+            <br />
+            <bdi className="rd-muted">{profile}</bdi>
+          </>
+        )}
+        {profileWarning && <span className="rd-result-guidance rd-warn">{profileWarning}</span>}
         {guidance && <span className="rd-result-guidance rd-warn">{guidance}</span>}
         <span className="rd-result-title" title={task.title}>
           {task.title}
@@ -75,7 +72,9 @@ function TaskLink({ project, task, inbound = false }: Target & { inbound?: boole
     <button
       type="button"
       className="rd-row"
-      aria-label={[action, identity, task.title, status, path, guidance].filter(Boolean).join(' · ')}
+      aria-label={[action, identity, profile, profileWarning, task.title, status, path, guidance]
+        .filter(Boolean)
+        .join(' · ')}
       onClick={() => openProjectTask(project.id, task.id)}
     >
       {content}

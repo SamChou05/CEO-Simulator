@@ -302,3 +302,153 @@ test('card labels and avatar pins follow this turn, including an unknown or stal
   assert.equal(await pin(), plain)
   assert.equal(await row.count(), 0)
 })
+
+test('selected Map receipts show the exact account wait and keep recovery separate', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, show } = app
+  const primary = { id: 'default', provider: 'codex', name: 'Home', online: true, signedIn: true }
+  const work = { ...primary, id: 'work', name: 'Studio', online: false }
+  const accounts = [primary, work]
+  const p = demo()
+  const sender = { id: 'sender', name: 'Alex', role: 'Developer', skin: 1, chat: [] }
+  const owner = { ...sender, id: 'recipient', accountId: 'work' }
+  const first = {
+    id: 'first',
+    kind: 'message',
+    from: sender.id,
+    to: owner.id,
+    at: 10,
+    state: 'sent',
+    text: 'Check build',
+  }
+  const later = { ...first, id: 'later', at: 11, text: 'Also check lint' }
+  Object.assign(p, {
+    demo: false,
+    paused: false,
+    workers: [sender, owner],
+    tasks: [],
+    issues: [],
+    messages: [later, first],
+  })
+  const inspector = page.getByRole('complementary', { name: 'Map inspector' })
+  const row = (text) => inspector.locator('.mi-row').filter({ hasText: text })
+  const recovery = inspector.locator('.mi-recovery')
+  const refresh = () => show(p, accounts)
+  await refresh()
+  assert.equal(await recovery.count(), 0)
+  await page.locator('.team-map-link').press('Enter')
+  assert.match(await row(first.text).innerText(), /Message · Sent · Account offline/)
+  assert.doesNotMatch(await row(later.text).innerText(), /Account offline/)
+  assert.equal(await recovery.count(), 1)
+  await row(first.text).press('Enter')
+  await inspector.getByRole('button', { name: /Connection settings · Alex · ipient/ }).press('Space')
+  await recovery.focus()
+  await page.keyboard.down('Space')
+  owner.threadAccountMismatch = true
+  await refresh()
+  await page.keyboard.up('Space')
+  assert.match(await row(first.text).innerText(), /Thread account mismatch/)
+  await recovery.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.opened), [
+    { kind: 'message', id: first.id },
+    { kind: 'settings', tab: 'account' },
+    { kind: 'thread', id: owner.id },
+  ])
+  delete owner.threadAccountMismatch
+  owner.queuePaused = true
+  await refresh()
+  assert.match(await row(first.text).innerText(), /Queue paused/)
+  assert.equal(await recovery.count(), 0)
+  owner.queuePaused = false
+  p.issues = [{ kind: 'effort', id: 'hold', worker: owner.id, message: first.id }]
+  await refresh()
+  assert.match(await row(first.text).innerText(), /On hold/)
+  assert.equal(await recovery.count(), 0)
+  p.issues = []
+  p.messages = [first]
+  p.cwd = '/fixture'
+  p.tasks = [
+    {
+      id: 'gate',
+      title: 'Check',
+      worker: sender.id,
+      status: 'waiting',
+      deps: [],
+      requireCheck: true,
+      checkRuns: [{ worker: sender.id, cwd: p.cwd, status: 'running' }],
+    },
+  ]
+  await refresh()
+  assert.equal(await recovery.count(), 0)
+  p.tasks = []
+  for (const [change, label] of [
+    [{ receivedAt: 12 }, 'Retry pending'],
+    [{ state: 'received' }, 'Received'],
+    [{ state: 'acted' }, 'Acted on'],
+    [{ defer: true }, 'Next assignment'],
+    [{ attempt: 'pending' }, 'Sent'],
+    [{ attempts: [{ id: 'before' }] }, 'Sent'],
+  ]) {
+    p.messages = [{ ...first, ...change }]
+    await refresh()
+    assert.ok((await row(first.text).innerText()).includes(label))
+    assert.equal(await recovery.count(), 0)
+  }
+  const task = { id: 'job', title: 'Verify release', worker: owner.id, status: 'queued', at: 1, deps: [] }
+  const question = {
+    ...first,
+    id: 'q',
+    kind: 'question',
+    from: owner.id,
+    to: sender.id,
+    task: task.id,
+    state: 'acted',
+    result: 'Yes',
+    text: 'Ready?',
+  }
+  const reply = { ...later, id: task.id, replyTo: 'q', resume: task.id, text: 'Yes' }
+  p.tasks = [task]
+  p.messages = [reply, question]
+  work.accountChanged = true
+  await page.setViewportSize({ width: 320, height: 640 })
+  await refresh()
+  assert.match(await row(reply.text).innerText(), /Reply · Sent · Sign-in changed/)
+  assert.doesNotMatch(await row(question.text).innerText(), /Sign-in changed/)
+  assert.ok(await recovery.isVisible())
+  assert.ok(await inspector.locator('.mi-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  // Overview may prioritize the task. The reply still waits for the same account.
+  p.events = [
+    { kind: 'task', ref: task.id, at: 10, text: 'Moved “Verify release” to the front of the queue' },
+  ]
+  for (const deadline of [undefined, 4]) {
+    task.deadline = deadline
+    await refresh()
+    assert.match(await row(reply.text).innerText(), /Reply · Sent · Sign-in changed/)
+    assert.match(await recovery.getAttribute('aria-label'), /Sign-in changed/)
+    assert.doesNotMatch(await row(reply.text).innerText(), /Prioritized|Overdue/)
+  }
+  p.events = []
+  delete task.deadline
+  for (const extra of [
+    { activityStale: true },
+    { paused: true },
+    { storageHold: { id: 'hold' } },
+    { tasks: [{ ...task, worker: sender.id }] },
+    { messages: [reply, question, { ...reply, id: 'other' }] },
+    { messages: [reply, { ...question, result: 'No' }] },
+    { workers: [sender, owner, { ...sender }] },
+    { usage: { waits: [{ kind: 'capacity', worker: owner.id, message: reply.id }] } },
+  ]) {
+    await show({ ...p, ...extra }, accounts)
+    assert.equal(await recovery.count(), 0)
+    assert.doesNotMatch((await row(reply.text).allInnerTexts()).join(' '), /Sign-in changed/)
+  }
+  await show(p, [...accounts, work])
+  assert.equal(await recovery.count(), 0)
+  delete work.accountChanged
+  work.online = true
+  await refresh()
+  assert.equal(await recovery.count(), 0)
+  assert.match(await row(reply.text).innerText(), /Reply · Sent/)
+})

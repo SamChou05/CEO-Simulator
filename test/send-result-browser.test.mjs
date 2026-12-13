@@ -72,6 +72,8 @@ async function fixture(t, browser, output, width = 1200) {
   const control = {}
   const relay = {
     projects,
+    client: {},
+    transport: () => control.connection ?? {},
     archiving: new WeakSet(),
     store: { save() {} },
     changed() {},
@@ -84,7 +86,7 @@ async function fixture(t, browser, output, width = 1200) {
       for (const worker of project.workers) worker.nextSettings = resolveTurnSettings(project, worker)
       if (!control.omitVersions) presentScheduleVersions(project, relay.modelCatalog())
     }
-    return { online: true, signedIn: true, projects: rows }
+    return { online: true, signedIn: true, ...control.snapshot, projects: rows }
   }
   const page = await browser.newPage({ offline: true, viewport: { width, height: 740 } })
   page.setDefaultTimeout(5000)
@@ -194,6 +196,117 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
   t.after(() => browser.close())
   const output = await workspaceBundle()
   const setup = (t, width) => fixture(t, browser, output, width)
+
+  await t.test(
+    'the selector, review and receipt identify the same recipient across account and name collisions',
+    async (t) => {
+      const f = await setup(t, 320)
+      const worker = f.target.workers[0]
+      worker.name = 'Ali Doe'
+      f.target.workers.push(
+        { ...worker, id: 'peer', name: 'Ali  Doe', codex: 'thread-2' },
+        { ...worker, id: 'other', name: 'Ali   Doe', codex: 'thread-3', accountId: 'work' },
+      )
+      const primary = { id: 'default', name: 'Studio', provider: 'codex', online: true, signedIn: true }
+      const work = { ...primary, id: 'work' }
+      f.control.snapshot = { accounts: [work, primary] }
+      await f.publish()
+      await f.button('Use full result').click()
+      await f.choose()
+      const options = await f
+        .label('Destination agent')
+        .locator('option')
+        .evaluateAll((rows) => rows.slice(1).map((row) => row.textContent.trim().replace(/\s+/gu, ' ')))
+      assert.equal(new Set(options).size, 3)
+      assert.match(options[0], /^Ali Doe · same · Codex · Studio #1/)
+      assert.match(options[1], /^Ali Doe · peer · Codex · Studio #1/)
+      assert.match(options[2], /^Ali Doe · other · Codex · Studio #2/)
+      await f.review.press('Enter')
+      const route = f.modal.locator('.rd-send-endpoint').last()
+      await f.assign.waitFor()
+      assert.match(await route.innerText(), /Ali Doe · same.*Codex · Studio #1/s)
+      f.control.snapshot.accounts.reverse()
+      await f.publish()
+      await f.assign.press('Enter')
+      await f.modal.getByText('Assignment saved').waitFor()
+      primary.name = 'Renamed'
+      await f.publish()
+      assert.match(await route.innerText(), /Ali Doe · same.*Codex · Studio #1/s)
+      assert.equal(f.actions.length, 1)
+      assert.equal(f.actions[0].to, 'same')
+      assert.doesNotMatch(JSON.stringify(f.actions), /Studio|Renamed/)
+      assert.ok(await f.modal.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    },
+  )
+
+  await t.test('only correctly bound Codex destinations can receive a reviewed excerpt', async (t) => {
+    const f = await setup(t, 320)
+    const worker = f.target.workers[0]
+    const work = { id: 'work', name: 'Work', provider: 'codex', online: false, signedIn: false }
+    const primary = { id: 'default', name: 'Default', provider: 'codex', online: true, signedIn: true }
+    f.control.snapshot = { accounts: [primary, work] }
+    f.target.workers.push(
+      { ...worker, id: 'text', name: 'Writer', provider: 'claude', accountId: 'text', codex: 'text-thread' },
+      { ...worker, id: 'old', name: 'Previous', accountId: 'gone', codex: 'old-thread' },
+      { ...worker, id: 'wrong', name: 'Mismatch', threadAccountMismatch: true, codex: 'other-thread' },
+    )
+    f.control.snapshot.accounts.push({ ...work, id: 'text', provider: 'claude' })
+    worker.accountId = 'work'
+    worker.codex = 'acct:work:' + Buffer.from('thread-b').toString('base64url')
+    f.target.paused = false
+    await f.publish()
+    await f.whole()
+    await f.assign.waitFor()
+    work.provider = 'claude'
+    await f.publish()
+    await f.review.waitFor()
+    const picker = f.label('Destination agent')
+    assert.equal(await picker.inputValue(), '')
+    assert.ok(await f.review.isDisabled())
+    assert.deepEqual(await picker.locator('option:enabled').evaluateAll((rows) => rows.map((r) => r.value)), [
+      '',
+    ])
+    work.provider = 'codex'
+    await f.publish()
+    await picker.selectOption('same')
+    await f.review.press('Enter')
+    await f.assign.waitFor()
+    work.accountChanged = true
+    await f.publish()
+    await f.review.waitFor()
+    assert.equal(await picker.inputValue(), '')
+    assert.ok(await f.review.isDisabled())
+    assert.equal(await f.label('Goal').inputValue(), goal)
+    assert.equal(await f.label('Expected result').inputValue(), expected)
+    assert.deepEqual(f.actions, [])
+    delete work.accountChanged
+    await f.publish()
+    assert.equal(await picker.inputValue(), '')
+    await picker.selectOption('same')
+    await f.review.click()
+    await f.modal.getByText(/destination account is offline/i).waitFor()
+    await f.modal.locator('.rd-foot .rd-primary:enabled').waitFor()
+    assert.equal(await f.modal.evaluate((el) => el.scrollWidth <= el.clientWidth), true)
+  })
+
+  await t.test(
+    'a changed sign-in rejected before the snapshot arrives requires another review',
+    async (t) => {
+      const f = await setup(t)
+      await f.whole()
+      f.control.connection = { accountChanged: true }
+      f.control.expectedError = /sign-in|account/i
+      await f.assign.click()
+      await f.review.waitFor()
+      assert.equal(await f.button('Retry assignment').count(), 0)
+      assert.equal(await f.label('Destination agent').inputValue(), '')
+      assert.equal(f.target.tasks.length, 0)
+      f.control.snapshot = { accountChanged: true }
+      await f.publish()
+      await f.label('Destination agent').locator('option[value=same]:disabled').waitFor({ state: 'attached' })
+      assert.equal(f.actions.length, 1)
+    },
+  )
 
   await t.test('repeated agent names keep their distinguishing IDs through review and receipt', async (t) => {
     const f = await setup(t)

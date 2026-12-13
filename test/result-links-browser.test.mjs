@@ -82,10 +82,10 @@ test('result links require verified origins and navigate exclusively by project 
         const open = panel => window.events.push(panel)
         const jump = (project,id) => window.events.push({project,id})
         const unexpected = () => { throw Error('Unexpected mutation') }
-        window.show = ([projects,index,links,panel]) => {
+        window.show = ([projects,index,links,panel,accounts]) => {
           const p = projects[index]
           flushSync(() => root.render(
-            <Details p={p} panel={panel} snapshot={{projects}} open={open}
+            <Details p={p} panel={panel} snapshot={{projects,accounts}} open={open}
               openProjectTask={links ? jump : undefined} act={unexpected} />
           ))
           return document.querySelectorAll('button[aria-label^="Open original task"]').length
@@ -112,8 +112,8 @@ test('result links require verified origins and navigate exclusively by project 
   const code = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
   await page.addStyleTag({ content: code('.css') })
   await page.addScriptTag({ content: code('.js') })
-  const show = (data, index = 0, links = true, panel = { kind: 'task', id: 't' }) =>
-    page.evaluate((args) => window.show(args), [data, index, links, panel])
+  const show = (data, index = 0, links = true, panel = { kind: 'task', id: 't' }, accounts) =>
+    page.evaluate((args) => window.show(args), [data, index, links, panel, accounts])
   const events = () => page.evaluate(() => window.events.splice(0))
   const button = (name) => page.getByRole('button', { name })
   const send = button('Send to another project')
@@ -254,6 +254,76 @@ test('result links require verified origins and navigate exclusively by project 
   await unavailable.waitFor()
   assert.deepEqual(await events(), [])
   assert.deepEqual(errors, [])
+
+  await t.test(
+    'both links distinguish renamed agents and current profiles without changing addresses',
+    async () => {
+      const [api, web] = projects()
+      const accounts = ['work', 'default'].map((id) => ({
+        id,
+        name: 'Studio',
+        provider: 'codex',
+        online: true,
+        signedIn: true,
+      }))
+      const refresh = (index) => show([api, web], index, true, undefined, accounts)
+      const owner = web.workers[0]
+      owner.accountId = 'work'
+      await refresh(0)
+      await outgoing.waitFor()
+      await outgoing.focus()
+      owner.name = 'Dev'
+      web.workers[1].name = '  DEV '
+      web.workers.reverse()
+      await refresh(0)
+      assert.match(await outgoing.innerText(), /Client · Dev · w/)
+      assert.match(await outgoing.innerText(), /Current profile · Codex · Studio #2/)
+      assert.equal(await outgoing.evaluate((el) => el === document.activeElement), true)
+      await fits()
+      await button(/^Open destination task · Client · Dev · w .*Studio #2/).press('Enter')
+      assert.deepEqual(await events(), [{ project: 'web', id: 't' }])
+
+      web.tasks[0].attempts = [{ ...attempt, id: 'destination', turn: 'other-turn' }]
+      web.tasks[0].status = 'failed'
+      web.tasks[0].attempts[0].status = 'failed'
+      await refresh(0)
+      assert.match(await outgoing.innerText(), /Last turn used a different profile/)
+      web.tasks[0].attempts[0].accountId = 'work'
+      await refresh(0)
+      assert.doesNotMatch(await outgoing.innerText(), /different profile/)
+
+      api.workers[1].name = 'ari'
+      accounts.reverse()
+      await refresh(1)
+      await original.waitFor()
+      assert.match(await original.innerText(), /API · Ari · w/)
+      assert.match(await original.innerText(), /Current profile · Codex · Studio #1/)
+      assert.doesNotMatch(await original.innerText(), /differs/)
+      await button(/^Open original task · API · Ari · w .*Studio #1/).press('Enter')
+      assert.deepEqual(await events(), [{ project: 'api', id: 't' }])
+
+      // A profile label is a live roster detail, not attribution of an earlier result.
+      api.workers[0].accountId = 'work'
+      await refresh(1)
+      assert.match(await original.innerText(), /Current profile · Codex · Studio #2/)
+      assert.match(await original.innerText(), /Result profile differs/)
+      assert.match(await original.getAttribute('aria-label'), /Result profile differs/)
+      accounts[1].provider = 'claude'
+      accounts[1].name = 'Wrong profile'
+      await refresh(1)
+      assert.match(await original.innerText(), /Account mismatch/)
+      assert.doesNotMatch(await page.locator('.rd-results').innerHTML(), /Private|Wrong profile/)
+      await fits()
+      web.tasks[0].worker = 'other'
+      await refresh(1)
+      await unavailable.waitFor()
+      assert.equal(await original.count(), 0)
+      await refresh(0)
+      assert.equal(await outgoing.count(), 0)
+      assert.deepEqual(await events(), [])
+      assert.deepEqual(errors, [])
+    },
+  )
 
   await t.test('only an exact open destination hold labels its task link at 320px', async () => {
     const rows = projects()

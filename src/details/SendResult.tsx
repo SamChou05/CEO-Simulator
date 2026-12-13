@@ -4,6 +4,10 @@ import { resultContext } from '../../server/result-context.mjs'
 import { taskEvidence } from '../../server/evidence.mjs'
 import { digest, replyDigest } from '../digest'
 import { statuses } from '../model'
+import { turnAccounts } from '../TurnSettings'
+import { loginChange } from '../work/loginChange.mjs'
+import { accountLabels } from '../work/threadAccount'
+import { agentLabel, agentLabels } from '../agentLabel'
 import { OwnerSettings } from '../missions/OwnerReview'
 import type { Project, Worker } from '../types'
 import { DestinationContext } from './DestinationContext'
@@ -20,6 +24,7 @@ type Address = {
   path: string
   worker: string
   agent: string
+  account?: string
   checkout: string
 }
 type Review = {
@@ -131,9 +136,7 @@ function address(project: Project, agent: Worker, cwd?: string): Address {
     name: project.name,
     path: project.cwd!,
     worker: agent.id,
-    agent: project.workers.some((other) => other.id !== agent.id && other.name === agent.name)
-      ? agent.name + ' · ' + agent.id
-      : agent.name,
+    agent: agentLabel(project.workers, agent) ?? agent.name,
     checkout: cwd || agent.cwd || project.cwd!,
   }
 }
@@ -144,6 +147,7 @@ function Endpoint({ label, value }: { label: string; value: Address }) {
       <strong>
         <bdi>{value.name}</bdi> · <bdi>{value.agent}</bdi>
       </strong>
+      {value.account && <bdi>{value.account}</bdi>}
       <code>{value.path}</code>
       {value.checkout !== value.path && <code>Worktree · {value.checkout}</code>}
     </div>
@@ -206,10 +210,30 @@ export function SendResult() {
         uniqueBinding(w) &&
         target.workers.filter((agent) => agent.id === w.id).length === 1,
     ) ?? []
-  const agent = agents.find((w) => w.id === to)
+  const names = agentLabels(target?.workers ?? [])
+  const accounts = accountLabels(target ?? p, turnAccounts(snapshot))
+  const destinations = agents.map((worker) => {
+    const { profile, provider, mismatch, label, name } = accounts.get(worker)
+    const account = accounts.visible && name ? label + ' · ' + name : undefined
+    const blocked =
+      provider === 'claude'
+        ? 'Claude supports independent text assignments only'
+        : mismatch
+          ? 'Thread and account do not match'
+          : !profile
+            ? 'Account unavailable'
+            : profile.accountChanged
+              ? loginChange.label
+              : undefined
+    return { worker, profile, blocked, account }
+  })
+  const selected = destinations.find(({ worker }) => worker.id === to)
+  const agent = selected?.blocked ? undefined : selected?.worker
   const ownerVersion = agent?.missionVersion
   const expectedOwner = ownerVersion && /^[0-9a-f]{64}$/.test(ownerVersion) ? ownerVersion : undefined
-  const recipient = target && agent ? address(target, agent) : undefined
+  // Capture the reviewed display name for the receipt only. The submitted
+  // address continues to use the worker ID and the recipient version.
+  const recipient = target && agent ? { ...address(target, agent), account: selected?.account } : undefined
   const prior = t && target && agent && attempt ? priorResults(p, t, target, agent.id) : []
   const ids = new Set(prior)
   const previous = target?.tasks.filter((item) => ids.has(item.id)) ?? []
@@ -351,9 +375,11 @@ export function SendResult() {
       back(
         staleSource
           ? 'The source result changed. Select an excerpt again.'
-          : confirmation && agent && confirmation.expectedOwner !== expectedOwner
-            ? 'Destination agent settings changed. Review the assignment again.'
-            : 'The destination or its prior assignments changed. Review the assignment again.',
+          : selected?.blocked
+            ? selected.blocked + '. Review the destination account before assigning.'
+            : confirmation && agent && confirmation.expectedOwner !== expectedOwner
+              ? 'Destination agent settings changed. Review the assignment again.'
+              : 'The destination or its prior assignments changed. Review the assignment again.',
       )
     }
   })
@@ -464,6 +490,11 @@ export function SendResult() {
             worker: confirmation.target.worker,
             context: confirmation.context,
           })
+          back(message)
+        } else if (message.startsWith('Destination account check failed.')) {
+          forget(request)
+          setTo('')
+          setOptions({})
           back(message)
         } else if (message.startsWith('Destination agent settings changed.')) {
           // A stale review was definitively rejected, even if SSE is late.
@@ -609,7 +640,11 @@ export function SendResult() {
                     ? 'The destination is paused.'
                     : agent?.queuePaused
                       ? 'The agent’s queue is paused.'
-                      : 'The task may start immediately.'}{' '}
+                      : !selected?.profile?.online
+                        ? 'The destination account is offline. This task will queue.'
+                        : !selected.profile.signedIn
+                          ? 'This task will queue until the destination account signs in.'
+                          : 'The task may start immediately.'}{' '}
                   Destination permissions and queue limits apply.
                 </p>
               </div>
@@ -712,12 +747,13 @@ export function SendResult() {
                   }}
                 >
                   <option value="">Choose an agent</option>
-                  {agents.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
+                  {destinations.map(({ worker: w, blocked, account }) => (
+                    <option key={w.id} value={w.id} disabled={!!blocked}>
+                      {names.get(w.id) ?? w.name}
+                      {account && ' · ' + account}
+                      {blocked && ' · ' + blocked}
                       {w.queuePaused && ' · Queue paused'}
-                      {agents.some((other) => other.id !== w.id && other.name === w.name) &&
-                        ' · ' + w.id} · {w.cwd || target?.cwd}
+                      {' · ' + (w.cwd || target?.cwd)}
                     </option>
                   ))}
                 </select>
@@ -729,11 +765,15 @@ export function SendResult() {
               )}
               {agent?.queuePaused && (
                 <p role="status" className="rd-muted">
-                  This task will wait until {agent.name}’s queue resumes.
+                  This task will wait until {recipient?.agent}’s queue resumes.
                 </p>
               )}
-              {target && !agents.length && (
-                <p className="rd-muted">No available agents in a separate checkout.</p>
+              {target && !destinations.some(({ blocked }) => !blocked) && (
+                <p className="rd-muted">
+                  {destinations.length
+                    ? 'Choose a project with an available Codex agent.'
+                    : 'No available agents in a separate checkout.'}
+                </p>
               )}
               {ambiguous ? (
                 <p role="alert" className="rd-muted">

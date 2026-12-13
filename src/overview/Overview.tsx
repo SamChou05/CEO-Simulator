@@ -346,7 +346,7 @@ export function Overview({ projects, go, nav, capacity, act, snapshot }: Props) 
           <CircleCheck size={17} /> No open decisions or urgent work
         </div>
       )}
-      <ResultHandoffs projects={visible} go={go} priorities={[...decisions, ...alerts]} />
+      <ResultHandoffs snapshot={snapshot} projects={visible} go={go} priorities={[...decisions, ...alerts]} />
       {capacity && real.length > 0 && (
         <WorkspaceTurns capacity={capacity} waiting={workspaceWaiting(real)} act={act} />
       )}

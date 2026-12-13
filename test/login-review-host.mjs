@@ -1,113 +1,19 @@
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { join } from 'node:path'
 import test from 'node:test'
-import { setTimeout as wait } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { relayServer } from './helpers/relay-server.mjs'
+import { loginHost } from './helpers/login-host.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
-
-const cli = `#!/usr/bin/env node
-const fs = require('node:fs')
-const home = process.env.CODEX_HOME
-let login
-require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
-  const {id,method,params}=JSON.parse(line)
-  if(id==null)return
-  let result={}
-  if(method==='account/read'){
-    login=fs.readFileSync(home+'/login','utf8')
-    result={account:{type:'chatgpt',email:login+'@synthetic.invalid'},requiresOpenaiAuth:true}
-  }
-  if(method==='config/read')result={config:{}}
-  if(method==='model/list')result={data:[]}
-  if(method.startsWith('thread/')||method.startsWith('turn/'))
-    fs.appendFileSync(home+'/work',login+' '+method+'\\n')
-  if(method==='thread/start'||method==='thread/resume')
-    result={thread:{id:params.threadId||crypto.randomUUID(),cwd:params.cwd,status:{type:'idle'}}}
-  if(method==='turn/start')result={turn:{id:crypto.randomUUID(),status:'inProgress'}}
-  console.log(JSON.stringify({id,result}))
-})
-`
-
-async function until(read) {
-  for (let i = 0; i < 400; i++) {
-    const value = await read()
-    if (value) return value
-    await wait(20)
-  }
-  assert.fail('Timed out waiting for Relay')
-}
 
 test(
   'A reported login change survives Relay restart until the current profile review is confirmed',
   { timeout: 40000 },
   async (t) => {
-    const relay = relayServer('login-review', { provider: 'fake.cjs' })
-    let server, url
-    t.after(async () => {
-      await stop()
-      await relay.cleanup()
-    })
-    const home = join(relay.home, 'work-profile')
-    mkdirSync(home)
-    writeFileSync(relay.env.CODEX_BIN, cli, { mode: 0o700 })
-    relay.env.CODEX_HOME = relay.home
-    relay.env.RELAY_CODEX_ACCOUNTS = JSON.stringify([{ name: 'Work', home }])
-    writeFileSync(join(relay.home, 'login'), 'independent')
-    const login = (value) => writeFileSync(join(home, 'login'), value)
-    login('original')
-    writeFileSync(join(home, 'work'), '')
-    const trace = () => readFileSync(join(home, 'work'), 'utf8')
-    async function stop() {
-      if (!server || server.exitCode !== null || server.signalCode) return
-      const closed = once(server, 'close')
-      server.kill()
-      await closed
-    }
-    const state = async () => (await fetch(url + '/api/state')).json()
-    // Run the production bundle against a temporary server.
-    async function boot() {
-      await stop()
-      const socket = createServer().listen(0, '127.0.0.1')
-      await once(socket, 'listening')
-      const port = socket.address().port
-      await new Promise((resolve) => socket.close(resolve))
-      url = 'http://127.0.0.1:' + port
-      server = spawn(process.execPath, [fileURLToPath(new URL('../server/index.mjs', import.meta.url))], {
-        env: { ...relay.env, PORT: String(port) },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-      await until(async () => {
-        assert.equal(server.exitCode, null, server.stderr.read()?.toString())
-        const snapshot = await state().catch(() => null)
-        return (
-          snapshot?.accounts?.length === 2 &&
-          snapshot.accounts[0].online &&
-          (snapshot.accounts[1].online || !!snapshot.accounts[1].loginReview)
-        )
-      })
-      return (await state()).accounts[1]
-    }
-    async function call(type, data = {}) {
-      const response = await fetch(url + '/api/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: url },
-        body: JSON.stringify({ type, key: randomUUID(), ...data }),
-      })
-      const body = await response.json()
-      if (!response.ok) throw Error(body.error)
-      return body.result
-    }
+    const host = loginHost(t, 'login-review')
+    const { boot, call, login, trace, state, waitForTurn } = host
     const { id: accountId } = await boot()
     const project = await call('open', { cwd: temporaryRepository(t) })
     const act = (type, data) => call(type, { project, ...data })
-    const current = async () => (await state()).projects.find((p) => p.id === project)
+    const current = () => host.projectState(project)
     const worker = await act('worker', { name: 'Reviewer', role: 'Developer', accountId })
     const other = await act('worker', { name: 'Independent', role: 'Developer' })
     await act('pauseWorker', { worker, paused: true, expectedRevision: 0 })
@@ -129,7 +35,7 @@ test(
     const first = await boot()
     await call('reconnect')
     const independent = await act('task', { worker: other, title: 'Independent work' })
-    await until(async () => (await current()).tasks.find((x) => x.id === independent)?.attempts?.[0]?.turn)
+    await waitForTurn(project, independent)
     await held()
     assert.equal(first.accountChanged, true)
     assert.ok(typeof first.loginReview === 'string' && first.loginReview.length)
@@ -137,6 +43,7 @@ test(
     assert.ok(second.loginReview && second.loginReview !== first.loginReview)
     const confirm = (accountId, expectedLoginReview) =>
       call('confirmLogin', { accountId, expectedLoginReview, project })
+    const { url } = host
     const browser = await chromium.launch()
     t.after(() => browser.close())
     const page = await browser.newPage({ viewport: { width: 1366, height: 900 } })
@@ -194,7 +101,7 @@ test(
     assert.equal(posts[0].expectedLoginReview, review.loginReview)
     assert.ok(posts[0].key)
     assert.equal(posts[0].project, project)
-    await until(async () => (await current()).tasks.find((x) => x.id === task)?.attempts?.[0]?.turn)
+    await waitForTurn(project, task)
     await call('reconnect')
     const restored = (await state()).accounts[1]
     assert.equal(restored.loginReview, undefined)
@@ -211,7 +118,7 @@ test(
     await settings()
     assert.equal(await page.locator('.pref-login-review').count(), 0)
     assert.equal((await current()).tasks.find((x) => x.id === task).attempts.length, 1)
-    assert.equal(readFileSync(join(relay.home, 'work'), 'utf8').match(/independent turn\/start/g)?.length, 1)
+    assert.equal(host.independentTrace().match(/independent turn\/start/g)?.length, 1)
     assert.deepEqual(errors, [])
     const records = JSON.stringify([await current(), await act('history')])
     assert.doesNotMatch(records, /synthetic\.invalid|loginReview|accountChanged/)

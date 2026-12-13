@@ -8,6 +8,7 @@ import { validResultBrief } from '../result-brief.mjs'
 import { validResultFilter } from '../result-filter.mjs'
 import { matchesDeferredChoice } from '../deferred-messages.mjs'
 import { accountId, belongsTo } from '../accounts/routing.mjs'
+import { reservationCheckout } from '../worker-location.mjs'
 import { workerKey } from '../usage/budget.mjs'
 import { identifier } from './identity.mjs'
 import { peerHold } from './peer-hold.mjs'
@@ -97,7 +98,7 @@ function noPendingWork(c, p, w, t, attempt, cwd) {
     !c.checks.busy(cwd) &&
       !c.checks.terminalBusy(cwd) &&
       !c.projects.some((project) =>
-        project.workers.some((other) => other.run && (other.cwd || project.cwd) === cwd),
+        project.workers.some((other) => other.run && reservationCheckout(project, other) === cwd),
       ) &&
       ![...c.requests.values()].some(
         (r) =>

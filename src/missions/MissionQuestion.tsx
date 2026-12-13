@@ -1,25 +1,33 @@
-import { useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
+import { agentLabels } from '../agentLabel'
 import { uniqueById } from '../records'
+import { questionAccount } from '../messageWait'
 import { useMissionQuestionDraft } from './useMissionQuestionDraft'
 import type { DetailProps } from '../types'
 import type { Stage } from './Flow'
 
-type Props = Pick<DetailProps, 'p' | 'open' | 'act'> & {
+type Props = Pick<DetailProps, 'p' | 'open' | 'act' | 'snapshot'> & {
   run: string
   stages: Stage[]
   available: (id: string) => boolean
 }
 
-export default function MissionQuestion({ p, run, stages, available, act, open }: Props) {
+export default function MissionQuestion({ p, run, stages, available, act, open, snapshot }: Props) {
+  const warningId = useId()
   const draft = useMissionQuestionDraft(p.id, run, stages.length === 1 ? stages[0] : undefined)
   const { stage, owner, to: recipient, expectedOwner, text } = draft.fields
   const [busy, pending] = useState(false)
   const [error, fail] = useState('')
   const [receipt, sent] = useState('')
   const sending = useRef(false)
+  const names = useMemo(() => agentLabels(p.workers), [p.workers])
   const workers = uniqueById(p.workers).filter((w) => !w.archived && w.missionVersion)
   const to = workers.find((w) => w.id === recipient && w.missionVersion === expectedOwner)
   const current = stages.find((s) => s.id === stage && s.owner?.id === owner && available(s.id))
+  const wait = useMemo(
+    () => to && current && !draft.changed && questionAccount(p, to, snapshot),
+    [p, to, current, snapshot, draft.changed],
+  )
   const ready = to && current && text.trim() && !p.activityStale && !draft.changed
   const conflict = 'The draft changed in another tab. Review it before sending.'
   function edit(patch: Parameters<typeof draft.update>[0]) {
@@ -105,7 +113,7 @@ export default function MissionQuestion({ p, run, stages, available, act, open }
             <option value="">Choose a stage</option>
             {stages.map((s, i) => (
               <option key={i} value={s.id} disabled={!available(s.id)}>
-                {i + 1} · {s.owner && s.owner.name + ' · '}
+                {i + 1} · {s.owner && (names.get(s.owner.id) ?? s.owner.name) + ' · '}
                 {s.title}
               </option>
             ))}
@@ -127,7 +135,7 @@ export default function MissionQuestion({ p, run, stages, available, act, open }
             <option value="">Choose an agent</option>
             {workers.map((w) => (
               <option key={w.id} value={w.id}>
-                @{w.name} · {w.role} · {w.id}
+                @{names.get(w.id) ?? w.name} · {w.role}
               </option>
             ))}
           </select>
@@ -135,8 +143,8 @@ export default function MissionQuestion({ p, run, stages, available, act, open }
         {recipient && !to && <span role="alert">Recipient changed. Select an agent again.</span>}
         {to && (
           <span className="ms-muted">
-            <bdi>@{to.name}</bdi> · {to.id}
-            {to.queuePaused && ' · Queue paused'}
+            <bdi>@{to.name}</bdi> · <bdi>{to.id}</bdi>
+            {!p.activityStale && (p.paused ? ' · Project paused' : to.queuePaused && ' · Queue paused')}
           </span>
         )}
         <label>
@@ -160,7 +168,36 @@ export default function MissionQuestion({ p, run, stages, available, act, open }
           Your question queues a separate turn against this stage’s budget. Stage results stay out of the
           message. Approvals stay in Inbox.
         </span>
-        <button type="button" className="btn primary" disabled={busy || !ready} onClick={send}>
+        {to && wait && (
+          <div role="status">
+            <span id={warningId} className="ms-warning">
+              <strong>{wait.label}</strong>
+              {wait.name && (
+                <>
+                  {' '}
+                  · <bdi>{wait.name}</bdi>
+                </>
+              )}
+              . Delivery to <bdi>@{names.get(to.id) ?? to.name}</bdi> will wait
+              {wait.changed ? ' for the original sign-in' : ''}.
+            </span>{' '}
+            <button
+              type="button"
+              className="ms-link"
+              key={JSON.stringify([to.id, to.accountId, expectedOwner, wait.label, wait.link.panel])}
+              onClick={() => open(wait.link.panel)}
+            >
+              {wait.link.label}
+            </button>
+          </div>
+        )}
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy || !ready}
+          onClick={send}
+          aria-describedby={wait ? warningId : undefined}
+        >
           {busy ? 'Sending…' : 'Send question'}
         </button>
         {error && (

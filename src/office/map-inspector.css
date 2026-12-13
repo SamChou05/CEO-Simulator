@@ -308,3 +308,10 @@
 .mi-questions .mi-task {
   width: 100%;
 }
+.map-inspector .mi-recovery {
+  align-self: flex-start;
+  margin: -6px 0 4px 36px;
+  padding: 5px 8px;
+  color: var(--active);
+  font-weight: 600;
+}

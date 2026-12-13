@@ -213,6 +213,45 @@ test('a stale connection or storage hold cannot advertise starts from an earlier
   assert.equal(trial(p, steps, 3, 0, live).possible, 2)
 })
 
+test('text work competes for launch slots independently of Codex checkout locks and sign-in changes', () => {
+  const p = project('analyst', 'gate', 'shared', 'isolated')
+  const primary = { id: 'default', provider: 'codex', name: 'Default', online: true, signedIn: true }
+  const text = { ...primary, id: 'text', provider: 'claude', name: 'Text' }
+  Object.assign(p.workers[0], { provider: 'claude', accountId: text.id })
+  p.workers[3].cwd = '/branch'
+  const queued = { id: 'summary', worker: 'analyst', status: 'queued', files: '' }
+  const run = { id: 'run', worker: 'gate', cwd: p.cwd, status: 'running' }
+  p.tasks = [queued, { id: 'lint', worker: 'gate', status: 'waiting', requireCheck: true, checkRuns: [run] }]
+  const steps = [stage('shared', 'shared', { files: 'src' }), stage('isolated', 'isolated', { files: 'src' })]
+  const estimate = (slots, occupied, accounts = [primary, text]) =>
+    trial(p, steps, undefined, 0, { ...snapshot(slots, occupied), accounts })
+  const planned = estimate(1, 0)
+  assert.equal(planned.ahead, 1)
+  assert.deepEqual(reasons(planned), ['Checkout check running', 'Needs a workspace slot'])
+  const signedOut = estimate(1, 0, [primary, { ...text, signedIn: false }])
+  assert.equal(signedOut.ahead, 0)
+  assert.deepEqual(reasons(signedOut), ['Checkout check running', 'Could start'])
+  const changed = estimate(2, 0, [{ ...primary, accountChanged: true }, text])
+  assert.equal(changed.ahead, 1)
+  assert.deepEqual(reasons(changed), ['Default · Sign-in changed', 'Default · Sign-in changed'])
+
+  queued.status = 'working'
+  p.workers[0].run = { key: 'attempt', task: queued.id, turn: 'turn' }
+  Object.assign(p.usage.workers[0], { active: true, startedAt: 1 })
+  const active = estimate(2, 1)
+  assert.equal(active.free, 1)
+  assert.equal(active.ahead, 0)
+  assert.deepEqual(reasons(active), ['Checkout check running', 'Could start'])
+  assert.equal(estimate(1, 1).possible, 0)
+  run.status = 'passed'
+  p.tasks[1].status = 'completed'
+  assert.deepEqual(reasons(estimate(3, 1)), ['Could start', 'Needs a free slot'])
+  p.usage.limits.concurrent = 3
+  assert.deepEqual(reasons(estimate(3, 1)), ['Could start', 'Could start'])
+  delete p.workers[3].cwd
+  assert.deepEqual(reasons(estimate(3, 1)), ['Could start', 'Overlaps stage 1'])
+})
+
 test('project trials respect the workspace cap and count connecting runs exactly once', () => {
   const p = project('x', 'y', 'z', 'w')
   p.usage.limits.concurrent = 1

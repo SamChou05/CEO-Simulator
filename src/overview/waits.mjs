@@ -1,3 +1,4 @@
+import { reservationCheckout } from '../../server/worker-location.mjs'
 import { queueHints, taskQueueReview } from '../taskQueue.mjs'
 import { accountWaits } from './accountWaits.mjs'
 import { attentionSignals } from '../attention/signals.mjs'
@@ -250,7 +251,7 @@ export function workSignals(projects, now, snapshot) {
     const hints = queueHints(project.tasks)
     // A local command locks its checkout. A later verification reserves a
     // turn slot only for the assignment whose evidence is being checked.
-    const checkouts = new Map(project.workers.map((w) => [w.id, w.cwd || project.cwd]))
+    const checkouts = new Map(project.workers.map((w) => [w.id, reservationCheckout(project, w)]))
     /** @type {Map<string, RunningCheck>} */
     const checks = new Map()
     for (const task of project.tasks) {

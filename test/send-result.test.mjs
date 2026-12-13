@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
+import { CodexPool } from '../server/accounts/pool.mjs'
 import { assignmentVersion } from '../server/assignment-version.mjs'
 import { newTask } from '../server/assignments.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
@@ -1146,4 +1147,53 @@ test('result guidance validates both receipts and the immutable recipient indepe
     { handoff: { ...handoff, source: { ...handoff.source, digest: 'bad digest' } } },
   ])
     assert.equal(validResultBrief({ ...task, ...change }, guard), false)
+})
+
+test('a fresh cross-project excerpt needs the original Codex profile, even after review', async (t) => {
+  const { c, a, get, starts } = fixture(t)
+  const target = get('target')
+  const worker = target.workers[0]
+  const original = c.client
+  // A scoped thread and its bare native ID must not authorize the same route.
+  const work = Object.assign(new EventEmitter(), { online: false, signedIn: false })
+  const pool = (client) =>
+    new CodexPool([
+      { id: 'default', name: 'Default', client: original },
+      { id: 'work', name: 'Work', client },
+    ])
+  const configured = pool(work)
+  const recycled = pool(Object.assign(new EventEmitter(), { provider: 'claude' }))
+  c.client = configured
+  worker.accountId = 'work'
+  worker.codex = 'acct:work:' + Buffer.from('codex-target').toString('base64url')
+  const request = { ...a, expectedOwner: owner(c) }
+  const reject = async (payload = request) => {
+    await assert.rejects(c.action(payload), /Destination account check failed/)
+    assert.equal(target.tasks.length, 1)
+    assert.deepEqual(c.store.history(target), [])
+    assert.deepEqual(starts, [])
+  }
+  work.accountChanged = true
+  await reject()
+  delete work.accountChanged
+  c.client = original
+  await reject()
+  c.client = recycled
+  await reject({ ...request, expectedOwner: owner(c) })
+  worker.provider = 'claude'
+  await reject({ ...request, expectedOwner: owner(c) })
+  delete worker.provider
+  c.client = configured
+  const thread = worker.codex
+  worker.codex = 'codex-target'
+  await reject()
+  worker.codex = thread
+  target.paused = false
+  const receipt = await c.action(request)
+  assert.equal(target.tasks.at(-1).status, 'queued')
+  assert.equal(target.tasks.at(-1).worker, worker.id)
+  work.accountChanged = true
+  assert.deepEqual(await c.action({ ...request, key: id() }), receipt)
+  assert.equal(target.tasks.length, 2)
+  assert.deepEqual(starts, [])
 })

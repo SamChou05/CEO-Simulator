@@ -1,3 +1,4 @@
+import { deliveryConnections } from '../messageWait'
 import { useMemo, useRef, useState } from 'react'
 import { ChevronDown, MessagesSquare } from 'lucide-react'
 import { date } from '../details/format'
@@ -8,12 +9,16 @@ import { missionConversation } from './MissionConversationData'
 import MissionQuestion from './MissionQuestion'
 import './MissionConversation.css'
 
-type Props = Pick<DetailProps, 'p' | 'open' | 'act'> & { run: string; stages: Stage[] }
+type Props = Pick<DetailProps, 'p' | 'open' | 'act' | 'snapshot'> & { run: string; stages: Stage[] }
 const excerpt = (text: string) => (text.length > 160 ? text.slice(0, 160).trimEnd() + '…' : text)
 
-export default function MissionConversation({ p, run, stages, open, act }: Props) {
+export default function MissionConversation({ p, run, stages, open, act, snapshot }: Props) {
   const [expanded, setExpanded] = useState<boolean>()
   const button = useRef<HTMLButtonElement>(null)
+  const connection = useMemo(
+    () => (expanded && snapshot ? deliveryConnections(p, snapshot) : undefined),
+    [p, snapshot, expanded],
+  )
   const groups = useMemo(() => (expanded ? missionConversation(p, run) : undefined), [p, run, expanded])
   return (
     <div
@@ -40,6 +45,7 @@ export default function MissionConversation({ p, run, stages, open, act }: Props
         {expanded !== undefined && !p.demo && (
           <MissionQuestion
             p={p}
+            snapshot={snapshot}
             run={run}
             act={act}
             open={open}
@@ -108,7 +114,7 @@ export default function MissionConversation({ p, run, stages, open, act }: Props
                           <bdi>{from}</bdi> → <bdi>{to}</bdi>
                         </strong>
                         <span className={message.failed && !message.dismissed ? 'ms-warning' : 'ms-muted'}>
-                          {receipt}
+                          {[receipt, connection?.(message)?.label].filter(Boolean).join(' · ')}
                         </span>
                       </span>
                       <span>

@@ -3,32 +3,9 @@ import { EventEmitter } from 'node:events'
 import { isAbsolute } from 'node:path'
 import { claudeEvent } from '../providers/claude/events.mjs'
 import { accountPattern } from './routing.mjs'
+import { decode, invalidThread, qualify } from './handles.mjs'
 
-const threadId = /^[a-zA-Z0-9_.:-]{1,256}$/
 const unavailable = () => new Error('This Codex account is unavailable. Check the connection and try again.')
-const invalidThread = () => new Error('Invalid Codex thread ID for this account.')
-
-// Existing databases and the default CLI use the same IDs. The prefix is
-// reserved on every native connection, including the default connection.
-function qualify(account, native) {
-  if (typeof native !== 'string' || !threadId.test(native) || native.startsWith('acct:'))
-    throw invalidThread()
-  if (account === 'default') return native
-  const id = 'acct:' + account + ':' + Buffer.from(native).toString('base64url')
-  if (!threadId.test(id)) throw invalidThread()
-  return id
-}
-
-function decode(id) {
-  if (typeof id !== 'string' || !threadId.test(id)) throw invalidThread()
-  if (!id.startsWith('acct:')) return { account: 'default', native: id }
-  const [, account, encoded] = id.split(':')
-  if (!accountPattern.test(account) || account === 'default' || !encoded) throw invalidThread()
-  const native = Buffer.from(encoded, 'base64url').toString()
-  // Node's decoder also accepts noncanonical encodings and trailing garbage.
-  if (qualify(account, native) !== id) throw invalidThread()
-  return { account, native }
-}
 
 // Trusted dispatcher only. Project the public fields explicitly so native
 // session identifiers and home paths never become part of the binding.

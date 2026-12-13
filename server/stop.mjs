@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { accountChangedNotice, workerAccount } from './worker-profiles.mjs'
-import { hasRecoveryDecision, threadAccountMismatch } from './accounts/routing.mjs'
+import { hasRecoveryDecision } from './accounts/routing.mjs'
+import { queueAccountMismatch } from './accounts/handles.mjs'
 import { briefReceipt } from './project-brief.mjs'
 import { unsentQuestion } from './message-source.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
@@ -34,7 +35,7 @@ export function moveIssue(c, p, id, expectedOwner) {
     return 'The destination agent changed. Review its account and checkout before reassigning.'
   // An offline account can reconnect. A conflicting binding cannot safely
   // receive this assignment, even if the reviewed settings still match.
-  if (threadAccountMismatch(c.client, target))
+  if (queueAccountMismatch(c.client, target))
     return 'The destination thread does not match its account. Choose another agent.'
   if (!p.demo && c.transport(target).accountChanged) return accountChangedNotice
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { reservationCheckout } from '../worker-location.mjs'
 import { actionCatalog } from '../terminal/actions.mjs'
 import { checkCheckout } from './checkout.mjs'
 import { runCheck } from './runner.mjs'
@@ -48,12 +49,12 @@ export class TaskChecks {
     if (t.checkAfterDelegation && pendingReportChecks(p).has(t.id))
       throw new Error('Wait for delegated results before reviewing the project check.')
     const w = p.workers.find((x) => x.id === t.worker && !x.archived)
-    if (!w) throw new Error('The check needs an active agent.')
-    const cwd = w.cwd || p.cwd
+    const cwd = w && reservationCheckout(p, w)
+    if (!cwd) throw new Error('The check needs an active agent with a checkout.')
     if (
       this.busy(cwd) ||
       this.coordinator.projects.some((x) =>
-        x.workers.some((worker) => worker.run && (worker.cwd || x.cwd) === cwd),
+        x.workers.some((worker) => worker.run && reservationCheckout(x, worker) === cwd),
       )
     )
       throw new Error('Wait for active turns and checks in this checkout to finish.')
@@ -152,7 +153,7 @@ export class TaskChecks {
       return (
         target(p, t.id) === t &&
         !!worker &&
-        (worker.cwd || p.cwd) === row.cwd &&
+        reservationCheckout(p, worker) === row.cwd &&
         t.status === 'waiting' &&
         t.requireCheck === true &&
         latestCheck(t) === row &&

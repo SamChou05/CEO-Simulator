@@ -408,7 +408,14 @@ export default function Progress({
               </>
             }
           >
-            <MissionConversation act={act} p={p} run={mission.id} stages={stages} open={open} />
+            <MissionConversation
+              act={act}
+              p={p}
+              run={mission.id}
+              stages={stages}
+              open={open}
+              snapshot={connection}
+            />
             <ProgressPins p={p} run={mission.id} open={open} />
             <ProgressBlockers summary={summary} open={open} />
             <Flow workers={p.workers} stages={stages} choose={task} view={display.view} />
