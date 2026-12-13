@@ -15,7 +15,15 @@ import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
 import { RecoveredReview, RecoveryOption } from './RecoveryOption'
 import { CancellationReceipt, DependencyReview } from './DependencyReview'
-import { HeldQuestions, holdsQuestion, liveStop, StopOutcome, StopReview } from './StopReview'
+import {
+  HeldQuestions,
+  holdsQuestion,
+  liveStop,
+  pausedMove,
+  PausedMoveNotice,
+  StopOutcome,
+  StopReview,
+} from './StopReview'
 import { AttemptHistory } from '../TaskEvidence'
 import { ResultReview } from './ResultReview'
 import { by as byId, label as name } from '../model'
@@ -90,6 +98,7 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
   const questioning =
     held && new Set(p.messages.filter((m) => held.has(m.id) && m.kind === 'question').map((m) => m.task))
   const t = p.tasks.find((t) => t.id === i.task)
+  const paused = pausedMove(p, t) === i
   const agent = byId(p, i.worker)
   const proposal = i.kind === 'review' && !!(i.proposalId || t?.planOnly || t?.proposal)
   const review = useMemo(
@@ -188,6 +197,12 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
         </div>
         {permission && <PermissionOrigin issue={i} worker={agent} />}
         <h3 className="rd-title">{i.title}</h3>
+        {paused && (
+          <>
+            <PausedMoveNotice inbox />
+            <DecisionImpact issue={i} task={t} />
+          </>
+        )}
         {revision ? (
           <RevisionRequest issue={i} />
         ) : receipt ? (
@@ -242,7 +257,7 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
                 <TaskRow task={t} person />
               </div>
             )
-          : !reviewing && <DecisionImpact issue={i} task={t} />}
+          : !reviewing && !paused && <DecisionImpact issue={i} task={t} />}
         {(i.deliveries ?? (i.message ? [i.message] : [])).map((id) => (
           <button key={id} className="rd-btn" onClick={() => open({ kind: 'message', id })}>
             Review message
@@ -462,11 +477,11 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
               {overlap ? 'Proceed anyway' : 'Dismiss'}
             </button>
             <button
-              className="rd-primary rd-fill"
+              className={paused ? 'rd-btn rd-fill' : 'rd-primary rd-fill'}
               disabled={busy || checkingOrActive}
               onClick={() => resolve(overlap ? 'Wait' : 'Resume')}
             >
-              {overlap ? 'Wait for task' : 'Resume'}
+              {overlap ? 'Wait for task' : paused ? 'Resume with original agent' : 'Resume'}
             </button>
           </div>
         )}

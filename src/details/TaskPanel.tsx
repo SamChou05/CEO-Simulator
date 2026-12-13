@@ -18,7 +18,7 @@ import { PolicyReceipt, policyDraft } from './LeadPolicy'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, ThreadList, Checkout, EffortHold, policyEffort } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
-import { liveStop } from './StopReview'
+import { liveStop, pausedMove, PausedMoveNotice } from './StopReview'
 import { LinkedChecks } from '../preview/LinkedChecks'
 import { ResultLinks } from './ResultLinks'
 import { ReviewHistory } from './ReviewHistory'
@@ -227,6 +227,8 @@ export function TaskPanel() {
   }
   const repair = t.evidence?.kind === 'check'
   const boundRecipient = !!t.moveCommit || !!t.handoff || t.evidence?.kind === 'handoff' || repair
+  const paused = !!pausedMove(p, t)
+  const canReassign = !boundRecipient && destinations.some((w) => w.id !== t.worker)
   const moving = review?.intent === 'move' && !changed && !boundRecipient
   const sourceAttempt = moving && t.assignmentVersion && owner ? moveSourceAttempt(p, t) : undefined
   const noteAttempt = pin?.missionVersion && pin.id !== t.worker ? sourceAttempt : undefined
@@ -285,6 +287,7 @@ export function TaskPanel() {
           <Status task={t} />
         </div>
         <h3 className="rd-title">{t.title}</h3>
+        {paused && <PausedMoveNotice unavailable={!canReassign || checking || stopHeld} />}
         {effortHold && <EffortHold reason={effortHold} />}
         {owner?.queuePaused && (t.status === 'queued' || t.status === 'waiting') && (
           <button className="rd-row rd-callout" onClick={() => open({ kind: 'thread', id: owner.id })}>
@@ -686,9 +689,9 @@ export function TaskPanel() {
             ) : (
               <div className="rd-inline rd-wrap">
                 {!moving && <ResumeSharing task={t} />}
-                {!boundRecipient && destinations.some((w) => w.id !== t.worker) && (
+                {canReassign && (
                   <button
-                    className="rd-btn rd-mini"
+                    className={paused && !moving ? 'rd-primary rd-mini' : 'rd-btn rd-mini'}
                     disabled={actionsBlocked}
                     onClick={() => setReview(moving ? undefined : { intent: 'move', target: reviewed })}
                   >
@@ -725,12 +728,12 @@ export function TaskPanel() {
                 )}
                 {!moving && ['failed', 'interrupted'].includes(t.status) && (
                   <button
-                    className="rd-primary rd-mini"
+                    className={paused ? 'rd-btn rd-mini' : 'rd-primary rd-mini'}
                     disabled={actionsBlocked}
                     onClick={() => run('resume', { id: t.id, ...resumeTarget(t) }, close)}
                   >
                     <Play size={13} />
-                    Resume
+                    {paused ? 'Resume with original agent' : 'Resume'}
                   </button>
                 )}
               </div>

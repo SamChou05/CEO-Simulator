@@ -392,7 +392,9 @@ If **Unconfirmed actions** appears, inspect the original conversation, files and
 
 If the agent is offline, the note stays on the task. Cancelling or changing the owner again removes it. After submission, expand **Run history → Continuation note** to check the original attempt and delivery status. **Delivery unconfirmed** means Relay could not confirm that Codex started the turn. Check the recipient’s conversation before retrying. Relay won’t resend that note automatically.
 
-When you open **Preview shared brief and decisions** in Reassign or Edit, Relay remembers the brief and recent decision versions for that recipient. If they change before the move, your draft stays in place. Open the preview, review the changes and choose **Use latest context**. If the change arrives while Codex is stopping, the assignment stays with its original owner for review. Skipping the preview adds no confirmation step.
+When you open **Preview shared brief and decisions** in Reassign or Edit, Relay remembers the brief and recent decision versions for that recipient. If they change before the move, your draft stays in place. Open the preview, review the changes and choose **Use latest context**. Ordinary moves still let you skip the preview.
+
+If the guidance you reviewed changes while Codex is stopping, the task stays with its original agent even if the turn fails. In **Inbox**, open the affected task, choose **Reassign**, select the recipient and reopen the preview before trying again. **Resume with original agent** keeps the existing owner. Review any unconfirmed actions separately.
 
 For a confirmed continuation note, open **Compare shared context** to see which version of the brief was saved at reassignment and which went to the recipient. **Shared context changed** flags edits to the brief or its ten recent decisions while work waited. **Preview matched when saved** means the versions at reassignment matched the open or previously collapsed preview. Later edits can still reach queued work. Required decision versions still have their own checks. Older notes may lack the comparison.
 

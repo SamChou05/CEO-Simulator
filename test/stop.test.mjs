@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
+import { moveOutcomes } from '../server/move-outcomes.mjs'
 import { briefReceipt } from '../server/project-brief.mjs'
 import { requestDigest } from '../server/request-digest.mjs'
 import { Store, makeProject, id } from '../server/store.mjs'
@@ -47,8 +48,9 @@ function fixture(t) {
     })
     await flush()
   }
-  const restart = () => new Coordinator(db, new EventEmitter()).projects[0]
-  return { p, a, b, c, client, starts, interrupts, act, assign, finish, restart }
+  const reload = () => new Coordinator(db, new EventEmitter())
+  const restart = () => reload().projects[0]
+  return { p, a, b, c, client, starts, interrupts, act, assign, finish, restart, reload }
 }
 
 function reviewedMove(f, taskId) {
@@ -67,13 +69,12 @@ function reviewedMove(f, taskId) {
   }
 }
 
-function pendingStopLookup(f, original) {
+function pendingStopLookup(f, original, status = 'interrupted') {
   const lookup = Promise.withResolvers()
   const rpc = f.client.rpc
   f.client.rpc = async (method, params) => {
     if (method === 'thread/read') return lookup.promise
-    if (method === 'thread/turns/list')
-      return { data: [{ id: original.expectedTurnId, status: 'interrupted' }] }
+    if (method === 'thread/turns/list') return { data: [{ id: original.expectedTurnId, status }] }
     return rpc(method, params)
   }
   return () => lookup.resolve({ thread: { id: 'A', cwd: f.p.cwd, status: { type: 'idle' } } })
@@ -170,6 +171,21 @@ test('previewed guidance is checked again after the interrupt and final checkout
   await flush()
   const [issue] = f.p.issues
   assert.match(issue.reason, /shared context changed/i)
+  assert.equal(issue.stop.reviewBrief, true)
+  assert.equal(f.c.snapshot().projects[0].issues[0].stop.reviewBrief, true)
+  // The copy on the issue is explanatory only. Neither retry path may
+  // silently opt out of the current brief after a guarded move was held.
+  issue.reason = 'Interrupted during a move.'
+  for (const type of ['reassign', 'editTask']) {
+    const retry = { ...reviewedMove(f, task), title: 'Revised API' }
+    await assert.rejects(f.act(type, retry), /shared context changed/i)
+    await assert.rejects(
+      f.act(type, { ...retry, expectedMoveBrief: original.expectedMoveBrief }),
+      /shared context changed/i,
+    )
+    assert.equal(f.p.calls['action:' + retry.key], undefined)
+  }
+  assert.equal(f.p.tasks[0].title, 'Build API')
   assert.equal(issue.stop.move, 'B')
   assert.equal(f.p.tasks[0].status, 'interrupted')
   assert.equal(f.p.tasks[0].worker, 'A')
@@ -193,6 +209,157 @@ test('previewed guidance is checked again after the interrupt and final checkout
   assert.equal(f.p.tasks[0].worker, 'B')
   assert.deepEqual(f.starts, ['A', 'B'])
 })
+
+test('restart during a reviewed stop preserves brief drift even without a matching failure reason', async (t) => {
+  const f = fixture(t)
+  const task = await f.assign()
+  const move = { ...reviewedMove(f, task), expectedMoveBrief: briefReceipt(f.p) }
+  await f.act('reassign', move)
+  await f.act('brief', { expectedRevision: 1, goals: 'Support both APIs', constraints: '', conventions: '' })
+  const c = f.reload()
+  const [p] = c.projects
+  assert.equal(p.issues[0].stop.reviewBrief, true)
+  assert.equal(f.restart().issues[0].stop.reviewBrief, true)
+  // A display name must not bypass the guard, including on a new destination.
+  p.workers.push({ id: 'C', name: 'Other', codex: 'C', chat: [] })
+  const act = (type, data) => c.action({ project: p.id, type, key: id(), id: task, ...data })
+  for (const type of ['reassign', 'editTask']) {
+    await assert.rejects(act(type, { worker: 'Other', title: 'Moved' }), /shared context changed/i)
+  }
+  pendingStopLookup({ client: c.client, p }, move)()
+  c.client.online = c.client.signedIn = true
+  await act('pause', { paused: true })
+  // Same worker, separate assignment. The hold is scoped to the original task.
+  const other = await c.action({
+    project: p.id,
+    type: 'task',
+    key: id(),
+    worker: 'A',
+    title: 'Separate assignment',
+  })
+  await act('reassign', { id: other, worker: 'B' })
+  assert.equal(p.tasks.find((t) => t.id === other).worker, 'B')
+  await act('editTask', { worker: 'A', title: 'Updated in place' })
+  assert.equal(p.tasks[0].title, 'Updated in place')
+  assert.ok(!p.issues[0].closed)
+  await assert.rejects(act('editTask', { worker: 'B', title: 'Moved' }), /shared context changed/i)
+  const edit = {
+    ...reviewedMove({ c }, task),
+    expectedMoveBrief: briefReceipt(p),
+    title: 'Moved with latest brief',
+  }
+  await act('editTask', edit)
+  await act('editTask', edit)
+  assert.equal(p.issues[0].closed, 'Reassigned')
+  assert.equal(p.tasks[0].worker, 'B')
+  assert.deepEqual(f.starts, ['A'])
+})
+
+for (const cause of ['disconnect', 'interrupt', 'failure']) {
+  test('review of unconfirmed actions and current guidance are both required after ' + cause, async (t) => {
+    const f = fixture(t)
+    const task = await f.assign()
+    const original = { ...reviewedMove(f, task), expectedMoveBrief: briefReceipt(f.p) }
+    await f.act('reassign', original)
+    f.client.emit('event', {
+      method: 'item/started',
+      params: {
+        threadId: f.a.codex,
+        turnId: f.a.run.turn,
+        item: { id: 'edit', type: 'fileChange', changes: [{ path: 'api.js', diff: 'partial' }] },
+      },
+    })
+    await f.act('note', { text: 'Revised API policy', decision: true })
+    if (cause === 'disconnect') f.client.emit('offline', 'Disconnected mid-edit.')
+    else await f.finish(cause === 'failure' ? 'failed' : 'interrupted')
+    const [issue] = f.p.issues
+    assert.equal(issue.kind, cause === 'failure' ? 'failed' : 'interrupted')
+    assert.equal(issue.stop.reviewBrief, true)
+    const retry = reviewedMove(f, task)
+    const expectedMoveBrief = briefReceipt(f.p)
+    const reviewedOutcomes = moveOutcomes(
+      f.p,
+      f.p.tasks[0],
+      retry.worker,
+      retry.expectedOwner,
+      'reassign',
+    ).review
+    await assert.rejects(f.act('reassign', { ...retry, reviewedOutcomes }), /shared context changed/i)
+    await assert.rejects(f.act('reassign', { ...retry, expectedMoveBrief }), /unconfirmed actions/i)
+    assert.ok(!issue.closed)
+    pendingStopLookup(f, original, issue.kind)()
+    await f.act('reassign', { ...retry, reviewedOutcomes, expectedMoveBrief })
+    assert.equal(issue.closed, 'Reassigned')
+    assert.deepEqual(f.starts, ['A', 'B'])
+  })
+}
+
+for (const changed of [false, true]) {
+  test(
+    'a failed turn rejects the late interrupt and retains a hold only for changed guidance · ' + changed,
+    async (t) => {
+      const f = fixture(t)
+      const task = await f.assign()
+      const request = { ...reviewedMove(f, task), expectedMoveBrief: briefReceipt(f.p) }
+      const gate = (f.client.stop = Promise.withResolvers())
+      const moving = assert.rejects(f.act('reassign', request), /ended before/)
+      await flush()
+      const after = Promise.withResolvers()
+      f.c.observeCheckout = () => after.promise
+      await f.finish('failed')
+      gate.reject(new Error('Already ended'))
+      await moving
+      if (changed) await f.act('note', { text: 'New contract', decision: true })
+      after.resolve({ branch: 'main', dirty: false })
+      await flush()
+      const saved = f.restart()
+      assert.equal(saved.tasks[0].status, 'failed')
+      assert.equal(saved.tasks[0].worker, 'A')
+      assert.equal(saved.issues[0].kind, 'failed')
+      if (changed) assert.equal(saved.issues[0].stop.reviewBrief, true)
+      else assert.equal(saved.issues[0].stop, undefined)
+      assert.deepEqual(f.starts, ['A'])
+    },
+  )
+}
+
+test('a stop with current guidance leaves a legacy move available despite its reason text', async (t) => {
+  const f = fixture(t)
+  const task = await f.assign()
+  const move = { ...reviewedMove(f, task), expectedMoveBrief: briefReceipt(f.p) }
+  await f.act('reassign', move)
+  f.client.emit('offline', 'Shared context changed.')
+  const [issue] = f.p.issues
+  assert.equal(issue.stop.reviewBrief, undefined)
+  pendingStopLookup(f, move)()
+  await f.act('reassign', { id: task, worker: 'B' })
+  assert.equal(issue.closed, 'Reassigned')
+  assert.deepEqual(f.starts, ['A', 'B'])
+})
+
+for (const choice of ['Resume', 'Dismiss', 'Cancel']) {
+  test('brief review leaves ' + choice + ' available after the original turn has stopped', async (t) => {
+    const f = fixture(t)
+    const task = await f.assign()
+    const original = { ...reviewedMove(f, task), expectedMoveBrief: briefReceipt(f.p) }
+    await f.act('reassign', original)
+    await f.act('note', { text: 'Updated API', decision: true })
+    await f.finish('interrupted')
+    const [issue] = f.p.issues
+    assert.equal(issue.stop.reviewBrief, true)
+    pendingStopLookup(f, original)()
+    if (choice === 'Cancel') await f.act('cancel', { id: task })
+    else await f.act('resolve', { id: issue.id, answer: choice })
+    assert.ok(issue.closed)
+    assert.equal(f.p.tasks[0].worker, 'A')
+    assert.deepEqual(f.starts, choice === 'Resume' ? ['A', 'A'] : ['A'])
+    if (choice === 'Cancel') assert.equal(f.p.tasks[0].status, 'cancelled')
+    if (choice === 'Dismiss') {
+      await f.act('reassign', { id: task, worker: 'B' })
+      assert.deepEqual(f.starts, ['A', 'B'])
+    }
+  })
+}
 
 test('an interrupt failure clears the preview guard, including a later move without a preview', async (t) => {
   const f = fixture(t)
@@ -233,6 +400,7 @@ test('a changed destination during interruption or stop recovery needs a fresh r
   await flush()
   const [issue] = f.p.issues
   assert.match(issue.reason, /destination agent changed/)
+  assert.equal(issue.stop.reviewBrief, undefined)
   assert.equal(issue.stop.move, 'B')
   assert.equal(f.p.tasks[0].status, 'interrupted')
   assert.equal(f.p.tasks[0].worker, 'A')
