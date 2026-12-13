@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { capacityPreview } from '../src/missions/capacityPreview.mjs'
+import { firstTurns, forecastInputs } from '../src/missions/firstTurns.mjs'
+import { scopePreview } from '../src/missions/scopePreview.mjs'
 
 const {
   outputFiles: [bundle],
@@ -78,7 +81,7 @@ function fixture() {
   const stages = [1, 2, 3]
   const pinned = [accountPinKey(p.id, steps[1].id, ben)]
   const pick = (time = now, comparison) =>
-    ownerSuggestion(p, snapshot, ben, steps, stages, pinned, time, comparison)
+    ownerSuggestion(p, snapshot, ben, steps, stages, pinned, time, { comparison })
   return { p, snapshot, ben, ada, cam, steps, stages, pinned, pick }
 }
 
@@ -102,6 +105,83 @@ test('review and fresh lookup agree by ID and only include unpinned stages of th
   assert.equal(pick().to.id, 'ada')
   pinned.push(accountPinKey(p.id, steps[2].id, ben))
   assert.equal(pick(), undefined)
+})
+
+// Ada owns the first root. Ben's API stage is pinned. Only QA can move.
+// Both alternatives are idle on Default, with the same checkout and distinct files.
+function parallelRoots() {
+  const f = fixture()
+  f.ada.name = 'Ada'
+  f.cam.name = 'Cam'
+  delete f.cam.cwd
+  f.steps[0].worker = f.ada.id
+  f.stages.shift()
+  f.snapshot.workspaceCapacity = { limit: 2, occupied: 0, connecting: 0, revision: 1 }
+  return f
+}
+
+test('two free slots favor an idle alternative without a competing draft root', () => {
+  const { p, snapshot, ben, ada, cam, steps, pinned, pick } = parallelRoots()
+  function forecast(worker) {
+    const draft = steps.map((s, i) => (i === 2 ? { ...s, worker: worker.id } : s))
+    const { queue, scope } = forecastInputs(p, draft, scopePreview(p, draft), snapshot.projects)
+    return firstTurns(queue, draft, capacityPreview(p, draft, snapshot), scope)
+  }
+  const shared = forecast(ada)
+  assert.equal(shared.possible, 1)
+  assert.equal(shared.rows[2].reason, 'Owner shared with stage 1')
+  assert.equal(forecast(cam).possible, 2)
+
+  const { checks } = accountAdvice(p, ben, snapshot, now)
+  const availability = agentAvailability(p, snapshot, ben, checks, undefined, { steps, stages: [3] })
+  const reviewed = pick(now, { checks, availability })
+  assert.deepEqual(reviewed.stages, [3])
+  assert.deepEqual(pinned, [accountPinKey(p.id, 'api', ben)])
+  assert.deepEqual(
+    steps.map((s) => s.worker),
+    ['ada', 'ben', 'ben'],
+  )
+  assert.equal(reviewed.to.id, cam.id)
+  assert.equal(availability.alternative.agent, cam.name)
+  assert.equal(availability.separateFrom, 1)
+  assert.equal(ownerSuggestion(p, snapshot, ben, steps, [2, 3], pinned, now, { turnLimit: 1 }).to.id, ada.id)
+  assert.deepEqual(pick(), reviewed)
+
+  // The draft is unchanged, but the reviewed agent cannot be silently replaced.
+  snapshot.workspaceCapacity.occupied = 1
+  const fresh = pick()
+  assert.equal(fresh.to.id, ada.id)
+  assert.notEqual(fresh.stamp, reviewed.stamp)
+  assert.equal(reviewed.to.id, cam.id)
+})
+
+test('one free slot or dependent work keeps the original idle order', () => {
+  for (const change of [
+    (f) => (f.p.usage.limits.concurrent = 1),
+    (f) => (f.snapshot.workspaceCapacity.occupied = 1),
+    (f) => (f.steps[2].deps = ['api']), // the remaining root on Ben is pinned
+    (f) => (f.steps[0].deps = ['api']), // Ada owns only a dependent stage
+  ]) {
+    const f = parallelRoots()
+    change(f)
+    const suggestion = f.pick()
+    assert.equal(suggestion.to.id, f.ada.id, String(change))
+    assert.deepEqual(suggestion.stages, [3])
+  }
+})
+
+test('parallel roots never displace the selected idle primary or a higher ranked account', () => {
+  const { p, ben, ada, cam, pick } = parallelRoots()
+  cam.accountId = 'work'
+  ben.queuePaused = false
+  assert.equal(pick(), undefined) // Ben also owns a pinned independent root
+  ben.queuePaused = true
+  p.accountRecommendations.rolePreferences = { worker: 'default' }
+  assert.equal(pick().to.id, ada.id)
+  delete p.accountRecommendations.rolePreferences
+  ada.accountId = 'work'
+  delete cam.accountId
+  assert.equal(pick().to.id, ada.id)
 })
 
 test('keeps an idle primary and follows role preference, order and same-account alternatives', () => {

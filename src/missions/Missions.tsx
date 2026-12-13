@@ -283,6 +283,7 @@ function Planner({
         stages,
         accountPins.pinned,
         Date.now(),
+        { turnLimit: plan.turnLimit },
       )
     if (!fresh || fresh.stamp !== review.stamp) {
       setError('Availability changed. Review the latest suggestion before switching.')

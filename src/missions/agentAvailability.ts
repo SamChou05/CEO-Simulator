@@ -3,12 +3,12 @@ import type { Project, Snapshot, Worker } from '../types'
 import { unique } from '../records'
 import { capacityPreview } from './capacityPreview.mjs'
 import { launchQueue } from './firstTurns.mjs'
-import type { Step } from './plan'
+import { validTurnLimit, type Step } from './plan'
 import { assignmentScopes } from './scopePreview.mjs'
 
 type Profile = { id: string; name: string; match?: boolean }
 type Agent = { id: string; name: string; reason?: string }
-type Comparison = { steps: Step[]; stages: number[] }
+type Comparison = { steps: Step[]; stages: number[]; turnLimit?: number | string }
 
 // Read current queues only. Trial limits and speculative stage placement
 // belong to the forecast, and cannot establish that an agent will start.
@@ -45,6 +45,7 @@ export function agentRoster(p: Project, snapshot: Snapshot) {
   }
   return {
     byAccount,
+    free: Math.min(info.free ?? Infinity, info.workspace?.free ?? Infinity),
     // Keep project history out of each hypothetical checkout comparison.
     scopes: {
       ...p,
@@ -78,6 +79,21 @@ function compareScopes(p: Project, owner: Worker, { steps, stages }: Comparison)
       'Stage ' + stage + ' · ' + (checking ? 'Checkout check in progress' : 'Files in use · overlap review')
     )
   }
+}
+
+// A queue can be idle now but already have a first stage in this draft.
+// Break ties only within a single approved account. Later stages with
+// prerequisites may not compete for the same slot, so leave them alone.
+function parallelRoots(free: number, comparison?: Comparison) {
+  const limit = comparison?.turnLimit
+  if (!comparison || free < 2 || !validTurnLimit(limit) || limit === 1) return
+  const { steps, stages } = comparison
+  const root = (s: Step) => !s.deps.length && !!s.title?.trim()
+  if (!stages.some((stage) => steps[stage - 1] && root(steps[stage - 1]))) return
+  const roots = new Map<string, number>()
+  for (const [i, s] of steps.entries())
+    if (root(s) && !roots.has(s.worker) && !stages.includes(i + 1)) roots.set(s.worker, i + 1)
+  return roots
 }
 
 // Checks are already in the approved order. A compatible profile may
@@ -123,26 +139,28 @@ export function agentAvailability(
   }
   const first = checks.find((c) => c.match)
   const preferred = first && matches.get(first.id)
-  // Keep a selected agent’s wait visible even if the same account also
-  // has an idle agent. Search only the already approved matches.
-  const primary =
-    preferred?.find((a) => a.id === owner.id) ?? preferred?.find((a) => !a.reason) ?? preferred?.[0]
-  if (!primary || primary.reason) {
-    for (const profile of checks) {
-      const idle = matches.get(profile.id)?.find((a) => !a.reason)
-      if (idle)
-        return {
-          matches,
-          primary,
-          suggestedId: idle.id,
-          alternative: { agent: idle.name, account: profile.name },
-        }
+  // Never displace the current selection if it is already the idle primary.
+  const selected = preferred?.find((a) => a.id === owner.id)
+  if (selected && !selected.reason) return { matches, primary: selected, suggestedId: selected.id }
+
+  const roots = parallelRoots(roster.free, comparison)
+  for (const profile of checks) {
+    const agents = matches.get(profile.id)
+    const idle = agents?.find((a) => !a.reason)
+    if (!idle) continue
+    const occupied = roots?.get(idle.id)
+    const other = occupied ? agents?.find((a) => !a.reason && !roots?.has(a.id)) : undefined
+    const choice = other ?? idle
+    // Keep the selected agent’s wait visible alongside the alternative.
+    const primary = selected ?? (profile === first ? choice : preferred?.[0])
+    return {
+      matches,
+      primary,
+      suggestedId: choice.id,
+      separateFrom: other ? occupied : undefined,
+      alternative: primary === choice ? undefined : { agent: choice.name, account: profile.name },
     }
   }
-  return {
-    matches,
-    primary,
-    suggestedId: !primary?.reason ? primary?.id : undefined,
-    conflict: (!primary || primary.reason) && conflict !== primary ? conflict : undefined,
-  }
+  const primary = selected ?? preferred?.[0]
+  return { matches, primary, conflict: conflict !== primary ? conflict : undefined }
 }

@@ -336,3 +336,85 @@ test('preview follows the dispatch binding check even for malformed and restored
     assert.equal(capacityPreview(p, [], snapshot).accountHolds.has(w.id), blocked)
   }
 })
+
+// Use identical drafts and change only the explicitly launched second owner.
+async function launchRoots(t, target) {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const project = makeProject('Parallel roots', '/fixture', 'main')
+  const [ada, ben] = owners()
+  ada.queuePaused = true
+  const cam = { ...ben, id: 'Cam', name: 'Cam', chat: [] }
+  project.workers = [ada, ben, cam]
+  project.effortPolicy = 'medium'
+  db.save(project)
+  const starts = []
+  const pool = new CodexPool(
+    order.map((a) => ({
+      ...a,
+      client: Object.assign(new EventEmitter(), {
+        ...catalog,
+        accountDefault: 'Alpha',
+        async rpc(method, params) {
+          if (method === 'thread/start') return { thread: { id: params.label } }
+          assert.equal(method, 'turn/start')
+          starts.push(a.id + '/' + params.threadId)
+          return { turn: { id: id() } }
+        },
+      }),
+    })),
+  )
+  const c = new Coordinator(db, pool, undefined, { observeCheckout: () => ({ dirty: false }) })
+  c.bind = async (_p, w) => {
+    w.codex = (await c.transport(w).rpc('thread/start', { label: w.id })).thread.id
+  }
+  const act = (type, fields) => c.action({ type, project: project.id, key: id(), ...fields })
+  await act('accountRecommendations', { order, expectedRevision: 0 })
+  await act('usageLimits', { concurrent: 2, turns: 0, peer: 0 })
+  const snapshot = c.snapshot()
+  const [p] = snapshot.projects
+  const [owner] = p.workers
+  const steps = [
+    { id: 'api', worker: ben.id, title: 'API', files: 'api.ts', deps: [], codeDeps: [] },
+    { id: 'docs', worker: owner.id, title: 'Docs', files: 'README.md', deps: [], codeDeps: [] },
+  ]
+  assert.equal(capacityPreview(p, steps, snapshot).free, 2)
+  const { checks } = accountAdvice(p, owner, snapshot, Date.now())
+  const { suggestedId, primary, matches } = agentAvailability(p, snapshot, owner, checks, undefined, {
+    steps,
+    stages: [2],
+  })
+  const idle = matches.get('work').filter((a) => !a.reason)
+  assert.deepEqual(idle.map((a) => a.id).sort(), [ben.id, cam.id])
+  assert.deepEqual(starts, [])
+  assert.equal(c.projects[0].tasks.length, 0)
+  const launch = {
+    key: id(),
+    missionId: 'release',
+    goal: 'Ship API',
+    steps: [steps[0], { ...steps[1], worker: target }],
+  }
+  await act('launchMission', launch)
+  await flush()
+  await act('launchMission', launch)
+  await flush()
+  const { tasks } = c.projects[0]
+  assert.equal(tasks.length, 2)
+  assert.equal(tasks.find((t) => t.step === 'api').status, 'working')
+  const docs = tasks.find((t) => t.step === 'docs')
+  assert.equal(docs.worker, target)
+  return { suggestedId, primary, starts: starts.sort(), docs }
+}
+
+test('two independent roots on one agent serialize despite two slots', async (t) => {
+  const { starts, docs } = await launchRoots(t, 'Ben')
+  assert.deepEqual(starts, ['work/Ben'])
+  assert.equal(docs.status, 'queued')
+})
+
+test('prefer the idle agent without an independent draft root so both slots can be used', async (t) => {
+  const { starts, docs, suggestedId, primary } = await launchRoots(t, 'Cam')
+  assert.deepEqual(starts, ['work/Ben', 'work/Cam'])
+  assert.equal(docs.status, 'working')
+  assert.deepEqual([suggestedId, primary.id], ['Cam', 'Cam'])
+})

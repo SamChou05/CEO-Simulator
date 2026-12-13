@@ -14,7 +14,7 @@ import './preflight.css'
 
 type Props = Pick<DetailProps, 'p' | 'snapshot' | 'open'> & {
   steps: Step[]
-  accountPins?: Omit<AdviceControls, 'steps'>
+  accountPins?: Omit<AdviceControls, 'steps' | 'turnLimit'>
   decisions?: 'required' | 'stale'
   turnLimit?: Plan['turnLimit']
   proposal?: DetailProps['panel']['proposal']
@@ -299,6 +299,7 @@ export default function LaunchPreview({
             snapshot={snapshot}
             info={info}
             steps={steps}
+            turnLimit={turnLimit}
             {...(accountPins ?? {
               pinned,
               toggle: (key: string) =>
