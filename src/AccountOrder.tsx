@@ -70,9 +70,9 @@ export function AccountOrder({ p, act, accounts, back }: Props) {
         Account recommendations
       </h2>
       <p>
-        Approve accounts for {p.name} in preference order. Mission previews suggest the first match.
-        Suggestions never change an agent’s account or start work. Remove all approvals to turn suggestions
-        off.
+        Approve accounts for {p.name} in preference order. Mission previews and Reassign use this order to
+        suggest a match. Suggestions never change an agent’s account or start work. Remove all approvals to
+        turn suggestions off.
       </p>
       <fieldset ref={rows} disabled={saving}>
         <legend>{approved.length ? 'Approved in order' : 'No accounts approved'}</legend>
@@ -121,8 +121,8 @@ export function AccountOrder({ p, act, accounts, back }: Props) {
           <>
             <h4>Role preferences</h4>
             <p>
-              For unpinned stages, the preview suggests the preferred account if it qualifies. Otherwise it
-              follows the approved order. Removing an account clears its preferences.
+              For unpinned stages and task reassignment, Relay suggests the preferred account if it qualifies.
+              Otherwise it follows the approved order. Removing an account clears its preferences.
             </p>
             {roles.map((role) => (
               <label className="pref-row" key={role}>
