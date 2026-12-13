@@ -446,7 +446,7 @@ In **Office**, use **All connections** to follow one agent’s messages, handoff
 
 **Project brief** saves each revision of goals, constraints and conventions. When another tab updates the brief, compare your edits before saving. Unpublished edits stay in this tab until reload. **Run history → Project brief at dispatch** shows the brief and up to ten recent decisions included when Relay prepared the turn. Later edits and withdrawals leave that record intact. Required decisions are listed separately. When a recent decision is also required, Relay sends its text once with the exact required version. Both records stay visible in history.
 
-On teams, Codex can reuse a large brief from the same thread when only the assignment or roster changes. Relay identifies the exact contents for each turn. A fresh teammate gets the current brief without needing a copy of anyone else’s conversation.
+Codex can reuse a large project brief on the same thread when only the assignment or roster changes. This works for teams and for a solo agent working on a series of tasks with different file scopes. Each turn still identifies the current files and guidance. A fresh teammate gets the current brief without a copy of anyone else’s conversation.
 
 A worker can save a finding with a suggested rule using `relay_note`. The finding is shared immediately. Relay keeps the proposed wording out of other agents’ instructions, team summaries and searches. Codex retains the original tool arguments even after a suggestion is declined. Relay blocks forks that would copy those arguments. Choose a reply before the suggestion or start a new agent.
 

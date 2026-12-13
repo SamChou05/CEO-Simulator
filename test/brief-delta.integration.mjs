@@ -90,18 +90,36 @@ async function fixture(t, count, goals, separateBrief, respond = () => 'Reviewed
   return { act, p, c, agents, assign, requests, starts, set }
 }
 
-async function run(t, count, rotating, goals, separateBrief, churn) {
-  const { assign, agents, starts, requests, set } = await fixture(t, count, goals, separateBrief)
+async function run(t, count, rotating, goals, separateBrief, scenario) {
+  const churn = scenario === 'churn' || scenario === 'soloChurn'
+  const scoped = scenario !== 'unscopedSolo'
+  const split = separateBrief && scoped && goals === large
+  const { assign, agents, starts, requests, set, p } = await fixture(t, count, goals, separateBrief)
   let freshBriefs = 0
   for (let n = 0; n < 8; n++) {
-    if (churn && n) await set(goals.slice(0, -1) + n, n + 1)
+    const current = churn && n ? goals.slice(0, -1) + n : goals
+    if (churn && n) await set(current, n + 1)
     const worker = agents[rotating ? n % count : 0]
-    const split = separateBrief && count > 1 && goals === large
-    // Both arms must refresh ownership each time so this measures only brief reuse.
+    // Match user inputs across both arms. Unscoped solo already reuses the entire body.
     const files = 'src/export-' + (n + 1) + '.js'
     const title = 'Review ' + files
-    const { shared, body, task } = await assign(worker, title, split, { files })
+    const { shared, body, task } = await assign(worker, title, split, scoped ? { files } : {})
+    assert.equal(task.attempts.length, 1)
+    assert.equal(task.result, 'Reviewed.')
+    const briefLine = (shared ?? body).text.match(/^Shared brief: (.+)$/m)[1]
+    assert.equal(JSON.parse(briefLine).goals, current)
+    const user = requests.at(-1).input.findLast((x) => x.role === 'user')
+    assert.equal(user.content.at(-1).text, title)
     const roster = JSON.parse(body.text.match(/^Team and file ownership: (.+)$/m)[1])
+    if (!scoped) {
+      assert.equal(roster.length, 1)
+      assert.equal(roster[0].assignments, undefined)
+      assert.doesNotMatch(body.text, /^File scope:/m)
+      assert.equal(!!body.fresh, n === 0)
+      continue
+    }
+    assert.equal(body.text.match(/^File scope: (.+)$/m)[1], files)
+    assert.equal(roster.find((w) => w.assignments.length).name, p.workers.find((w) => w.id === worker).name)
     assert.deepEqual(
       roster.flatMap((w) => w.assignments),
       [{ id: task.id, goal: title, status: 'working', files }],
@@ -112,8 +130,7 @@ async function run(t, count, rotating, goals, separateBrief, churn) {
   assert.equal(starts().length, 8)
   assert.equal(requests.length, 8)
   for (const req of requests) assert.deepEqual(req.tools, requests[0].tools)
-  if (separateBrief && count > 1 && goals === large)
-    assert.equal(freshBriefs, churn ? 8 : rotating ? count : 1)
+  if (split) assert.equal(freshBriefs, churn ? 8 : rotating ? count : 1)
   const sum = (values) => values.reduce((a, b) => a + b, 0)
   const occurrences = sum(
     requests.map(({ input }) => parts(input).filter((x) => x.includes('Export case 100:')).length),
@@ -137,13 +154,15 @@ for (const [scenario, count, rotating, goals] of [
   ['tinySolo', 1, false, tiny],
   ['tinyTeam', 4, false, tiny],
   ['largeSolo', 1, false, large],
+  ['soloChurn', 1, false, large],
+  ['unscopedSolo', 1, false, large],
   ['churn', 4, false, large],
 ]) {
   test(scenario, { timeout: 30000 }, async (t) => {
     const pair = []
     for (const separateBrief of [false, true]) {
       await t.test(separateBrief ? 'split' : 'inline', async (sub) => {
-        const metrics = await run(sub, count, rotating, goals, separateBrief, scenario === 'churn')
+        const metrics = await run(sub, count, rotating, goals, separateBrief, scenario)
         pair.push(metrics)
         sub.diagnostic(
           'brief-delta ' +
@@ -153,11 +172,41 @@ for (const [scenario, count, rotating, goals] of [
     }
     const [baseline, candidate] = pair
     assert.equal(candidate.schemaBytes, baseline.schemaBytes)
-    if (count === 1 || goals === tiny) assert.equal(candidate.inputBytes, baseline.inputBytes)
-    if (scenario === 'busy' || scenario === 'rotation')
+    // Other CLI request metadata can vary even with byte-identical inputs.
+    if (scenario === 'unscopedSolo' || goals === tiny) {
+      assert.equal(candidate.inputBytes, baseline.inputBytes)
+      assert.equal(candidate.rpcContextBytes, baseline.rpcContextBytes)
+    }
+    if (scenario === 'largeSolo') {
+      // Over eight cumulative histories the inline brief appears 1 + … + 8 times.
+      assert.deepEqual([baseline.occurrences, candidate.occurrences], [36, 8])
+      assert.ok(candidate.inputBytes < baseline.inputBytes)
+      assert.ok(candidate.eighth < baseline.eighth)
+    }
+    if (scenario === 'busy' || scenario === 'rotation' || scenario === 'largeSolo')
       assert.ok(candidate.requestBytes < baseline.requestBytes)
   })
 }
+
+test('a solo task can drop its file scope, edit the brief and return to scoped work', async (t) => {
+  const {
+    agents: [worker],
+    assign,
+    set,
+  } = await fixture(t, 1, large, true)
+  const first = await assign(worker, 'Inspect receipts', true, { files: 'receipts.js' })
+  const latest = large + ' Include the invoice date.'
+  await set(latest, 2)
+  const inline = await assign(worker, 'Review the requirements', false)
+  assert.equal(inline.active.groups.relayBrief, undefined)
+  assert.doesNotMatch(inline.body.text, /relayBrief|receipts\.js/)
+  assert.match(inline.body.text, /Include the invoice date/)
+  const next = await assign(worker, 'Check invoices', true, { files: 'invoices.js' })
+  assert.notEqual(next.active.groups.relayBrief.id, first.active.groups.relayBrief.id)
+  assert.equal(JSON.parse(next.shared.text.slice('Shared brief: '.length)).goals, latest)
+  assert.match(next.body.text, /^File scope: invoices\.js$/m)
+  assert.doesNotMatch(next.body.text, /receipts\.js/)
+})
 
 test(
   'pins, scoped authority, roster changes and native compaction select the right brief',

@@ -119,16 +119,17 @@ The [idle team comparison](test/idle-roster.integration.mjs) ran eight successiv
 
 Serialized input fell 26.8% in this trial. Most savings came after the first turn. Changes to instructions or the roster can require a fresh copy. [Scoped work, active peers and open questions](test/solo-ownership.test.mjs) retain the full assignment details.
 
-The [team brief trial](test/brief-delta.integration.mjs) compares the same installed CLI with the brief embedded in the assignment or supplied separately. For teams, Relay separates a shared brief line of at least 3,600 bytes when it fits the context limits. Changing the assignment no longer forces a second copy of unchanged guidance into thread history. Each assignment names a different file scope so both strategies must refresh ownership. The script reconstructs each active prompt and verifies it against the inline version. Each path made eight requests with 81,632 bytes of tool schemas. The large brief used a 13,174-byte goals field.
+The [brief trial](test/brief-delta.integration.mjs) compares the same installed CLI with the brief embedded in the assignment or supplied separately. Relay separates a shared brief line of at least 3,600 bytes when it fits the context limits and the project has multiple agents or the task specifies files. Each scoped assignment names a different file so the roster must refresh. The script reconstructs every active prompt and verifies it against the inline version. Each path made eight requests with 81,632 bytes of tool schemas. The large brief used a 13,174-byte goals field.
 
 | Eight assignments | Change in cumulative input bytes | Change in full request bytes |
 | --- | ---: | ---: |
 | One busy thread on a team of four | −396,524 | −40.3% |
 | Rotate across four threads | −55,700 | −9.9% |
-| Edit the large brief every turn | +4,968 | +0.5% |
-| Small brief on a team, small or large brief solo | 0 | 0% |
+| Solo agent with a different file scope each turn | −396,524 | −40.9% |
+| Edit the large brief every turn, scoped solo or team | +4,968 | +0.5% |
+| Small brief on a team or solo, large brief on unscoped solo tasks | 0 | About 0% |
 
-The first request with a separate brief cost 138 extra bytes. These figures measure serialized JSON with scripted responses. A [separate calculation](test/brief-resume.integration.mjs) checks the edited values after explicit compaction and restart, then checks a fresh peer without private history. In the [partial delegation trial](test/delegation-partial.integration.mjs), a denied request alongside an accepted one produced only the accepted child’s report, with three Relay turns and four provider requests.
+The first request with a separate brief cost about 138 extra bytes. On the solo thread, eight turns with changing file scopes produced eight copies of the brief across the cumulative request histories, down from 36. A small amount of CLI metadata varies between runs. These figures measure serialized JSON with scripted responses. A [separate calculation](test/brief-resume.integration.mjs) checks edited brief and decision values after explicit compaction and restart, then checks a fresh peer without private history. In the [partial delegation trial](test/delegation-partial.integration.mjs), a denied request alongside an accepted one produced only the accepted child’s report, with three Relay turns and four provider requests.
 
 **Real tokens per correct result remain unknown.** The loopback supplies fixed synthetic usage. [Accounting tests](test/coordination-usage.test.mjs) exercise chronological provider events, including retries and helper turns. The collector deduplicates readings per account, thread and turn. Cached input is part of input and reasoning output is part of output. Missing or inconsistent coverage leaves totals unknown. Investigate unexplained increases in turns, requests or context before expanding scope. A live comparison needs independently accepted results and complete provider readings.
 
