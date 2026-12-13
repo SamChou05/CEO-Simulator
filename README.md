@@ -466,6 +466,8 @@ If there is other work in the queue, expand **Review queue** first. You can insp
 
 You can also choose **Resume agent queue** from a queued or waiting task while its agent is paused and has no active turn. Open the task from **Overview** and use **Review queue** to check other pending work. Resuming releases the whole agent queue in its existing order. The project stays paused if you paused it separately. If the shortcut is unavailable, **Open thread** shows the agent’s current state.
 
+If one agent has several queued tasks with the same title, **Overview** and **Review queue** show their current queue positions. Waiting tasks have no queue position. Matching waiting tasks use a task ID so you can tell them apart.
+
 On the Map, focus a connection and press **Enter** or **Space** to jump to its first item in the inspector. Press again to open it. **Esc** or **Clear** returns focus to the original connection when it’s still available.
 
 In **Office**, use **All connections** to follow one agent’s messages, handoffs, delegated work and dependencies. Filter by agent, then switch between **Open** and **Acted on**. Choose a connection for its underlying receipt or task. With an agent selected, **Trace in Office** keeps those connections highlighted on the floor. Reopen the filtered list from the trace bar or press Escape to finish. Expand **Wait chain** to follow an outstanding prerequisite or child assignment through the team. A separate link opens any associated decision. When a mission is selected, **Mission connections** keeps the same controls scoped to that run.

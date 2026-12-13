@@ -80,6 +80,16 @@ test('Task reviews the whole paused agent queue and resumes only the current rev
   }
   assert.equal(await review.getByRole('button', { name: /Check contrast/ }).count(), 0)
 
+  // The waiting task in between is not a queue position.
+  const twins = structuredClone(p)
+  twins.tasks.push({ ...twins.tasks[0], id: 'build-next', at: 8 })
+  await show(presentProject(twins), 'build-next')
+  if (!(await review.evaluate((el) => el.open))) await summary.press('Enter')
+  await review.getByText('This task · Queue position 2 of 2').waitFor()
+  await review.getByRole('button', { name: /Queue position 1 of 2.*Build styles/ }).press('Enter')
+  assert.deepEqual(await events(), [{ kind: 'task', id: 'build' }])
+  assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+
   const unavailable = async () =>
     assert.equal(await resume.evaluateAll((rows) => rows.some((b) => !b.disabled)), false)
   for (const change of [
