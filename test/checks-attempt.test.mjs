@@ -29,11 +29,14 @@ test('attempt evidence follows its own recorded check through retries and reassi
     jsx: 'automatic',
     bundle: true,
     write: false,
+    outdir: 'memory',
   })
   const page = await browser.newPage({ offline: true })
   page.setDefaultTimeout(5000)
   await page.setContent('<main></main>')
-  await page.addScriptTag({ content: outputFiles[0].text })
+  const code = (extension) => outputFiles.find((file) => file.path.endsWith(extension)).text
+  await page.addStyleTag({ content: code('.css') })
+  await page.addScriptTag({ content: code('.js') })
 
   const scope = { worker: 'Nova', cwd: '/checkout/nova' }
   const run = {

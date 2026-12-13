@@ -374,6 +374,8 @@ In **Usage → Project limits**, review the estimated effect of a limit change o
 
 In **Usage**, select **Turns started** for the breakdown by mission, other tasks and independent messages. Sort **Agents** by turns or reported tokens. Missing token reports stay separate from reported zeroes.
 
+When Codex reports a breakdown, **Usage** shows input and output for the project, including delegated turns. Cached tokens are part of input. Reasoning tokens are part of output. Add only input and output to get the reported total. If only some reports include the details, the panel shows how many tokens the breakdown covers. **Run history** shows the figures for each attempt that has them. [Attribution and upstream source](server/usage/t3code/NOTICE.md) are included with the counter.
+
 Expand **Usage by model** to compare confirmed runs by model and reasoning effort. These are the settings Relay sent at launch. An unspecified model leaves the choice to Codex. Incomplete token totals are marked partial.
 
 Select **Inspect all runs**, or choose a model or effort count. Filter by the last 24 hours or seven days and sort by reported tokens or start time. Follow a run to its task or message.

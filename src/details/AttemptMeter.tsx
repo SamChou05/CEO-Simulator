@@ -1,3 +1,4 @@
+import { measured } from '../usage/TokenMix'
 import type { Attempt, Worker } from '../types'
 
 const count = (n?: number): n is number => n != null && Number.isSafeInteger(n) && n >= 0
@@ -17,6 +18,7 @@ type Props = { attempt: Attempt; run?: Worker['run'] }
 export function AttemptMeter({ attempt, run }: Props) {
   const confirmed = typeof attempt.turn === 'string' && !!attempt.turn.trim()
   const meter = confirmed ? attempt.meter : undefined
+  const detail = meter && measured(meter)
   const open = confirmed && attempt.status === 'working' && !attempt.endedAt && !count(meter?.elapsedMs)
   const running = open && run && run.key === attempt.id && run.turn === attempt.turn
   const tokens = count(meter?.tokens)
@@ -35,6 +37,15 @@ export function AttemptMeter({ attempt, run }: Props) {
       title="Reported tokens for this run. Turn time spans dispatch to the observed end. If the end is missing, time stops at the last token report."
     >
       {tokens} · {time}
+      {detail && (
+        <>
+          <br />
+          {detail.inputTokens + detail.outputTokens !== meter?.tokens && 'Partial breakdown · '}
+          {detail.inputTokens.toLocaleString()} input ({detail.cachedInputTokens.toLocaleString()} cached)
+          {' · '}
+          {detail.outputTokens.toLocaleString()} output ({detail.reasoningTokens.toLocaleString()} reasoning)
+        </>
+      )}
     </span>
   )
 }

@@ -1,3 +1,5 @@
+import { addBreakdown, codexTokenUsageBreakdown } from './t3code/codex.mjs'
+
 const count = (n) => Number.isSafeInteger(n) && n >= 0
 const identifier = (id) => typeof id === 'string' && !!id.trim()
 
@@ -39,6 +41,10 @@ export function recordTokens(meter, packet) {
     // A retry may first repeat the old total. It establishes a baseline
     // for this turn without reporting any of the old turn's usage again.
     meter.sample = { threadId, turnId, total, opening: true, last, counted: false }
+    // Equal totals can hide a changed input/output mix. Only the new
+    // turn's own opening categories can establish its next delta.
+    const opening = codexTokenUsageBreakdown(tokenUsage.total)
+    if (opening) meter.sample.breakdown = opening
     return true
   }
   if (sameTurn && total < previous.total && !previous.opening) {
@@ -65,12 +71,22 @@ export function recordTokens(meter, packet) {
   if (sameTurn && previous.opening && delta < 0)
     sample.replay = { total: previous.total, last: previous.last }
   else if (replay && total < replay.total) sample.replay = replay
+  const current = codexTokenUsageBreakdown(tokenUsage.total)
+  if (current) sample.breakdown = current
   meter.sample = sample
   const used = meter.tokens ?? 0
   if (amount === undefined || !count(used + amount)) {
     meter.partial = true
     return true
   }
+  addBreakdown(
+    meter,
+    amount,
+    current,
+    sameTurn && delta > 0 ? previous.breakdown : undefined,
+    codexTokenUsageBreakdown(tokenUsage.last),
+    !previous && meter.fresh,
+  )
   meter.tokens = used + amount
   if (!sample.counted) meter.reportedTurns = (meter.reportedTurns ?? 0) + 1
   sample.counted = true
@@ -80,6 +96,7 @@ export function recordTokens(meter, packet) {
 export function tokenSummary(meter, starts = 0, interrupted = false) {
   return {
     tokens: meter?.tokens,
+    ...(meter?.breakdown && { breakdown: meter.breakdown }),
     partial:
       !!meter?.partial ||
       !!meter?.pending ||

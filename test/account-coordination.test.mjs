@@ -257,3 +257,44 @@ test('a fresh pool resumes the persisted Work thread without routing through Def
   await flush()
   assert.equal(p.tasks.at(-1).result, 'Follow-up result')
 })
+
+test('identical native IDs keep token breakdowns separate across accounts and restart', async (t) => {
+  const { a, b, restart } = await fixture(t)
+  const send = (client, inputTokens, cachedInputTokens, outputTokens, reasoningOutputTokens) => {
+    const total = {
+      totalTokens: inputTokens + outputTokens,
+      inputTokens,
+      cachedInputTokens,
+      outputTokens,
+      reasoningOutputTokens,
+    }
+    client.event('thread/tokenUsage/updated', { tokenUsage: { total, last: total } })
+  }
+  send(a, 10, 3, 2, 1)
+  send(b, 90, 42, 6, 4)
+  send(b, 90, 42, 6, 4)
+  a.finish('A')
+  b.finish('B')
+  await flush()
+  assert.deepEqual(
+    [a, b].map((c) => c.sent('turn/start').length),
+    [1, 1],
+  )
+  const { p, usage } = restart()
+  const expected = [
+    { inputTokens: 10, cachedInputTokens: 3, outputTokens: 2, reasoningTokens: 1 },
+    { inputTokens: 90, cachedInputTokens: 42, outputTokens: 6, reasoningTokens: 4 },
+  ]
+  assert.deepEqual(
+    usage().map((m) => m.tokens),
+    [12, 96],
+  )
+  assert.deepEqual(
+    usage().map((m) => m.breakdown),
+    expected,
+  )
+  assert.deepEqual(
+    p.tasks.map((task) => task.attempts[0].meter.breakdown),
+    expected,
+  )
+})
