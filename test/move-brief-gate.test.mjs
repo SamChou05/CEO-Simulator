@@ -6,14 +6,17 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
+import { revisionContinuation } from '../server/revision-input.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
+import { groupText } from './helpers/context-groups.mjs'
+import { detailsPage } from './helpers/details-page.mjs'
 
 const rule = 'private-rule-id'
 const receipt = (revision = 1, decision = 1) => ({ revision, decisions: [{ id: rule, revision: decision }] })
 const guard = { holdForBrief: true }
 const text = { remaining: 'Verify redirects' }
 
-function fixture(t, status = 'interrupted', pinned = false) {
+function fixture(t, status = 'interrupted', pinned = false, prepare) {
   const cwd = mkdtempSync(join(tmpdir(), 'move-gate-'))
   const file = join(cwd, 'project.sqlite')
   const seed = makeProject('Guide', cwd, 'main')
@@ -31,6 +34,7 @@ function fixture(t, status = 'interrupted', pinned = false) {
       attempts: [{ id: 'source', worker: 'A', cwd, status, startedAt: 1, endedAt: 2 }],
     },
   ]
+  prepare?.(seed.tasks[0])
   let db = new Store(file)
   db.save(seed)
   t.after(() => {
@@ -92,6 +96,7 @@ function fixture(t, status = 'interrupted', pinned = false) {
       return db
     },
     task,
+    view,
     starts,
     act,
     move,
@@ -291,4 +296,87 @@ test('confirming the shared guidance never advances a pinned decision', async (t
   })
   assert.equal(f.starts.length, 1)
   assert.deepEqual(f.task().attempts[1].decisionRefs, receipt(1, 2).decisions)
+})
+
+test('removing a withdrawn pin after restart preserves the reviewed shared-checkout move at dispatch', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.locator('.shade').evaluate((el) => (el.className = 'shade panel-task'))
+  const feedback = 'Retest the UTC switch.'
+  const f = fixture(t, 'interrupted', true, (task) => {
+    task.review = true
+    task.continuation = revisionContinuation(feedback)
+    task.context = 'Keep  spacing\n<literal>'
+    task.expected = 'Show offset'
+    task.files = 'src/docs'
+    task.evidence = { kind: 'files', text: 'Literal <offset>', edited: false }
+    task.attempts[0].after = { branch: 'main', revision: 'a'.repeat(40), dirty: true }
+  })
+  const show = () =>
+    page.evaluate(
+      (p) => window.show([p, { kind: 'task', id: 'guide' }, { online: true, signedIn: true, projects: [p] }]),
+      f.view(),
+    )
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  async function submit(name, type) {
+    await button(name).click()
+    const events = await page.evaluate(() => window.events.splice(0))
+    assert.deepEqual(
+      events.map((e) => e.type),
+      [type],
+    )
+    await f.act(type, events[0].data)
+  }
+
+  await show()
+  await button('Reassign').click()
+  await page.getByRole('combobox', { name: 'Reassign to' }).selectOption('B')
+  await page.getByText('Preview assignment text', { exact: true }).click()
+  const preview = page.getByRole('region', { name: 'Assignment text' })
+  const { title, context, expected, files, evidence } = f.task()
+  assert.deepEqual(await preview.locator('p').allTextContents(), [
+    title,
+    feedback,
+    context,
+    expected,
+    files,
+    'Initial rule',
+  ])
+  await page.getByText('Preview shared brief and decisions', { exact: true }).click()
+  await page.getByRole('checkbox', { name: 'Pause if shared guidance changes' }).check()
+  await page.locator('summary').filter({ hasText: 'Attach prior checks or revisions' }).click()
+  await page.getByRole('checkbox', { name: /Attempt 1 finish/ }).check()
+  const note = await page
+    .getByRole('region', { name: 'Continuation note preview' })
+    .locator('.rd-copy')
+    .textContent()
+  assert.match(note, /a{40}/)
+  await submit('Reassign task', 'reassign')
+  await f.brief()
+  await f.act('deleteNote', { id: rule, expectedRevision: 1 })
+  await f.restart()
+  await f.run()
+  f.held()
+  const current = { revision: 2, decisions: [] }
+  await f.act('confirmMoveBrief', f.confirm(current))
+  assert.equal(f.starts.length, 0)
+  await show()
+  await button('Edit').click()
+  await page.getByRole('checkbox', { name: /Withdrawn/ }).press('Space')
+  await submit('Save changes', 'editTask')
+  assert.equal(f.starts.length, 1)
+  const [turn] = f.starts
+  assert.equal(turn.threadId, 'B')
+  assert.ok(turn.input[0].text.includes(title))
+  assert.ok(turn.input[0].text.endsWith(feedback + '\n\n' + note))
+  const body = groupText(turn.additionalContext)
+  for (const value of [context, expected, files, 'Current goals']) assert.ok(body.includes(value), value)
+  assert.doesNotMatch(body, /Initial rule/)
+  assert.deepEqual(JSON.parse(groupText(turn.additionalContext, 'relayEvidence')), [
+    { id: 'E1', ...evidence },
+  ])
+  assert.deepEqual(f.task().attempts[1].moveNote.confirmedBrief, current)
+  assert.equal(f.task().moveNote, undefined)
+  assert.deepEqual(errors, [])
 })

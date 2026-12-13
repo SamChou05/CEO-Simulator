@@ -5,7 +5,7 @@ import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
 import './move-contents.css'
 
-type Props = { task: Task; draft?: SavedDraft }
+type Props = { task: Task; draft?: SavedDraft; feedback?: string }
 
 // Reassign keeps the stored strings. Edit submits trimmed form values, with
 // line breaks removed by the two single-line inputs.
@@ -20,7 +20,7 @@ function fields({ task, draft }: Props) {
   }
 }
 
-export function MoveContents({ task, draft }: Props) {
+export function MoveContents({ task, draft, feedback }: Props) {
   const { p } = usePanel()
   const { title, context, expected, files } = fields({ task, draft })
   const refs = (draft ?? task).decisionRefs ?? []
@@ -43,6 +43,7 @@ export function MoveContents({ task, draft }: Props) {
       <div role="region" aria-label="Assignment text" aria-live="off" tabIndex={0}>
         {[
           ['Goal', title],
+          ...(feedback ? [['Revision feedback', feedback]] : []),
           ['Context', context],
           ['Expected result', expected],
           ['File scope', files],
