@@ -362,6 +362,8 @@ If an agent starts a turn just to answer a teammate’s question, Relay can forw
 
 If a peer question hasn’t reached its recipient, open the question in **Messages**. When the original account is offline, **Connection settings** helps you reconnect it. A thread account mismatch links to the affected thread. After receipt, use **Answer question** to record an answer on the recipient’s behalf if needed. A separate message won’t resolve the question.
 
+When the answer is ready but the requester’s account is offline, **Overview → Work to check** keeps the waiting task and adds **Open reply** for a single verified answer. Open either side of the exchange for the account or thread that needs attention. Reconnect the original account to let Relay deliver the answer. You don’t need to resend it.
+
 In **Messages**, open a question to follow its answer back to the requester. An agent can answer a question before the original sender has received or acted on that answer. Each reply keeps its own delivery status. Search for the answer, files or remaining work to reopen the exchange.
 
 Use **Overview → Workspace turns → Edit limit** to cap simultaneous Relay turns across repositories. Zero means unlimited. A limit from 1 to 50 includes connecting agents, deliveries that need a new turn and turns waiting for permission. Relay rotates between projects and agents as slots open. Per-project limits still apply. Lowering the limit lets submitted turns finish. Raising it may start queued work immediately. The limit survives restarts and excludes demo agents, terminals, checks and work outside Relay.

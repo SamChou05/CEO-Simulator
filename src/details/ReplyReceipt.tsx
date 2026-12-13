@@ -8,7 +8,9 @@ import {
   type DeliveryHold,
 } from '../messageDelivery'
 import { label } from '../model'
-import type { Issue, Message, Project, Worker } from '../types'
+import { workSignals } from '../overview/waits.mjs'
+import { unique } from '../records'
+import type { Issue, Message, Project, Snapshot, Worker } from '../types'
 import { usePanel } from './context'
 import { Block } from './Panel'
 import { date } from './format'
@@ -180,11 +182,95 @@ export function RecipientQueue({
   )
 }
 
+// Only the exact queue head can inherit Overview's connection diagnosis.
+// A duplicated account can also appear unavailable, so don't link it here.
+export function deliveryConnection(p: Project, m: Message, snapshot?: Snapshot) {
+  if (
+    !snapshot?.projects ||
+    p.activityStale ||
+    unique(snapshot.projects, p.id) !== p ||
+    m.state !== 'sent' ||
+    m.failed ||
+    m.dismissed ||
+    m.defer ||
+    m.attempt ||
+    m.withdrawnAt != null ||
+    m.from === m.to ||
+    !unique(p.workers, m.from)
+  )
+    return
+  if (m.kind === 'question') {
+    if (
+      m.resume ||
+      m.replyTo ||
+      m.receivedAt != null ||
+      (m.task && unique(p.tasks, m.task)?.worker !== m.from)
+    )
+      return
+  } else if (!m.resume || !m.replyTo) return
+  const recipient = unique(p.workers, m.to)
+  if (!recipient) return
+  const account = recipient.accountId ?? 'default'
+  if (!account.trim() || (snapshot.accounts ?? []).filter((a) => a.id === account).length > 1) return
+  const wait = workSignals([p], Date.now(), snapshot).find((row) => {
+    if (row.worker !== m.to) return false
+    if (!m.resume) return row.panel.kind === 'message' && row.panel.id === m.id
+    // Other answers may resume the same task. Never borrow their wait.
+    return (
+      row.panel.kind === 'task' &&
+      row.panel.id === m.resume &&
+      row.reply?.id === m.id &&
+      row.reply.question === m.replyTo
+    )
+  })
+  if (!wait?.secondary) return
+  const { panel } = wait.secondary
+  if (
+    recipient.threadAccountMismatch === true
+      ? panel.kind !== 'thread' || panel.id !== recipient.id
+      : panel.kind !== 'settings' || panel.tab !== 'account'
+  )
+    return
+  return {
+    key: JSON.stringify([p.id, m.id, m.from, m.to, m.replyTo, m.resume, account, panel]),
+    reply: !!m.resume,
+    label: wait.label,
+    detail: wait.detail,
+    link: wait.secondary,
+  }
+}
+
+type Connection = ReturnType<typeof deliveryConnection>
+
+export function DeliveryWait({ wait }: { wait: Connection }) {
+  const { p, open } = usePanel()
+  return (
+    <div className="rd-box rd-stack rd-tight" role="status">
+      <strong>
+        {wait?.label ?? (p.activityStale ? 'Delivery status may be out of date.' : 'Waiting for delivery')}
+      </strong>
+      {wait && <span>{wait.detail}</span>}
+      <span>
+        {wait?.reply
+          ? 'The answer is already linked. The original task is waiting on its account. No forwarding needed.'
+          : 'Once delivery is confirmed, use “Answer question” here to link your answer to this request.'}
+      </span>
+      {wait && (
+        <button type="button" key={wait.key} className="rd-link" onClick={() => open(wait.link.panel)}>
+          {wait.link.label} <ChevronRight size={13} />
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function ReplyReceipt({
+  connection,
   reply,
   paused,
   hold,
 }: {
+  connection?: Connection
   reply: Message
   paused?: Worker
   hold?: DeliveryHold
@@ -209,6 +295,8 @@ export function ReplyReceipt({
         <p className="rd-muted">{reply.dismissReason || 'Delivery was dismissed.'}</p>
       ) : paused ? (
         <RecipientQueue worker={paused} message={hold ? undefined : reply} />
+      ) : connection ? (
+        <DeliveryWait wait={connection} />
       ) : !hold && reply.state === 'sent' && !reply.failed ? (
         <p className="rd-muted">Waiting for delivery confirmation.</p>
       ) : (
