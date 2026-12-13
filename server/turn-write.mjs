@@ -1,5 +1,6 @@
 import { assignmentVersion } from './assignment-version.mjs'
 import { matchesDeferredChoice, reserveDeferred } from './deferred-messages.mjs'
+import { pendingMoveNote } from './move-note.mjs'
 import { requestDigest } from './request-digest.mjs'
 import { runCharge, workerKey } from './usage/budget.mjs'
 import { usageStarted } from './usage/index.mjs'
@@ -42,8 +43,11 @@ export function saveDispatch(c, p, w, submission) {
       // pending. A lost turn/start reply must never cause automatic replay.
       if (task?.moveNote) {
         if (task.moveNote.worker !== w.id) throw new Error('The continuation note targets a different agent.')
-        noted = task
-        attempt.moveNote = task.moveNote
+        // Consume even a dormant omission, but keep the complete selection
+        // for rollback if the reservation cannot be persisted.
+        noted = { task, original: task.moveNote }
+        const note = pendingMoveNote(task)
+        if (note) attempt.moveNote = note
         if (skippedDeferred !== undefined) attempt.skippedDeferred = skippedDeferred
         delete task.moveNote
       }
@@ -61,7 +65,7 @@ export function saveDispatch(c, p, w, submission) {
     if (submission) {
       p.usage = previous
       if (noted) {
-        noted.moveNote = submission.attempt.moveNote
+        noted.task.moveNote = noted.original
         delete submission.attempt.moveNote
       }
       delete submission.attempt.recovery

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
+import { moveEvidenceOptions } from '../server/move-evidence.mjs'
 import { formatMoveNote, reviewedMoveNote } from '../server/move-note.mjs'
 import { prerequisiteReports, wire } from '../server/prerequisite-reports.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
@@ -119,9 +120,11 @@ function fixture(t, status = 'failed', { codeDeps, cancelledChild, lose } = {}) 
     }
     client.emit('ready')
     return {
+      db,
       p,
       task,
       request,
+      edit: (deps) => act('editTask', { id: task.id, title: task.title, worker: task.worker, deps }),
       act,
       starts,
       restart,
@@ -298,43 +301,109 @@ test('a missing code proof still blocks an omitted prerequisite before submissio
   assert.equal(f.starts.length, 0)
 })
 
-test('same-owner edits retire removed IDs and an owner change never transfers a pending selection', async (t) => {
-  const f = fixture(t)
-  await f.act('reassign', f.request(['zeta', 'beta']))
-  const edit = (deps) => f.act('editTask', { id: f.task.id, title: f.task.title, worker: 'B', deps })
-  await edit(['beta', 'alpha'])
-  assert.deepEqual(f.task.moveNote.omitResults, ['beta'])
-  await edit(['alpha', 'zeta', 'beta'])
-  assert.deepEqual(f.task.moveNote.omitResults, ['beta'])
-  await f.act('reassign', f.request(undefined, 'C'))
-  assert.equal(f.task.moveNote, undefined)
+test('restored prerequisites stay private after restart and only active omissions reach the attempt', async (t) => {
+  let f = fixture(t, 'interrupted')
+  await f.act('reassign', f.request(deps))
+  await f.edit([])
+  f = f.restart()
+  const pending = structuredClone(f.task.moveNote)
+  await f.edit(['beta', 'other', 'zeta'])
+  f = f.restart()
+  const queued = structuredClone(f.task.moveNote)
   await f.run()
-  assert.match(groupText(f.starts[0].additionalContext, 'relayResults'), /RESULT_beta/)
+  assert.equal(f.starts.length, 1)
+  const [turn] = f.starts
+  const reports = JSON.parse(groupText(turn.additionalContext, 'relayResults'))
+  assert.deepEqual(reports, [{ id: 'R2', source: 'result', text: 'RESULT_other', truncated: false }])
+  assert.doesNotMatch(JSON.stringify(turn), /RESULT_(beta|zeta|alpha)/)
+  assert.equal(turn.input[0].text, 'Review\n\n2 prerequisite results omitted for this attempt only.')
+  assert.deepEqual(pending?.omitResults, deps)
+  assert.deepEqual(queued, pending)
+  assert.equal(f.task.moveNote, undefined)
+  f = f.restart()
+  assert.deepEqual(f.task.attempts.at(-1).moveNote, { ...pending, omitResults: ['beta', 'zeta'] })
 })
 
-for (const text of [true, false]) {
+test('a different recipient never inherits even a temporarily inactive omission', async (t) => {
+  let f = fixture(t)
+  await f.act('reassign', f.request(['alpha', 'beta']))
+  await f.edit(['alpha'])
+  await f.act('reassign', f.request(undefined, 'C'))
+  f = f.restart()
+  assert.equal(f.task.moveNote, undefined)
+  await f.edit(['alpha', 'beta'])
+  await f.run()
+  const reports = JSON.parse(groupText(f.starts[0].additionalContext, 'relayResults'))
+  assert.deepEqual(
+    reports.map((r) => r.text),
+    ['RESULT_alpha', 'RESULT_beta'],
+  )
+  assert.equal(f.task.attempts.at(-1).moveNote, undefined)
+})
+
+for (const content of [false, true]) {
   test(
-    'removing the last selected prerequisite keeps a receipt only with remaining content (note text ' +
-      text +
-      ')',
+    'inactive omissions are consumed at dispatch ' + (content ? 'with text and evidence' : 'without a note'),
     async (t) => {
-      const f = fixture(t)
+      let f = fixture(t)
       const request = f.request(['alpha'])
-      if (text) request.moveNote.caution = 'Check the logs'
+      if (content) {
+        Object.assign(f.task.attempts[0], {
+          cwd: f.p.cwd,
+          before: { branch: 'main', revision: 'b'.repeat(40), dirty: false },
+        })
+        request.moveNote.evidence = moveEvidenceOptions(f.task)
+        assert.equal(request.moveNote.evidence.length, 1)
+        request.moveNote.caution = 'Check the logs'
+      }
       await f.act('reassign', request)
-      await f.act('editTask', { id: f.task.id, title: f.task.title, worker: 'B', deps: ['beta'] })
-      const expected = text
-        ? {
-            worker: 'B',
-            attempt: 'source',
-            caution: 'Check the logs',
-            atMove: { revision: 1, decisions: [] },
-          }
-        : undefined
-      assert.deepEqual(f.restart().task.moveNote, expected)
+      const pending = structuredClone(f.task.moveNote)
+      const { omitResults, ...remaining } = pending
+      await f.edit(['beta'])
+      f = f.restart()
+      const queued = structuredClone(f.task.moveNote)
+      await f.run()
+      assert.equal(f.starts.length, 1)
+      assert.equal(f.starts[0].input[0].text, content ? 'Review\n\n' + formatMoveNote(remaining) : 'Review')
+      assert.match(groupText(f.starts[0].additionalContext, 'relayResults'), /RESULT_beta/)
+      f = f.restart()
+      assert.equal(f.task.moveNote, undefined)
+      assert.deepEqual(f.task.attempts.at(-1).moveNote, content ? remaining : undefined)
+      assert.deepEqual(queued, pending)
     },
   )
 }
+
+test('a failed dispatch write restores every pending omission, including removed prerequisites', async (t) => {
+  let f = fixture(t)
+  await f.act('reassign', f.request(['zeta', 'beta']))
+  const pending = structuredClone(f.task.moveNote)
+  await f.edit(['beta'])
+  const save = f.db.save.bind(f.db)
+  let staged
+  t.mock.method(f.db, 'save', (draft, events) => {
+    const attempt = draft.tasks[0].attempts.at(-1)
+    if (attempt.moveNote) {
+      staged = structuredClone(attempt.moveNote)
+      throw new Error('Dispatch write failed')
+    }
+    return save(draft, events)
+  })
+  await f.run()
+  assert.equal(f.starts.length, 0)
+  assert.deepEqual(staged, { ...pending, omitResults: ['beta'] })
+  f = f.restart()
+  assert.equal(f.task.status, 'failed')
+  assert.equal(f.task.attempts.at(-1).moveNote, undefined)
+  const restored = structuredClone(f.task.moveNote)
+  await f.edit(['beta', 'zeta'])
+  await f.act('resume', { id: f.task.id })
+  assert.equal(f.starts.length, 1)
+  assert.deepEqual(restored, pending)
+  assert.doesNotMatch(JSON.stringify(f.starts[0]), /RESULT_(beta|zeta)/)
+  assert.deepEqual(f.task.attempts.at(-1).moveNote.omitResults, ['beta', 'zeta'])
+  assert.equal(f.task.moveNote, undefined)
+})
 
 test('reconciliation checks the original prompt and exact selection even for a same-count substitution', async (t) => {
   let f = fixture(t)

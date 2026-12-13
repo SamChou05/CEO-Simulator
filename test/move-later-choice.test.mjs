@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { Coordinator } from '../server/coordinator.mjs'
-import { formatMoveNote, reviewedMoveNote, withMoveNote } from '../server/move-note.mjs'
+import { formatMoveNote, pendingMoveNote, reviewedMoveNote, withMoveNote } from '../server/move-note.mjs'
 import { actionDigest, checkActionReplay, requestDigest } from '../server/request-digest.mjs'
 import { assignmentInput } from '../server/revision-input.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
@@ -143,7 +143,9 @@ for (const type of ['cancel', 'reassign', 'editTask']) {
     await f.act({ type: 'editTask', title: f.task.title, worker: 'B', deps: [] })
     f = f.restart()
     assert.equal(await f.act(request), 'docs')
-    assert.deepEqual(f.task.moveNote, { ...choice, worker: 'B', atMove: brief, previewMatched: true })
+    const effective = { ...choice, worker: 'B', atMove: brief, previewMatched: true }
+    assert.deepEqual(f.task.moveNote, { ...effective, omitResults: ['api'] })
+    assert.deepEqual(pendingMoveNote(f.task), effective)
     await assert.rejects(
       f.act({ ...request, moveNote: { attempt: 'latest', omitResults: ['api'] } }),
       /different action/,

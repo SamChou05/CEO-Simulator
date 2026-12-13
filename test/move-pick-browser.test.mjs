@@ -213,6 +213,68 @@ test('choose prerequisite reports in Reassign', async (t) => {
   assert.deepEqual(errors, [])
 })
 
+test('same-owner Edit restores a pending omission by ID before saving', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  const { p, task, deps } = fixture('queued')
+  task.worker = 'Ben'
+  task.attempts[0].status = 'failed'
+  p.workers[1].queuePaused = true
+  // A prior edit removed ui. The queued note retains the original choices.
+  task.deps = ['api', 'qa']
+  task.moveNote = { worker: 'Ben', attempt: 'last', omitResults: ['api', 'ui'] }
+  deps[1].result = 'New private report after reassignment'
+  await page.evaluate((p) => {
+    window.original = p.tasks[0]
+    window.show([p, { kind: 'task', id: 'docs' }, { online: true, signedIn: true, projects: [p] }])
+  }, p)
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await button('Edit').click()
+  const pending = page.getByRole('region', { name: 'Pending continuation note' })
+  const effective = pending.getByText(/omitted on the next attempt/i)
+  const choice = page.locator('input[name="deps"][value="ui"]')
+  const owner = page.getByRole('combobox', { name: /^Assign to/ })
+  const ifRestored = /(?:excluded|omitted).*(?:restored|re-added|added back)/i
+  const removed = async () => {
+    assert.equal(await choice.isChecked(), false)
+    assert.match(await effective.innerText(), /\bapi$/)
+    const note = await pending.innerText()
+    assert.match(note, ifRestored)
+    assert.match(note, /\bui\b/)
+  }
+  const restored = async () => {
+    await choice.check()
+    assert.match(await effective.innerText(), /\bapi, ui$/)
+    assert.doesNotMatch(await pending.innerText(), ifRestored)
+    assert.ok(!(await page.locator('body').textContent()).includes(deps[1].result))
+  }
+  await removed()
+  await restored()
+  await choice.uncheck()
+  await removed()
+  await restored()
+  await owner.selectOption('Cam')
+  assert.match(await pending.innerText(), /Saving this change will remove this note/i)
+  await owner.selectOption('Ben')
+  assert.match(await effective.innerText(), /\bapi, ui$/)
+  assert.deepEqual(await page.evaluate(() => window.original), task)
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+  await button('Save changes').click()
+  const calls = await page.evaluate(() => window.events)
+  assert.deepEqual(
+    calls.map((a) => a.type),
+    ['editTask'],
+  )
+  const { data } = calls[0]
+  assert.equal(data.worker, 'Ben')
+  assert.deepEqual(data.deps, ['api', 'qa', 'ui'])
+  assert.deepEqual(data.codeDeps, ['api'])
+  assert.equal(Object.hasOwn(data, 'moveNote'), false)
+  assert.ok(!JSON.stringify(data).includes(deps[1].result))
+  assert.deepEqual(errors, [])
+})
+
 test('omitting source rows recalculates the wire byte budget without renumbering the remaining rows', async (t) => {
   const ui = await detailsPage(t)
   if (!ui) return
