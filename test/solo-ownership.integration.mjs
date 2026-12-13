@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
-import { isolated, until } from './helpers/codex-loopback.mjs'
+import { isolated, tool, until } from './helpers/codex-loopback.mjs'
 import { activeMarker, groupText, providerGroup } from './helpers/context-groups.mjs'
 
 const parts = (input, role) =>
@@ -35,10 +35,19 @@ function inspect(input, sent, task, version) {
 }
 
 test(
-  'solo assignment history resolves through resume and native compaction until another worker joins',
+  'solo and idle-team ownership survive history reuse, restart and native compaction',
   { timeout: 30000 },
   async (t) => {
-    const { root, c, requests } = await isolated(t, () => 'Reviewed.')
+    const lookup = 'Inspect ownership'
+    const { root, c, requests } = await isolated(t, ({ input, tools }) => {
+      if (
+        tools.length &&
+        parts(input, 'user').at(-1) === lookup &&
+        input.at(-1).type !== 'function_call_output'
+      )
+        return tool('relay_team', { rosterOnly: true })
+      return 'Reviewed.'
+    })
     const file = join(root, 'relay.sqlite')
     let db = new Store(file)
     t.after(() => db.close())
@@ -56,29 +65,51 @@ test(
     })
     let count = 0,
       thread
-    async function assign(title, version = 0, solo = true) {
+    async function assign(title, version = 0, files = '') {
       const before = requests.length
-      const key = await act('task', { worker, title })
+      const key = await act('task', { worker, title, files })
       const task = project().tasks.find((t) => t.id === key)
       await until(() => task.status === 'completed' || project().issues.some((i) => !i.closed), title)
       assert.equal(task.status, 'completed', project().issues[0]?.reason)
       assert.equal(task.attempts.length, 1)
-      assert.equal(requests.length, before + 1)
+      assert.equal(requests.length, before + (title === lookup ? 2 : 1))
       const starts = packets('turn/start')
       assert.equal(starts.length, ++count)
       const sent = starts.at(-1)
       thread ??= sent.threadId
       assert.equal(sent.threadId, thread)
       assert.equal(sent.clientUserMessageId, task.attempts[0].id)
-      const row = inspect(requests.at(-1).input, sent, task, version)
+      const row = inspect(requests[before].input, sent, task, version)
       assert.ok(row.ref.parts > 1)
-      if (solo) {
+      if (project().workers.length === 1) {
         assert.deepEqual(
           row.team.map((w) => w.name),
           ['Reader'],
         )
         assert.equal(Object.hasOwn(row.team[0], 'assignments'), false)
         assert.ok(!row.body.includes(title) && !row.body.includes(key))
+      } else {
+        const self = row.team.find((w) => w.name === 'Reader')
+        const exact = [{ id: key, goal: title, status: 'working', files }]
+        assert.deepEqual(
+          self.assignments,
+          files
+            ? exact
+            : [
+                {
+                  status: 'working',
+                  taskRef: 'relayActive.task',
+                  goalRef: 'initial user input for relayActive.attempt',
+                },
+              ],
+        )
+        if (!files) assert.ok(!row.body.includes(key) && !row.body.includes(title))
+        if (title === lookup) {
+          const output = requests.at(-1).input.at(-1)
+          assert.equal(output.type, 'function_call_output')
+          const live = JSON.parse(output.output).team
+          assert.deepEqual(live.find((w) => w.name === 'Reader').assignments, exact)
+        }
       }
       return row
     }
@@ -127,16 +158,24 @@ test(
     assert.equal(cold.body, first.body)
     assert.equal(cold.fresh, first.ref.parts)
     await act('worker', { name: 'Writer', role: 'Author' })
-    const shared = await assign('Review settlement', 0, false)
+    const shared = await assign('Review settlement')
     assert.notEqual(shared.ref.id, cold.ref.id)
     assert.deepEqual(shared.team.map((w) => w.name).sort(), ['Reader', 'Writer'])
-    const task = project().tasks.find((t) => t.title === 'Review settlement')
-    assert.deepEqual(shared.team.find((w) => w.name === 'Reader').assignments, [
-      { id: task.id, goal: task.title, status: 'working', files: '' },
-    ])
     assert.deepEqual(shared.team.find((w) => w.name === 'Writer').assignments, [])
-    assert.equal(new Set(packets('turn/start').map((x) => x.clientUserMessageId)).size, 7)
-    assert.equal(project().tasks.length, 7)
+    const retained = await assign(lookup)
+    assert.deepEqual(retained.ref, shared.ref)
+    assert.equal(retained.fresh, 0)
+    await compact()
+    const teamRefresh = await assign('Review returns', 1)
+    assert.equal(teamRefresh.body, shared.body)
+    assert.equal(teamRefresh.fresh, shared.ref.parts)
+    await restart()
+    const teamCold = await assign('Review receipts')
+    assert.deepEqual(teamCold.ref, shared.ref)
+    const scoped = await assign('Review ledger', 0, 'ledger.ts')
+    assert.notEqual(scoped.ref.id, shared.ref.id)
+    assert.equal(new Set(packets('turn/start').map((x) => x.clientUserMessageId)).size, 11)
+    assert.equal(project().tasks.length, 11)
     assert.equal(packets('turn/steer').length, 0)
   },
 )

@@ -32,6 +32,12 @@ test('the exact sender can distinguish confirmed stages and independent delivery
     kind: 'message',
     issue: 'withdrawn',
   })
+  assert.deepEqual(read([{ ...msg, kind: 'message', defer: true, withdrawnAt: 300 }]), {
+    ...sent,
+    kind: 'message',
+    deferred: true,
+    issue: 'withdrawn',
+  })
   const answered = { ...msg, receivedAt: 200, state: 'acted', actedAt: 300 }
   assert.deepEqual(read([answered]), { ...sent, state: 'acted', receivedAt: 200, actedAt: 300 })
 })

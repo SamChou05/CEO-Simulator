@@ -1,14 +1,11 @@
 import { passingCheck, setCheckRequirement } from './checks/requirements.mjs'
 import { decisionWaitReason } from './decision-gates.mjs'
+import { owner } from './worker-location.mjs'
+
+export { owner }
 
 // Task graph rules operate on project state alone. The coordinator persists
-// changes and decides when a ready assignment can start a Codex turn.
-export function owner(p, key) {
-  const worker = p.workers.find((w) => w.id === key)
-  if (!worker) throw new Error('Thread not found')
-  return worker
-}
-
+// changes and decides when a ready assignment can start.
 export function task(p, key) {
   const assignment = p.tasks.find((t) => t.id === key)
   if (!assignment) throw new Error('Task not found')

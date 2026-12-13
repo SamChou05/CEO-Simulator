@@ -1,11 +1,25 @@
+import { identifier } from './attempt-evidence.mjs'
 import { handoffClaim } from './handoff-evidence.mjs'
 
 // Bound the queue on send. Every eligible finding can then fit in a single
 // assignment without truncation or a background turn to drain the backlog.
 const maxItems = 8
 const maxBytes = 16 * 1024
-const pending = (m) => m.defer && m.state === 'sent' && !m.dismissed
+const pending = (m) => m.defer && m.state === 'sent' && !m.dismissed && m.withdrawnAt == null
 const available = (m) => pending(m) && !m.attempt && !m.failed
+export const validDeferredId = (id) => identifier(id) && id.length <= 256
+
+// An attempt stores only message IDs. Even a historical receipt for another
+// recipient makes an ID ambiguous. Index only requested IDs, once per queue.
+function messageIndex(project, rows) {
+  const matches = new Map()
+  for (const { id } of rows) if (validDeferredId(id)) matches.set(id, undefined)
+  if (!matches.size) return matches
+  for (const m of project.messages) {
+    if (matches.has(m.id)) matches.set(m.id, matches.get(m.id) === undefined ? m : null)
+  }
+  return matches
+}
 
 const utf8 = new TextEncoder()
 
@@ -24,11 +38,19 @@ export function checkDeferred(project, to, input) {
   if (input.defer !== true) throw new Error('defer must be a boolean.')
   if (input.kind === 'question' || input.replyTo)
     throw new Error('Questions and replies must use immediate delivery.')
+  // Manual sends use the request key as the message ID.
+  if (input.key !== undefined && !validDeferredId(input.key))
+    throw new Error('Invalid deferred message ID. Use a new request key.')
   const queued = pendingFor(project, to)
-  if (queued.length >= maxItems || bytes(input) + totalBytes(queued) > maxBytes)
-    throw new Error(
-      'The next assignment can receive up to 8 deferred messages totaling 16 KiB. Shorten the message or review the queue.',
-    )
+  if (queued.length >= maxItems || bytes(input) + totalBytes(queued) > maxBytes) {
+    const limit = 'The next assignment can receive up to 8 deferred messages totaling 16 KiB.'
+    const matches = messageIndex(project, queued)
+    if (queued.some((m) => matches.get(m.id) !== m))
+      throw new Error(
+        limit + ' Messages with invalid or duplicate IDs are on hold and count toward this limit.',
+      )
+    throw new Error(limit + ' Shorten the message or review the queue.')
+  }
 }
 
 const pendingFor = (project, to) => project.messages.filter((m) => m.to === to && pending(m))
@@ -36,23 +58,26 @@ const totalBytes = (messages) => messages.reduce((total, m) => total + bytes(m),
 
 // A queued task's immutable handoff reference owns the delivery until it
 // starts or is cancelled. Queue order alone cannot identify that assignment.
-function ordered(project, rows, task) {
+function ordered(project, rows, task, matches = messageIndex(project, rows)) {
+  if (!rows.length) return []
   return rows
     .filter((m) => {
-      if (!available(m)) return false
+      if (!available(m) || matches.get(m.id) !== m) return false
       const { task: bound, ambiguous } = handoffClaim(project, m)
       return !ambiguous && (!bound || bound === task)
     })
     .reverse()
 }
 
-// Failed and reserved deliveries still use queue capacity, but must never
-// appear in the ordered list for another assignment.
-export function deferredQueue(project, to) {
+// Failed, reserved and unidentifiable deliveries still occupy queue capacity.
+// Withdrawn messages, like dismissed ones, have left the queue.
+export function deferredQueue(project, to, task = undefined) {
   const rows = pendingFor(project, to)
-  const ready = ordered(project, rows)
+  const matches = messageIndex(project, rows)
+  const ready = ordered(project, rows, task, matches)
   return {
     ready,
+    unidentified: rows.filter((m) => matches.get(m.id) !== m),
     held: rows.filter((m) => !ready.includes(m)),
     bytes: totalBytes(rows),
     maxBytes,
@@ -73,7 +98,10 @@ export function reserveDeferred(attempt, messages) {
 }
 
 export function dismissDeferred(project, id) {
-  const m = project.messages.find((item) => item.id === id)
+  if (!validDeferredId(id))
+    throw new Error('Missing or invalid deferred message ID. Check the project before dismissing it.')
+  const m = messageIndex(project, [{ id }]).get(id)
+  if (m === null) throw new Error('Duplicate message ID. Check the project before dismissing this message.')
   if (!m || !available(m)) throw new Error('This message is no longer waiting for a future assignment.')
   const { task, ambiguous } = handoffClaim(project, m)
   if (ambiguous)

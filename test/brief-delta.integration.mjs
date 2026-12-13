@@ -97,7 +97,16 @@ async function run(t, count, rotating, goals, separateBrief, churn) {
     if (churn && n) await set(goals.slice(0, -1) + n, n + 1)
     const worker = agents[rotating ? n % count : 0]
     const split = separateBrief && count > 1 && goals === large
-    const { shared } = await assign(worker, 'Review export phase ' + (n + 1), split)
+    // Both arms must refresh ownership each time so this measures only brief reuse.
+    const files = 'src/export-' + (n + 1) + '.js'
+    const title = 'Review ' + files
+    const { shared, body, task } = await assign(worker, title, split, { files })
+    const roster = JSON.parse(body.text.match(/^Team and file ownership: (.+)$/m)[1])
+    assert.deepEqual(
+      roster.flatMap((w) => w.assignments),
+      [{ id: task.id, goal: title, status: 'working', files }],
+    )
+    assert.ok(body.fresh)
     if (shared?.fresh) freshBriefs++
   }
   assert.equal(starts().length, 8)

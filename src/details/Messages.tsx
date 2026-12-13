@@ -1,4 +1,5 @@
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
+import { validDeferredId } from '../../server/deferred-messages.mjs'
 import { questionSource, sameQuestionSource, type QuestionSource } from '../../server/message-source.mjs'
 import { useIntentKey } from '../useIntentKey'
 import {
@@ -289,13 +290,14 @@ export function MessageDetail({ m }: { m: Message }) {
   const question = m.kind === 'question'
   const [respond, setRespond] = useState<string>()
   const [preparing, setPreparing] = useState(false)
-  const links = messageLinks(labels)(m)
+  const invalid = m.defer && !validDeferredId(m.id)
+  const links = !invalid && messageLinks(labels)(m)
   if (!links)
     return (
       <Head
         icon={<MessageSquare size={18} />}
         title="Message unavailable"
-        detail="This message ID is ambiguous."
+        detail={invalid ? 'This queued message has an invalid ID.' : 'This message ID is ambiguous.'}
       />
     )
   if (m.updateId && p.workers.filter((w) => w.id === m.to).length !== 1)
@@ -415,7 +417,7 @@ export function MessageDetail({ m }: { m: Message }) {
         {!held && m !== links.question && links.paused && <RecipientQueue worker={links.paused} />}
         {delivery === 'retry' && !held && !links.paused && <RetryWait message={m} />}
         {queued && <Withdrawal message={m} origin={origin} />}
-        {!prior && (
+        {!prior && !withdrawn && (
           <DeferredReceipt
             p={labels}
             message={m}

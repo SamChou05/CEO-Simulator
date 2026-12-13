@@ -1,3 +1,4 @@
+import { deferredAttachments } from '../deferredAttachments'
 import { deliveryLabel, deliveryState } from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
 import type { Attempt, Message, Project, Task, Worker } from '../types'
@@ -55,13 +56,20 @@ export function correspondence(p: Project, task: Task, lookup = messageLinks(p))
   const { agents, name } = participants(p.workers)
   const references = new Set(p.messages.map((m) => m.replyTo))
   const seen = new Set<string>()
+  let attachments: ReturnType<typeof deferredAttachments> | undefined
 
   function receivedBy(m: RecordMessage) {
     const run = m.attempt && runs.get(m.attempt)
     if (!run || run.attempt.worker !== m.to || !agents.get(m.to)) return
-    if (m.defer && !run.attempt.deferred?.includes(m.id)) return
     if (m.resume && (!m.replyTo || m.resume !== task.id)) return
-    return run.number
+    const source = 'To run ' + run.number
+    if (!m.defer) return source
+    // A reservation can outlive a failed start. Only the current attempt
+    // owns the message, and its receipt may still be unconfirmed.
+    attachments ??= deferredAttachments(p)
+    const link = attachments(m.id)
+    if (link?.message !== m || link.task !== task || link.attempt !== run.attempt) return
+    return link.confirmed ? source : source + ' · Delivery unconfirmed'
   }
 
   function provenance(m: RecordMessage, paired: boolean) {
@@ -75,8 +83,8 @@ export function correspondence(p: Project, task: Task, lookup = messageLinks(p))
         ? 'Asked on run ' + run.number
         : 'Run unverified'
     }
-    const run = receivedBy(m)
-    if (run) return 'To run ' + run
+    const destination = receivedBy(m)
+    if (destination) return destination
     if (m.attempt && m.resume === task.id) return 'Run unverified'
     return m.kind === 'question' ? 'Answered here' : 'Reply to this task'
   }

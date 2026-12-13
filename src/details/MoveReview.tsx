@@ -6,9 +6,17 @@ import type { Project, Snapshot, Task, Worker } from '../types'
 import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
 import { MoveContents } from './MoveContents'
+import { MoveDeferred } from './MoveDeferred'
 import { MoveReports, type ReportPicker } from './MoveReports'
 import { MoveCheckout, type CommitPicker } from './MoveCheckout'
 import './move-review.css'
+
+function agentName(p: Project, worker: Worker) {
+  const duplicate = p.workers.some(
+    (w) => w.id !== worker.id && w.name.toLowerCase() === worker.name.toLowerCase(),
+  )
+  return duplicate ? worker.name + ' (' + worker.id + ')' : worker.name
+}
 
 function endpoint(p: Project, snapshot: Snapshot | undefined, worker: Worker) {
   const id = worker.accountId ?? 'default'
@@ -19,9 +27,6 @@ function endpoint(p: Project, snapshot: Snapshot | undefined, worker: Worker) {
   const connection = single ? snapshot : selected
   const name = single ? 'Default' : selected?.name
   const ambiguous = name && accounts.some((a) => a.id !== id && a.name === name)
-  const duplicate = p.workers.some(
-    (w) => w.id !== worker.id && w.name.toLowerCase() === worker.name.toLowerCase(),
-  )
   const status = !name
     ? 'Account unavailable'
     : p.activityStale || !connection
@@ -34,7 +39,7 @@ function endpoint(p: Project, snapshot: Snapshot | undefined, worker: Worker) {
             ? 'Checking sign-in'
             : undefined
   return {
-    agent: worker.name + (duplicate ? ' (' + worker.id + ')' : ''),
+    agent: agentName(p, worker),
     account: name ? name + (ambiguous ? ' (' + id + ')' : '') : id,
     status,
     branch: (worker.cwd ? worker.branch : p.branch) || 'Branch unknown',
@@ -113,12 +118,23 @@ export function MoveReview({ task, from, to, sharedBrief, history, draft, picker
   const crossAccount = (from.accountId ?? 'default') !== (to.accountId ?? 'default')
   const shared = (from.cwd || p.cwd) === (to.cwd || p.cwd)
   if (p.demo) return null
+  const previews = (
+    <>
+      {sharedBrief}
+      <MoveDeferred
+        key={JSON.stringify([p.id, task.id, from.id, to.id])}
+        task={task}
+        to={to}
+        name={agentName(p, to)}
+      />
+    </>
+  )
   const deps = (draft ?? task).deps ?? []
   const reports = deps.length ? <MoveReports key={to.id} task={task} deps={deps} picker={results} /> : null
   if (!crossAccount && shared)
     return (
       <>
-        {sharedBrief}
+        {previews}
         {(task.status === 'failed' || task.status === 'interrupted') && reports}
       </>
     )
@@ -164,7 +180,7 @@ export function MoveReview({ task, from, to, sharedBrief, history, draft, picker
         <strong>Moves with the task</strong> · {movingFields(task, draft, results)}.
       </p>
       <MoveContents task={task} draft={draft} />
-      {sharedBrief}
+      {previews}
       {reports}
       <p className="rd-muted">
         The new agent uses the shared project brief and its own instructions. Private conversation and prior
