@@ -1,3 +1,4 @@
+import { developerQuestion } from '../peerLabels'
 import { answerIdentity, type LocalAnswer } from './usePeerAnswerCheck'
 import { Inbox } from 'lucide-react'
 import { identifier } from '../../server/attempt-evidence.mjs'
@@ -43,7 +44,8 @@ export function PeerAnswerReceipt({ issue: i, local }: { issue: Issue; local?: L
         {proof && (
           <div className="rd-stack rd-tight" role="group" aria-label="Peer question">
             <div className="rd-inline rd-wrap permission-agent">
-              Asked by <OpenWorker id={proof.asker.id} />
+              {developerQuestion(proof.q) ? 'You asked on behalf of' : 'Asked by'}{' '}
+              <OpenWorker id={proof.asker.id} />
             </div>
             <div className="rd-inline rd-wrap permission-agent">
               Sent to <OpenWorker id={proof.specialist.id} />

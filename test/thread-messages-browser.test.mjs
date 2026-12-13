@@ -30,6 +30,7 @@ test('Thread Messages keeps pending receipts accessible and preserves steering d
   }
   const held = {
     ...receipt('held', 'Which build?', 1),
+    createdByUser: true,
     from: owner,
     to: other,
     kind: 'question',
@@ -84,6 +85,8 @@ test('Thread Messages keeps pending receipts accessible and preserves steering d
   assert.equal(await rows.filter({ hasText: 'Unrelated' }).count(), 0)
   assert.match(await rows.filter({ hasText: 'Which build?' }).innerText(), /QA · 222222.*On hold/s)
   assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  assert.match(await rows.filter({ hasText: 'Which build?' }).innerText(), /You for Jay/)
+  assert.doesNotMatch(await rows.filter({ hasText: 'Old response' }).innerText(), /You for/)
   await jump.press('Enter')
   assert.match(await active(), /QA · 111111.*Old response/s)
   await page.keyboard.down('Space')

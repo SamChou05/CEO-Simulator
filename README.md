@@ -390,6 +390,8 @@ In **List**, search the roster and filter by status. Counts follow the current s
 
 In **Run history**, each assignment run has the same number as in **Correspondence**. Open a reply under a run to check its receipt. One run can receive several answers. The receipt shows the current status. The brief saved with the run shows the decision revisions available at dispatch.
 
+**You for Ada → Leo** means you sent that message on Ada’s behalf. The arrow still connects Ada’s thread to Leo’s. The question and the answer have separate authors. Open the receipt to see who sent each one and how far delivery got.
+
 Open **Correspondence** on a task to see its linked messages, questions, replies and handoffs. Select a row for the delivery receipt. Choose **Show more exchanges** for earlier questions and their replies. An answer can be on its way back to the asker while the original exchange is still open. If a move, cancellation or interruption closes a question or dismisses a reply, the receipt records why. In **Map**, select the connection to see the original question’s status and the reason its reply was dismissed. Older exchanges may lack a recorded reason.
 
 If an agent starts a turn just to answer a teammate’s question, Relay can forward the final answer directly. An extra instruction, a permission request or a decision during that turn requires an explicit reply linked to the question. If no answer arrives, open the question in **Inbox**. Commentary stays out of the reply. A separate handoff to the asker can wait for the next assignment.

@@ -44,6 +44,7 @@ import { DecisionImpact } from './DecisionImpact'
 import { EffortIssue } from './EffortIssue'
 import { Proposal } from './Proposal'
 import { SharedDecisionPreview } from './SharedDecisionPreview'
+import { developerQuestion } from '../peerLabels'
 import { PeerAnswerReceipt } from './PeerAnswerReceipt'
 import { ReviewReceipt } from './ReviewReceipt'
 import { PendingRevision } from './PendingRevision'
@@ -130,6 +131,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
     if (draft.pending || check.guarding) attempted.current = true
     keepLocal(attempted.current && key && draft.text.trim() ? { key, text: draft.text } : undefined)
   }, [key, draft.text, draft.pending, check.guarding, keepLocal])
+  const askerLabel = peer && developerQuestion(peer.message) ? 'You asked on behalf of' : 'Asked by'
   const account = peer && threadAccounts(p, turnAccounts(snapshot))
   const canReply = useMemo(() => {
     if (!scope || !peer || !inboxQuestions(p).has(peer.message)) return false
@@ -260,7 +262,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
             <div className="rd-stack rd-tight rd-fill" role="group" aria-label="Peer question">
               {[peer.asker, peer.specialist].map((w) => (
                 <div key={w.id} className="rd-inline rd-wrap permission-agent">
-                  {w === peer.asker ? 'Asked by' : 'Sent to'}
+                  {w === peer.asker ? askerLabel : 'Sent to'}
                   <OpenWorker id={w.id} />
                   {account && (
                     <span className="rd-muted">

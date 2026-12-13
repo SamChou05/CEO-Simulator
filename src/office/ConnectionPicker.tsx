@@ -209,7 +209,7 @@ export function ConnectionPicker({ work, pairs, workers, close, open, initial, t
                   <Icon size={16} color={l.inbox ? undefined : colors[l.kind]} />
                   <span>
                     <strong>
-                      {peer ? (outgoing ? 'To ' : 'From ') + peer.name : l.heading}
+                      {peer && !l.byUser ? (outgoing ? 'To ' : 'From ') + peer.name : l.heading}
                       {exchange && <ExchangeAge message={exchange} />}
                     </strong>
                     <small data-receipt={l.receipt?.state}>

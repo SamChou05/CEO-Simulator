@@ -104,11 +104,11 @@ function PeerLabels({
       {jump ? (
         <button className="ac-person" onClick={() => jump(project, { kind: 'thread', id: peer.asker.id })}>
           <strong>
-            <bdi>{peer.from}</bdi>
+            <bdi>{peer.author}</bdi>
           </strong>
         </button>
       ) : (
-        <bdi>{peer.from}</bdi>
+        <bdi>{peer.author}</bdi>
       )}{' '}
       asked <bdi>{peer.to}</bdi>
     </span>
@@ -208,7 +208,7 @@ function Request({
 }) {
   const peer = peerQuestion(project, issue)
   if (peer === null) return <section className="ac-request ac-muted">Question details unavailable</section>
-  const pair = peer && peer.from + ' asked ' + peer.to
+  const pair = peer && peer.author + ' asked ' + peer.to
   const owner = guidanceTask ? recipientName(project, issue) : name(project, issue.worker)
   const worker = by(project, issue.worker)
   const review = isPermission(issue)

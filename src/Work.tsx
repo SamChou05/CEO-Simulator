@@ -815,7 +815,7 @@ export function Work({
         }))
         .filter(({ i, p, plan, record, peer }) =>
           peer
-            ? matches(i.title, p.name, i.kind, peer.from, peer.to, peer.task?.title)
+            ? matches(i.title, p.name, i.kind, peer.author, peer.to, peer.task?.title)
             : matches(i.title, record.source, p.name, label(p, i.worker), plan?.source),
         )
         .map(({ i, p, plan, impact, record, cue, peer }) => (
@@ -846,7 +846,7 @@ export function Work({
               ) : peer ? (
                 <>
                   <span style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
-                    <bdi>{peer.from}</bdi> asked <bdi>{peer.to}</bdi>
+                    <bdi>{peer.author}</bdi> asked <bdi>{peer.to}</bdi>
                   </span>
                   {peer.task && <small title={peer.task.title}>Task · {peer.task.title}</small>}
                 </>

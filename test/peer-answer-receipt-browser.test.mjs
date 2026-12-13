@@ -415,3 +415,75 @@ test('paused queue identifies only verified historical replies across a batch an
   assert.deepEqual(await events(), [])
   assert.deepEqual(errors, [])
 })
+
+test('the question author is independent of who answered on both sides of an escalation', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 640 })
+  const { p, question, reply, issue } = fixture()
+  question.createdByUser = true
+  const show = async (project, id = issue.id) => {
+    const panel = { kind: id === issue.id ? 'issue' : 'message', id }
+    await page.evaluate(
+      ([p, panel]) => window.show([p, panel, { projects: [p], online: true, signedIn: true }]),
+      [project, panel],
+    )
+    const body = page.locator('.rd-body')
+    assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    return body.innerText()
+  }
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const events = () => page.evaluate(() => window.events.splice(0))
+  const pending = structuredClone(p)
+  pending.notes = []
+  pending.messages.shift()
+  const [q] = pending.messages
+  delete q.actedByUser
+  delete q.actedAt
+  delete q.result
+  Object.assign(q, { state: 'received', receivedAt: 3 })
+  delete pending.issues[0].closed
+  pending.issues[0].answerVersion = 'a'.repeat(64)
+  pending.tasks[0].assignmentVersion = 'b'.repeat(64)
+  assert.match(await show(pending), /You asked on behalf of\s+Engineer · A\s+Sent to\s+Engineer · B/)
+  await page.getByRole('textbox', { name: /Replies to Engineer · A on behalf of Engineer · B/ }).waitFor()
+  await button('Review message').press('Enter')
+  assert.deepEqual(await events(), [{ kind: 'message', id: question.id }])
+  assert.match(await show(pending, question.id), /You asked on behalf of Engineer · A/)
+  await button('Answer question').press('Enter')
+  await page.getByRole('textbox', { name: 'Reply to Engineer · A on behalf of Engineer · B' }).waitFor()
+  assert.deepEqual(await events(), [])
+
+  assert.match(await show(p), /You asked on behalf of\s+Engineer · A[\s\S]*You recorded this answer/)
+  assert.match(
+    await show(p, question.id),
+    /You asked on behalf of Engineer \(A\)[\s\S]*You recorded this answer/,
+  )
+  await button('View reply').press('Enter')
+  assert.deepEqual(await events(), [{ kind: 'message', id: reply.id }])
+  assert.match(
+    await show(p, reply.id),
+    /You answered on behalf of Engineer \(B\)[\s\S]*You asked on behalf of Engineer \(A\)/,
+  )
+  await button('View original question').press('Enter')
+  assert.deepEqual(await events(), [{ kind: 'message', id: question.id }])
+
+  for (const value of [undefined, false, 'true']) {
+    question.createdByUser = value
+    for (const id of [issue.id, question.id, reply.id])
+      assert.doesNotMatch(await show(p, id), /You asked on behalf of/)
+  }
+  question.createdByUser = true
+  question.actedByUser = reply.createdByUser = false
+  p.workers[0].name = 'Renamed'
+  assert.match(await show(p), /You asked on behalf of\s+Renamed[\s\S]*Reply from Engineer/)
+  const linked = await show(p, reply.id)
+  assert.match(linked, /You asked on behalf of Renamed/)
+  assert.doesNotMatch(linked, /You answered on behalf of/)
+  p.workers.push({ ...p.workers[0] })
+  for (const id of [issue.id, question.id, reply.id])
+    assert.doesNotMatch(await show(p, id), /You asked on behalf of/)
+  assert.deepEqual(await events(), [])
+  assert.deepEqual(errors, [])
+})
