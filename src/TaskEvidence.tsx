@@ -66,19 +66,21 @@ function ownsRun(p: Props['p'], attempt: Attempt) {
 
 // A review can show only the receiving attempt. Resolve the recorded source
 // in that same task, never by the current owner or the nearest timestamp.
-function moveSource(p: Props['p'], attempt: Attempt) {
+function moveSource(p: Props['p'], attempt: Attempt, commandTask?: string) {
   const note = attempt.moveNote
   if (!note?.attempt || !note.worker || note.worker !== attempt.worker) return
   const task = p.tasks.find((task) => task.attempts?.includes(attempt))
   const history = task?.attempts
-  if (!task || !history) return
+  if (!task || !history || (commandTask && task.id !== commandTask)) return
   const runs = [...p.tasks, ...(p.messages ?? [])].flatMap((row) => row.attempts ?? [])
   // Native turn IDs can repeat across profiles. Both ends of this link
   // are Relay attempt IDs, so only those IDs must be unique here.
   const source = unique(runs, note.attempt)
   if (
     !source ||
-    ((note.skipDeferred !== undefined || note.holdForBrief !== undefined) &&
+    ((note.skipDeferred !== undefined ||
+      note.onlyDeferred !== undefined ||
+      note.holdForBrief !== undefined) &&
       (p.demo || task.planOnly || !identifier(task.id) || !ownsRun(p, source) || !ownsRun(p, attempt))) ||
     unique(p.tasks, task.id) !== task ||
     unique(runs, attempt.id) !== attempt ||
@@ -93,6 +95,17 @@ function moveSource(p: Props['p'], attempt: Attempt) {
       (!timestamp(source.endedAt) || source.endedAt < source.startedAt || source.endedAt > attempt.startedAt))
   )
     return
+  if (note.onlyDeferred !== undefined) {
+    // A failed bind can intervene, but the choice cannot span a different
+    // recipient or another submission of the moved assignment.
+    const between = history.slice(history.indexOf(source) + 1, history.indexOf(attempt))
+    if (
+      ('planning' in source && source.planning) ||
+      ('planning' in attempt && attempt.planning) ||
+      between.some((prior) => prior.worker !== attempt.worker || prior.turn || prior.moveNote)
+    )
+      return
+  }
   return source
 }
 
@@ -108,32 +121,49 @@ function omittedIds(ids?: string[]) {
   return ids
 }
 
-// A local queue choice is consumed before turn/start is acknowledged.
-// Only the saved count describes this dispatch, even if the queue has since emptied.
-function queueReceipt(attempt: Attempt, source?: Attempt) {
+// The dispatch and its selected subset are historical. Only the current
+// message receipt can link an attachment to this particular Relay attempt.
+function moveInfo(p: Props['p'], attempt: Attempt, commandTask?: string) {
+  const note = attempt.moveNote
+  const source = note && moveSource(p, attempt, commandTask)
+  const queue = note?.skipDeferred !== undefined || note?.onlyDeferred !== undefined
+  const valid = queue
+    ? !!source &&
+      attempt.skippedDeferred !== undefined &&
+      matchesDeferredChoice(note, attempt.skippedDeferred, attempt.deferred)
+    : attempt.skippedDeferred === undefined
+  return { source, queue, valid }
+}
+
+function queueReceipt(attempt: Attempt) {
+  const selected = attempt.moveNote?.onlyDeferred
   const count = attempt.skippedDeferred
-  if (
-    !source ||
-    attempt.moveNote?.skipDeferred !== true ||
-    count === undefined ||
-    !matchesDeferredChoice(attempt.moveNote, count) ||
-    (attempt.deferred !== undefined && (!Array.isArray(attempt.deferred) || attempt.deferred.length))
-  )
-    return 'Deferred message count unavailable'
+  if (selected) {
+    const included = attempt.deferred?.length ?? 0
+    return `${selected.length} selected · ${included} included at dispatch · ${count} left for later`
+  }
   return count + (count === 1 ? ' message' : ' messages') + ' left for later at dispatch'
 }
 
-function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt: Attempt }) {
+function MoveReceipt({
+  p,
+  open,
+  attempt,
+  move,
+}: Pick<Props, 'p' | 'open'> & { attempt: Attempt; move: ReturnType<typeof moveInfo> }) {
   const note = attempt.moveNote
   if (!note) return null
-  const source = moveSource(p, attempt)
+  const { source, queue, valid } = move
   const owner = source && unique(p.workers, source.worker)
-  const queue = note.skipDeferred !== undefined
   const guarded = note.holdForBrief === true
   const localChoice = guarded || queue
   const destination = note.worker && note.worker === attempt.worker && (!localChoice || ownsRun(p, attempt))
   const confirmed =
-    destination && typeof attempt.turn === 'string' && attempt.turn.trim() && (!localChoice || !!source)
+    destination &&
+    valid &&
+    typeof attempt.turn === 'string' &&
+    attempt.turn.trim() &&
+    (!localChoice || (!!source && identifier(attempt.turn)))
   const audit =
     note.atMove !== undefined &&
     confirmed &&
@@ -174,7 +204,7 @@ function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt
             <span className="rd-muted">{confirmed ? 'Delivery confirmed' : 'Delivery unconfirmed'}</span>
           </>
         )}
-        {queue && <span>{queueReceipt(attempt, source)}</span>}
+        {queue && <span>{valid ? queueReceipt(attempt) : 'Deferred message count unavailable'}</span>}
         {guarded && (
           <span>
             {matched
@@ -267,6 +297,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   // "You" or to a different worker with a reused name.
   const owners = new Map<string, Worker | undefined>()
   for (const w of p.workers) owners.set(w.id, owners.has(w.id) ? undefined : w)
+  const history = recent.map((attempt) => ({ attempt, move: moveInfo(p, attempt, commandTask) }))
   const lookup = recent.some((a) => a.deferred?.length) ? deferredAttachments(p) : undefined
   function attachments(a: Attempt) {
     if (a.deferred === undefined || a.moveNote?.skipDeferred === true) return null
@@ -340,7 +371,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
         </span>
         <ChevronRight size={15} />
       </summary>
-      {recent.map((a) => (
+      {history.map(({ attempt: a, move }) => (
         <article key={a.id} className="rd-stack rd-tight" data-attempt={a.id} tabIndex={-1}>
           <div className="rd-inline rd-space">
             <span className="rd-name" title={a.worker}>
@@ -362,7 +393,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
               {a.settings.effort && ' · ' + a.settings.effort + ' reasoning'}
             </span>
           )}
-          {a.moveNote && <MoveReceipt p={p} open={open} attempt={a} />}
+          {a.moveNote && <MoveReceipt p={p} open={open} attempt={a} move={move} />}
           {a.goal?.text && (
             <details>
               <summary>Worker goal at dispatch · v{a.goal.revision}</summary>
@@ -386,7 +417,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
             </p>
           )}
           {checkEvidence(a)}
-          {attachments(a)}
+          {move.valid && attachments(a)}
           {(a.concurrent || a.shared) && (
             <p className="rd-muted rd-inline">
               <TriangleAlert size={14} />

@@ -67,7 +67,7 @@ import { answerVersion } from './answer-version.mjs'
 import { resolveGroup, recordAnswer, answerLocally } from './decisions.mjs'
 import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from './delivery.mjs'
 import { waitActivity } from './wait-activity.mjs'
-import { checkDeferred, deferredFor, dismissDeferred } from './deferred-messages.mjs'
+import { checkDeferred, deferredFor, dismissDeferred, selectDeferred } from './deferred-messages.mjs'
 import { peerGuardIssues, prunePeerGuards } from './peer-guard.mjs'
 import { checkManualTarget, checkToolTarget } from './delegation-target.mjs'
 import { delegationPrerequisites, rememberDelegationScope } from './delegation-deps.mjs'
@@ -848,8 +848,8 @@ export class Coordinator {
       // Freeze the eligible set after binding and checkout checks. Only
       // a regular assignment consumes a pending reassignment choice.
       const queued = t && !r.planning ? deferredFor(p, w.id, t) : []
-      const skip = !m && !r.planning && t?.moveNote?.worker === w.id && t.moveNote.skipDeferred === true
-      const deferred = skip ? [] : queued
+      const choice = !m && !r.planning && t?.moveNote?.worker === w.id ? t.moveNote : undefined
+      const { deferred, skippedDeferred } = selectDeferred(queued, choice)
       // Bind the role and recipients before awaiting turn/start. Promoting a
       // subtask's owner cannot grant a fresh delegation allowance.
       if (t && !t.parent && w.lead && !r.planning) {
@@ -869,12 +869,7 @@ export class Coordinator {
       )
       attempt.brief = briefReceipt(p)
       delete r.reservingQuestion
-      saveDispatch(this, p, w, {
-        fresh,
-        attempt,
-        deferred,
-        skippedDeferred: skip ? queued.length : undefined,
-      })
+      saveDispatch(this, p, w, { fresh, attempt, deferred, skippedDeferred })
       const pending = []
       this.accepting.set(r, pending)
       const { turn } = await this.transport(w).rpc('turn/start', {
@@ -1855,7 +1850,9 @@ export class Coordinator {
     )
     check(!Object.hasOwn(a, 'omitResults'), 'Select prerequisite results in the reassignment note.')
     check(
-      !Object.hasOwn(a, 'skipDeferred') && !Object.hasOwn(a, 'skippedDeferred'),
+      !Object.hasOwn(a, 'skipDeferred') &&
+        !Object.hasOwn(a, 'onlyDeferred') &&
+        !Object.hasOwn(a, 'skippedDeferred'),
       'Choose how to handle queued messages in Reassign.',
     )
     check(

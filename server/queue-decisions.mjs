@@ -3,7 +3,8 @@ import { usageWaits } from './usage/budget.mjs'
 import { reviewedCancellations } from './dependency-review.mjs'
 import { reviewReceipt } from './project-notes.mjs'
 import { revisionReceipt } from './attempt-evidence.mjs'
-import { checkAssignmentVersion } from './assignment-version.mjs'
+import { canOmitOverlap } from './overlap-report.mjs'
+import { checkAssignmentVersion, requireAssignmentVersion } from './assignment-version.mjs'
 import { includesDelivery, resumeTask, retireStaleReplies } from './delivery.mjs'
 import { dismissStoppedQuestions } from './stop.mjs'
 import { resolvePeerGuard } from './peer-guard.mjs'
@@ -139,8 +140,19 @@ export function resolveQueueIssue(c, live, w, issue, a, answer) {
       }
       Object.assign(i, review)
     } else if (i.kind === 'overlap') {
-      if (answer === 'Wait') t.deps = revisedDeps(p, t, [...t.deps, i.other])
-      else {
+      const omit = answer === 'Wait without excerpt'
+      if (omit || answer === 'Wait') {
+        if (omit) {
+          check(
+            a.expectedOther === i.other && canOmitOverlap(p, i, t),
+            'This file conflict or handoff changed. Review the current assignment.',
+          )
+          requireAssignmentVersion(t, a)
+          const note = t.moveNote
+          t.moveNote = { ...note, omitResults: [...(note.omitResults ?? []), i.other] }
+        }
+        t.deps = revisedDeps(p, t, [...t.deps, i.other])
+      } else {
         check(answer === 'Proceed', 'Choose whether to wait')
         t.allowOverlap = true
       }

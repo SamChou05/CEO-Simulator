@@ -70,6 +70,7 @@ export type MoveNote = {
   previewMatched?: true
   omitResults?: string[]
   skipDeferred?: true
+  onlyDeferred?: string[]
   evidence?: import('../server/move-evidence.mjs').MoveEvidence[]
   attempt: string
   worker: string
@@ -176,6 +177,7 @@ export type Task = {
   review?: boolean
 }
 export type Issue = {
+  other?: string
   answerVersion?: string
   recoveredReview?: string
   cancelledPrerequisites?: string[]

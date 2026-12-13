@@ -34,10 +34,7 @@ export function saveDispatch(c, p, w, submission) {
       // After interruption the same task can be edited in place. Only a
       // dispatch-time binding can prove which assignment Codex received.
       const task = w.run.task && !w.run.delivery && p.tasks.find((t) => t.id === w.run.task)
-      if (
-        !matchesDeferredChoice(task?.moveNote, skippedDeferred) ||
-        (skippedDeferred !== undefined && deferred.length)
-      )
+      if (!matchesDeferredChoice(task?.moveNote, skippedDeferred, attempt.deferred))
         throw new Error('The queued message selection changed before dispatch.')
       // Commit consumption with the attempt. A failed bind leaves the note
       // pending. A lost turn/start reply must never cause automatic replay.
@@ -54,6 +51,8 @@ export function saveDispatch(c, p, w, submission) {
       if (task && w.codex && !attempt.planning && !attempt.deferred) {
         attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
         if (skippedDeferred !== undefined) attempt.recovery.skippedDeferred = skippedDeferred
+        if (attempt.moveNote?.onlyDeferred)
+          attempt.recovery.onlyDeferred = requestDigest(attempt.moveNote.onlyDeferred)
         // The user prompt names only the count. Bind the exact selection
         // locally so a different subset of the same size can't reconcile.
         if (attempt.moveNote?.omitResults)

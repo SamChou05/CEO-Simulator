@@ -112,3 +112,29 @@ test('a queued-message choice and dispatch count commit and roll back with the s
   )
   assert.equal(persist.mock.callCount(), 1)
 })
+
+test('a saved filter cannot reserve a different subset or an impossible queue count', (t) => {
+  const { project, task } = fixture()
+  task.moveNote.onlyDeferred = ['one', 'two']
+  const attempt = task.attempts.at(-1)
+  const [worker] = project.workers
+  const host = { persist: t.mock.fn(), changed: t.mock.fn() }
+  const before = structuredClone(project)
+  for (const [ids, skippedDeferred] of [
+    [['other'], 0],
+    [['two', 'one'], 0],
+    [['one', 'one'], 0],
+    [['one'], 8],
+    [['one'], undefined],
+  ]) {
+    const deferred = ids.map((id) => ({ id }))
+    assert.throws(
+      () => saveDispatch(host, project, worker, { attempt, deferred, skippedDeferred }),
+      (err) => /selection changed/.test(err.cause?.message),
+    )
+    assert.deepEqual(project, before)
+    assert.ok(deferred.every((m) => !m.attempt))
+  }
+  assert.equal(host.persist.mock.callCount(), 0)
+  assert.equal(host.changed.mock.callCount(), 0)
+})

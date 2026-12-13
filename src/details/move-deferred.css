@@ -24,3 +24,13 @@
   padding-top: 8px;
   border-top: 1px solid var(--rd-line);
 }
+
+.rd .rd-move-deferred > button {
+  margin-bottom: 6px;
+}
+.rd .rd-move-selection {
+  font-size: 12px;
+  line-height: 1.5;
+  margin-block: 4px;
+  overflow-wrap: anywhere;
+}

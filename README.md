@@ -418,6 +418,8 @@ The new owner gets the assignment, relevant project context and prerequisite res
 
 For a failed or interrupted assignment, open **Reassign → Preview prerequisite results** and clear **Include excerpt** on any completed prerequisite to leave its excerpt out of the new agent’s first attempt. You can do this without writing a note. The task still waits for every dependency and required commit. The agent still sees which tasks supplied the results. Copies in other references or conversations are unchanged.
 
+If a file conflict appears before the new agent starts, **Wait for task** adds the other task as a prerequisite and can include its result. For an ordinary reassignment with a pending note or sharing options, **Wait without excerpt** keeps the same dependency and leaves the new result excerpt out of the first attempt. The agent still sees the source task. If the prerequisite is cancelled, Relay asks how to proceed.
+
 If you remove a prerequisite and add it back before the same agent’s first attempt, Relay still withholds the excerpt you excluded. The choice follows the prerequisite ID through edits and restarts. It never transfers to another agent. Relay uses the selection when it submits the first attempt, even if Codex never confirms receipt. Run history lists only the exclusions that applied to that attempt. Resuming after that attempt restores normal sharing. The original thread retains its private conversation. An interrupted or failed attempt can leave changes behind. The recipient gets a reminder to inspect the checkout and verify uncertain actions. Each turn requires its own permissions. Both agents can see edits in a shared checkout. A move between worktrees does not copy uncommitted files.
 
 For interrupted or failed work moving between different checkouts, choose **Compare checkouts** while both agents are idle. Relay shows each branch, commit and local edit status. It checks whether the destination history includes the current source commit and, when recorded, the commit at the end of the last attempt. A missing final observation stays unknown. **Refresh comparison** after integrating changes.
@@ -479,9 +481,15 @@ In chat and the task composer, open **Incoming context** to inspect deferred mes
 
 When you move a task in **Reassign** or **Edit**, expand **Queued messages** to see which messages are ready for that agent. Inspect each receipt without leaving your draft. Another task may start first. After dispatch, open **Run history** to see what actually arrived. A lost start confirmation can leave a message on two attempts after an explicit retry. Only the confirmed attempt links back from the receipt.
 
-For failed or interrupted work, **Reassign** offers **Leave queued messages for later** when the recipient has messages ready. Check it to skip the queue for the first attempt, including messages that arrive before it starts. This leaves the messages in order for another eligible task or **Resume**. No extra turn starts. Immediate messages still arrive. Prerequisite results and existing conversation history are separate.
+When reassigning a failed or interrupted task, you can control which queued messages attach to the first attempt. These options apply to ordinary assignments.
 
-**Run history** shows how many messages the attempt left for later. A connection or storage failure before Relay records the start keeps the choice pending. If Relay records the start but loses confirmation, check the conversation before retrying. The next attempt can receive the messages.
+- Open **Queued messages → Limit to messages shown**. Clear the checkbox for any message you want to leave for later. Even if you keep every message checked, new arrivals stay out of this attempt.
+- Choose **Leave queued messages for later** to skip all eligible messages, including new arrivals. You can choose this with an empty queue.
+- Keep normal delivery to include whatever is ready when the task starts.
+
+Relay checks your selection again when you save. If a selected message disappears, review the queue again. Saving a selection does not reserve messages. Another task can receive them first. The recipient can still see its earlier conversation, including messages from those tasks. Immediate messages and prerequisite results follow their own rules.
+
+**Run history** shows how many messages you selected, how many Relay included at dispatch and how many it left for later. Open an attached message for its receipt. A connection or storage failure before Relay records the start keeps the choice pending. If Relay records the start but loses confirmation, check the conversation before retrying. **Resume** after a recorded attempt restores normal delivery.
 
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn. You can dismiss an unassigned item from its message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 

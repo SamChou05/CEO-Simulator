@@ -90,7 +90,7 @@ test('a keyboard-only move can leave messages for later even when the queue drai
   await start()
   assert.ok(!(await skip.isChecked()))
   const label = skip.locator('..')
-  assert.match(await label.innerText(), /this attempt only.*later arrivals.*resume/s)
+  assert.match(await label.innerText(), /this attempt only.*later arrivals.*resume.*history stays visible/s)
   assert.ok(
     await label.evaluate(
       (el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth,
@@ -176,6 +176,10 @@ test('recipient, profile and Relay attempt changes reset the option even when pr
   await skip.check()
   task.attempts.push({ ...source, id: 'replacement', startedAt: 6, endedAt: 7 })
   await show()
+  await ui.page.getByText('The assignment changed. Review it again.').waitFor()
+  assert.equal(await ui.send.count(), 0)
+  await start()
+  await select.selectOption('Cam')
   assert.ok(!(await skip.isChecked()))
   const sent = await submit()
   assert.equal(sent.worker, 'Cam')
@@ -251,4 +255,139 @@ test('skip-only pending state has no fabricated note and a consumed choice warns
   await show()
   assert.equal(await warning.count(), 0)
   assert.deepEqual(await page.evaluate(() => window.events), [])
+})
+
+test('keyboard limits one move to reviewed IDs in queue order and excludes new arrivals', async (t) => {
+  const ui = await setup(t, 'failed')
+  if (!ui) return
+  const { p, page, button, start, skip, submit, show } = ui
+  const row = (id) => ({ ...message('Ben'), id })
+  p.messages = ['third', 'second', 'first'].map(row)
+  p.brief = { goals: 'Private goals' }
+  await start()
+  await page.getByText('Preview shared brief and decisions').click()
+  await page.getByRole('checkbox', { name: 'Pause if shared guidance changes' }).check()
+  await page.getByText('Add continuation note').click()
+  await page.getByLabel('Remaining work', { exact: true }).fill('Retest')
+  const summary = page.locator('summary').filter({ hasText: 'Queued messages for' })
+  await summary.press('Enter')
+  await button('Limit to messages shown').press('Enter')
+  const items = page.getByRole('checkbox', { name: /Include message/ })
+  assert.equal(await items.count(), 3)
+  await items.nth(1).press('Space')
+  await items.first().press('Space')
+  await items.first().press('Space')
+  p.messages.unshift(row('new'))
+  await show()
+  assert.equal(await items.count(), 4)
+  assert.ok(!(await items.last().isChecked()))
+  assert.ok(!(await skip.isChecked()))
+  assert.ok(await page.locator('.modal').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await summary.press('Enter')
+  await page.getByText(/Only 2 selected.*Another task.*history stays visible/s).waitFor()
+  await skip.check()
+  p.messages.unshift(row('newer'))
+  await show()
+  await skip.uncheck()
+  await page.getByText(/Only 2 selected/).waitFor()
+  const sent = await submit()
+  assert.deepEqual(sent.moveNote, {
+    attempt: 'source',
+    onlyDeferred: ['first', 'third'],
+    remaining: 'Retest',
+    holdForBrief: true,
+  })
+  assert.doesNotMatch(JSON.stringify(sent), /Private/)
+})
+
+test('stale, duplicate and empty selections require explicit recovery, even while collapsed', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { p, page, start, button, show, send, skip, submit } = ui
+  const row = { ...message('Ben'), id: 'single' }
+  p.messages = [row]
+  await start()
+  const summary = page.locator('summary').filter({ hasText: 'Queued messages for' })
+  await summary.click()
+  await button('Limit to messages shown').click()
+  const pick = page.getByRole('checkbox', { name: /Include message/ })
+  await pick.uncheck()
+  assert.ok(await send.isDisabled())
+  await button('Select all shown').click()
+  assert.ok(await send.isEnabled())
+  await summary.click()
+  p.activityStale = true
+  await show()
+  assert.ok(await send.isDisabled())
+  delete p.activityStale
+  p.messages.push({ ...row, to: 'Cam' })
+  await show()
+  assert.ok(await send.isDisabled())
+  p.messages = [{ ...row, attempt: 'other' }]
+  await show()
+  assert.ok(await send.isDisabled())
+  await page.getByText(/Message selection unavailable/).waitFor()
+  p.messages = []
+  await show()
+  assert.ok(await send.isDisabled())
+  await button('Use normal delivery').press('Enter')
+  assert.ok(await send.isEnabled())
+  assert.match(await skip.locator('..').innerText(), /None queued/)
+  await skip.press('Space')
+  assert.deepEqual((await submit()).moveNote, { attempt: 'source', skipDeferred: true })
+})
+
+test('a new failed attempt between snapshots cannot reopen the entire queue', async (t) => {
+  const ui = await setup(t, 'failed')
+  if (!ui) return
+  const { page, p, task, source, start, show, button, send } = ui
+  await start()
+  await page.locator('summary').filter({ hasText: 'Queued messages for' }).click()
+  await button('Limit to messages shown').click()
+  task.attempts.push({ ...source, id: 'retry', startedAt: 6, endedAt: 7 })
+  p.messages.unshift({ ...message('Ben'), id: 'late' })
+  await show()
+  await page.getByText('The assignment changed. Review it again.').waitFor()
+  assert.equal(await send.count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+})
+
+test('a selected queue never follows another recipient or profile', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { p, page, start, button, show, select, submit } = ui
+  await start()
+  const limit = async () => {
+    await page.locator('summary').filter({ hasText: 'Queued messages for' }).click()
+    await button('Limit to messages shown').click()
+  }
+  await limit()
+  await select.selectOption('Cam')
+  assert.equal(await button('Use normal delivery').count(), 0)
+  await limit()
+  p.workers[2].missionVersion = 'changed'
+  await show()
+  await select.selectOption('Cam')
+  assert.equal(await button('Use normal delivery').count(), 0)
+  assert.ok(!Object.hasOwn(await submit(), 'moveNote'))
+})
+
+test('pending subsets identify reviewed IDs without copying bodies and warn on Resume', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, task, show, source } = ui
+  const moveNote = { worker: 'Ben', attempt: source.id, onlyDeferred: ['message-Ben', 'gone'] }
+  Object.assign(task, { worker: 'Ben', moveNote })
+  await show()
+  const pending = page.getByRole('region', { name: 'Pending reassignment options' })
+  await pending.getByText(/Only selected queued messages/).click()
+  assert.match(await pending.innerText(), /still eligible.*message-Ben, gone/s)
+  assert.doesNotMatch(await pending.innerText(), /Private queue|Continuation note/)
+  task.moveNote = { ...moveNote, onlyDeferred: 'invalid' }
+  await show()
+  await pending.getByText('Queued message selection unverified.').waitFor()
+  delete task.moveNote
+  task.attempts.push({ ...source, id: 'received', worker: 'Ben', moveNote, skippedDeferred: 0 })
+  await show()
+  await page.getByText(/Resume can receive queued messages/).waitFor()
 })

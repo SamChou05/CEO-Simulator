@@ -70,6 +70,11 @@ async function interrupted(t, { restart = true, review = false, moveNote, deferr
     const ada = p.workers[1]
     await c.finish(p, ada, { id: ada.run.turn, status: 'failed' })
     if (deferred) await act('message', { to: 'June', kind: 'message', defer: true, text: deferred })
+    if (moveNote.onlyDeferred) {
+      await act('pause', { paused: true })
+      for (const key of moveNote.onlyDeferred)
+        await act('message', { key, to: 'June', kind: 'message', defer: true, text: 'Withdrawn note' })
+    }
     const [view] = c.snapshot().projects
     const [failed] = view.tasks
     await act('reassign', {
@@ -82,6 +87,12 @@ async function interrupted(t, { restart = true, review = false, moveNote, deferr
       expectedTurnId: null,
       moveNote: { ...moveNote, attempt: failed.attempts[0].id },
     })
+    // An ordinary interrupted turn can be inspected when the selected
+    // messages were dismissed before the recipient started.
+    if (moveNote.onlyDeferred) {
+      for (const key of moveNote.onlyDeferred) await act('dismissDeferred', { id: key })
+      await act('pause', { paused: false })
+    }
     await flush()
   }
   assert.equal(c.projects[0].workers[0].run?.turn, turn)
@@ -634,6 +645,29 @@ test('Check turn after restart verifies the local queue choice without adding it
   await f.commit(report.review)
   assert.equal(task.result, f.final.text)
   assert.equal(task.status, 'blocked')
+  assert.equal(attempt.recoveredItem, f.final.id)
+})
+
+test('Check turn binds even a drained selection to the exact reviewed IDs after restart', async (t) => {
+  const first = id()
+  const f = await interrupted(t, { moveNote: { onlyDeferred: [first] } })
+  const [task] = f.p.tasks
+  const attempt = task.attempts.at(-1)
+  assert.equal(attempt.skippedDeferred, 0)
+  assert.equal(attempt.deferred, undefined)
+  assert.equal(f.input.content[0].text, task.title)
+  const report = await f.preview()
+  assert.ok(report.eligible, report.reason)
+  for (const other of [[id()], [], undefined]) {
+    attempt.moveNote.onlyDeferred = other
+    assert.equal((await f.preview()).eligible, false)
+    await assert.rejects(f.commit(report.review))
+  }
+  attempt.moveNote.onlyDeferred = [first]
+  const refreshed = await f.preview()
+  assert.ok(refreshed.eligible, refreshed.reason)
+  await f.commit(refreshed.review)
+  assert.equal(task.result, f.final.text)
   assert.equal(attempt.recoveredItem, f.final.id)
 })
 

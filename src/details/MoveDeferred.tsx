@@ -1,14 +1,41 @@
 import { useId, useMemo, useState } from 'react'
 import { previewDeferred } from '../../server/deferred-context.mjs'
+import { deferredQueue } from '../../server/deferred-messages.mjs'
 import { timestamp } from '../../server/attempt-evidence.mjs'
 import { deliveryLabel, priorReceipt } from '../messageDelivery'
 import { unique } from '../records'
-import type { Message, Task, Worker } from '../types'
+import type { Message, Project, Task, Worker } from '../types'
 import { usePanel } from './context'
 import { date, kinds } from './format'
 import './move-deferred.css'
 
-export type QueueChoice = { checked: boolean; disabled: boolean; change: (value: boolean) => void }
+export type QueueFilter = 'skip' | string[]
+export type QueueChoice = {
+  rows: ReturnType<typeof previewDeferred>
+  filter?: QueueFilter
+  disabled: boolean
+  stale: boolean
+  change: (filter?: QueueFilter) => void
+}
+
+// Match IDs in delivery order. Arrivals may join the preview without joining
+// the selection. Missing or reordered items require another explicit choice.
+export function reviewQueue(
+  p: Project,
+  task: Task,
+  to: Worker,
+  filter: QueueFilter | undefined,
+  disabled: boolean,
+  change: QueueChoice['change'],
+): QueueChoice {
+  const rows = previewDeferred(p, to.id, task)
+  const ids = Array.isArray(filter) ? filter : undefined
+  const current = ids && rows?.filter((row) => ids.includes(row.id))
+  const stale = ids
+    ? current?.length !== ids.length || current.some((row, i) => row.id !== ids[i])
+    : filter === 'skip' && !rows
+  return { rows, filter, stale, disabled, change }
+}
 type Props = { task: Task; to: Worker; name: string; choice?: QueueChoice }
 type Entry = Pick<Message, 'id' | 'kind' | 'text' | 'files' | 'remaining'> & {
   from: string
@@ -45,13 +72,31 @@ function Receipt({ id, recipient, number }: { id: string; recipient: string; num
   )
 }
 
-function Queue({ rows, name, to }: Pick<Props, 'name' | 'to'> & { rows: readonly Entry[] }) {
+function Queue({
+  rows,
+  name,
+  to,
+  choice,
+}: Pick<Props, 'name' | 'to' | 'choice'> & { rows: readonly Entry[] }) {
+  const selected = Array.isArray(choice?.filter) ? choice.filter : undefined
+  const ids = rows.map((row) => row.id)
   const [expanded, setExpanded] = useState(false)
   return (
     <details className="rd-move-deferred" onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>
         Queued messages for <bdi>{name}</bdi> ({rows.length})
       </summary>
+      {expanded && choice && (
+        <button
+          key={JSON.stringify(ids)}
+          className="rd-link"
+          type="button"
+          disabled={choice.disabled}
+          onClick={() => choice.change(ids)}
+        >
+          {selected ? 'Select all shown' : 'Limit to messages shown'}
+        </button>
+      )}
       {expanded && (
         <section
           className="rd-stack rd-tight"
@@ -65,9 +110,24 @@ function Queue({ rows, name, to }: Pick<Props, 'name' | 'to'> & { rows: readonly
           </p>
           {rows.map(({ id, kind, from, text, files, remaining, separateCheckout }, index) => (
             <article key={id} className="rd-stack rd-tight">
-              <strong>
-                {index + 1}. {kinds[kind] || kind} from <bdi>{from}</bdi>
-              </strong>
+              <label className="rd-check">
+                {selected && choice && (
+                  <input
+                    type="checkbox"
+                    aria-label={'Include message ' + (index + 1) + ' from ' + from}
+                    checked={selected.includes(id)}
+                    disabled={choice.disabled || choice.stale}
+                    onChange={(e) =>
+                      choice.change(
+                        ids.filter((key) => (key === id ? e.target.checked : selected.includes(key))),
+                      )
+                    }
+                  />
+                )}
+                <strong>
+                  {index + 1}. {kinds[kind] || kind} from <bdi>{from}</bdi>
+                </strong>
+              </label>
               {separateCheckout && (
                 <p className="rd-muted">
                   Separate checkout · <bdi>{separateCheckout}</bdi>. Changes may be missing here.
@@ -104,7 +164,12 @@ function Queue({ rows, name, to }: Pick<Props, 'name' | 'to'> & { rows: readonly
 export function MoveDeferred({ task, to, name, choice }: Props) {
   const { p } = usePanel()
   const hint = useId()
-  const rows = useMemo(() => previewDeferred(p, to.id, task), [p, to.id, task])
+  const rows = useMemo(
+    () => (choice ? choice.rows : previewDeferred(p, to.id, task)),
+    [choice, p, to.id, task],
+  )
+  const selected = Array.isArray(choice?.filter) ? choice.filter : undefined
+  const empty = choice && rows?.length === 0 && !deferredQueue(p, to.id).held.length
   return (
     <>
       {!rows ? (
@@ -112,23 +177,51 @@ export function MoveDeferred({ task, to, name, choice }: Props) {
           Queued messages unverified. Wait for a fresh project snapshot.
         </p>
       ) : rows.length ? (
-        <Queue rows={rows} to={to} name={name} />
+        <Queue rows={rows} to={to} name={name} choice={choice} />
       ) : null}
-      {choice && (!!rows?.length || choice.checked) && (
+      {selected && choice && (
+        <div className="rd-move-selection">
+          {choice.stale ? (
+            <p role="alert" className="rd-warn">
+              Message selection unavailable. Review the queue and choose again.
+            </p>
+          ) : !selected.length ? (
+            <p role="alert" className="rd-warn">
+              Select at least one message or change delivery below.
+            </p>
+          ) : (
+            <p role="status">
+              Only {selected.length} selected · Only these messages can attach on this attempt. Later arrivals
+              stay queued. Another task may receive messages first. Earlier conversation history stays
+              visible.
+            </p>
+          )}
+          <button
+            type="button"
+            className="rd-link"
+            disabled={choice.disabled}
+            onClick={() => choice.change()}
+          >
+            Use normal delivery
+          </button>
+        </div>
+      )}
+      {choice && (!!rows?.length || empty || choice.filter === 'skip' || (rows && selected)) && (
         <label className="rd-check">
           <input
             type="checkbox"
             aria-label="Leave queued messages for later"
             aria-describedby={hint}
-            checked={choice.checked}
+            checked={choice.filter === 'skip'}
             disabled={choice.disabled}
-            onChange={(event) => choice.change(event.target.checked)}
+            onChange={(event) => choice.change(event.target.checked ? 'skip' : undefined)}
           />
           <span className="rd-fill rd-stack rd-tight">
             Leave queued messages for later
             <span id={hint} className="rd-muted">
-              Skip them for this attempt only, including later arrivals before it starts. The next eligible
-              task or resume can receive them.
+              {empty && 'None queued right now. '}Skip eligible messages for this attempt only, including
+              later arrivals before it starts. The next eligible task or resume can receive them. Earlier
+              conversation history stays visible.
             </span>
           </span>
         </label>

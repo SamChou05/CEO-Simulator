@@ -6,11 +6,43 @@ import { handoffClaim } from './handoff-evidence.mjs'
 const maxItems = 8
 const maxBytes = 16 * 1024
 
+export function validDeferredSelection(ids) {
+  return (
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.length <= maxItems &&
+    new Set(ids).size === ids.length &&
+    ids.every(validDeferredId)
+  )
+}
+
 // Absence means normal delivery. Zero records an explicit one-turn
 // choice even if another assignment already received the messages.
-export function matchesDeferredChoice(note, count) {
-  if (note?.skipDeferred === undefined) return count === undefined
-  return note.skipDeferred === true && Number.isInteger(count) && count >= 0 && count <= maxItems
+export function matchesDeferredChoice(note, count, attached = []) {
+  const selected = note?.onlyDeferred
+  if (note?.skipDeferred === undefined && selected === undefined) return count === undefined
+  if (!Array.isArray(attached) || !Number.isInteger(count) || count < 0 || count + attached.length > maxItems)
+    return false
+  if (selected === undefined) return note.skipDeferred === true && !attached.length
+  if (note.skipDeferred !== undefined || !validDeferredSelection(selected)) return false
+  // Withdrawals and other assignments can remove reviewed IDs. The rest
+  // must still be an ordered subset, with no duplicates or new arrivals.
+  let next = 0
+  for (const id of attached) {
+    next = selected.indexOf(id, next) + 1
+    if (!next) return false
+  }
+  return true
+}
+
+// Apply only after computing the current eligible queue. Never reserve a
+// message on move or bring back an item that left the queue in the meantime.
+export function selectDeferred(queued, note) {
+  if (note?.skipDeferred === true) return { deferred: [], skippedDeferred: queued.length }
+  if (note?.onlyDeferred === undefined) return { deferred: queued }
+  if (!validDeferredSelection(note.onlyDeferred)) throw new Error('Review the queued message selection.')
+  const deferred = queued.filter((m) => note.onlyDeferred.includes(m.id))
+  return { deferred, skippedDeferred: queued.length - deferred.length }
 }
 
 const pending = (m) => m.defer && m.state === 'sent' && !m.dismissed && m.withdrawnAt == null
