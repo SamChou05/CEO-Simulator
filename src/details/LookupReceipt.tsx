@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import { BookOpenText } from 'lucide-react'
-import { identifier, timestamp } from '../../server/attempt-evidence.mjs'
+import { accountId } from '../../server/accounts/routing.mjs'
+import { completedAttempt, identifier, timestamp } from '../../server/attempt-evidence.mjs'
 import { unique } from '../records'
 import type { Log, Panel, Project } from '../types'
 import { usePanel } from './context'
@@ -9,6 +10,36 @@ import { date } from './format'
 import { Head } from './Panel'
 
 type Entry = NonNullable<Log['lookup']>['entries'][number]
+
+// The recorded Relay IDs select the run. Time can only disqualify it.
+// The current assignee and the most recent attempt may both have changed.
+function assignmentLink(p: Project, event: Log) {
+  const owner = event.lookupOwner
+  if (!owner) return
+  const proof = completedAttempt(p, { ...owner, worker: event.worker })
+  if (!proof) return
+  const { task, attempt: run } = proof
+  if (
+    task.planOnly ||
+    typeof task.title !== 'string' ||
+    !task.title.trim() ||
+    accountId(run) !== owner.accountId ||
+    event.at < run.startedAt ||
+    event.at > run.endedAt
+  )
+    return
+  return {
+    title: task.title,
+    panel: {
+      kind: 'task',
+      id: task.id,
+      tab: 'attempt',
+      source: run.id,
+      worker: run.worker,
+      expectedRun: { turn: owner.turn, accountId: owner.accountId },
+    },
+  }
+}
 
 function receipt(p: Project, ref: Panel['lookupEvent'], history?: Log[]) {
   if (!ref || !identifier(ref.id) || !identifier(ref.worker) || !timestamp(ref.at)) return
@@ -48,7 +79,12 @@ function receipt(p: Project, ref: Panel['lookupEvent'], history?: Log[]) {
     rows.push(row)
   }
   const duplicate = p.workers.some((other) => other !== worker && other?.name === worker.name)
-  return { agent: duplicate ? worker.name + ' · ' + worker.id : worker.name, at: event.at, rows }
+  return {
+    agent: duplicate ? worker.name + ' · ' + worker.id : worker.name,
+    at: event.at,
+    rows,
+    assignment: assignmentLink(p, event),
+  }
 }
 
 const validText = (text?: string): text is string => !!text?.trim() && !/[\ud800-\udfff]/u.test(text)
@@ -145,6 +181,7 @@ export function LookupReceipt() {
     unique(snapshot?.projects ?? [], p.id) === p
   const result =
     current && panel.id === undefined ? receipt(p, panel.lookupEvent, activityHistory) : undefined
+  const assignment = result?.assignment
   return (
     <>
       <Head icon={<BookOpenText size={19} />} title="Brief lookup" detail={p.name} />
@@ -160,6 +197,20 @@ export function LookupReceipt() {
                 This shows what the lookup returned. It doesn’t show whether the agent used it.
               </p>
             </div>
+            {assignment && (
+              <div>
+                <button
+                  type="button"
+                  className="rd-link"
+                  key={JSON.stringify(assignment)}
+                  onClick={() => open(assignment.panel)}
+                >
+                  <span>
+                    Open task attempt · <bdi>{assignment.title}</bdi>
+                  </span>
+                </button>
+              </div>
+            )}
             {!result.rows.length && <p>No matches returned.</p>}
             {result.rows.map((row) => (
               <ReturnedEntry key={row.entry.id} row={row} />

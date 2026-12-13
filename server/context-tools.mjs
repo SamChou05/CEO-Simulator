@@ -86,8 +86,12 @@ export function requestContext(c, p, w, q, request) {
   }
   if (!response) return
   try {
+    const run = w.run
     c.client.answer(request, response)
-    if (lookup && response.success) recordLookup(c, p, w, lookup)
+    if (lookup && response.success) {
+      const current = run?.turn === q.turnId && w.codex === q.threadId
+      recordLookup(c, p, w, lookup, current ? run : undefined)
+    }
     if (receipt)
       c.activity(
         p,

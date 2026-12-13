@@ -58,7 +58,7 @@ From **Overview**, use **Back to** in the header to return to the last project a
 
 - **All** shows each agent’s assignment and status. Select a card to trace its connections, review a blocker or draft a message. The chat icon opens the thread directly. Press Escape to clear the selection.
 - **Work** shows active delegation from lead to worker and dependencies from prerequisite to dependent. In Orbit, Bolt’s session API blocks Pip’s tests. Select their connection to find the question holding them up.
-- **Messages** shows questions, replies and handoffs. The arrow follows the featured exchange. Select the line to see every exchange between that pair in this layer, including replies in the opposite direction. Open a record to check what was sent, when it arrived and whether the recipient reported acting on it. A past exchange can remain visible after both workers go idle.
+- **Messages** shows questions, replies and handoffs. The arrow follows the featured exchange. Select the line to see every exchange between that pair in this layer, including replies in the opposite direction. Open a record to check what was sent, when it arrived and whether the recipient reported acting on it. A past exchange can remain visible after both workers go idle. **Related task** shows the task’s current title when the exchange still has a clear source. For a reply, the title comes from the original question.
 - **Files** groups agents by checkout. Workers in the same group see each other’s uncommitted edits. A fork may share a worktree with its source. A handoff between different worktrees carries context and file references. Integrate the changes before running tests that need both branches.
 
 Use the mission filter to focus on one run. On narrow screens, select a worker or open the connections panel below the map. When labels would overlap, the panel still lists every connection.
@@ -595,6 +595,8 @@ Agents with the `relay_lookup` tool can search current project decisions and fin
 In **Activity**, select **Brief lookups** and open a row. In a thread’s **Activity** tab, choose **View receipt**. New receipts show which revisions or excerpts Relay returned, including searches with no matches. A receipt cannot tell you whether the agent used an answer. Use **View current decision** or **View current finding** to compare with the brief.
 
 Relay saves the source references and excerpt boundaries in Activity without saving the search phrase or a second copy of the text. If a decision changed, the receipt uses its recorded revision. Edited findings lack version history, so the old passage may be unavailable. Older activity without a receipt still opens the brief.
+
+For a lookup made during an assignment, **Open task attempt** takes you to that run once it completes. Relay checks the original worker, account and turn even after a retry or reassignment. Peer messages without a task, older receipts without those identifiers, and interrupted or recovered attempts have no shortcut.
 
 | Message state | Evidence |
 | --- | --- |

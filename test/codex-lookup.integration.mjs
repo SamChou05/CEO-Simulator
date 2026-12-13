@@ -187,7 +187,15 @@ test(
     )
     assert.deepEqual(p.notes, notes)
     assert.equal(task.attempts.length, 1)
-    assert.equal(task.attempts[0].brief.decisions.length, 10)
+    const [attempt] = task.attempts
+    assert.equal(attempt.brief.decisions.length, 10)
+    for (const event of reads)
+      assert.deepEqual(event.lookupOwner, {
+        task: task.id,
+        attempt: attempt.id,
+        turn: attempt.turn,
+        accountId: 'default',
+      })
 
     // Later edits and withdrawals cannot rewrite what the tool returned.
     await act('note', { id: finding, expectedRevision: 2, text: 'Changed finding' })
