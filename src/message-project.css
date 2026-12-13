@@ -1,0 +1,16 @@
+.message-project {
+  display: inline-flex;
+  max-width: 100%;
+  gap: 0.3em;
+  vertical-align: bottom;
+}
+.message-project > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.message-project > :last-child {
+  flex: none;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

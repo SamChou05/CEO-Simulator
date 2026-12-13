@@ -1,5 +1,6 @@
 import { inboxQuestions } from './inboxQuestions'
 import { messageLabels } from './peerLabels'
+import { projectTags } from './projectLabels'
 import { agentLabel, agentLabels } from './agentLabel'
 import { useState, useRef, useLayoutEffect, useDeferredValue, useMemo } from 'react'
 import {
@@ -77,6 +78,7 @@ type Result = {
   goal?: ReturnType<typeof matchWorkerGoal>
   shortcut?: string
   pin?: boolean
+  taggedTitle?: boolean
   request?: ReturnType<typeof decisionRecord>['state']
   permission?: boolean
   state?: string
@@ -106,9 +108,11 @@ function search(
   { projects, accounts, active, prefs, run, jump, openSavedView, recent = [], previous }: Props,
   query: string,
   section: string,
+  tags: ReadonlyMap<string, string>,
 ) {
   const q = query.trim().toLowerCase()
   const terms = q.split(/\s+/)
+  const words = new Set(terms)
   const rows: (Result & { score: number })[] = []
   const missions: typeof rows = []
   const relevance = (title: string) =>
@@ -117,7 +121,9 @@ function search(
     if (section !== 'All' && section !== result.group) return
     const title = result.title.toLowerCase()
     const detail = result.group === 'Missions' ? '' : result.detail
-    const corpus = [title, detail, result.exchange, result.source].join(' ').toLowerCase()
+    // A copied full project ID still works even when only its tag is visible.
+    const id = project && words.has(project.toLowerCase()) ? project : undefined
+    const corpus = [title, detail, result.exchange, result.source, id].join(' ').toLowerCase()
     const direct = terms.every((word) => corpus.includes(word))
     const goal = !direct && result.worker ? matchWorkerGoal(result.worker, terms, corpus) : undefined
     if (!direct && !goal) return
@@ -147,10 +153,11 @@ function search(
     }
   }
 
-  const nameCounts = new Map<string, number>()
-  for (const p of projects) nameCounts.set(p.name, (nameCounts.get(p.name) ?? 0) + 1)
-  const projectName = (p: Project) =>
-    p.name + (p.demo ? ' · Demo' : '') + (nameCounts.get(p.name)! > 1 ? ' · ' + p.id : '')
+  const projectTitle = (p: Project) => {
+    const tag = !p.demo && tags.get(p.id)
+    return tag ? p.name + ' · ' + tag : p.name
+  }
+  const projectName = (p: Project) => projectTitle(p) + (p.demo ? ' · Demo' : '')
   if (section === recentGroup) {
     // Keep visit order even while filtering. Resolve names from this snapshot.
     for (const { project: p, worker: w, current } of recent) {
@@ -178,8 +185,7 @@ function search(
     const unique = uniqueById(projects)
     const now = Date.now()
     for (const p of unique) {
-      const name = nameCounts.get(p.name)! > 1 ? p.name + ' · ' + p.id : p.name
-      for (const { panel, ...row } of quickMissions(p, terms, now, name)) {
+      for (const { panel, ...row } of quickMissions(p, terms, now, projectTitle(p))) {
         collect(
           {
             ...row,
@@ -248,7 +254,8 @@ function search(
     add({
       key: p.id,
       group: 'Projects',
-      title: p.name,
+      title: projectTitle(p),
+      taggedTitle: !p.demo && tags.has(p.id),
       detail: [view?.group, p.demo ? 'Example project' : p.cwd || p.branch].filter(Boolean).join(' · '),
       action: () => jump(p),
       icon: Folder,
@@ -468,7 +475,8 @@ export function QuickOpen(props: Props) {
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const value = useDeferredValue(query)
-  const matches = useMemo(() => search(props, value, section), [props, value, section])
+  const tags = useMemo(() => projectTags(props.projects), [props.projects])
+  const matches = useMemo(() => search(props, value, section, tags), [props, value, section, tags])
   const results = matches.slice(0, resultLimit)
   const index = results.findIndex((row) => row.key === selection?.key)
   const stale =
@@ -506,7 +514,7 @@ export function QuickOpen(props: Props) {
           else {
             // Typing resets selection. A later arrow or pointer choice must
             // still match the new filter, even before deferred results commit.
-            const current = search(props, query, section).slice(0, resultLimit)
+            const current = search(props, query, section, tags).slice(0, resultLimit)
             const row = selection ? current.find((r) => r.key === selection.key) : current[0]
             row?.action()
           }
@@ -572,6 +580,7 @@ export function QuickOpen(props: Props) {
               {
                 key,
                 title,
+                taggedTitle,
                 detail,
                 exchange,
                 context,
@@ -616,7 +625,12 @@ export function QuickOpen(props: Props) {
                   {worker ? <Avatar size={28} skin={worker.skin} /> : <Icon size={17} />}
                 </div>
                 <div className="quick-text">
-                  <strong title={title}>{title}</strong>
+                  <strong
+                    title={title}
+                    style={taggedTitle ? { whiteSpace: 'normal', overflowWrap: 'anywhere' } : undefined}
+                  >
+                    {title}
+                  </strong>
                   <small
                     className={
                       group === 'Messages' && (!fixedTarget || exchange) ? 'message-meta' : undefined

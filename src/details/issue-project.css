@@ -1,0 +1,21 @@
+.rd .rd-issue-project {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 15px;
+  background: var(--tint);
+  color: var(--rd-accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.rd .rd-issue-project > :last-child {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.rd .rd-issue-project + .rd-head {
+  top: 28px;
+}

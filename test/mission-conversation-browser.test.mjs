@@ -191,6 +191,56 @@ test('Mission conversation follows task links, shows each exchange once and open
   assert.doesNotMatch(await feed.innerText(), /Passed lint|Unit tests passed|New patch/)
 })
 
+test('Stage updates distinguish paused namesakes and open each question and thread by ID', async (t) => {
+  const page = await fixture(t)
+  if (!page) return
+  const p = project()
+  p.tasks[0].status = 'waiting'
+  const [owner, web] = p.workers
+  for (const w of p.workers) w.queuePaused = true
+  p.messages = ['web', 'api'].map((to) => ({
+    id: 'ask-' + to,
+    task: 'release',
+    kind: 'question',
+    from: 'captain',
+    to,
+    text: 'Ready?',
+    at: 3,
+    state: 'sent',
+  }))
+  const render = () => page.evaluate((data) => window.render(data), p)
+  const stage = page
+    .getByRole('complementary', { name: 'Stage updates' })
+    .locator('.ms-update')
+    .filter({ hasText: '1. release' })
+  const link = (name) => stage.getByRole('button', { name, exact: true })
+  const paused = (name) => link('Queue paused · Open ' + name + ' to resume')
+  await render()
+  assert.equal(await link('Question for QA · web').count(), 1)
+  await link('Question for QA · web').press('Enter')
+  await paused('QA · api').press('Space')
+  await paused('Captain').press('Enter')
+  p.workers.reverse()
+  owner.name = 'QA'
+  await render()
+  await link('Question for QA · api').press('Enter')
+  await paused('QA · web').press('Enter')
+  await paused('QA · aptain').press('Space')
+  assert.deepEqual(await page.evaluate(() => window.routes), [
+    { kind: 'message', id: 'ask-web' },
+    { kind: 'thread', id: 'api' },
+    { kind: 'thread', id: 'captain' },
+    { kind: 'message', id: 'ask-api' },
+    { kind: 'thread', id: 'web' },
+    { kind: 'thread', id: 'captain' },
+  ])
+  web.name = 'Web'
+  await render()
+  assert.equal(await link('Question for Web').count(), 1)
+  assert.equal(await paused('Web').count(), 1)
+  assert.equal(await paused('QA · web').count(), 0)
+})
+
 test('long mission history keeps outstanding exchanges and focused receipts reachable across refresh', async (t) => {
   const page = await fixture(t)
   if (!page) return

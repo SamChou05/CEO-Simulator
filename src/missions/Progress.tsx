@@ -2,7 +2,8 @@ import { prerequisiteReview } from '../attention/codeWait.mjs'
 import { ChevronRight, CopyPlus, Plus } from 'lucide-react'
 import type { DetailProps, Panel, Project, Task, Worker } from '../types'
 import { codexStatus } from '../codexStatus'
-import { blocksWorker, by, statuses } from '../model'
+import { blocksWorker, statuses } from '../model'
+import { peerLabels } from '../peerLabels'
 import { gateAction } from '../attention/workGate.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { pausedRecipient } from '../../server/paused-recipient.mjs'
@@ -34,6 +35,7 @@ function describe(
   connectionWait: string | undefined,
   queuePaused: boolean,
   summary: Summary,
+  peers: ReturnType<typeof peerLabels>,
 ) {
   const { id, worker, status } = task
   const action = (label: string, panel: Panel = { kind: 'task', id }): Link => ({ label, panel })
@@ -161,14 +163,14 @@ function describe(
   )
   if (questions.length) {
     const links = questions.map((m) =>
-      action('Question for ' + (by(p, m.to)?.name || 'teammate'), { kind: 'message', id: m.id }),
+      action('Question for ' + (peers.worker(m.to)?.name || 'teammate'), { kind: 'message', id: m.id }),
     )
     // A sent question can be waiting in another agent's paused queue.
     // Received questions and messages already in delivery are unaffected.
     const linked = new Set([worker])
     for (const m of questions) {
-      const recipient = pausedRecipient(p, m)
-      if (!recipient || linked.has(m.to)) continue
+      const recipient = peers.worker(m.to)
+      if (!recipient || linked.has(m.to) || !pausedRecipient(p, m)) continue
       links.push(pausedQueue(recipient))
       linked.add(m.to)
     }
@@ -204,6 +206,7 @@ function stagesFor(
   connection: DetailProps['snapshot'],
   summary: Summary,
 ): Row[] {
+  const peers = peerLabels(p.workers)
   const ids = new Set(mission.steps.map((s) => s.task))
   return mission.steps.map(({ task: id }, i) => {
     const task = summary.tasks.get(id)
@@ -217,7 +220,7 @@ function stagesFor(
         links: [],
         unavailable: true,
       }
-    const owner = by(p, task.worker)
+    const owner = peers.worker(task.worker)
     // Keep a running turn or checkout verification distinct from future work.
     const queuePaused =
       !!owner?.queuePaused &&
@@ -226,7 +229,7 @@ function stagesFor(
       owner.run?.task !== task.id
     // A removed account can outlive the pool, even on a connected single-account host.
     const connectionWait = !p.demo && connection ? codexStatus(connection, owner).queue : undefined
-    const detail = describe(p, task, owner, connectionWait, queuePaused, summary)
+    const detail = describe(p, task, owner, connectionWait, queuePaused, summary, peers)
     return {
       id,
       number: i + 1,

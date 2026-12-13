@@ -4,6 +4,17 @@ header .workspace-heading {
   min-width: 0;
   gap: 7px;
 }
+header .project-tag {
+  flex: none;
+  max-width: min(14ch, 40%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font:
+    600 11px/1.3 ui-monospace,
+    monospace;
+  color: var(--secondary);
+}
 header .demo-scope {
   flex: none;
   padding: 3px 6px;
@@ -43,6 +54,9 @@ header .shortcut-inbox em {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
+  }
+  header .workspace-heading .project-tag {
+    max-width: 100%;
   }
   header .demo-scope {
     padding: 0;

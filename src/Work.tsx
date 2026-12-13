@@ -1,4 +1,5 @@
 import { agentLabels } from './agentLabel'
+import { ProjectName } from './ProjectName'
 import { ScheduledInbox, type ScheduledReview } from './missions/ScheduledInbox'
 import { lazy, Suspense, useState, useLayoutEffect, useRef } from 'react'
 import { arrange, type WorkspacePrefs, type ViewFilters } from './preferences'
@@ -333,6 +334,7 @@ const receiptIcons = {
 }
 function MessageItem({
   p,
+  identity,
   m,
   sender,
   human,
@@ -343,7 +345,8 @@ function MessageItem({
   caption,
   hold,
   preview,
-}: ReturnType<typeof messageRows>[number] & { go: Go }) {
+}: ReturnType<typeof messageRows>[number] & { go: Go; identity?: { name: string; tag: string } }) {
+  const projectName = identity ? identity.name + ' · ' + identity.tag : p.name
   const state = deliveryState(m)
   const Icon = hold ? Clock3 : receiptIcons[state]
   return (
@@ -361,8 +364,8 @@ function MessageItem({
           <ArrowRight size={14} aria-label="to" role="img" style={{ flexShrink: 0 }} />
           <bdi>{to}</bdi>
         </strong>
-        <small title={[p.name, mission, caption].filter(Boolean).join(' · ')}>
-          {p.name} · {mission && mission + ' · '}
+        <small title={[projectName, mission, caption].filter(Boolean).join(' · ')}>
+          {identity ? <ProjectName {...identity} /> : p.name} · {mission && mission + ' · '}
           {caption}
         </small>
         <span className={preview ? 'message-match' : undefined}>{preview || m.text}</span>
@@ -910,10 +913,24 @@ export function Work({
         )
       return items
     }
-    if (page === 'messages')
+    if (page === 'messages') {
+      // The filter's display copies may include checkout paths. Use the
+      // same project ID cue as Overview, even with one project selected.
+      const { tags } = project
+      const labels = new Map<string, { name: string; tag: string }>()
+      for (const { id, name } of projects) {
+        const tag = tags.get(id)
+        if (tag) labels.set(id, { name, tag })
+      }
       return messageRows(set, projection, peers).map((row) => (
-        <MessageItem key={JSON.stringify([row.p.id, row.m.id])} {...row} go={go} />
+        <MessageItem
+          key={JSON.stringify([row.p.id, row.m.id])}
+          {...row}
+          identity={labels.get(row.p.id)}
+          go={go}
+        />
       ))
+    }
     const rows = activityRows(set, projection, history)
     return rows.length
       ? [<ActivityResults key="activity" scope={JSON.stringify(filters)} rows={rows} go={go} />]

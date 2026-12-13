@@ -151,8 +151,13 @@ test('Overview returns to the last project view even with the sidebar hidden', a
   })
   await page.reload()
   await start()
+  // Similar aliases in another project must not obscure which checkout
+  // owns the last selected connection, including with the sidebar hidden.
+  await publish([{ ...south, name: 'North ' }, north])
+  await button('Back to North · north · Map').press('Enter')
+  await page.getByRole('heading', { level: 1, name: 'North · north', exact: true }).waitFor()
+  assert.equal(await page.locator('header .workspace-heading .project-tag').innerText(), 'north')
   await publish([south, north])
-  await back(north, 'Map').press('Enter')
   await at(north, 'Map')
 
   assert.equal(await layer('Messages').getAttribute('aria-pressed'), 'true')

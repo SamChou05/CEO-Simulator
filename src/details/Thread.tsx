@@ -55,7 +55,8 @@ import { ForkHistory, hasForkSource, replyForkPanel, useForkOrigin } from './Rep
 import { blocksWorker, priorityIssue, currentTask, destination, by as byId } from '../model'
 import type { Worker, Task, Panel, Log, Project } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
-import { usePanel } from './context'
+import { ProjectName } from '../ProjectName'
+import { usePanel, useProjectTag } from './context'
 import { Head } from './Panel'
 import { ChatRow, type ChatActions } from './ChatRow'
 import { WorkerGoal, type OpenGoal } from './WorkerGoal'
@@ -192,6 +193,7 @@ const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.client
 export function Thread({ w }: { w: Worker }) {
   const scope = usePanel()
   const { p, panel, open, run, busy, foreground, snapshot } = scope
+  const tag = useProjectTag()
   const peers = useMemo(() => messageLabels(p), [p])
   const clock = useMemo(chatClock, [])
   const displayName = peers.name(w.id)
@@ -563,7 +565,17 @@ export function Thread({ w }: { w: Worker }) {
             {w.lead && <Crown size={15} color="#d19415" />}
           </span>
         }
-        detail={p.demo ? 'Demo · Simulated agent · ' + w.role : p.name + ' · ' + w.role}
+        detail={
+          p.demo ? (
+            'Demo · Simulated agent · ' + w.role
+          ) : tag ? (
+            <>
+              <ProjectName name={p.name} tag={tag} /> · {w.role}
+            </>
+          ) : (
+            p.name + ' · ' + w.role
+          )
+        }
         actions={
           <div className="rd-menu rd-inline" ref={popover}>
             {find.button}

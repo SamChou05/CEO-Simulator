@@ -188,6 +188,48 @@ test('sharing an answer across plain questions', { timeout: 35_000 }, async (t) 
   )
 
   await scenario(
+    'same-name repositories keep distinct decision and answer labels even when only one has requests',
+    overlappingProjects()
+      .slice(0, 2)
+      .map((p, i) => ({
+        ...p,
+        id: 'checkout-' + (i ? '22222222' : '11111111'),
+        name: 'Garden client application',
+        cwd: '/private/checkout/' + i,
+      })),
+    async ({ page, projects, target, render, calls, button, start, textbox, review, send }) => {
+      const label = target.name + ' · 22222222'
+      const rows = page.locator('.ac-preview')
+      assert.equal(await rows.filter({ hasText: target.name + ' · 11111111' }).count(), 1)
+      const chosen = rows.getByText(label, { exact: true })
+      assert.ok(await chosen.evaluate((el) => el.scrollWidth <= el.clientWidth))
+      await chosen.click()
+      await button(label).waitFor()
+      assert.doesNotMatch(await page.getByRole('dialog').innerText(), /private\/checkout/)
+      await button('Answer question · Nova').click()
+      const ids = target.issues.map((i) => i.id)
+      assert.deepEqual(await page.evaluate(() => window.jumps), [[target.id, { kind: 'issue', id: ids[0] }]])
+      projects[0].issues = []
+      await render()
+      await chosen.waitFor()
+      await start()
+      const heading = page.locator('.ac-batch-title small')
+      assert.equal(await heading.innerText(), label + ' · Answer together')
+      await textbox.fill(answer)
+      await review.click()
+      assert.equal(await heading.innerText(), label + ' · Review answer')
+      // The existing confirmation includes only the selected checkout.
+      assert.doesNotMatch(await page.getByRole('dialog').innerText(), /private\/checkout\/0|11111111/)
+      assert.equal(await page.getByText(target.cwd, { exact: true }).count(), 1)
+      await send.click()
+      assert.deepEqual(await calls(), [[target.id, 'resolveGroup', { ids, title, answer }]])
+      await page.evaluate((resolved) => window.respond({ resolved, remaining: [] }), ids)
+      await button('Done').waitFor()
+      assert.equal(await heading.innerText(), label + ' · Shared answer')
+    },
+  )
+
+  await scenario(
     'switching between live and demo discards an open confirmation without sending',
     overlappingProjects(),
     async ({ page, projects, render, calls, button, start, textbox, review, send }) => {

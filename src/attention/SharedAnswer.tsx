@@ -13,6 +13,7 @@ import './shared-answer.css'
 export type { ActFor } from './useGroupAnswer'
 type Props = {
   original: DecisionGroup
+  tag?: string
   liveProject?: Project
   current?: DecisionGroup
   actFor?: ActFor
@@ -123,11 +124,13 @@ function Outcome({
 export function PreviousAnswer({
   project,
   report,
+  tag,
   actFor,
   done,
 }: {
   project: Project
   report: GroupReport
+  tag?: string
   actFor?: ActFor
   done: () => void
 }) {
@@ -135,7 +138,7 @@ export function PreviousAnswer({
   return (
     <section className="ac-batch" aria-label="Previous shared answer">
       <div className="ac-batch-title">
-        <small>{projectLabel(project)} · Previous shared answer</small>
+        <small>{projectLabel(project, tag)} · Previous shared answer</small>
         <h2>{payload.title}</h2>
       </div>
       <Outcome
@@ -155,7 +158,7 @@ export function PreviousAnswer({
   )
 }
 
-export function SharedAnswer({ original, liveProject, current, actFor, done, jump }: Props) {
+export function SharedAnswer({ original, tag, liveProject, current, actFor, done, jump }: Props) {
   const { project, issues } = original
   const {
     ids,
@@ -187,7 +190,8 @@ export function SharedAnswer({ original, liveProject, current, actFor, done, jum
     <section className="ac-batch" aria-label="Answer together">
       <div className="ac-batch-title">
         <small>
-          {projectLabel(project)} · {result ? 'Shared answer' : confirm ? 'Review answer' : 'Answer together'}
+          {projectLabel(project, tag)} ·{' '}
+          {result ? 'Shared answer' : confirm ? 'Review answer' : 'Answer together'}
         </small>
         <h2>{issues[0].title.trim()}</h2>
       </div>

@@ -177,3 +177,33 @@
 .team .agent-main[data-profile] + .tree-menu {
   top: 15px;
 }
+
+/* A long alias may truncate, but its checkout qualifier must remain visible. */
+.sidebar .projects .project-title[data-qualified] {
+  height: auto;
+}
+.project-title[data-qualified] :is(.project-name, .fold) {
+  align-self: stretch;
+  height: auto;
+}
+.project-title[data-qualified] .project-name {
+  flex-wrap: wrap;
+  gap: 0 5px;
+  padding-block: 4px;
+  text-align: left;
+}
+.project-title[data-qualified] strong {
+  flex: 1 1 0;
+}
+.project-name bdi {
+  order: 1;
+  flex: 0 0 100%;
+  padding-left: 22px;
+  color: var(--secondary);
+  font-size: 11px;
+}
+.project-name bdi,
+.side-popup small[data-qualified] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

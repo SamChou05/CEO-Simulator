@@ -26,8 +26,9 @@ import { deadline, isPermission, type Urgent } from './signals.mjs'
 export type Jump = (project: Project, panel?: Panel) => void
 type Item = DecisionGroup | Urgent
 
-export function projectLabel(project: Project) {
-  return project.name + (project.demo ? ' · Demo' : '')
+export function projectLabel(project: Project, tag?: string) {
+  const qualifier = project.demo ? 'Demo' : tag
+  return project.name + (qualifier ? ' · ' + qualifier : '')
 }
 
 export function stamp(at: number) {
@@ -115,7 +116,7 @@ function PeerLabels({
   )
 }
 
-function Preview({ item }: { item: Item }) {
+function Preview({ item, tag }: { item: Item; tag?: string }) {
   const { Icon, title, label } = describe(item)
   const decision = 'issues' in item
   const worker = decision ? item.issues[0].worker : item.worker
@@ -129,7 +130,7 @@ function Preview({ item }: { item: Item }) {
           <Icon size={14} />
           {label}
         </span>
-        <span className="ac-clip">{projectLabel(item.project)}</span>
+        <span className={tag ? undefined : 'ac-clip'}>{projectLabel(item.project, tag)}</span>
         <Age at={item.at} />
       </span>
       <strong className="ac-clamp">{title}</strong>
@@ -322,11 +323,13 @@ function Request({
 type StartReview = (group: DecisionGroup) => void
 function Detail({
   item,
+  tag,
   jump,
   back,
   start,
 }: {
   item: Item
+  tag?: string
   jump: Jump
   back: () => void
   start?: StartReview
@@ -368,7 +371,7 @@ function Detail({
           {label}
         </span>
         <button className="ac-project" onClick={() => jump(project)}>
-          {projectLabel(project)}
+          {projectLabel(project, tag)}
         </button>
       </div>
       <h2>{title}</h2>
@@ -438,6 +441,7 @@ function Detail({
 
 type Props = {
   groups: DecisionGroup[]
+  tags: ReadonlyMap<string, string>
   urgent: Urgent[]
   jump: Jump
   selected: string
@@ -445,7 +449,7 @@ type Props = {
   start?: StartReview
 }
 
-export function Review({ groups, urgent, jump, selected, select, start }: Props) {
+export function Review({ groups, tags, urgent, jump, selected, select, start }: Props) {
   const current = [...groups, ...urgent].find((item) => item.key === selected)
   const item = current || nextDecision(groups) || urgent[0]
   if (!item)
@@ -470,7 +474,7 @@ export function Review({ groups, urgent, jump, selected, select, start }: Props)
             aria-pressed={row.key === item.key}
             onClick={() => select(row.key)}
           >
-            <Preview item={row} />
+            <Preview item={row} tag={tags.get(row.project.id)} />
           </button>
         ))}
       </section>
@@ -481,7 +485,14 @@ export function Review({ groups, urgent, jump, selected, select, start }: Props)
         {list('Decision groups', groups)}
         {list('Urgent work', urgent)}
       </div>
-      <Detail key={item.key} item={item} jump={jump} start={start} back={() => select('')} />
+      <Detail
+        key={item.key}
+        item={item}
+        tag={tags.get(item.project.id)}
+        jump={jump}
+        start={start}
+        back={() => select('')}
+      />
     </div>
   )
 }
