@@ -16,7 +16,7 @@ import { handleCodexRequest, reviewDenied } from './codex-requests.mjs'
 import { recoverResult, reviewRecovery } from './recovery/reconcile.mjs'
 import { dispatchChoice, saveDispatch } from './turn-write.mjs'
 import { RuntimeWrites } from './runtime-writes.mjs'
-import { questionSource, sameQuestionSource } from './message-source.mjs'
+import { humanMessage, questionSource, sameQuestionSource } from './message-source.mjs'
 import { checkMessageReplay, manualMessage, recordPeer, reservePeerSteer } from './peer-command.mjs'
 import { answerPeerQuestion } from './peer-question.mjs'
 import { confirmOutput } from './turn-output.mjs'
@@ -82,7 +82,7 @@ import {
   workerAccount,
 } from './worker-profiles.mjs'
 import { addChat, addReply } from './conversation.mjs'
-import { answerVersion } from './answer-version.mjs'
+import { answerVersion, peerAnswer } from './answer-version.mjs'
 import { resolveGroup, recordAnswer, answerLocally } from './decisions.mjs'
 import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from './delivery.mjs'
 import { waitActivity } from './wait-activity.mjs'
@@ -746,11 +746,11 @@ export class Coordinator {
         // Planning turns cannot act on a peer message or answer its question.
         if (m?.resume || w.run.planning) continue
         if (m && w.run.turn && !w.run.stop && !w.run.steering && !w.run.finishing)
-          this.steer(p, w, messageText(p, m), m).catch(() => {})
+          this.steer(p, w, messageText(p, m, w.run), m).catch(() => {})
         continue
       }
       if (p.demo) {
-        for (const note of sent(p, w.id).reverse()) if (!note.defer) this.received(p, w, note)
+        for (const note of sent(p, w.id).reverse()) if (!note.defer) this.received(p, w, [note])
       }
       if (active(p, w.id)) continue
       const head = dispatchHead(p, w, m, this.readyForTurn(p, w))
@@ -784,7 +784,7 @@ export class Coordinator {
         t.status = 'working'
         addChat(w, 'user', t.title)
         const deferred = deferredFor(p, w.id, t)
-        if (deferred.length) this.received(p, w, ...deferred)
+        if (deferred.length) this.received(p, w, deferred)
         this.log(p, w.id, 'task', 'Started “' + short(t.title) + '”', t.id)
         continue
       }
@@ -1035,7 +1035,13 @@ export class Coordinator {
       if (proof?.moveCommit) delete t.moveCommit
       this.accepting.delete(r)
       if (!m) addChat(w, 'user', chat, r.key)
-      if (m || deferred.length) this.received(p, w, ...messages, ...deferred)
+      if (m || deferred.length)
+        this.received(
+          p,
+          w,
+          [...messages, ...deferred],
+          messages.length === 1 ? { message: m, text } : undefined,
+        )
       if (!m)
         this.observe(p, {
           id: id(),
@@ -1060,13 +1066,15 @@ export class Coordinator {
       this.fail(p, w, err.message)
     }
   }
-  received(p, w, ...messages) {
+  received(p, w, messages, submitted) {
     // Persist receipts together so a crash cannot split one confirmed turn.
     const at = Date.now()
     const receipts = messages.map((m) => {
       m.state = 'received'
       m.receivedAt = at
-      addChat(w, 'peer', messageText(p, m), m.id, at)
+      // Renames can race the RPC acknowledgement. Keep the submitted text
+      // so a history sync recognizes this peer input instead of copying it.
+      addChat(w, 'peer', submitted?.message === m ? submitted.text : messageText(p, m), m.id, at)
       const text = 'Received a ' + m.kind + ' from ' + messageAuthor(p, m).name
       return { id: id(), at, worker: w.id, kind: 'message', text, ref: m.id }
     })
@@ -1089,7 +1097,7 @@ export class Coordinator {
       await this.client.rpc('turn/steer', { threadId: w.codex, expectedTurnId: r.turn, input: input(text) })
       if (m) {
         if (m.attempt !== r.key || m.failed || m.dismissed || m.state !== 'sent') return
-        this.received(p, w, m)
+        this.received(p, w, [m], { message: m, text })
         // turn/completed can arrive before the steering acknowledgement.
         // In that order the normal end-of-turn check saw only a sent message.
         if (w.run !== r) this.escalateUnanswered(p, r)
@@ -1577,9 +1585,11 @@ export class Coordinator {
   }
   resolve(p, i, a, batch) {
     check(i && !i.closed, 'This item is already resolved')
+    const peer = i.peerQuestion && peerAnswer(p, i.message)
+    if (i.peerQuestion) check(peer?.issue === i, 'Question is not open or its sender or recipient changed.')
     if (a.expectedAnswerVersion !== undefined)
       check(
-        a.expectedAnswerVersion === answerVersion(p, i),
+        a.expectedAnswerVersion === (peer ? peer.version : answerVersion(p, i)),
         'This question or its recipient changed. Review the current request before answering.',
       )
     const w = owner(p, i.worker)
@@ -1617,9 +1627,7 @@ export class Coordinator {
       this.answerRequest(w, i, { answers })
     } else if (i.kind === 'question') {
       if (i.peerQuestion) {
-        const question = p.messages.find((m) => m.id === i.message)
-        check(question?.from === i.worker, 'Question is not open')
-        this.checkMessageAddress(p, question)
+        this.checkMessageAddress(p, peer.question)
         return answerPeerQuestion(this, p, i, a, answer)
       }
       if (i.request != null) {
@@ -2000,11 +2008,19 @@ export class Coordinator {
         })
       }
       case 'ack': {
-        const m = check(
-          p.messages.find((m) => m.id === a.id),
-          'Unknown message',
-        )
-        if (m.kind === 'question' && m.from) {
+        const matches = p.messages.filter((m) => m.id === a.id)
+        const m = check(matches.length === 1 && matches[0], 'Unknown message or ambiguous question')
+        if (
+          a.expectedAnswerVersion !== undefined ||
+          (m.kind === 'question' && !humanMessage(m)) ||
+          p.issues.some((i) => !i.closed && i.peerQuestion && i.message === m.id)
+        ) {
+          const peer = peerAnswer(p, m.id)
+          check(
+            peer && (a.expectedAnswerVersion === undefined || a.expectedAnswerVersion === peer.version),
+            'This question, sender or recipient changed. Review the current request before answering.',
+          )
+          check(!p.messages.some((m) => m.id === a.key), 'Use a new request key for this message.')
           this.checkMessageAddress(p, m)
           return this.post(
             p,
@@ -2024,7 +2040,9 @@ export class Coordinator {
         return result
       }
       case 'resolve': {
-        const issue = p.issues.find((i) => i.id === a.id) || peerGuardIssues(p).find((i) => i.id === a.id)
+        const matches = p.issues.filter((i) => i.id === a.id)
+        check(matches.length <= 1, 'This request changed. Review the current request before answering.')
+        const issue = matches[0] || peerGuardIssues(p).find((i) => i.id === a.id)
         if (issue?.stop && !issue.closed) {
           if (required(a.answer, 'Answer') === 'Resume') {
             if (issue.task) checkResume(this, p, task(p, issue.task), a, issue.worker)

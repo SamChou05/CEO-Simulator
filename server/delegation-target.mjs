@@ -125,6 +125,25 @@ export function checkToolTarget(p, run, name, target) {
   )
 }
 
+// A steer inherits the running turn's roster. Do not advertise an ID
+// previously shown as another worker's name, or grant a later joiner
+// access by rendering the hint. checkPeerTarget still validates the send.
+export function peerReplyAddressKind(p, worker, run) {
+  const seen = rosters.get(run)
+  if (run && !seen?.ids.has(worker.id)) return
+  const usable = (key) => {
+    const name = key.toLowerCase()
+    if (seen?.names.has(name) && seen.names.get(name) !== worker.id) return false
+    return !p.workers.some(
+      (w) =>
+        w !== worker &&
+        (w.id === key || (!w.archived && typeof w.name === 'string' && w.name.toLowerCase() === name)),
+    )
+  }
+  if (/^[a-zA-Z0-9_-]{1,128}$/.test(worker.id) && usable(worker.id)) return 'id'
+  if (usable(worker.name)) return 'name'
+}
+
 // relay_send accepts a thread name, while post also accepts exact IDs.
 // Never let ID precedence silently redirect a name the agent saw.
 export function checkPeerTarget(p, worker, key) {

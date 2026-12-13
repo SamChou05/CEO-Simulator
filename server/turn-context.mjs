@@ -14,6 +14,7 @@ import {
 import { attemptOf } from './handoffs.mjs'
 import { identifier } from './attempt-evidence.mjs'
 import { boundHandoffTask } from './handoff-evidence.mjs'
+import { peerReplyAddressKind } from './delegation-target.mjs'
 import { delegationState } from './delegation-policy.mjs'
 import { pinnedDecisions } from './project-notes.mjs'
 import { brief } from './project-brief.mjs'
@@ -172,7 +173,22 @@ const noteText = (m) =>
   [m.text, m.files && 'Files: ' + m.files, m.remaining && 'Remaining work: ' + m.remaining]
     .filter(Boolean)
     .join('\n')
-export const messageText = (p, m) => {
+
+function explicitReply(p, worker, missionQuestion, run) {
+  if (!missionQuestion && !worker.archived && worker.provider !== 'claude') {
+    const target = peerReplyAddressKind(p, worker, run)
+    if (!target)
+      return 'Check relay_team if available before replying. Use relay_send with replyTo set to this ID only if the recipient is verified.'
+    if (target === 'id') return `Explicit reply: relay_send to="${worker.id}" kind=message replyTo=ID above.`
+  }
+  return (
+    'For an explicit reply use relay_send to ' +
+    worker.name +
+    ' with replyTo set to this ID and kind "message".'
+  )
+}
+
+export const messageText = (p, m, run) => {
   const { name, worker, human } = messageAuthor(p, m)
   const reply =
     !worker && !human
@@ -180,9 +196,7 @@ export const messageText = (p, m) => {
       : m.kind !== 'question'
         ? 'Use relay_ack after acting.'
         : worker
-          ? 'For an explicit reply use relay_send to ' +
-            name +
-            ' with replyTo set to this ID and kind "message".'
+          ? explicitReply(p, worker, m.missionQuestion, run)
           : 'Use relay_ack with this ID and your answer in result.'
   const separate = worker && !sameCheckout(p, worker, m.to)
   const origin = separate

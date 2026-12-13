@@ -22,6 +22,7 @@ import {
   Waypoints,
   X,
 } from 'lucide-react'
+import { matchesPeerIssue, receivedQuestion } from '../../server/peer-exchange.mjs'
 import { messagePairs } from '../../server/message-pairs.mjs'
 import { Avatar } from '../Avatar'
 import { confirmedNext, TurnSettings } from '../TurnSettings'
@@ -34,7 +35,7 @@ import { unique, uniqueById } from '../records'
 import { date } from '../details/format'
 import { deliveryLabel, deliveryHolds, type DeliveryHold } from '../messageDelivery'
 import { currentTask, priorityIssue, statuses } from '../model'
-import type { Account, Message, Panel, Project, Worker } from '../types'
+import type { Account, Issue, Message, Panel, Project, Worker } from '../types'
 import { acted, type Link, type Pair } from './connections'
 import { checkoutGroup, MapAccounts, mapPauseLabel } from './MapCard'
 import { deliveryConnections } from '../messageWait'
@@ -69,11 +70,19 @@ function dismissReason(m?: Message) {
 function receiptContext(p: MissionProject, accounts?: Account[], scope?: MissionScope) {
   let waits: ReturnType<typeof mapMessageWait> | undefined
   const exchange = messagePairs(p)
-  const peers = new Set(
+  const peers = new Map(
     uniqueById(p.workers)
       .filter((w) => !w.archived)
-      .map((w) => w.id),
+      .map((w) => [w.id, w]),
   )
+  // Match open peer escalations once per snapshot. Even an invalid second
+  // ID must disqualify a message rather than leave the first issue selected.
+  const issues = new Set(uniqueById(p.issues))
+  const escalations = new Map<string, Issue | undefined>()
+  for (const i of p.issues) {
+    if (!i.message || i.closed || !('peerQuestion' in i) || !i.peerQuestion) continue
+    escalations.set(i.message, issues.has(i) && !escalations.has(i.message) ? i : undefined)
+  }
   const replyTargets = new Set(p.messages.map((m) => m.replyTo))
   let runs: ReturnType<typeof attemptReceipts> | undefined
   const current =
@@ -108,7 +117,21 @@ function receiptContext(p: MissionProject, accounts?: Account[], scope?: Mission
       waits ??= mapMessageWait(p, accounts)
       return waits(m)
     }
-    if (!source.task && !m.resume && source.at <= m.at) return { replyReason, wait: accountWait() }
+    const issue = escalations.get(m.id)
+    const run = peers.get(m.to)?.run
+    const inbox =
+      !!issue &&
+      !p.demo &&
+      !returning &&
+      receivedQuestion(m) &&
+      matchesPeerIssue(issue, m, task) &&
+      Number.isFinite(issue.at) &&
+      issue.at >= (m.receivedAt ?? m.at) &&
+      (m.receivedAt ?? m.at) >= m.at &&
+      run?.delivery !== m.id &&
+      (!m.attempt || run?.key !== m.attempt)
+
+    if (!source.task && !m.resume && source.at <= m.at) return { replyReason, wait: accountWait(), inbox }
     if (
       !task ||
       source.from !== task.worker ||
@@ -124,13 +147,14 @@ function receiptContext(p: MissionProject, accounts?: Account[], scope?: Mission
       const run = typeof source.senderAttempt === 'string' && runs.confirmed(source.senderAttempt)
       if (!run || run.task !== task || run.attempt.worker !== source.from) return { replyReason }
     }
-    return { replyReason, related: task.title, wait: accountWait() }
+    return { replyReason, related: task.title, wait: accountWait(), inbox }
   }
 }
 
 type Row = {
   link: Link
   accountWait?: string
+  inbox?: boolean
   related?: string
   more?: number
   sameRequest?: string
@@ -142,6 +166,7 @@ type Row = {
 
 function ConnectionRow({
   accountWait,
+  inbox,
   link,
   related,
   more = 0,
@@ -183,7 +208,7 @@ function ConnectionRow({
           {link.kind === 'delegation' && 'Delegation · '}
           {link.state}
           {accountWait && ' · ' + accountWait}
-          {receipt === 'reply' && ' · Reply pending'}
+          {receipt === 'reply' && (inbox ? ' · Answer in Inbox' : ' · Reply pending')}
         </span>
         <span className="mi-snippet">{link.detail}</span>
         {replyReason && <span>Reply dismissed · {replyReason}</span>}
@@ -263,6 +288,7 @@ function ConnectionRows({
           onFocus={pair ? () => keep(link.key) : undefined}
           reveal={history.reveal === link.key ? reveal : undefined}
           accountWait={wait?.label}
+          inbox={info?.inbox}
           link={link}
           sameRequest={same}
           related={info?.related}

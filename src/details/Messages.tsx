@@ -1,3 +1,4 @@
+import { receiptQuestion } from '../work/peerQuestion'
 import { deliveryConnections, standaloneDelivery } from '../messageWait'
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
 import { validDeferredId } from '../../server/deferred-messages.mjs'
@@ -303,6 +304,7 @@ export function MessageDetail({ m }: { m: Message }) {
   const labels = receiptLabels(p)
   const display = { ...panel, p: labels }
   const question = m.kind === 'question'
+  const peer = receiptQuestion(p, m)
   const [respond, setRespond] = useState<string>()
   const [preparing, setPreparing] = useState(false)
   const invalid = m.defer && !validDeferredId(m.id)
@@ -349,8 +351,23 @@ export function MessageDetail({ m }: { m: Message }) {
   const RetryIcon = m.dismissed ? CircleX : m.failed ? CircleAlert : Clock3
   // A different tab can resume this delivery while an action is being drafted.
   const receipt =
-    delivery === 'received'
-      ? JSON.stringify([p.id, m.id, m.from, m.to, m.kind, m.attempt, m.receivedAt])
+    delivery === 'received' && peer !== null
+      ? JSON.stringify([
+          p.id,
+          m.id,
+          m.from,
+          m.to,
+          m.kind,
+          m.attempt,
+          m.receivedAt,
+          peer && [
+            peer.issue.id,
+            peer.issue.answerVersion,
+            peer.task?.id,
+            peer.task?.assignmentVersion,
+            peer.task?.status,
+          ],
+        ])
       : undefined
   return (
     <>
@@ -368,20 +385,26 @@ export function MessageDetail({ m }: { m: Message }) {
         detail={m.noteSource ? p.name + ' · ' + date(m.at) : date(m.at)}
       />
       <div className="rd-body">
-        {/* Shared passages always show the exact recipient ID separately. */}
-        <Context.Provider value={m.noteSource ? panel : display}>
-          <div className="rd-inline rd-wrap">
-            {m.from ? <OpenWorker id={m.from} /> : <span className="rd-name">You</span>}
-            <ArrowRight size={15} />
-            {m.noteSource && p.workers.filter((w) => w.id === m.to).length !== 1 ? (
-              <span>Recipient unavailable</span>
-            ) : (
-              <OpenWorker id={m.to} />
-            )}
-            {m.noteSource && <bdi className="rd-muted">{m.to}</bdi>}
-          </div>
-        </Context.Provider>
-        {m.from && m.createdByUser && (
+        {/* Shared passages show the ID separately. Escalations keep the Inbox labels. */}
+        {peer === null ? (
+          <p role="status" className="rd-muted">
+            Question unavailable. The agents or assignment could not be matched.
+          </p>
+        ) : (
+          <Context.Provider value={m.noteSource || peer ? panel : display}>
+            <div className="rd-inline rd-wrap">
+              {m.from ? <OpenWorker id={m.from} /> : <span className="rd-name">You</span>}
+              <ArrowRight size={15} />
+              {m.noteSource && p.workers.filter((w) => w.id === m.to).length !== 1 ? (
+                <span>Recipient unavailable</span>
+              ) : (
+                <OpenWorker id={m.to} />
+              )}
+              {m.noteSource && <bdi className="rd-muted">{m.to}</bdi>}
+            </div>
+          </Context.Provider>
+        )}
+        {peer !== null && m.from && m.createdByUser && (
           <p className="rd-muted">You sent this on behalf of {name(labels, m.from)}.</p>
         )}
         <div className="rd-box">
@@ -455,8 +478,8 @@ export function MessageDetail({ m }: { m: Message }) {
           />
         )}
         {m.updateId && <TeamReceipts current={m} />}
-        <DeliveryReviews message={m} />
-        {withdrawn ? null : m.dismissed ? (
+        {peer !== null && <DeliveryReviews message={m} />}
+        {withdrawn || peer === null ? null : m.dismissed ? (
           <div className="rd-muted">
             {question ? 'This question is no longer waiting for an answer.' : 'This delivery was dismissed.'}
             {m.dismissReason && ' ' + m.dismissReason}
@@ -465,6 +488,11 @@ export function MessageDetail({ m }: { m: Message }) {
           <div className="rd-box rd-success">
             <Block label={question ? 'Answer' : 'Action taken'} text={result} />
           </div>
+        ) : peer ? (
+          <p className="rd-muted">
+            No linked answer was recorded. Replies here go to <bdi>{peer.from}</bdi> without adding a decision
+            to the brief.
+          </p>
         ) : unanswered ? (
           <div className="rd-box rd-stack rd-tight" role="status">
             <strong>{unanswered}</strong>
@@ -507,7 +535,7 @@ export function MessageDetail({ m }: { m: Message }) {
             </Context.Provider>
           </div>
         )}
-        {origin && (
+        {peer !== null && origin && (
           <div className="rd-stack rd-tight">
             <span className="rd-name">
               {question || request === origin
@@ -522,7 +550,7 @@ export function MessageDetail({ m }: { m: Message }) {
             {m.kind === 'handoff' && <AttemptHistory p={p} open={open} attempts={origin.attempts} />}
           </div>
         )}
-        {m.attempts?.length ? (
+        {peer !== null && m.attempts?.length ? (
           <div className="rd-stack rd-tight">
             <span className="rd-name">Recipient activity</span>
             <AttemptHistory p={p} open={open} attempts={m.attempts} />
@@ -536,7 +564,16 @@ export function MessageDetail({ m }: { m: Message }) {
           <form
             className="rd-stack"
             onSubmit={submit((data) => {
-              if (respond === receipt) run('ack', { id: m.id, result: value(data, 'result') }, close)
+              if (respond !== receipt) return
+              run(
+                'ack',
+                {
+                  id: m.id,
+                  result: value(data, 'result'),
+                  ...(peer?.issue.answerVersion && { expectedAnswerVersion: peer.issue.answerVersion }),
+                },
+                close,
+              )
             })}
           >
             {respond !== receipt && (
@@ -545,9 +582,13 @@ export function MessageDetail({ m }: { m: Message }) {
               </p>
             )}
             <label className="rd-field">
-              {question
-                ? 'Answer for ' + name(labels, m.to)
-                : 'What action did ' + name(labels, m.to) + ' take?'}
+              {question && respond !== receipt
+                ? 'Unsent answer'
+                : question
+                  ? peer
+                    ? 'Reply to ' + peer.from + ' on behalf of ' + peer.to
+                    : 'Answer for ' + name(labels, m.to)
+                  : 'What action did ' + name(labels, m.to) + ' take?'}
               <textarea autoFocus rows={3} required name="result" readOnly={respond !== receipt} />
             </label>
             <div className="rd-inline rd-wrap">

@@ -179,7 +179,7 @@ Editing a task starts from its latest saved fields. If another tab changes the a
 
 A draft keeps its recipient when you change the sender. If that would send a message to the same thread, **To** clears and you choose again. If either thread disappears, the composer keeps your text and asks you to review the address.
 
-For peer messages, Relay remembers which agent held each name during the turn. If another agent takes that name, the sender can call `relay_team` and use the intended agent’s exact ID for `relay_send`. The reused name stays unavailable for the rest of that turn, even if a roster refresh and a send arrive together.
+When a Codex agent receives a peer question, Relay includes the asker’s stable ID for an explicit reply when that ID is unambiguous. If the name changes while the agent is answering, it can still use the ID. A running turn keeps its original roster. An agent can call `relay_team` to check for new teammates. A name that changed hands stays unavailable for the rest of that turn.
 
 When you ask a question on behalf of an agent, check **Question source**. If the sender changes turns while you type, Relay keeps the draft. Review the new assignment before choosing **Use current source**. Only send if that work should wait for the answer.
 
@@ -392,7 +392,14 @@ Open **Correspondence** on a task to see its linked messages, questions, replies
 
 If an agent starts a turn just to answer a teammate’s question, Relay can forward the final answer directly. An extra instruction, a permission request or a decision during that turn requires an explicit reply linked to the question. If no answer arrives, open the question in **Inbox**. Commentary stays out of the reply. A separate handoff to the asker can wait for the next assignment.
 
-If a linked reply fails to save or the recipient changes, the agent can retry using the original recipient’s ID. Relay won’t substitute the agent’s final status update for that reply. If the turn ends without a saved answer, use **Inbox** to resolve the question.
+If a linked reply fails to save or the recipient changes, the agent can retry using the original recipient’s ID. Relay won’t substitute the agent’s final status update for that reply.
+
+If the turn ends without a linked answer, open **Inbox**. On the Map, expand the connection and look for **Answer in Inbox** beside the received question. Check who asked, who received the question and which assignment is waiting. You have two ways to reply on the specialist’s behalf.
+
+- Use **Send answer** in Inbox to save the answer as a shared decision in the project brief.
+- Choose **Review message** and then **Answer question** to reply without adding a decision to the brief.
+
+Both paths send the answer to the original asker. A paused queue can delay delivery. If the assignment or either agent changed while you were writing, review the current question before sending.
 
 If a peer question hasn’t reached its recipient, open the question in **Messages**. When the original account is offline, **Connection settings** helps you reconnect it. A thread account mismatch links to the affected thread. After receipt, use **Answer question** to record an answer on the recipient’s behalf if needed. A separate message won’t resolve the question. A reply can also be waiting for its own recipient to reconnect. Open either side of the linked exchange for the current reason, even when there’s no task to resume. You don’t need to forward the answer.
 
