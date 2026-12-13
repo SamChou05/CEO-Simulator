@@ -36,7 +36,7 @@ function apply(c, p, a, t, fields) {
     delete t.moveNote
     if (t.delegationOrigin) t.delegationOrigin = { ...t.delegationOrigin, reassigned: true }
     const prior = t.deps
-    c.closeTaskIssues(p, t, 'Reassigned')
+    c.closeTaskIssues(p, t, 'Reassigned', 'reassign')
     // Retiring a peer question may have just linked mandatory reports.
     if (t.deps !== prior) fields.deps = revisedDeps(p, t, fields.deps)
   }

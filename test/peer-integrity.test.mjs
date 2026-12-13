@@ -254,6 +254,7 @@ for (const cancelFirst of [true, false]) {
       await flush()
       assert.equal(f.p.messages[0].id, question)
       assert.equal(f.p.messages[0].dismissed, true)
+      assert.match(f.p.messages[0].dismissReason, /cancelled/i)
       assert.deepEqual(
         f.p.issues.filter((i) => !i.closed).map((i) => i.task),
         [recipient],
@@ -616,6 +617,15 @@ for (const type of ['reassign', 'editTask', 'cancel'])
         await f.act(type, type === 'cancel' ? { id: task } : request())
         assert.ok(replies().every((m) => m.dismissed && m.to === 'A'))
         if (state !== 'lost') assert.equal(msg(q2).dismissed, true)
+        const retired = [...replies(), ...(state === 'lost' ? [] : [msg(q2)])]
+        const saved = f.db.load()[0].messages
+        const action = type === 'cancel' ? 'cancelled' : 'reassigned'
+        const reason =
+          'The original task was ' + action + '.' + (state === 'lost' ? ' Delivery was not confirmed.' : '')
+        for (const m of retired) {
+          assert.equal(m.dismissReason, reason)
+          assert.equal(saved.find((row) => row.id === m.id).dismissReason, reason)
+        }
         if (state === 'open') {
           assert.throws(() => f.reply('C', q2, 'SECRET_LATE'), /Question is not open/)
           await f.finish('C', 'completed', 'SECRET_LATE')
@@ -643,9 +653,42 @@ for (const type of ['reassign', 'editTask', 'cancel'])
         assert.ok(!f.worker('A').run)
         assert.deepEqual(f.steers, [])
         assert.equal(replies().length, state === 'lost' ? 2 : 1)
+        for (const { id } of retired) assert.equal(msg(id).dismissReason, reason)
+        assert.equal(msg(q1).dismissReason, undefined)
         assert.deepEqual(
           f.p.issues.filter((i) => !i.closed),
           [],
         )
       },
     )
+
+test('cancelling a task preserves earlier dismissals, including legacy receipts without reasons', async (t) => {
+  const f = fixture(t)
+  await f.act('pause', { paused: true })
+  const task = await f.assign('A')
+  const saved = f.db.load()[0]
+  // Restore a task with both generations of already retired correspondence.
+  for (const reason of [{ dismissReason: 'Dismissed an earlier exchange.' }, {}]) {
+    const common = { state: 'sent', at: 1, dismissed: true, ...reason }
+    saved.messages.push(
+      { ...common, id: id(), kind: 'question', from: 'A', to: 'B', task, text: 'Old question' },
+      {
+        ...common,
+        id: id(),
+        kind: 'message',
+        from: 'B',
+        to: 'A',
+        replyTo: id(),
+        resume: task,
+        text: 'Old reply',
+      },
+    )
+  }
+  f.db.save(saved)
+  f.restart()
+  await f.act('cancel', { id: task })
+  const reasons = (p) => p.messages.map(({ id, dismissed, dismissReason }) => [id, dismissed, dismissReason])
+  assert.deepEqual(reasons(f.db.load()[0]), reasons(saved))
+  f.restart()
+  assert.deepEqual(reasons(f.p), reasons(saved))
+})
