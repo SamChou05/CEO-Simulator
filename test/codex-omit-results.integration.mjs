@@ -327,3 +327,111 @@ test(
     ])
   },
 )
+
+test(
+  'confirmed input report receipts match the selected CLI excerpts and restore all on Resume',
+  { timeout: 20000 },
+  async (t) => {
+    const reports = ['API_READY', 'OMITTED_UI', 'q'.repeat(3500) + 'QA_READY']
+    const pending = [Promise.withResolvers(), Promise.withResolvers()]
+    const { root, c, requests } = await isolated(
+      t,
+      (_, n) => reports[n - 1] ?? pending[n - 4]?.promise ?? 'Verified.',
+    )
+    t.after(() => pending.forEach((gate) => gate.resolve('Stopped')))
+    const db = new Store(join(root, 'relay.sqlite'))
+    t.after(() => db.close())
+    const seed = makeProject('Report receipts', root, 'main')
+    seed.workers = ['Ada', 'Bea', 'Cy'].map((name) => ({ id: name, name, role: 'Developer', chat: [] }))
+    db.save(seed)
+    const relay = new Coordinator(db, c)
+    const [p] = relay.projects
+    const act = (type, data) => relay.action({ type, key: id(), project: p.id, ...data })
+    const task = (key) => p.tasks.find((row) => row.id === key)
+    // Each prerequisite has a real confirmed native turn and a distinct Relay attempt.
+    const deps = ['api', 'ui', 'qa']
+    for (const [index, key] of deps.entries()) {
+      await act('task', { key, worker: 'Cy', title: 'Prepare ' + key })
+      await until(() => task(key)?.status === 'completed', key)
+      assert.equal(task(key).result, reports[index])
+    }
+    const key = await act('task', { worker: 'Ada', title: 'Verify reports', deps })
+    async function interrupt(index) {
+      const w = p.workers[index]
+      await until(() => requests.length === 4 + index && w.run?.turn, 'confirmed start on ' + w.name)
+      await act('interrupt', { worker: w.id, expectedTurnId: w.run.turn })
+      await until(() => task(key).status === 'interrupted' && !w.run, 'interrupted ' + w.name)
+      pending[index].resolve('Stopped')
+    }
+    await interrupt(0)
+    const view = relay.snapshot().projects[0]
+    const reviewed = view.tasks.find((row) => row.id === key)
+    await act('reassign', {
+      id: key,
+      worker: 'Bea',
+      expectedWorker: 'Ada',
+      expectedStatus: 'interrupted',
+      expectedTurnId: null,
+      expectedOwner: view.workers.find((w) => w.id === 'Bea').missionVersion,
+      expectedAssignmentVersion: reviewed.assignmentVersion,
+      moveNote: { attempt: reviewed.attempts[0].id, omitResults: ['ui'] },
+    })
+    await interrupt(1)
+    await act('resume', { id: key })
+    await until(() => task(key).status === 'completed', 'recipient resume')
+
+    const [saved] = db.load()
+    const { attempts } = saved.tasks.find((row) => row.id === key)
+    assert.equal(requests.length, 6)
+    assert.deepEqual(
+      attempts.map((a) => a.worker),
+      ['Ada', 'Bea', 'Bea'],
+    )
+    assert.doesNotMatch(JSON.stringify(requests[4]), /OMITTED_UI/)
+    assert.doesNotMatch(JSON.stringify(requests), /inputReports|delegatedReports|omitResults/)
+    const receiving = requests.slice(3)
+    const wire = JSON.stringify(receiving)
+    const sources = deps.map((id) => {
+      const source = saved.tasks.find((row) => row.id === id)
+      const [run] = source.attempts
+      assert.ok(run.turn && run.status === 'completed')
+      assert.equal(run.inputReports, undefined)
+      assert.ok(!wire.includes(run.turn))
+      return { task: id, worker: source.worker, attempt: run.id }
+    })
+    const expected = attempts.map((attempt, i) => {
+      const { input } = receiving[i]
+      // Resume can retain the prior interrupted turn. Select only the latest group.
+      const marker = input.findLastIndex(
+        (item) =>
+          item.role === 'developer' && item.content.some((part) => part.text.startsWith('<relayActive>')),
+      )
+      const active = activeMarker(input.slice(marker))
+      assert.equal(active.attempt, attempt.id)
+      const group = active.groups.relayResults
+      const parts = input
+        .filter((item) => item.role === 'user')
+        .flatMap((item) => item.content.map((part) => part.text))
+        .filter((text) => text.startsWith('<external_' + group.id + 'p'))
+      const rows = JSON.parse(providerGroup(parts, 'relayResults', group))
+      const selected = i === 1 ? [0, 2] : [0, 1, 2]
+      assert.deepEqual(
+        rows,
+        selected.map((n) => ({
+          id: 'R' + (n + 1),
+          source: 'result',
+          text: reports[n].slice(-3500),
+          truncated: n === 2,
+        })),
+      )
+      return rows.map(({ id, truncated }, index) => ({ id, ...sources[selected[index]], truncated }))
+    })
+    const published = relay.snapshot().projects[0].tasks.find((row) => row.id === key)
+    for (const history of [attempts, published.attempts]) {
+      assert.deepEqual(
+        history.map((a) => a.inputReports),
+        expected,
+      )
+    }
+  },
+)

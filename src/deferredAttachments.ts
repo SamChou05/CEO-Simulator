@@ -47,6 +47,36 @@ export function attemptReceipts(p: Project) {
     return [attempt.id, attempt.worker, accountId].every(identifier) && dispatched === accountId
   }
 
+  // Only historical report links need the extra native identity check.
+  // Look up attempts by Relay ID, then reject an ambiguous provider receipt.
+  const turnKey = (attempt: Attempt) => (attempt.accountId ?? 'default') + '\0' + attempt.turn
+  let turns: Map<string, Attempt | undefined> | undefined
+  function confirmed(id: string) {
+    const run = runs().get(id)
+    if (
+      !run ||
+      p.demo ||
+      !identifier(run.task.id) ||
+      !ownsRun(run.attempt) ||
+      !identifier(run.attempt.turn) ||
+      !timestamp(run.attempt.startedAt)
+    )
+      return
+    if (!turns) {
+      turns = new Map()
+      for (const rows of [p.tasks, p.messages ?? []]) {
+        for (const row of rows) {
+          for (const attempt of row.attempts ?? []) {
+            if (!identifier(attempt?.turn)) continue
+            const key = turnKey(attempt)
+            turns.set(key, turns.has(key) ? undefined : attempt)
+          }
+        }
+      }
+    }
+    if (turns.get(turnKey(run.attempt)) === run.attempt) return run
+  }
+
   // A review can show only the receiving attempt. Resolve the recorded source
   // in that same task, never by the current owner or the nearest timestamp.
   function moveSource(attempt: Attempt, commandTask?: string) {
@@ -192,6 +222,7 @@ export function attemptReceipts(p: Project) {
   return {
     moveInfo,
     lookup,
+    confirmed,
     message,
     worker: (id: string) => workers.get(id),
     run: (id: string) => runs().get(id),

@@ -16,7 +16,7 @@ import { boundHandoffTask } from './handoff-evidence.mjs'
 import { delegationState } from './delegation-policy.mjs'
 import { pinnedDecisions } from './project-notes.mjs'
 import { brief } from './project-brief.mjs'
-import { delegatedReports, prepareResults, prerequisiteInfo } from './prerequisite-results.mjs'
+import { prepareResults, prerequisiteInfo, reportReceipts } from './prerequisite-results.mjs'
 import { isChildReview, owner, terminal } from './scheduling.mjs'
 import { receivesDelegation } from './worker-profiles.mjs'
 import { workerGoalContext } from './worker-goals.mjs'
@@ -485,8 +485,7 @@ export function prepareTurn(p, w, t, deferred, instructions, version) {
   )
   return {
     additionalContext: entries,
-    delegatedReports:
-      t && t.id === w.run.task && t.worker === w.id ? delegatedReports(p, t, results) : undefined,
+    ...(t && t.id === w.run.task && t.worker === w.id && reportReceipts(p, t, w, results)),
   }
 }
 

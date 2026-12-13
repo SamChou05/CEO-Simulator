@@ -9,6 +9,7 @@ import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
 import { BriefReceipt, BriefVersion, validReceipt } from './details/BriefReceipt'
 import { compareBrief, MoveBriefAudit } from './details/MoveBriefAudit'
+import { InputReports } from './details/InputReports'
 import { AttemptMeter } from './details/AttemptMeter'
 import { AttemptCommands } from './details/AttemptCommands'
 import type { Attempt, DetailProps, Revision, Worker } from './types'
@@ -419,6 +420,9 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
               <summary>Worker goal at dispatch · v{a.goal.revision}</summary>
               <p className="rd-copy">{a.goal.text}</p>
             </details>
+          )}
+          {a.inputReports !== undefined && (
+            <InputReports p={p} open={open} attempt={a} receipts={receipts} commandTask={commandTask} />
           )}
           {a.brief && <BriefReceipt p={p} open={open} receipt={a.brief} />}
           <code>{a.cwd}</code>

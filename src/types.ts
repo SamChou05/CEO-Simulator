@@ -128,6 +128,7 @@ export type Attempt = {
   reason?: string
   moveCommit?: { attempt: string; revision: string; base: string; branch: string }
   verified?: { task: string; revision: string }[]
+  inputReports?: { id: string; task: string; worker: string; attempt: string; truncated: boolean }[]
   delegatedReports?: { task: string; worker: string; attempt: string }[]
 }
 export type MissionProposal = {
