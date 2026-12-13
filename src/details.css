@@ -225,7 +225,7 @@
 }
 .rd :is(input, textarea, select):focus {
   border-color: var(--rd-accent);
-  box-shadow: 0 0 0 3px #6755e714;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rd-accent) 8%, transparent);
 }
 .rd :is(input, textarea)::placeholder {
   color: #9496a4;
@@ -642,6 +642,21 @@
   flex-direction: column;
   gap: 5px;
 }
+.rd .rd-chat > :is(.rd-chat-user, .rd-md) {
+  font-size: var(--chat-font-size, 13px);
+}
+.rd .rd-chat > .rd-md :is(h1, h2, h3, h4) {
+  font-size: calc(var(--chat-font-size, 13px) + 1px);
+}
+.rd .rd-chat > .rd-md pre {
+  font-size: var(--code-font-size, 13px);
+}
+.rd .rd-chat > .rd-md code {
+  font-size: var(--code-font-size, 12px);
+}
+.rd :is(.rd-chat-message, .rd-outgoing) [data-find-text] {
+  font-size: var(--chat-font-size, inherit);
+}
 .rd .rd-chat .rd-name {
   font-size: 12px;
 }
@@ -712,7 +727,7 @@
 }
 .rd .rd-composer form:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px #6755e710;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 6%, transparent);
 }
 .rd .rd-composer textarea,
 .rd .rd-composer textarea:focus {

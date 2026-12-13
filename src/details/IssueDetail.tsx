@@ -1,3 +1,4 @@
+import { UpdateAddress } from './UpdateAddress'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
@@ -478,6 +479,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
               aria-label="Result evidence and feedback"
             >
               <ResultReview issue={i} />
+              {t && !i.closed && <UpdateAddress task={t} />}
               {t && <ReviewHistory task={t} />}
               {!!i.reviewChanges?.length && t && (
                 <DecisionRequirements p={p} task={t} open={open} busy={busy} />
@@ -668,6 +670,7 @@ function ReviewFeedback({
 }: Pick<IssueProps, 'i' | 'scope' | 'accepted'> & { recovered: boolean }) {
   const { p, busy } = usePanel()
   const feedback = useReviewDraft(scope, i, accepted)
+  const textOnly = p.workers.some((w) => w.id === i.worker && w.provider === 'claude')
   const hint = useId()
   const [reviewedReply, setReviewedReply] = useState<string>()
   const [acknowledged, setAcknowledged] = useState('')
@@ -694,19 +697,25 @@ function ReviewFeedback({
           <span>I checked the recovered reply against the current checkout.</span>
         </label>
       )}
-      <label className="rd-field">
-        Request changes
-        <textarea
-          rows={2}
-          placeholder="What should the agent revise?"
-          autoComplete="off"
-          spellCheck={false}
-          aria-describedby={feedback.text ? hint : undefined}
-          value={feedback.text}
-          onChange={(e) => feedback.edit(e.target.value)}
-        />
-      </label>
-      {feedback.text && (
+      {textOnly ? (
+        <span className="rd-muted">
+          Claude supports acceptance only. Start a new assignment for follow-up work.
+        </span>
+      ) : (
+        <label className="rd-field">
+          Request changes
+          <textarea
+            rows={2}
+            placeholder="What should the agent revise?"
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby={feedback.text ? hint : undefined}
+            value={feedback.text}
+            onChange={(e) => feedback.edit(e.target.value)}
+          />
+        </label>
+      )}
+      {feedback.text && !textOnly && (
         <span id={hint} className="rd-muted">
           {feedback.localOnly
             ? 'This feedback stays in the open panel only.'
@@ -714,21 +723,24 @@ function ReviewFeedback({
         </span>
       )}
       <div className="rd-inline">
-        <button
-          className="rd-btn rd-fill"
-          disabled={busy || feedback.sending || !feedback.text.trim()}
-          onKeyDown={(e) => {
-            if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
-          }}
-          onClick={() => feedback.submit('revise')}
-        >
-          Send back
-        </button>
+        {!textOnly && (
+          <button
+            className="rd-btn rd-fill"
+            disabled={busy || feedback.sending || feedback.checking || !feedback.text.trim()}
+            onKeyDown={(e) => {
+              if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+            }}
+            onClick={() => feedback.submit('revise')}
+          >
+            Send back
+          </button>
+        )}
         <button
           className="rd-primary rd-fill"
           disabled={
             busy ||
             feedback.sending ||
+            feedback.checkRequired ||
             (!!changed && acknowledged !== changed) ||
             (recovered && (!i.result || reviewedReply !== i.result))
           }

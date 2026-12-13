@@ -1,7 +1,9 @@
-import type { FormEvent, ReactNode } from 'react'
-import Markdown from 'react-markdown'
+import { createContext, useContext, useId, type FormEvent, type ReactNode } from 'react'
 import { CircleAlert, LoaderCircle, X } from 'lucide-react'
 import { usePanel } from './context'
+
+// Keep the Markdown renderer out of forms that only need common panel controls.
+export { Rich } from './Rich'
 
 export const submit = (handler: (fields: FormData) => void) => (e: FormEvent<HTMLFormElement>) => {
   e.preventDefault()
@@ -10,27 +12,18 @@ export const submit = (handler: (fields: FormData) => void) => (e: FormEvent<HTM
 
 export const value = (fields: FormData, key: string) => String(fields.get(key) || '').trim()
 
-export function Rich({ text }: { text: string }) {
-  return (
-    <div className="rd-md">
-      <Markdown
-        components={{
-          a: ({ href, children }) =>
-            href && /^https?:\/\//i.test(href) ? (
-              <a href={href} rel="noreferrer" target="_blank">
-                {children}
-              </a>
-            ) : (
-              <code>{children}</code>
-            ),
-          img: ({ alt }) => <span>{alt || 'Image'}</span>,
-        }}
-      >
-        {text}
-      </Markdown>
-    </div>
-  )
+// The message composer preserves inactive editors in React Activity.
+// Only the visible editor has an attached heading ref.
+function labelComposer(heading: HTMLHeadingElement | null) {
+  const modal = heading?.closest('[role="dialog"]')
+  if (!modal || !heading) return
+  modal.setAttribute('aria-labelledby', heading.id)
+  return () => {
+    if (modal.getAttribute('aria-labelledby') === heading.id) modal.removeAttribute('aria-labelledby')
+  }
 }
+
+export const SplitChatAction = createContext<ReactNode>(null)
 
 export function Head({
   icon,
@@ -43,18 +36,26 @@ export function Head({
   detail?: ReactNode
   actions?: ReactNode
 }) {
-  const { close } = usePanel()
+  const { close, splitPane, panel } = usePanel()
+  const splitAction = useContext(SplitChatAction)
+  const id = useId()
+  const compose = panel?.kind === 'message' && !panel.id
   return (
     <div className="rd-head">
       <div className="rd-symbol">{icon}</div>
       <div className="rd-fill">
-        <h2>{title}</h2>
+        <h2 id={compose ? id : undefined} ref={compose ? labelComposer : undefined}>
+          {title}
+        </h2>
         {detail && <div className="rd-muted rd-ellipsis">{detail}</div>}
       </div>
       {actions}
-      <button className="rd-icon" type="button" aria-label="Close" title="Close" onClick={close}>
-        <X size={18} />
-      </button>
+      {splitPane && panel.kind === 'thread' && splitAction}
+      {!splitPane && (
+        <button className="rd-icon" type="button" aria-label="Close" title="Close" onClick={close}>
+          <X size={18} />
+        </button>
+      )}
     </div>
   )
 }

@@ -134,8 +134,8 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
         <div className="rd-stack rd-tight">
           {textOnly ? (
             <span>
-              Independent text assignments only. No checkout, tools, delegation or steering. Settings show the
-              fixed request. A restart or disconnect requires a new agent.
+              Claude receives text. No checkout, tools, delegation or steering. A fresh agent can propose
+              edits to files you review. A restart or disconnect requires a new agent.
             </span>
           ) : (
             <>
