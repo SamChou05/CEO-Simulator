@@ -32,6 +32,7 @@ function validQuestions(questions) {
 
 export async function handleCodexRequest(c, { method, id: request, params: q }) {
   const { p, w } = c.find(q?.threadId)
+  if (w?.provider === 'claude') return
   // The pipe can close before the offline notification. Losing a delegation
   // reply doesn't roll back its durable child or authorize another dispatch.
   const deliver = (write) => {

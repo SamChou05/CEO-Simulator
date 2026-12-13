@@ -88,7 +88,7 @@ export function saveDispatch(c, p, w, submission) {
         }
       }
       if (skippedDeferred !== undefined) attempt.skippedDeferred = skippedDeferred
-      if (task && w.codex && !attempt.planning && !attempt.deferred) {
+      if (task && w.provider !== 'claude' && w.codex && !attempt.planning && !attempt.deferred) {
         attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
         if (skippedDeferred !== undefined) attempt.recovery.skippedDeferred = skippedDeferred
         if (attempt.resultFilter) attempt.recovery.resultFilter = requestDigest(attempt.resultFilter)

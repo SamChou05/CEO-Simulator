@@ -44,16 +44,23 @@ export function attemptOf(p, run) {
 }
 
 export function recordAttempt(p, w, run, record, before, verified) {
-  const cwd = w.cwd || p.cwd
-  const peers = p.workers.filter((other) => other !== w && !other.archived && (other.cwd || p.cwd) === cwd)
+  const textOnly = w.provider === 'claude'
+  const cwd = textOnly ? '' : w.cwd || p.cwd
+  const peers = textOnly
+    ? []
+    : p.workers.filter(
+        (other) =>
+          other !== w && other.provider !== 'claude' && !other.archived && (other.cwd || p.cwd) === cwd,
+      )
   const attempt = {
     id: run.key,
     worker: w.id,
     cwd,
-    shared: !w.cwd || peers.length > 0,
+    ...(textOnly && { provider: 'claude', after: { error: 'No checkout for a text assignment.' } }),
+    shared: !textOnly && (!w.cwd || peers.length > 0),
     status: 'working',
     startedAt: Date.now(),
-    before,
+    before: textOnly && !before ? { error: 'No checkout for a text assignment.' } : before,
     verified,
   }
   for (const peer of peers) {

@@ -1,3 +1,4 @@
+import { bindClaude, registerTextWorker } from './providers/claude/dispatch.mjs'
 import { realpathSync } from 'node:fs'
 import { belongsTo } from './accounts/routing.mjs'
 import { options, tools } from './codex.mjs'
@@ -31,8 +32,9 @@ export async function bindThread(c, p, w) {
       !c.projects.some((row) => row.workers.some((other) => other !== w && other.codex === w.codex)),
       'This Codex thread belongs to multiple agents. Choose a different thread before retrying.',
     )
-    if (c.loaded.has(w.codex)) return c.threadActivity.check(w.codex)
+    if (w.provider !== 'claude' && c.loaded.has(w.codex)) return c.threadActivity.check(w.codex)
   }
+  if (w.provider === 'claude') return bindClaude(c, p, w)
   const prior = c.threadActivity.marker(w.codex)
   const { cwd, model } = c.config(p, w)
   const config = { ...options(cwd), model }
@@ -196,6 +198,7 @@ export async function addWorker(c, p, a) {
     c.threadActivity.check(extra.codex)
   }
   const worker = registerWorker(c, p, a, extra)
+  if (worker.provider === 'claude') registerTextWorker(c, p, worker)
   if (a.fork && extra.codex) c.loaded.add(extra.codex)
   return worker.id
 }
@@ -212,6 +215,7 @@ function sameCheckout(reported, cwd) {
 // which both started and finished before history arrived.
 const refreshes = new WeakMap()
 export async function syncThread(c, p, w) {
+  check(w.provider !== 'claude', 'Claude Code history sync is unavailable.')
   const accountId = workerAccount(c, w)
   const connection = c.connectionFor(w)
   const { chat, codex, archived } = w
@@ -265,6 +269,7 @@ export function threadScope(c, p, accountId = 'default') {
   const { client } = c
   const connection = c.connectionFor(account)
   const scoped = c.transport(account)
+  check(scoped.provider !== 'claude', 'Claude Code discovery is unavailable.')
   const { cwd } = p
   check(typeof cwd === 'string' && cwd.trim(), 'Open a repository to discover Codex threads.')
   function current() {

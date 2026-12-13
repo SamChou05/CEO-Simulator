@@ -35,7 +35,7 @@ npm run dev
 
 All clients run as the same OS user. Separate profiles keep conversations and request routing distinct. Agents on one checkout still share files and can communicate through Relay. Use **New isolated Git worktree** for independent edits. See [Git review and isolation](#git-review-and-isolation).
 
-This opt-in feature has been tested with independent CLI processes and scripted local responses. Two signed-in subscriptions remain unverified. The [Claude Code](server/providers/claude/INTEGRATION.md) and [Antigravity](server/providers/antigravity/README.md) prototypes are disconnected from the app.
+This opt-in feature has been tested with independent CLI processes and scripted local responses. Two signed-in subscriptions remain unverified. The [Claude Code offline trial](server/providers/claude/INTEGRATION.md#offline-coordinator-trial) uses a synthetic CLI alongside simulated Codex work. Claude Code and [Antigravity](server/providers/antigravity/README.md) remain unavailable as live workspace connections.
 
 ## Try the demo
 
