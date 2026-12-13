@@ -2,6 +2,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { codexId, codexTime, listThreads, previewText, threadScope } from './thread-lifecycle.mjs'
 import { belongsTo } from './accounts/routing.mjs'
 import { check } from './validation.mjs'
+import { visibleItem as visible } from './turn-output.mjs'
 
 const fields = new Set(['type', 'project', 'key', 'threadId', 'accountId'])
 const maxTurns = 3
@@ -22,18 +23,6 @@ function fileLabel(cwd, path) {
   const name = relative(cwd, resolve(cwd, path))
   if (name && name.length <= 240 && name !== '..' && !name.startsWith('..' + sep) && !isAbsolute(name))
     return name
-}
-
-function visible(item) {
-  return (
-    item &&
-    !item.hidden &&
-    !item.isHidden &&
-    item.visible !== false &&
-    item.visibility !== 'hidden' &&
-    item.delivery == null &&
-    item.error == null
-  )
 }
 
 // The app-server returns a complete item stream. Project only human text

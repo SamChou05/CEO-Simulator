@@ -1,3 +1,5 @@
+import { matchesTurn } from './turn-output.mjs'
+
 // Plain final prose can answer a standalone question only while the original
 // question remains the turn's sole input. This evidence is live-turn only.
 // After recovery a new delivery must establish its own recipient.
@@ -7,7 +9,7 @@ export class QuestionTurns {
   begin(run, messages, text) {
     const [question] = messages
     if (!run.task && messages.length === 1 && question.kind === 'question')
-      this.#pending.set(run, { question, text, final: !question.missionQuestion })
+      this.#pending.set(run, { question, text })
   }
 
   steer(run) {
@@ -16,30 +18,35 @@ export class QuestionTurns {
     this.#pending.delete(run)
   }
 
-  observe(run, item, completed) {
+  operatorRequest(run) {
+    // A decision or permission response belongs to the specialist. Even
+    // after the request closes, only an explicit reply may go to the asker.
+    if (this.#pending.get(run)?.question.from) this.#pending.delete(run)
+  }
+
+  observeInput(worker, item, turnId) {
+    const run = worker.run
     const pending = this.#pending.get(run)
     if (!pending) return
-    if (item.type === 'agentMessage') {
-      // A malformed final item must not promote earlier commentary left in run.output.
-      pending.final =
-        completed && typeof item.text === 'string' && (item.phase == null || item.phase === 'final_answer')
-    } else if (item.type === 'userMessage') {
-      // Older clients omit clientId. Accept the exact original text, and
-      // count started/completed notifications for one input only once.
-      const original =
-        item.clientId != null
-          ? item.clientId === run.key
-          : item.content?.length === 1 &&
-            item.content[0].type === 'text' &&
-            item.content[0].text === pending.text
-      if (!original || (pending.input && item.id !== pending.input)) this.#pending.delete(run)
-      else pending.input = item.id
-    }
+    // Older clients omit clientId. Accept the exact original text, and
+    // count started/completed notifications for one input only once.
+    const original =
+      turnId === run.turn &&
+      matchesTurn(worker, item) &&
+      (item.clientId == null || item.clientId === run.key) &&
+      item.content?.length === 1 &&
+      item.content[0]?.type === 'text' &&
+      item.content[0].text === pending.text
+    if (!original || (pending.input && item.id !== pending.input)) this.#pending.delete(run)
+    else pending.input = item.id
   }
 
   allows(run, message) {
-    const pending = this.#pending.get(run)
-    return pending?.final && pending.question === message && message.attempt === run.key
+    return (
+      this.#pending.get(run)?.question === message &&
+      message.attempt === run.key &&
+      (!message.missionQuestion || !!run.outputId)
+    )
   }
 
   // A tool call can follow commentary, before we have a final answer.

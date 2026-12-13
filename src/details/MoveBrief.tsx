@@ -1,35 +1,83 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { decisionWaitReason } from '../../server/decision-gates.mjs'
 import { brief, briefReceipt } from '../../server/project-brief.mjs'
-import type { DecisionRef } from '../types'
+import type { Attempt, DecisionRef, Project, Task } from '../types'
+import { unique } from '../records'
+import { validReceipt } from './BriefReceipt'
+import { compareBrief } from './MoveBriefAudit'
 import { usePanel } from './context'
-import { decisionById, validRevision } from './decisionHistory'
+import { decisionById } from './decisionHistory'
 import { date } from './format'
 import './move-brief.css'
 
-type Props = { required: DecisionRef[] }
+type Receipt = NonNullable<Attempt['brief']>
 
-function SharedContext({ required }: Props) {
-  const { p } = usePanel()
-  if (p.activityStale || p.storageHold)
-    return <p className="rd-warn">Shared context unverified. Wait for a fresh project snapshot.</p>
-  if (!Array.isArray(p.notes)) return <p className="rd-warn">The shared brief is unavailable.</p>
-
-  // Pair the exact dispatch text with its receipt. Never recover a missing
-  // version from a note's history or the conversation that produced it.
-  const current = brief(p)
+function capture(p: Project, task: Task, to: string): Receipt | null {
+  if (
+    p.activityStale ||
+    p.storageHold ||
+    unique(p.tasks, task.id) !== task ||
+    !unique(p.workers, task.worker) ||
+    !unique(p.workers, to) ||
+    !Array.isArray(p.notes) ||
+    p.notes.some((note) => !note) ||
+    !p.brief ||
+    typeof p.brief !== 'object' ||
+    Array.isArray(p.brief) ||
+    [p.brief.goals, p.brief.constraints, p.brief.conventions].some(
+      (field) => field !== undefined && typeof field !== 'string',
+    )
+  )
+    return null
   const receipt = briefReceipt(p)
+  return validReceipt(receipt) ? receipt : null
+}
+
+// Keep the opened versions in the form, independent of disclosure state.
+// Switching recipients cannot transfer a guard or erase it on a round trip.
+export function useMoveBrief(task?: Task, to?: string, required = task?.decisionRefs ?? []) {
+  const { p } = usePanel()
+  const [seen, setSeen] = useState(() => new Map<string, Receipt | null>())
+  if (!task && seen.size) setSeen(new Map())
+  if (!task || !to || task.worker === to || p.demo) return { blocked: false }
+  const scope = JSON.stringify([p.id, task.id, task.worker, to])
+  const saved = seen.get(scope)
+  const latest = saved === undefined ? undefined : capture(p, task, to)
+  const blocked = saved !== undefined && (!latest || JSON.stringify(saved) !== JSON.stringify(latest))
+  function remember(receipt: Receipt | null) {
+    setSeen((prior) => new Map(prior).set(scope, receipt))
+  }
+  return {
+    blocked,
+    fields: saved && !blocked ? { expectedMoveBrief: saved } : undefined,
+    panel: (
+      <MoveBrief
+        key={scope}
+        required={required}
+        latest={latest}
+        blocked={blocked}
+        saved={saved}
+        onOpen={() => {
+          if (saved === undefined) remember(capture(p, task, to))
+        }}
+        confirm={() => {
+          if (latest) remember(latest)
+        }}
+      />
+    ),
+  }
+}
+
+type Props = { required: DecisionRef[]; receipt: Receipt }
+
+function SharedContext({ required, receipt }: Props) {
+  const { p } = usePanel()
+  const current = brief(p)
   const fields = [
     ['Goals', current.goals],
     ['Constraints', current.constraints],
     ['Conventions', current.conventions],
   ]
-  if (
-    !validRevision(receipt.revision) ||
-    fields.some(([, text]) => text !== undefined && typeof text !== 'string')
-  )
-    return <p className="rd-warn">The shared brief is unavailable.</p>
-
   const hold = decisionWaitReason(p, { decisionRefs: required })
   const recent: DecisionRef[] = receipt.decisions
   const additional = hold ? [] : required.filter((ref) => !recent.some((d) => d.id === ref.id))
@@ -82,21 +130,88 @@ function SharedContext({ required }: Props) {
   )
 }
 
-export function MoveBrief({ required }: Props) {
+function changeSummary(saved: Receipt, latest: Receipt) {
+  const diff = compareBrief(saved, latest)
+  if (!diff) return ''
+  const { before, after, changes, reordered } = diff
+  return [
+    before !== after && 'Brief v' + before + ' → v' + after,
+    changes.length > 0 && changes.length + (changes.length === 1 ? ' decision update' : ' decision updates'),
+    reordered && 'Decision order changed',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+function MoveBrief({
+  required,
+  latest,
+  blocked,
+  saved,
+  onOpen,
+  confirm,
+}: {
+  required: DecisionRef[]
+  latest?: Receipt | null
+  blocked: boolean
+  saved?: Receipt | null
+  onOpen: () => void
+  confirm: () => void
+}) {
   const [expanded, setExpanded] = useState(false)
+  const section = useRef<HTMLElement>(null)
   return (
-    <details className="rd-move-brief" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary>Preview shared brief and decisions</summary>
-      {expanded && (
-        <section
-          className="rd-stack rd-tight"
-          aria-label="Shared project context"
-          aria-live="off"
-          tabIndex={0}
-        >
-          <SharedContext required={required} />
-        </section>
+    <div className="rd-move-brief">
+      {blocked && (
+        <p role="alert" className="rd-warn">
+          {!latest
+            ? 'Shared context unverified. Wait for a fresh project snapshot.'
+            : saved
+              ? 'Shared context changed. Review before saving. ' + changeSummary(saved, latest)
+              : 'Review the shared context before saving.'}
+        </p>
       )}
-    </details>
+      <details open={expanded}>
+        <summary
+          onClick={(event) => {
+            // Capture in the activation event, before a subsequent save can
+            // run. The native toggle notification arrives on a later task.
+            event.preventDefault()
+            if (!expanded) onOpen()
+            setExpanded(!expanded)
+          }}
+        >
+          Preview shared brief and decisions
+        </summary>
+        {expanded && (
+          <section
+            ref={section}
+            className="rd-stack rd-tight"
+            aria-label="Shared project context"
+            aria-live="off"
+            tabIndex={0}
+          >
+            {latest ? (
+              <SharedContext required={required} receipt={latest} />
+            ) : (
+              <p className="rd-warn">Shared context unverified.</p>
+            )}
+          </section>
+        )}
+        {blocked && latest && (
+          <button
+            key={JSON.stringify(latest)}
+            type="button"
+            className="rd-btn rd-mini"
+            onClick={() => {
+              confirm()
+              section.current?.focus()
+            }}
+          >
+            Use latest context
+          </button>
+        )}
+      </details>
+    </div>
   )
 }

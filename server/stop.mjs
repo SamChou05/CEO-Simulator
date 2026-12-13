@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+import { briefReceipt } from './project-brief.mjs'
 import { unsentQuestion } from './message-source.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { missionVersion } from './missions/authority.mjs'
@@ -34,10 +36,26 @@ export function isReviewedMove(action) {
   return action.expectedOwner !== undefined && (action.type === 'reassign' || action.type === 'editTask')
 }
 
+// A move preview contains only the current version and ordered decision
+// references. Compare the complete JSON shape, including any extra fields.
+export function checkMoveBrief(p, receipt) {
+  const current = briefReceipt(p)
+  if (!Number.isSafeInteger(current.revision) || current.revision < 1 || !isDeepStrictEqual(receipt, current))
+    throw new Error(
+      'Shared context changed. Review the latest brief and decisions before moving this assignment.',
+    )
+}
+
 export function checkReviewedMove(c, p, action) {
   // The stop recovery path runs this again after its asynchronous probe.
   if (action.type !== 'reassign' && action.type !== 'editTask') return
   const task = p.tasks.find((t) => t.id === action.id)
+  if (Object.hasOwn(action, 'expectedMoveBrief')) {
+    if (!task || !action.expectedOwner || !action.worker || task.worker === action.worker)
+      throw new Error('Choose a different destination agent and review the assignment before moving it.')
+    requireAssignmentVersion(task, action)
+    checkMoveBrief(p, action.expectedMoveBrief)
+  }
   const outcomes = moveOutcomes(
     p,
     task,
@@ -60,14 +78,17 @@ export function checkReviewedMove(c, p, action) {
   if (reason) throw new Error(reason)
 }
 
-export function beginStop(worker, kind, move, expectedOwner) {
+export function beginStop(worker, kind, move) {
   const run = worker.run
   if (!run) throw new Error('No active turn')
   if (!run.turn || run.stop || run.finishing)
     throw new Error('Wait for the current request to finish connecting')
   run.stop = kind
-  run.move = move
-  if (move && expectedOwner !== undefined) run.moveOwner = expectedOwner
+  if (move) {
+    run.move = move.id
+    if (move.owner !== undefined) run.moveOwner = move.owner
+    if (move.brief !== undefined) run.moveBrief = structuredClone(move.brief)
+  }
   return run
 }
 
@@ -75,6 +96,7 @@ export function clearStop(run) {
   delete run.stop
   delete run.move
   delete run.moveOwner
+  delete run.moveBrief
 }
 
 // A matched interrupted event can precede the RPC response. Once finishing

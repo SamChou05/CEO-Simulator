@@ -107,5 +107,13 @@ export function reviewedMoveNote(p, task, action) {
   // The final validation runs synchronously with the move write. Record the
   // shared versions then, independently of what the developer saw or what
   // the next attempt receives. Only the note fields above enter the prompt.
-  return { attempt, worker: action.worker, atMove: briefReceipt(p), ...fields }
+  return {
+    attempt,
+    worker: action.worker,
+    atMove: briefReceipt(p),
+    // checkReviewedMove has validated this optional precondition. Never
+    // accept a client-supplied flag or treat matching versions as approval.
+    ...(Object.hasOwn(action, 'expectedMoveBrief') && { previewMatched: true }),
+    ...fields,
+  }
 }

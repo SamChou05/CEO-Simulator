@@ -63,6 +63,7 @@ export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
 export type MoveNote = {
   atMove?: { revision: number; decisions: DecisionRef[] }
+  previewMatched?: true
   omitResults?: string[]
   evidence?: import('../server/move-evidence.mjs').MoveEvidence[]
   attempt: string

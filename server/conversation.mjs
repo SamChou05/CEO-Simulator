@@ -1,4 +1,5 @@
 import { id } from './store.mjs'
+import { finalText, visibleItem } from './turn-output.mjs'
 
 export const batchIntro =
   'Relay peer replies for one assignment. Use all replies together. Acknowledge each reply ID separately after acting.'
@@ -43,8 +44,8 @@ export function conversation(turns, batches) {
         }
         messages.push({ id: it.clientId || it.id, role: 'user', text: text || 'Attachment', at })
       }
-      if (it.type === 'agentMessage') {
-        const completed = (!turn.status || turn.status === 'completed') && finalPhase(it.phase)
+      if (it.type === 'agentMessage' && visibleItem(it)) {
+        const completed = (!turn.status || turn.status === 'completed') && finalText(it)
         messages.push({
           id: it.id,
           role: 'agent',

@@ -1,4 +1,4 @@
-import type { Attempt, DetailProps } from '../types'
+import type { Attempt, DetailProps, MoveNote } from '../types'
 import { BriefVersion, validReceipt } from './BriefReceipt'
 import { decisionById, textAt } from './decisionHistory'
 
@@ -25,14 +25,18 @@ export function compareBrief(before: Attempt['brief'], after: Attempt['brief']) 
   }
 }
 
-type Props = Pick<DetailProps, 'p' | 'open'> & { audit: NonNullable<ReturnType<typeof compareBrief>> }
+type Props = Pick<DetailProps, 'p' | 'open'> & {
+  audit: NonNullable<ReturnType<typeof compareBrief>>
+  previewMatched?: MoveNote['previewMatched']
+}
 
-export function MoveBriefAudit({ p, open, audit }: Props) {
+export function MoveBriefAudit({ p, open, audit, previewMatched }: Props) {
   const { before, after, changes, reordered } = audit
   return (
     <details>
       <summary>Compare shared context</summary>
       <div className="rd-stack rd-tight">
+        {previewMatched === true && <span className="rd-muted">Preview matched when saved</span>}
         <strong>
           {before === after ? 'Reassignment and dispatch' : 'At reassignment'} · Brief v{before}
         </strong>

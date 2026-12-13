@@ -23,7 +23,9 @@ const reviewedGuidance = (request) =>
 // resend the original source fields, but an edit never replaces that source.
 export function actionDigest(request) {
   // Older servers hashed unknown fields even when they ignored them. Their
-  // reassignment receipts cannot confirm that a note was actually queued.
+  // receipts cannot confirm that the corresponding checks actually ran.
+  if ((request.type === 'reassign' || request.type === 'editTask') && request.expectedMoveBrief !== undefined)
+    return requestDigest(['reviewed-move-brief', request])
   if (request.moveCommit !== undefined || request.removeMoveCommit !== undefined)
     return requestDigest(['reviewed-move-commit', request])
   if ((request.type === 'reassign' || request.type === 'editTask') && request.moveNote !== undefined)

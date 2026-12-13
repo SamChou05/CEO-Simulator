@@ -3,6 +3,8 @@ import test from 'node:test'
 import { briefReceipt, updateBrief } from '../server/project-brief.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 
+const matched = 'Preview matched when saved'
+
 function fixture() {
   const workers = ['a', 'b'].map((id) => ({ id, name: id, skin: 1, role: 'Developer', chat: [] }))
   const source = {
@@ -66,6 +68,7 @@ test('a confirmed continuation compares only the recorded versions, including de
   const { page, errors } = ui
   await page.setViewportSize({ width: 320, height: 568 })
   const { p, task, receipt, moveNote } = fixture()
+  moveNote.previewMatched = true
   const show = () => page.evaluate((data) => window.show(data), [p, { kind: 'task', id: task.id }])
   await show()
   await page.locator('summary').filter({ hasText: 'Run history (2)' }).press('Enter')
@@ -75,7 +78,11 @@ test('a confirmed continuation compares only the recorded versions, including de
   await summary.press('Space')
   const audit = note.locator('details')
   assert.equal(await audit.getByText('Initial plan').isVisible(), false)
+  const match = audit.getByText(matched, { exact: true })
+  assert.equal(await match.isVisible(), false)
   await audit.getByText('Compare shared context').press('Enter')
+  assert.equal(await match.isVisible(), true)
+  assert.equal(await page.getByText(matched, { exact: true }).count(), 1)
   const text = await audit.innerText()
   assert.match(text, /At reassignment · Brief v1[\s\S]+Initial plan[\s\S]+Offline/)
   assert.match(text, /At dispatch · Brief v2[\s\S]+Adjusted plan/)
@@ -101,12 +108,23 @@ test('a confirmed continuation compares only the recorded versions, including de
   await show()
   assert.match(await summary.innerText(), /Shared context changed/)
   assert.match(await audit.innerText(), /Reassignment and dispatch · Brief v2/)
+  assert.equal(await match.isVisible(), true)
   assert.doesNotMatch(await audit.innerText(), /Initial plan/)
   moveNote.atMove = receipt.brief
   await show()
   assert.doesNotMatch(await summary.innerText(), /Shared context changed/)
   assert.match(await audit.innerText(), /No version changes/)
   assert.doesNotMatch(await audit.innerText(), /Old rule|Use UTC|PRIVATE/)
+  assert.equal(await match.isVisible(), true)
+
+  // Neither matching versions nor another pending move proves this saved preview.
+  task.moveNote = { ...moveNote }
+  for (const value of [undefined, false, 'true', 1]) {
+    moveNote.previewMatched = value
+    await show()
+    assert.equal(await match.count(), 0)
+    assert.match(await audit.innerText(), /No version changes/)
+  }
   assert.deepEqual(errors, [])
 })
 
@@ -116,6 +134,7 @@ test('missing, ambiguous or malformed evidence never supplies a comparison from 
   const { page, errors } = ui
   const show = (mutate = () => {}) => {
     const data = fixture()
+    data.moveNote.previewMatched = true
     mutate(data)
     return page.evaluate((args) => window.show(args), [data.p, { kind: 'task', id: data.task.id }])
   }
@@ -158,7 +177,7 @@ test('missing, ambiguous or malformed evidence never supplies a comparison from 
     assert.equal(await note.count(), 1)
     assert.doesNotMatch(
       await note.textContent(),
-      /Compare shared context|Shared context changed|Initial plan|Adjusted plan|Use UTC|PRIVATE/,
+      /Compare shared context|Shared context changed|Preview matched|Initial plan|Adjusted plan|Use UTC|PRIVATE/,
     )
   }
   await show(({ moveNote }) => (moveNote.atMove.decisions = [{ id: 'private', revision: 1 }]))
@@ -184,6 +203,7 @@ test('native turn IDs can repeat across profiles, but Relay attempt IDs must be 
   assert.match(await note.innerText(), /Delivery confirmed[\s\S]*Shared context changed/)
   await note.getByText('Compare shared context').click()
   assert.match(await note.innerText(), /Initial plan[\s\S]*Adjusted plan/)
+  assert.doesNotMatch(await note.textContent(), /Preview matched/)
 
   // A duplicate local ID is ambiguous even if the other profile and native turn differ.
   p.tasks.push({ id: 'other', attempts: [{ ...source, id: receipt.id, turn: 'another' }] })

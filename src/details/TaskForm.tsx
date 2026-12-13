@@ -24,6 +24,7 @@ import { by as byId, label as name } from '../model'
 import { unique } from '../records'
 import type { Worker, Task } from '../types'
 import { OpenWorker, ThreadList, DelegationNotice } from './AgentRows'
+import { useMoveBrief } from './MoveBrief'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
 import { PendingContinuationNote, useEditContinuation } from './ContinuationNote'
 import { CommitFiles } from './MoveCheckout'
@@ -164,6 +165,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   if (waiver && waiver !== waiverScope) setWaiver(undefined)
   const removeCommit = !!waiver && waiver === waiverScope
   const owner = moving && byId(p, t.worker)
+  const moveBrief = useMoveBrief(t, moving ? worker : undefined, form.decisionRefs)
   const continuation = useEditContinuation(t, moving ? assigned : undefined)
   const queueNotice =
     !t &&
@@ -219,6 +221,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     unavailable.length > 0 ||
     blankGoal ||
     blankFeedback ||
+    moveBrief.blocked ||
     continuation.blocked ||
     stale ||
     manual.blocked ||
@@ -268,6 +271,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       expectedAssignmentVersion: t && form.assignmentVersion,
       ...(removeCommit && { removeMoveCommit: true }),
       ...((moving || removeCommit) && assigned?.missionVersion && { expectedOwner: assigned.missionVersion }),
+      ...moveBrief.fields,
       ...continuation.fields,
       ...(revision && feedback !== revision.original.trim() && { revisionFeedback: feedback }),
       ...(!p.demo && { requireCheck: form.requireCheck, expectedCheckGeneration: t && form.checkGeneration }),
@@ -502,7 +506,15 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 </div>
               )}
               {t && <PendingContinuationNote task={t} moving={moving && !!assigned} />}
-              {owner && assigned && <MoveReview task={t} from={owner} to={assigned} draft={form.draft} />}
+              {owner && assigned && (
+                <MoveReview
+                  task={t}
+                  from={owner}
+                  to={assigned}
+                  sharedBrief={moveBrief.panel}
+                  draft={form.draft}
+                />
+              )}
               {continuation.panel}
               {queueNotice && (
                 <div className="rd-inline rd-wrap rd-muted" role="status">
@@ -735,6 +747,11 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
             }
             icon={t ? <Check size={15} /> : <ArrowRight size={15} />}
           >
+            {moveBrief.blocked && (
+              <span className="rd-warn" role="status">
+                {owner ? 'Check the shared context above.' : 'Source agent unavailable.'}
+              </span>
+            )}
             {busy && (
               <span className="rd-muted" role="status">
                 Saving…

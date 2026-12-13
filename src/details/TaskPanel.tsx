@@ -41,6 +41,7 @@ import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
 import { CommitFiles, type CommitChoice } from './MoveCheckout'
 import { moveRequest } from './moveRequest'
+import { useMoveBrief } from './MoveBrief'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
 import { PendingContinuationNote, ReassignAction, ResumeSharing } from './ContinuationNote'
 import { reportPicker, type ReportSelection } from './MoveReports'
@@ -62,6 +63,7 @@ export function TaskPanel() {
     commit?: CommitChoice
     reports?: ReportSelection
   }>()
+  const moveBrief = useMoveBrief(review?.intent === 'move' ? t : undefined, review?.destination?.id)
   const [visibleCommits, setVisibleCommits] = useState<string[]>([])
   const choice = review?.commit
   const staleCommit = !!choice && !visibleCommits.includes(choice.binding)
@@ -567,6 +569,7 @@ export function TaskPanel() {
                     task={t}
                     from={owner}
                     to={assigned}
+                    sharedBrief={moveBrief.panel}
                     results={results}
                     history={history}
                     picker={{
@@ -616,6 +619,11 @@ export function TaskPanel() {
                     </button>
                   </div>
                 )}
+                {!owner && moveBrief.blocked && (
+                  <p className="rd-warn" role="status">
+                    Source agent unavailable. Shared context unverified.
+                  </p>
+                )}
                 <ReassignAction
                   key={JSON.stringify([p.id, reviewed, pin?.id ?? review.refreshId, sourceAttempt])}
                   commitCleared={review.commitCleared}
@@ -623,9 +631,23 @@ export function TaskPanel() {
                   to={assigned}
                   attempt={noteAttempt}
                   results={results}
-                  disabled={actionsBlocked || staleCommit || !assigned || !pin || t.worker === assigned.id}
+                  disabled={
+                    actionsBlocked ||
+                    moveBrief.blocked ||
+                    staleCommit ||
+                    !assigned ||
+                    !pin ||
+                    t.worker === assigned.id
+                  }
                   submit={(moveNote, outcomes) => {
-                    if (review.commitCleared || staleCommit || !pin || !assigned || assigned.id === t.worker)
+                    if (
+                      moveBrief.blocked ||
+                      review.commitCleared ||
+                      staleCommit ||
+                      !pin ||
+                      !assigned ||
+                      assigned.id === t.worker
+                    )
                       return
                     const expected = pin.missionVersion ? { expectedOwner: pin.missionVersion } : {}
                     run(
@@ -634,6 +656,7 @@ export function TaskPanel() {
                         ...target,
                         worker: pin.id,
                         ...expected,
+                        ...moveBrief.fields,
                         ...outcomes,
                         ...(moveNote && { moveNote }),
                         ...(choice && { moveCommit: choice }),
