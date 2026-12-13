@@ -108,6 +108,10 @@ test('Relay checks the questions and recipients reviewed in the browser', async 
         try {
           if (actions.length === 1) await beforeSend?.(ctx)
           const result = await relay.action(a)
+          if (a.type === 'resolveGroup' && failure === 'closeThenLost') {
+            await page.getByRole('dialog').waitFor({ state: 'detached' })
+            return route.abort()
+          }
           if (a.type === 'resolveGroup' && failure === 'streamThenLost') await publish()
           if (a.type === 'resolveGroup' && (failure === 'lost' || failure === 'streamThenLost'))
             return route.abort()
@@ -223,11 +227,11 @@ test('Relay checks the questions and recipients reviewed in the browser', async 
     })
   }
 
-  async function sendSubset({ button, page, actions, replies }) {
+  async function sendSubset({ button, page, actions, replies, issues }) {
     await button('Project tools').click()
     await button('Attention center').click()
     await button('Answer together').click()
-    await page.getByLabel('Include Fern').uncheck()
+    if (issues.length === 3) await page.getByLabel('Include Fern').uncheck()
     await page.getByLabel('Shared answer').fill(answer)
     await button('Review answer').click()
     await page.getByText('Opal, Iris', { exact: true }).waitFor()
@@ -235,9 +239,7 @@ test('Relay checks the questions and recipients reviewed in the browser', async 
     assert.deepEqual(actions, [])
     assert.deepEqual(replies, [])
     await button('Send to 2 questions').click()
-    const outcome = page.locator('.ac-outcome')
-    await outcome.waitFor()
-    return outcome
+    return page.locator('.ac-outcome')
   }
 
   for (const [failure, count] of [
@@ -254,6 +256,7 @@ test('Relay checks the questions and recipients reviewed in the browser', async 
         send(request, result)
       }
       const outcome = await sendSubset(ctx)
+      await outcome.waitFor()
       assert.equal(actions.length, 1)
       const [write] = actions
       assert.deepEqual(write.ids, [issues[0].id, issues[2].id])
@@ -352,6 +355,83 @@ test('Relay checks the questions and recipients reviewed in the browser', async 
       assert.deepEqual(
         replies,
         ['tool-Opal', 'tool-Iris'].map((request) => ({ request, result: toolResult(answer) })),
+      )
+    })
+  }
+
+  for (const count of [1, 2]) {
+    const timing = count === 1 ? 'lost' : 'closeThenLost'
+    await t.test('reopens a lost report awaiting save (' + count + ' of 2 accepted)', async (t) => {
+      const ctx = await fixture(t, ['Opal', 'Iris'], undefined, timing)
+      const { db, relay, page, button, replies, actions, issues, p } = ctx
+      const send = relay.client.answer
+      relay.client.answer = (request, result) => {
+        if (count === 1 && request === 'tool-Iris') throw new Error('Second agent disconnected')
+        send(request, result)
+      }
+      db.db.exec(`CREATE TEMP TRIGGER fault BEFORE INSERT ON history
+        WHEN json_extract(NEW.event,'$.kind')='decision'
+        BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END`)
+      const dropped = page.waitForEvent('requestfailed', (req) => req.url().endsWith('/api/action'))
+      const outcome = await sendSubset(ctx)
+      if (timing === 'lost') await outcome.getByText('Delivery unconfirmed').waitFor()
+      await button('Close').click()
+      await dropped
+      await outcome.waitFor({ state: 'detached' })
+
+      // No pair remains. Even a renamed agent in the stream must not relabel the original recipients.
+      const snapshot = structuredClone(relay.snapshot())
+      const project = snapshot.projects[0]
+      assert.equal(project.issues.filter((i) => !i.closed).length, 2 - count)
+      project.workers[0].name = 'Replacement'
+      await page.evaluate((s) => window.publish(s), snapshot)
+      await button('Project tools').click()
+      await button('Attention center').click()
+      const open = page.getByRole('button', { name: /Open report/ })
+      await open.click()
+      const previous = page.getByRole('region', { name: 'Previous shared answer' })
+      await previous.getByText('Garden · Previous shared answer').waitFor()
+      assert.equal(await previous.locator('.ac-answer-copy').textContent(), answer)
+      assert.deepEqual(await previous.locator('p.ac-line strong').allTextContents(), ['Opal', 'Iris'])
+      assert.equal(actions.length, 1)
+      const [write] = actions
+      assert.deepEqual(
+        write.ids,
+        issues.map((i) => i.id),
+      )
+      db.db.exec('DROP TRIGGER fault')
+      const retry = previous.getByRole('button', { name: 'Retry save for Garden' })
+      await retry.click()
+      await retry.waitFor({ state: 'detached' })
+      await previous.getByRole('button', { name: 'Check saved answers' }).click()
+      await previous.getByText(count + ' of 2 questions answered').waitFor()
+      await previous.getByText('Opal').locator('..').getByText('Answered').waitFor()
+      await previous
+        .getByText('Iris')
+        .locator('..')
+        .getByText(count === 1 ? 'Remaining' : 'Answered')
+        .waitFor()
+      await button('Done').click()
+      assert.equal(await open.count(), 0)
+      const [, save, read] = actions
+      assert.deepEqual(
+        actions.map((a) => a.type),
+        ['resolveGroup', 'retryStorage', 'readGroupAnswer'],
+      )
+      assert.deepEqual(save, {
+        type: 'retryStorage',
+        project: p.id,
+        id: project.storageHold.id,
+        key: save.key,
+      })
+      assert.deepEqual(read, { ...write, type: 'readGroupAnswer', receiptKey: write.key, key: read.key })
+      assert.deepEqual(
+        replies.map((r) => r.request),
+        ['tool-Opal', 'tool-Iris'].slice(0, count),
+      )
+      assert.deepEqual(
+        db.load()[0].notes.map((n) => n.sources.map((s) => s.issue)),
+        [write.ids.slice(0, count)],
       )
     })
   }

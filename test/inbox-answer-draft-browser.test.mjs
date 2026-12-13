@@ -256,8 +256,13 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
         [type, project, id, answer, expectedAnswerVersion],
         ['resolve', 'Atlas', issue.id, text.trim(), issue.answerVersion],
       )
+    // The action succeeded, but this fixture keeps publishing the old open
+    // revision. The saved text must be gone and that revision cannot resend.
     await reopen()
-    assert.equal(await answer.inputValue(), '')
+    await button('Check saved answer').waitFor()
+    assert.equal(await answer.count(), 0)
+    assert.equal(await button('Send answer').count(), 0)
+    assert.doesNotMatch(await dialog.innerText(), /DRAFT_ONLY/)
     await checkStorage()
   })
 

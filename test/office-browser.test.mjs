@@ -1333,6 +1333,114 @@ test('the map and picker surface a pending reply before ordinary delegation and 
   assert.deepEqual(errors, [])
 })
 
+test('Office flags only verified Inbox answers and preserves permission priority and exact receipts', async (t) => {
+  const app = await fixture(t, { offline: true })
+  if (!app) return
+  const { page, render, errors } = app
+  const route = page.locator('.route')
+  const rows = page.locator('.office-links-list button')
+  const at = Date.now() - 60000
+  const q = {
+    id: 'ask',
+    kind: 'question',
+    from: 'w1',
+    to: 'w0',
+    at,
+    receivedAt: at + 10,
+    state: 'received',
+    text: 'Keep the old URL?',
+  }
+  const issue = {
+    id: 'question',
+    kind: 'question',
+    worker: q.from,
+    message: q.id,
+    peerQuestion: true,
+    at: at + 20,
+    title: q.text,
+  }
+  const caption = 'Kestrel → Atlas · Question · Received · Answer in Inbox'
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 720 : 900 })
+    const p = project('Inbox' + width, 12)
+    // A vertical route in the left aisle has room for just the icon.
+    if (width === 320) p.workers.splice(3, 0, p.workers.splice(1, 1)[0])
+    else p.workers.length = 4
+    p.tasks = []
+    p.messages = [q]
+    p.issues = []
+    if (width === 320)
+      await page.evaluate(() => {
+        localStorage.setItem('relay:prefs', JSON.stringify({ theme: 'dark' }))
+        window.dispatchEvent(new StorageEvent('storage', { key: 'relay:prefs' }))
+      })
+    await render(p)
+    assert.match(await route.getAttribute('aria-label'), /Received · Reply pending/)
+    assert.equal(await route.locator('.lucide-inbox').count(), 0)
+    p.issues = [issue]
+    await render(p)
+    assert.equal(await route.getAttribute('aria-label'), caption + ' · ' + q.text)
+    assert.equal(await route.getAttribute('data-inbox'), 'primary')
+    assert.equal(await route.getAttribute('data-caption'), width === 320 ? null : 'Answer in Inbox ←')
+    assert.equal(await route.locator('.lucide-inbox').count(), 1)
+    assert.equal(await page.locator('.office-traffic').count(), 0)
+    const visit = async (control, target) => {
+      await control.press('Enter')
+      assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [[p.id, target]])
+    }
+    const receipt = { kind: 'message', id: q.id }
+    await visit(route, receipt)
+    p.messages.push({
+      ...q,
+      kind: 'message',
+      from: 'w0',
+      to: 'w1',
+      id: 'other',
+      text: 'Tests passed',
+      receivedAt: at + 100,
+    })
+    await render(p)
+    assert.equal(await route.getAttribute('aria-label'), '2 connections · ' + caption)
+    assert.equal(await route.innerText(), '2')
+    assert.equal(await route.locator('.lucide-inbox').count(), 1)
+    await route.press('Enter')
+    assert.equal(
+      await page
+        .getByRole('button', {
+          name: /Kestrel → Atlas.*Question · Received · Answer in Inbox.*Keep the old URL/,
+        })
+        .count(),
+      1,
+    )
+    assert.equal(await rows.first().locator('.lucide-inbox').count(), 1)
+    assert.ok(await rows.first().evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await visit(rows.first(), receipt)
+
+    p.tasks = [
+      { id: 'lead', worker: 'w0', title: 'Release', status: 'waiting', deps: [] },
+      { id: 'child', parent: 'lead', worker: 'w1', title: 'Test', status: 'blocked', deps: [] },
+    ]
+    p.issues.push({ id: 'permit', kind: 'permission', task: 'child', worker: 'w1', title: 'Run checks?' })
+    await render(p)
+    const label = await route.getAttribute('aria-label')
+    assert.match(label, /3 connections .*Review permission/)
+    assert.ok(label.endsWith(caption))
+    assert.equal(await route.getAttribute('data-inbox'), 'included')
+    assert.equal(await route.locator('.lucide-inbox').count(), 0)
+    await route.press('Enter')
+    assert.match(await rows.first().innerText(), /Review permission/)
+    await visit(rows.first(), { kind: 'issue', id: 'permit' })
+    await route.press('Enter')
+    await visit(rows.nth(1), receipt)
+    p.issues.push({ ...issue, id: 'ambiguous' })
+    await render(p)
+    assert.doesNotMatch(await route.getAttribute('aria-label'), /Answer in Inbox/)
+    assert.equal(await route.getAttribute('data-inbox'), null)
+    assert.equal(await page.locator('.office-traffic').count(), 0)
+  }
+  assert.deepEqual(errors, [])
+})
+
 test('Office and Map surface the paused return trip and open its exact receipt', async (t) => {
   const app = await fixture(t, { offline: true, hasTouch: true })
   if (!app) return

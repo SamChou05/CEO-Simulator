@@ -8,6 +8,7 @@ import {
   Clock3,
   GitFork,
   Hourglass,
+  Inbox,
   MessageCircleQuestionMark,
   MessageSquare,
   Send,
@@ -123,13 +124,23 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
           (l) => l.receipt?.state === 'held' || (l.receipt?.state === 'deferred' && l.message?.deliveryHold),
         ).length
         const state = first.receipt?.state
-        const Icon = first.queuePaused ? CirclePause : state ? receipts[state] : icons[first.kind]
+        // A permission or hold can lead the bundle. Keep its icon, direction
+        // and caption, and flag the question on the count instead.
+        const inbox = links.find((l) => l.inbox)
+        const Icon = first.inbox
+          ? Inbox
+          : first.queuePaused
+            ? CirclePause
+            : state
+              ? receipts[state]
+              : icons[first.kind]
         const many = links.length > 1
         const title = [
           many && links.length + ' connections',
           first.heading,
           first.state,
           state === 'reply' && first.receipt?.text,
+          inbox && inbox !== first && [inbox.heading, inbox.state, inbox.receipt?.text].join(' · '),
           many && pending > 0 && pending + ' for next assignment',
           many && reserved > 0 && reserved + ' reserved for specific tasks',
           many && held > 0 && held + ' on hold',
@@ -141,6 +152,7 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
           <button
             className="route"
             data-receipt={state}
+            data-inbox={first.inbox ? 'primary' : inbox ? 'included' : undefined}
             data-queue-paused={first.queuePaused || undefined}
             data-caption={caption}
             data-kind={first.kind}

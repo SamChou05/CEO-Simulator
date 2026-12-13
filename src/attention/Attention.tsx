@@ -20,7 +20,8 @@ import { categories, ReportFilters } from './ReportFilters'
 import { decisionGroups, nextDecision, type DecisionGroup } from './decisions.mjs'
 import { Age, permission, projectLabel, Review, stamp, type Jump } from './Review'
 import { ProjectSnooze, useProjectSnoozes, type ProjectSnoozes } from './ProjectSnooze'
-import { SharedAnswer, type ActFor } from './SharedAnswer'
+import { useGroupReports, type GroupReport } from './groupReports'
+import { PreviousAnswer, SharedAnswer, type ActFor } from './SharedAnswer'
 import { attentionScope, threadKey, visitTime } from './signals.mjs'
 import { useAttention, type AttentionState } from './useAttention'
 import './attention.css'
@@ -338,6 +339,17 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
   // Keep the original recipients available even when the coordinator publishes
   // updated issues before the resolveGroup request returns.
   const [batch, setBatch] = useState<DecisionGroup>()
+  const source = !p.demo ? unique(projects, p.id) : undefined
+  const reportProject = source?.cwd === p.cwd ? source : undefined
+  const reports = useGroupReports(reportProject)
+  const [previous, setPrevious] = useState<GroupReport>()
+  const restored =
+    previous && reportProject && previous.project === reportProject.id && previous.cwd === reportProject.cwd
+      ? previous
+      : undefined
+  useEffect(() => {
+    if (previous && !restored) setPrevious(undefined)
+  }, [previous, restored])
   const visit = useLocalText(visitKey)
   const [since] = useState(() => visitTime(visit.text, Date.now()))
   const visited = useRef(false)
@@ -390,7 +402,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
           <X size={18} />
         </button>
       </div>
-      {!batch && (
+      {!batch && !restored && (
         <div className="ac-tabs ac-line" role="group" aria-label="Attention views">
           {views.map(([key, label, count]) => (
             <button
@@ -415,7 +427,33 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
           Browser storage unavailable. Changes last only in this tab.
         </p>
       )}
-      {batch ? (
+      {!batch && !restored && reports.length > 0 && (
+        <div className="ac-reports" role="group" aria-label="Shared answer reports">
+          {reports.map((report) => (
+            <button key={report.id} className="ac-warning ac-line" onClick={() => setPrevious(report)}>
+              <span className="ac-grow">
+                {report.result.receipt
+                  ? 'Unconfirmed answer'
+                  : report.result.resolved?.length + ' of ' + report.payload.ids.length + ' answered'}{' '}
+                · {projectLabel(p)}
+                {reports.length > 1 && ' · #' + report.id}
+                <span className="ac-clip">
+                  {report.names.join(', ')} · {report.payload.title}
+                </span>
+              </span>
+              Open report <ChevronRight size={14} />
+            </button>
+          ))}
+        </div>
+      )}
+      {restored && reportProject ? (
+        <PreviousAnswer
+          project={reportProject}
+          report={restored}
+          actFor={actFor}
+          done={() => setPrevious(undefined)}
+        />
+      ) : batch ? (
         <SharedAnswer
           original={batch}
           liveProject={unique(projects, batch.project.id)}

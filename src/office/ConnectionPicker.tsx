@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ChevronRight, CirclePause, Clock3, MessageSquare, Network, Waypoints, X } from 'lucide-react'
+import { ChevronRight, CirclePause, Clock3, Inbox, MessageSquare, Network, Waypoints, X } from 'lucide-react'
 import type { Message, Panel, Worker } from '../types'
 import { elapsed } from '../model'
 import { deliveryState, priorReceipt } from '../messageDelivery'
@@ -194,17 +194,19 @@ export function ConnectionPicker({ work, pairs, workers, close, open, initial, t
               </div>
             )}
             {visible.map((l) => {
-              const Icon = l.queuePaused
-                ? CirclePause
-                : l.receipt?.state === 'deferred' || l.receipt?.state === 'retry'
-                  ? Clock3
-                  : icons[l.kind]
+              const Icon = l.inbox
+                ? Inbox
+                : l.queuePaused
+                  ? CirclePause
+                  : l.receipt?.state === 'deferred' || l.receipt?.state === 'retry'
+                    ? Clock3
+                    : icons[l.kind]
               const exchange = l.message
               const outgoing = agent?.id === l.a
               const peer = agent && exchange && people.get(outgoing ? l.b : l.a)
               return (
-                <button key={l.key} onClick={() => visit(l.target)}>
-                  <Icon size={16} color={colors[l.kind]} />
+                <button key={l.key} data-inbox={l.inbox || undefined} onClick={() => visit(l.target)}>
+                  <Icon size={16} color={l.inbox ? undefined : colors[l.kind]} />
                   <span>
                     <strong>
                       {peer ? (outgoing ? 'To ' : 'From ') + peer.name : l.heading}

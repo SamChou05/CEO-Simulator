@@ -458,10 +458,14 @@ for (const inbox of [true, false]) {
   )
 }
 
-for (const inbox of [true, false]) {
+for (const [source, inbox, lost] of [
+  ['Inbox after an open check', true, true],
+  ['Inbox during a successful send', true, false],
+  ['Receipt during a successful send', false, false],
+]) {
   test(
-    (inbox ? 'Inbox after an open check' : 'Receipt during a successful send') +
-      ' keeps a newer edit when the answer arrives late',
+    source +
+      ' keeps a newer edit as a read-only copy beside the delivered answer when the response arrives late',
     async (t) => {
       const state = snapshot()
       const [p] = state.projects
@@ -481,7 +485,7 @@ for (const inbox of [true, false]) {
       })
       await page.route('**/api/action', async (route) => {
         posts++
-        if (inbox) return route.abort()
+        if (lost) return route.abort()
         await pending
         return route.fulfill({ json: { result: true } })
       })
@@ -501,13 +505,13 @@ for (const inbox of [true, false]) {
       await field.fill(answer)
       const submit = button(inbox ? 'Send answer' : 'Submit answer')
       await Promise.all([page.waitForRequest('**/api/action'), submit.click()])
-      if (inbox) {
+      if (lost) {
         await button('Check saved answer').click()
         await submit.waitFor()
       }
       await field.fill(newer)
       recordReply(p, issue, q, answer)
-      if (inbox) await publish()
+      if (lost) await publish()
       else {
         await Promise.all([page.waitForResponse('**/api/state'), Promise.resolve().then(complete)])
       }
@@ -516,6 +520,84 @@ for (const inbox of [true, false]) {
       assert.equal(await unsent.inputValue(), newer)
       assert.equal(await unsent.isEditable(), false)
       assert.equal(posts, 1)
+    },
+  )
+}
+
+for (const inbox of [true, false]) {
+  test(
+    (inbox ? 'Inbox' : 'Receipt') +
+      ' keeps a saved peer answer guarded through a failed refresh and stale read',
+    async (t) => {
+      const state = snapshot()
+      const [p] = state.projects
+      const [issue] = p.issues
+      const q = p.messages.find((m) => m.id === issue.message)
+      issue.answerVersion = 'a'.repeat(64)
+      p.tasks[0].assignmentVersion = '1'.repeat(64)
+      const ui = await workspace(t, state)
+      if (!ui) return
+      const { page } = ui
+      const answer = 'Use the published endpoint'
+      const posts = []
+      let reads = 0
+      await page.route('**/api/action', (route) => {
+        posts.push(route.request().postDataJSON().type)
+        return route.fulfill({ json: { result: true } })
+      })
+      await page.route('**/api/state', (route) => {
+        // No stream. Two failed reads are followed by a stale open question.
+        if (++reads <= 2) return route.abort()
+        if (reads === 4) recordReply(p, issue, q, answer)
+        return route.fulfill({ json: state })
+      })
+      await page
+        .locator('nav')
+        .getByRole('button', { name: /^Inbox/ })
+        .click()
+      const modal = page.getByRole('dialog')
+      const button = (name) => modal.getByRole('button', { name, exact: true })
+      const check = button('Check saved answer')
+      const submit = button(inbox ? 'Send answer' : 'Submit answer')
+      async function open() {
+        await page.locator('.decision-row').filter({ hasText: q.text }).click()
+        if (!inbox) {
+          await button('Review message').click()
+          const edit = button('Answer question')
+          await edit.or(check).first().waitFor()
+          if (await edit.isVisible()) await edit.click()
+        }
+      }
+      await open()
+      await modal.getByRole('textbox').fill(answer)
+      await Promise.all([
+        page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/state')),
+        submit.press('Enter'),
+      ])
+      // Either the original editor or the reopened row must remember the save.
+      await page.waitForFunction(
+        () =>
+          !document.querySelector('[role="dialog"]') || /check saved answer/i.test(document.body.innerText),
+      )
+      if (!(await modal.isVisible())) await open()
+      const ready = check.and(page.locator(':enabled'))
+      await ready.waitFor()
+      assert.match(await modal.innerText(), /answer saved/i)
+      assert.doesNotMatch(await modal.innerText(), /decision needed|needs you/i)
+      assert.equal(await modal.getByRole('textbox').count(), 0)
+      assert.equal(await button('Answer question').count(), 0)
+      assert.equal(await submit.and(page.locator(':enabled')).count(), 0)
+      await check.click()
+      await modal.getByText(/Couldn’t refresh the receipt/).waitFor()
+      assert.doesNotMatch(await modal.innerText(), /your draft/i)
+      await Promise.all([page.waitForResponse('**/api/state'), check.click()])
+      await ready.waitFor()
+      assert.equal(await submit.and(page.locator(':enabled')).count(), 0)
+      await check.click()
+      await modal.getByText(answer, { exact: true }).first().waitFor()
+      await button('View reply').waitFor()
+      assert.deepEqual(posts, [inbox ? 'resolve' : 'ack'])
+      assert.equal(reads, 4)
     },
   )
 }

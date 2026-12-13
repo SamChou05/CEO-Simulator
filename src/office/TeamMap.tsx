@@ -12,6 +12,7 @@ import {
   CirclePause,
   FolderGit2,
   GitFork,
+  Inbox,
   Layers3,
   MessagesSquare,
   Network,
@@ -45,6 +46,7 @@ type Props = {
 
 const layers = { All: Layers3, Work: GitFork, Messages: MessagesSquare, Files: FolderGit2 }
 type Layer = keyof typeof layers
+const edgeIcon = (link: Link) => (link.inbox ? Inbox : icons[link.kind])
 const labels = { delegation: 'Delegated', dependency: 'Blocks', handoff: 'Handoff', message: 'Message' }
 
 function label(link: Link) {
@@ -60,7 +62,9 @@ function label(link: Link) {
 // name to four lines even when the pair has years of receipts.
 function edgeTitle(links: Link[]) {
   const shown = links.length > 4 ? links.slice(0, 3) : links
-  const lines = shown.map((link) => [link.heading, link.state].join(' · '))
+  const lines = shown.map((link) =>
+    [link.heading, link.state, link.inbox && link.receipt?.text].filter(Boolean).join(' · '),
+  )
   if (links.length > shown.length) lines.push(links.length - shown.length + ' more links')
   return lines.join('\n')
 }
@@ -119,10 +123,18 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
       </svg>
       {routes.map(({ key, links, badge }) => {
         if (!badge) return null
-        const [first] = links
-        const Icon = first.queuePaused ? CirclePause : icons[first.kind]
+        const [first, second] = links
+        const Icon = first.queuePaused ? CirclePause : edgeIcon(first)
         const text = label(first)
-        const Extra = links.length === 2 && links[1].message ? icons[links[1].kind] : undefined
+        const Extra = links.length === 2 && second.message ? edgeIcon(second) : undefined
+        const compact = badge.half < 63 || links.length > 1
+        const caption = first.inbox
+          ? compact
+            ? 'Answer'
+            : first.receipt?.text
+          : first.queuePaused
+            ? 'Paused'
+            : text
         const receipt =
           !first.queuePaused &&
           links.length === 1 &&
@@ -137,6 +149,7 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
             type="button"
             className="team-map-link"
             data-kind={first.kind}
+            data-inbox={first.inbox}
             data-receipt={receipt}
             data-small={badge.half < 71}
             key={key}
@@ -145,7 +158,7 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
                 left: badge.x,
                 top: badge.y,
                 maxWidth: badge.half * 2,
-                '--edge': colors[first.kind],
+                '--edge': first.inbox ? undefined : colors[first.kind],
               } as CSSProperties
             }
             aria-label={text + ' · ' + title}
@@ -153,15 +166,15 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
             title={title}
             onClick={(e) => inspect(key, e.detail === 0 ? e.currentTarget : undefined)}
           >
-            {(badge.half !== 45 || text.length < 9) && <Icon size={14} aria-hidden />}
+            {(badge.half !== 45 || text.length < 9) && <Icon size={first.inbox ? 16 : 14} aria-hidden />}
             {badge.half > 20 && (
               <>
-                <span>{first.queuePaused ? 'Paused' : text}</span>
+                <span>{caption}</span>
                 {receipt && <b>{receipt}</b>}
                 {badge.half >= 63 && links.length > 1 && (
                   <b>
                     {Extra ? (
-                      <Extra size={13} color={colors[links[1].kind]} />
+                      <Extra size={13} color={second.inbox ? 'var(--inbox)' : colors[second.kind]} />
                     ) : links.length > 100 ? (
                       '99+'
                     ) : (

@@ -1,5 +1,6 @@
 import { deliveryReport } from '../../server/group-report.mjs'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { invalidReport, keepReport } from './groupReports'
 import type { Action } from '../types'
 import { answerScope, groupAnswer, type DecisionGroup } from './decisions.mjs'
 
@@ -46,8 +47,6 @@ function scopeOf(group: DecisionGroup) {
   return review + JSON.stringify(versions)
 }
 
-const invalidReport = 'Relay did not return a valid delivery report.'
-
 async function deliver(actFor: ActFor, project: string, payload: Payload): Promise<Result> {
   const { ids, expectedAnswerVersions } = payload
   try {
@@ -69,8 +68,6 @@ export function useGroupAnswer(original: DecisionGroup, current?: DecisionGroup,
   const stale = !actFor || !scope || scope !== currentScope
   const [flight, setFlight] = useState(() => pending.get(key))
   const [result, setResult] = useState<Result>()
-  const [checking, setChecking] = useState(false)
-  const reading = useRef(false)
   const [initial] = useState(() => {
     const cached = saved.get(key)
     return cached?.scope === scope && cached.expires > Date.now() ? cached.draft : undefined
@@ -142,32 +139,14 @@ export function useGroupAnswer(original: DecisionGroup, current?: DecisionGroup,
     const request = { scope, draft, report }
     pending.set(key, request)
     setFlight(request)
-    void report.then(() => pending.delete(key))
-  }
-
-  // Read the exact submitted request even if SSE has closed, reordered or
-  // replaced the questions. Unknown delivery never authorizes a retry.
-  async function checkSaved() {
-    if (!actFor || !result?.receipt || reading.current) return
-    reading.current = true
-    setChecking(true)
-    try {
-      const value = await actFor(project.id)('readGroupAnswer', result.receipt)
-      const error =
-        value === null ? 'No saved report found. Some answers may have reached agents.' : invalidReport
-      setResult(deliveryReport(value, result.receipt.ids) ?? { ...result, error })
-    } catch {
-      setResult({ ...result, error: 'Couldn’t check saved answers. Try checking again.' })
-    } finally {
-      reading.current = false
-      setChecking(false)
-    }
+    void report.then((outcome) => {
+      pending.delete(key)
+      keepReport(project, selected, payload, outcome)
+    })
   }
 
   return {
     ...draft,
-    checking,
-    checkSaved: actFor && result?.receipt ? checkSaved : undefined,
     selected,
     stale,
     valid,

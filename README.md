@@ -394,14 +394,14 @@ If an agent starts a turn just to answer a teammate’s question, Relay can forw
 
 If a linked reply fails to save or the recipient changes, the agent can retry using the original recipient’s ID. Relay won’t substitute the agent’s final status update for that reply.
 
-If the turn ends without a linked answer, open **Inbox**. Search for **Answer in Inbox** in **Messages** or **Quick search** to find the exchange. The same cue appears on the Map’s expanded connection, in the worker’s thread and in the mission conversation. A question marked **Received** can still be waiting for the specialist. Check who asked, who received the question and which assignment is waiting. You have two ways to reply on the specialist’s behalf.
+If the turn ends without a linked answer, open **Inbox**. Search for **Answer in Inbox** in **Messages** or **Quick search** to find the exchange. Look for the amber Inbox icon on the connection in **Map** or **Office**. Select the connection to inspect the receipt. In a bundle, look for **Answer in Inbox** beside the question. A permission request can take priority on the same connection. The worker’s thread and the mission conversation also flag the question. A question marked **Received** can still be waiting for the specialist. Check who asked, who received the question and which assignment is waiting. You have two ways to reply on the specialist’s behalf.
 
 - Use **Send answer** in Inbox to save the answer as a shared decision in the project brief.
 - Choose **Review message** and then **Answer question** to reply without adding a decision to the brief.
 
 Both paths send the answer to the original asker. A paused queue can delay delivery. If the assignment or either agent changed while you were writing, review the current question before sending.
 
-If the connection drops while sending, use **Check saved answer** in the same tab. Relay reads the latest exchange without sending another reply. If the same question is still open, you can review and send again. If the saved answer differs from your draft, copy the draft before clearing it and checking again. A late reply can also leave a read-only copy of your edit in the open panel. Copy it before closing or reloading.
+If the connection drops while sending, use **Check saved answer** in the same tab. Relay reads the latest exchange without sending another reply. If delivery is unconfirmed and the same question is still open, you can review and send again. If you see **Answer saved**, a refresh is still pending. Relay keeps the send button unavailable for that version even if an older snapshot still shows the question as open. If the saved answer differs from your draft, copy the draft before clearing it and checking again. A late reply can also leave a read-only copy of your edit in the open panel. Copy it before closing or reloading.
 
 The resolved question shows the recorded answer and links to the reply when Relay can verify the exchange. **View decision** opens the linked project decision, including its current revision or withdrawal. An older answer can lack a verifiable source.
 
@@ -535,7 +535,9 @@ Relay saves a local decision, its history and the request receipt before it can 
 
 Before sending a group answer, Relay rechecks the entire comparison, including agents you deselected. If someone joined or left, or an agent’s assignment or profile changed, review the group again. Individual answers also check the question and recipient. Older browser tabs may lack these checks. Reload after updating Relay.
 
-If **Answer together** loses the delivery report, keep the panel open and choose **Check saved answers**. Relay looks up the original selection and answer without sending another reply. An unavailable report leaves delivery unconfirmed. Review any remaining questions individually.
+If **Answer together** loses the delivery report, choose **Check saved answers**. Relay looks up the original selection and answer without sending another reply. An unavailable report leaves delivery unconfirmed. Review any remaining questions individually.
+
+If you close a report while sending or checking an answer, switch to the original project and reopen **Attention center** in the same tab. Select **Open report** to check the original recipients. **Done** clears a partial report after you review it. An unconfirmed report stays available. **Dismiss report** removes the local reminder. Relay keeps up to 20 of these reports in tab memory. Very large reports can only be checked in the original panel. Reloading clears the list.
 
 **Answered** means Relay accepted the response for that question. An agent may receive it before the database saves it. If a storage warning appears in the delivery panel, use **Retry save** there, even when every question says **Answered**. This saves pending updates without sending the answer again. If the report was missing, check it again once the warning clears.
 

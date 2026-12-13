@@ -125,9 +125,9 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
   const attempted = useRef(false)
   const key = peer && scope && answerIdentity(p.id, i, peer.message)
   useLayoutEffect(() => {
-    if (draft.pending || check.uncertain) attempted.current = true
+    if (draft.pending || check.guarding) attempted.current = true
     keepLocal(attempted.current && key && draft.text.trim() ? { key, text: draft.text } : undefined)
-  }, [key, draft.text, draft.pending, check.uncertain, keepLocal])
+  }, [key, draft.text, draft.pending, check.guarding, keepLocal])
   const account = peer && threadAccounts(p, turnAccounts(snapshot))
   const result = useRef<HTMLDivElement>(null)
   const [checkingOrActive, setCheckingOrActive] = useState(false)
@@ -193,13 +193,15 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
         : dismissalNotice(p, i)
   const title = i.closed
     ? (outcome?.state ?? (closedDependency ? 'Prerequisite review' : 'Resolved'))
-    : permission
-      ? 'Permission request'
-      : overlap
-        ? 'File conflict'
-        : input || question
-          ? 'Decision needed'
-          : 'Review needed'
+    : check.confirmed
+      ? 'Peer question'
+      : permission
+        ? 'Permission request'
+        : overlap
+          ? 'File conflict'
+          : input || question
+            ? 'Decision needed'
+            : 'Review needed'
   function resolve(answer: string) {
     run(
       'resolve',
@@ -213,9 +215,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
         deliveries: held ? i.deliveries : undefined,
       },
       close,
-    ).then((ok) => {
-      if (!ok) check.unconfirmed()
-    })
+    ).then(check.settled)
   }
   return (
     <>
@@ -269,7 +269,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
           ) : (
             <OpenWorker id={i.worker} />
           )}
-          {!i.closed && (
+          {!i.closed && !check.confirmed && (
             <span className="rd-pill" data-status="blocked">
               {stopping ? 'Stopping' : 'Needs you'}
             </span>
@@ -464,12 +464,14 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
             issue={i}
             task={t}
           />
+        ) : check.confirmed && !draft.text ? (
+          <form>{check.control}</form>
         ) : question || input ? (
           <form
             className="rd-stack"
             onSubmit={submit(() => {
               if (check.control) return
-              if (scope) void draft.send(check.unconfirmed)
+              if (scope) void draft.send(check.settled)
               else resolve(input ? Object.values(answers).join(' · ') : draft.text.trim())
             })}
           >

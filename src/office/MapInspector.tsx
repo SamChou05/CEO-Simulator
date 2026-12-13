@@ -22,7 +22,6 @@ import {
   Waypoints,
   X,
 } from 'lucide-react'
-import { inboxQuestions } from '../inboxQuestions'
 import { messagePairs } from '../../server/message-pairs.mjs'
 import { Avatar } from '../Avatar'
 import { confirmedNext, TurnSettings } from '../TurnSettings'
@@ -75,7 +74,6 @@ function receiptContext(p: MissionProject, accounts?: Account[], scope?: Mission
       .filter((w) => !w.archived)
       .map((w) => w.id),
   )
-  const escalations = inboxQuestions(p)
   const replyTargets = new Set(p.messages.map((m) => m.replyTo))
   let runs: ReturnType<typeof attemptReceipts> | undefined
   const current =
@@ -110,8 +108,7 @@ function receiptContext(p: MissionProject, accounts?: Account[], scope?: Mission
       waits ??= mapMessageWait(p, accounts)
       return waits(m)
     }
-    const inbox = escalations.has(m)
-    if (!source.task && !m.resume && source.at <= m.at) return { replyReason, wait: accountWait(), inbox }
+    if (!source.task && !m.resume && source.at <= m.at) return { replyReason, wait: accountWait() }
     if (
       !task ||
       source.from !== task.worker ||
@@ -127,14 +124,13 @@ function receiptContext(p: MissionProject, accounts?: Account[], scope?: Mission
       const run = typeof source.senderAttempt === 'string' && runs.confirmed(source.senderAttempt)
       if (!run || run.task !== task || run.attempt.worker !== source.from) return { replyReason }
     }
-    return { replyReason, related: task.title, wait: accountWait(), inbox }
+    return { replyReason, related: task.title, wait: accountWait() }
   }
 }
 
 type Row = {
   link: Link
   accountWait?: string
-  inbox?: boolean
   related?: string
   more?: number
   sameRequest?: string
@@ -146,7 +142,6 @@ type Row = {
 
 function ConnectionRow({
   accountWait,
-  inbox,
   link,
   related,
   more = 0,
@@ -188,7 +183,7 @@ function ConnectionRow({
           {link.kind === 'delegation' && 'Delegation · '}
           {link.state}
           {accountWait && ' · ' + accountWait}
-          {receipt === 'reply' && (inbox ? ' · Answer in Inbox' : ' · Reply pending')}
+          {receipt === 'reply' && ' · ' + link.receipt?.text}
         </span>
         <span className="mi-snippet">{link.detail}</span>
         {replyReason && <span>Reply dismissed · {replyReason}</span>}
@@ -268,7 +263,6 @@ function ConnectionRows({
           onFocus={pair ? () => keep(link.key) : undefined}
           reveal={history.reveal === link.key ? reveal : undefined}
           accountWait={wait?.label}
-          inbox={info?.inbox}
           link={link}
           sameRequest={same}
           related={info?.related}
