@@ -1,7 +1,8 @@
 import { ChevronRight, FileDiff, GitBranch, Pencil } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { confirmedNext, turnAccounts, TurnSettings } from '../TurnSettings'
-import { by as byId } from '../model'
+import { agentLabel, agentLabels } from '../agentLabel'
+import { unique } from '../records'
 import type { Project, Worker } from '../types'
 import { workerAccount } from './AccountSelect'
 import { usePanel } from './context'
@@ -9,17 +10,18 @@ import './checkout-account.css'
 
 export function OpenWorker({ id, source }: { id: string; source?: string }) {
   const { p, open } = usePanel()
-  const w = byId(p, id)
+  const w = unique(p.workers, id)
   if (!w) return null
+  const name = agentLabel(p.workers, w)
   return (
     <button
       type="button"
       className="rd-identity"
       onClick={() => open({ kind: 'thread', id, source })}
-      title={'Open ' + w.name}
+      title={'Open ' + name}
     >
       <Avatar skin={w.skin} size={21} />
-      <span className="rd-ellipsis">{w.name}</span>
+      <span className="rd-ellipsis">{name}</span>
       <ChevronRight size={13} />
     </button>
   )
@@ -37,16 +39,9 @@ export function ThreadList({
   // Keep matching names distinct even when the sender or checkout filters
   // one of the two agents out of the recipient list.
   const { p } = usePanel()
-  const counts = new Map<string, number>()
-  if (!showIds) {
-    for (const worker of p.workers) {
-      if (worker.archived) continue
-      const key = worker.name.toLowerCase()
-      counts.set(key, (counts.get(key) ?? 0) + 1)
-    }
-  }
+  const labels = agentLabels(p.workers.filter((w) => !w.archived))
   return workers.map((w) => {
-    const identify = showIds || (counts.get(w.name.toLowerCase()) ?? 0) > 1
+    const identify = showIds || labels.has(w.id)
     const label = [w.name, w.role, identify && w.id, w.queuePaused && 'Queue paused', showBranch && w.branch]
       .filter(Boolean)
       .join(' · ')

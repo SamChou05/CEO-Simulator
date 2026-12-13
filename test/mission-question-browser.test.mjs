@@ -4,6 +4,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { makeProject } from '../server/store.mjs'
 import { missionFixture } from './mission-question-fixture.mjs'
 
 async function mount(page) {
@@ -122,10 +123,10 @@ test('ask one same-named agent by keyboard, retry a lost receipt and follow its 
   await receipt.press('Enter')
   await page.setViewportSize({ width: 1150, height: 780 })
   await render(true)
-  const focus = button('Focus QA')
-  await focus.first().press('Enter')
+  await button('Focus QA · web').press('Enter')
   assert.equal(await page.locator('.mi-questions').count(), 0)
   await render('filtered')
+  const focus = button('Focus QA')
   assert.equal(await focus.count(), 1)
   await focus.press('Enter')
   await page.getByText('Mission questions (1)').press('Enter')
@@ -179,11 +180,10 @@ test('Map and Mission follow the exact held question through policy recovery', a
   assert.match(await question(queued).innerText(), /Queued/)
 
   await render(true)
-  const focus = button('Focus QA')
-  assert.equal(await focus.count(), 2)
-  await focus.filter({ hasText: other.role }).press('Enter')
+  assert.equal(await button('Focus QA').count(), 0)
+  await button('Focus QA · web').filter({ hasText: other.role }).press('Enter')
   assert.equal(await page.locator('.mi-questions').count(), 0)
-  await focus.filter({ hasText: recipient.role }).press('Enter')
+  await button('Focus QA · api').filter({ hasText: recipient.role }).press('Enter')
   await page.getByText('Mission questions (2)').press('Enter')
   await checkReceipt(/On hold/)
   assert.match(await question(queued).textContent(), /Queued/)
@@ -202,4 +202,83 @@ test('Map and Mission follow the exact held question through policy recovery', a
   await render('receipt')
   assert.deepEqual(await page.locator('.rd-identity').allTextContents(), ['QA (api)'])
   await page.getByText('Tests passed.', { exact: true }).first().waitFor()
+})
+
+test('duplicate agent names distinguish each directed map edge and participant after reorder', async (t) => {
+  const browser = await launchBrowser(t)
+  if (!browser) return
+  const page = await browser.newPage({ offline: true })
+  page.setDefaultTimeout(4000)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await mount(page)
+  const map = page.getByRole('region', { name: 'Team map' })
+  const button = (name) => map.getByRole('button', { name, exact: true })
+  const opened = () => page.evaluate(() => window.routes.splice(0))
+  const p = makeProject('Garden', '/PRIVATE/checkout', 'main')
+  const [lead, api, qa] = ['captain-000001', 'api-121212', 'qa-121212']
+  p.workers = [lead, api, qa, 'docs', 'outside'].map((id, skin) => ({
+    id,
+    name: skin < 3 ? 'Alex' : 'Robin',
+    role: 'Engineer',
+    skin,
+    chat: [],
+  }))
+  p.tasks = p.workers.slice(0, 4).map(({ id }) => ({
+    id,
+    worker: id,
+    title: 'Done',
+    status: 'completed',
+    deps: [],
+    at: 1,
+  }))
+  p.missions = [{ id: 'ship', goal: 'Launch', at: 1, steps: p.tasks.map(({ id }) => ({ id, task: id })) }]
+  p.messages = [api, qa].map((from) => ({
+    id: 'ask-' + from,
+    from,
+    to: lead,
+    kind: 'question',
+    text: 'PRIVATE prompt',
+    state: 'sent',
+    at: 2,
+    task: from,
+    usageRoot: 'task:' + lead,
+  }))
+  const show = () =>
+    page.evaluate((project) => window.render({ snapshot: { projects: [project] }, map: 'filtered' }), p)
+  const captain = 'Alex · 000001'
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
+  for (const width of [1100, 320]) {
+    await page.setViewportSize({ width, height: 640 })
+    await show()
+    assert.equal(await button('Focus Robin').count(), 1)
+    assert.equal(await button('Focus ' + captain).count(), 1)
+    for (const id of [api, qa]) {
+      const label = 'Alex · ' + id
+      assert.equal(await button('Open ' + label + ' conversation').count(), 1)
+      const direction = label + ' → ' + captain
+      const edge = button('Question · ' + direction + ' · Question · Sent · Launch · Stage 1')
+      await edge.press('Enter')
+      const row = map.locator('.mi-list[data-detail] .mi-row')
+      assert.ok(await focused(row))
+      assert.equal(await row.locator('strong').innerText(), direction)
+      await row.press('Space')
+      assert.deepEqual(await opened(), [{ kind: 'message', id: 'ask-' + id }])
+      assert.equal(await button('Focus participant ' + captain).count(), 1)
+      assert.ok(await map.locator('.mi-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth))
+      await button('Message ' + label).press('Enter')
+      assert.deepEqual(await opened(), [{ kind: 'message', source: id }])
+      await page.keyboard.press('Escape')
+      assert.ok(await focused(edge))
+      await edge.press('Space')
+      await button('Focus participant ' + label).press('Enter')
+      assert.equal(await map.locator('.mi-person strong').innerText(), label)
+      assert.ok(await map.locator('.mi-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth))
+      await button('Open thread').press('Enter')
+      assert.deepEqual(await opened(), [{ kind: 'thread', id }])
+      await button('Clear selection').press('Enter')
+    }
+    p.workers.reverse()
+  }
+  assert.deepEqual(errors, [])
 })

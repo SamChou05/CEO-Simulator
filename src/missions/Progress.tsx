@@ -411,7 +411,7 @@ export default function Progress({
             <MissionConversation act={act} p={p} run={mission.id} stages={stages} open={open} />
             <ProgressPins p={p} run={mission.id} open={open} />
             <ProgressBlockers summary={summary} open={open} />
-            <Flow stages={stages} choose={task} view={display.view} />
+            <Flow workers={p.workers} stages={stages} choose={task} view={display.view} />
             <p className="ms-caption ms-muted">
               Open a stage for task details, controls and results.
               {display.view === 'graph' &&

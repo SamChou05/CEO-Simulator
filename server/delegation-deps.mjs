@@ -9,8 +9,8 @@ import { check } from './validation.mjs'
 // assignmentVersion unchanged. A successful relay_team refreshes open rows.
 const observed = new WeakMap()
 export function rememberDelegationScope(p, run) {
-  if (!run?.leadGrant) return
   rememberDelegates(p, run)
+  if (!run?.leadGrant) return
   const versions = observed.get(run) || new Map()
   const active = new Set(p.workers.filter((w) => !w.archived).map((w) => w.id))
   for (const task of p.tasks)

@@ -2476,3 +2476,87 @@ test('Map separates a recorded dismissal from the question receipt and keeps its
   assert.deepEqual(await page.evaluate(() => window.actions), [[p.id, { kind: 'message', id: own.id }]])
   assert.deepEqual(errors, [])
 })
+
+test('Office distinguishes same-name desks, finder and message targets after a reorder', async (t) => {
+  const app = await fixture(t, { offline: true, viewport: { width: 320, height: 700 } })
+  if (!app) return
+  const { page, render, errors } = app
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const base = { name: 'Alex', role: 'Engineer', skin: 0, chat: [] }
+  const lead = { ...base, id: 'lead-123456', lead: true }
+  const api = { ...base, id: 'api-501111', accountId: 'work' }
+  const qa = { ...base, id: 'qa-501111' }
+  const robin = { ...base, id: 'r', name: 'Robin' }
+  const p = {
+    id: 'same-name',
+    workers: [lead, api, qa, robin, { ...robin, id: 'old', archived: true }],
+    messages: [],
+    tasks: [],
+    issues: [],
+    events: [],
+  }
+  await render(p)
+  assert.equal(await button('Open Robin · Engineer').count(), 1)
+  for (const suffix of ['123456', 'api-501111', 'qa-501111']) {
+    const name = 'Alex · ' + suffix
+    const desk = button('Open ' + name + ' · Engineer')
+    assert.equal(await desk.count(), 1)
+    const owner = desk.locator('.desk-owner > span')
+    assert.equal(await owner.innerText(), name)
+    assert.ok(await owner.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  }
+  await button('Find agent').press('Enter')
+  const search = page.getByRole('combobox', { name: 'Find agent by name or role' })
+  await search.fill('alex')
+  await search.press('ArrowDown')
+  p.workers.reverse()
+  await render(p)
+  const selected = page.getByRole('option', {
+    name: 'Alex · api-501111 · Engineer · Idle',
+    selected: true,
+    exact: true,
+  })
+  assert.equal(await selected.count(), 1)
+  assert.ok(await selected.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await search.press('Enter')
+  const desk = button('Open Alex · api-501111 · Engineer')
+  assert.ok(await desk.evaluate((el) => el === document.activeElement))
+  await page.keyboard.press('Enter')
+  await desk.press('a')
+  const activity = page.getByRole('combobox', { name: 'Activity for agent' })
+  assert.equal(await activity.inputValue(), api.id)
+  await activity.selectOption({ label: 'Alex · qa-501111 · Engineer' })
+  await button('Open thread activity').press('Enter')
+  await button('Draft a message between agents').press('Enter')
+  await button('Choose sender Alex · qa-501111 · Engineer').press('Enter')
+  api.role = 'Reviewer'
+  await render(p)
+  await button('Choose recipient Alex · api-501111 · Reviewer').press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.actions), [
+    [p.id, { kind: 'thread', id: api.id }],
+    [p.id, { kind: 'thread', id: qa.id, tab: 'activity' }],
+    [p.id, { kind: 'message', worker: qa.id, source: api.id }],
+  ])
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  // A suffix shared across missions must keep its full link to the original worker.
+  p.focused = 'm'
+  p.tasks = [lead, api].map((w, i) => ({
+    id: 't' + i,
+    worker: w.id,
+    title: 'Build',
+    status: 'queued',
+    deps: [],
+  }))
+  p.missions = [{ id: 'm', goal: 'Build', at: 1, steps: p.tasks.map((t) => ({ task: t.id })) }]
+  await render(p)
+  assert.equal(await button('Open Alex · api-501111 · Reviewer').count(), 1)
+  assert.equal(await button('Open Alex · Engineer').count(), 1)
+  p.tasks[1].worker = qa.id
+  await render(p)
+  assert.equal(await button('Open Alex · qa-501111 · Engineer').count(), 1)
+  assert.equal(await button('Open Alex · Reviewer').count(), 1)
+  assert.equal(await button('Open Alex · 501111 · Engineer').count(), 0)
+  await render({ ...p, demo: true, focused: undefined })
+  assert.equal(await button('Open Alex · Engineer').count(), 2)
+  assert.deepEqual(errors, [])
+})

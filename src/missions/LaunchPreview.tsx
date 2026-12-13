@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Gauge, TriangleAlert } from 'lucide-react'
+import { agentLabel } from '../agentLabel'
 import type { DetailProps } from '../types'
 import type { Plan, Step } from './plan'
 import { OwnerReview, OwnerSettings, type OwnerChanges } from './OwnerReview'
@@ -72,7 +73,9 @@ function Owners({
       {info.owners.map(({ worker, stages: ids, busy, slot, queued, issue, question }) => (
         <div key={worker.id} className="ms-owner-line">
           <button className="ms-link" onClick={() => open({ kind: 'thread', id: worker.id })}>
-            {worker.queuePaused ? 'Open ' + worker.name + ' to resume' : worker.name}
+            {worker.queuePaused && 'Open '}
+            {agentLabel(p.workers, worker)}
+            {worker.queuePaused && ' to resume'}
           </button>
           {worker.lead && ' · Team lead'}
           {busy && ' · Busy'}
@@ -310,6 +313,7 @@ export default function LaunchPreview({
             <p className="ms-caution">Review required decisions to see the first turn estimate.</p>
           ) : (
             <StageForecast
+              workers={p.workers}
               key={p.id}
               estimate={estimate}
               steps={steps}

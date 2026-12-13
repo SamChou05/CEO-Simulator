@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { CirclePause, GitFork, List, ShieldCheck, UserRound } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { statuses } from '../model'
+import { agentLabel } from '../agentLabel'
 import type { Status, Worker } from '../types'
 import { layers, type Vertex } from './plan'
 
@@ -30,7 +31,13 @@ export function ViewPicker({ view, change }: { view: View; change: (v: View) => 
   )
 }
 
-type Props = { stages: Stage[]; view: View; selected?: string; choose: (id: string) => void }
+type Props = {
+  workers: Worker[]
+  stages: Stage[]
+  view: View
+  selected?: string
+  choose: (id: string) => void
+}
 const height = 98,
   gapX = 20,
   gapY = 42
@@ -46,7 +53,7 @@ function connections(a: Point, b: Point, width: number) {
   return `M${x} ${y} v10 q0 10 -10 10 H21 q-10 0 -10 10 V${v - 30} q0 10 10 10 H${u - 10} q10 0 10 10 v10`
 }
 
-export function Flow({ stages, view, choose, selected }: Props) {
+export function Flow({ workers, stages, view, choose, selected }: Props) {
   const marker = useId()
   const target = useRef<HTMLButtonElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
@@ -85,6 +92,7 @@ export function Flow({ stages, view, choose, selected }: Props) {
     const after = numbers(stage.deps)
     const code = numbers(stage.codeDeps || [])
     const owner = stage.owner
+    const label = agentLabel(workers, owner)
     const queuePaused = stage.status ? stage.queuePaused : owner?.queuePaused
     const position = points.get(stage.id)
     return (
@@ -119,8 +127,8 @@ export function Flow({ stages, view, choose, selected }: Props) {
         </strong>
         <span className="ms-row ms-owner">
           {owner ? <Avatar size={19} skin={owner.skin} /> : <UserRound size={14} />}
-          <span className="ms-truncate">
-            {owner?.name || (stage.status || stage.unavailable ? 'Owner unavailable' : 'Choose owner')}
+          <span className="ms-truncate" title={label}>
+            {label || (stage.status || stage.unavailable ? 'Owner unavailable' : 'Choose owner')}
           </span>
           {graph && queuePaused && (
             <span className="ms-warning" title="Agent queue paused" aria-hidden="true">

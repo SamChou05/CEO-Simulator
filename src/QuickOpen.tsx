@@ -1,3 +1,4 @@
+import { agentLabel, agentLabels } from './agentLabel'
 import { useState, useRef, useLayoutEffect, useDeferredValue, useMemo } from 'react'
 import {
   Activity,
@@ -138,7 +139,11 @@ function search(
           key: JSON.stringify([w.id, !!p.demo]),
           group: recentGroup,
           groupLabel: current ? 'Current' : 'Recent',
-          title: w.name,
+          title:
+            agentLabel(
+              p.workers.filter((other) => !other.archived),
+              w,
+            ) ?? w.name,
           detail: [projectName(p), w.role, statuses[status(p, w)]].join(' · '),
           source: w.branch,
           icon: History,
@@ -236,10 +241,7 @@ function search(
     // Empty All uses exact, visible targets only. A live refresh must not
     // transfer a selection to a namesake or to the demo.
     const workers = !roster ? p.workers : roster.has(p) ? uniqueById(p.workers) : []
-    const names = new Map<string, number>()
-    if (emptyAll) {
-      for (const w of workers) if (!w.archived) names.set(w.name, (names.get(w.name) ?? 0) + 1)
-    }
+    const names = agentLabels(q ? workers : workers.filter((w) => !w.archived))
     for (const w of workers) {
       if (w.archived && !q) continue
       const state = status(p, w)
@@ -253,7 +255,7 @@ function search(
         key: JSON.stringify([w.id, !!p.demo]),
         group: 'Agents',
         fixedTarget: true,
-        title: (names.get(w.name) ?? 0) > 1 ? w.name + ' · ' + w.id : w.name,
+        title: names.get(w.id) ?? w.name,
         detail: detail + ' · ' + activity,
         icon: Activity,
         worker: w,

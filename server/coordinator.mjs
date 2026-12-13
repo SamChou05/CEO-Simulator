@@ -4,6 +4,7 @@ import {
   prepareClaudeTurn,
   textOnly,
 } from './providers/claude/dispatch.mjs'
+import { uniqueWorker, messageAuthor } from './worker-location.mjs'
 import { teamSignals } from './team-signals.mjs'
 import { ThreadActivity } from './thread-activity.mjs'
 import { handleCodexEvent } from './codex-events.mjs'
@@ -78,7 +79,13 @@ import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from 
 import { waitActivity } from './wait-activity.mjs'
 import { checkDeferred, deferredFor, dismissDeferred, selectDeferred } from './deferred-messages.mjs'
 import { peerGuardIssues, prunePeerGuards } from './peer-guard.mjs'
-import { checkManualTarget, checkToolTarget } from './delegation-target.mjs'
+import {
+  checkManualTarget,
+  checkPeerTarget,
+  checkToolTarget,
+  needsPeerIds,
+  rememberPeerAuthor,
+} from './delegation-target.mjs'
 import { delegationPrerequisites, rememberDelegationScope } from './delegation-deps.mjs'
 import { askMission } from './missions/question.mjs'
 import { missionVersion } from './missions/authority.mjs'
@@ -317,7 +324,12 @@ export class Coordinator {
     )
   }
   workerAvailable(p, w) {
-    return (p.demo || this.readyForTurn(p, w)) && !this.archiving.has(w) && !this.checks.busy(checkout(p, w))
+    return (
+      uniqueWorker(p, w.id) === w &&
+      (p.demo || this.readyForTurn(p, w)) &&
+      !this.archiving.has(w) &&
+      !this.checks.busy(checkout(p, w))
+    )
   }
   snapshot() {
     const catalog = this.modelCatalog()
@@ -535,6 +547,14 @@ export class Coordinator {
   pick(p, key) {
     return pickActive(p, key, this.archiving)
   }
+  // Composer selections and stored question endpoints are IDs. A display
+  // name matching a removed ID must never inherit the message or its authorship.
+  checkMessageAddress(p, { from, to }) {
+    check(
+      this.pick(p, to).id === to && (from === undefined || this.pick(p, from).id === from),
+      'The sender or recipient changed. Review the message before sending.',
+    )
+  }
   createTask(p, a, repair, request = a) {
     if (a.parent || a.expectedParentAttempt !== undefined) {
       const parent = p.tasks.find((t) => t.id === a.parent)
@@ -667,7 +687,7 @@ export class Coordinator {
       notice: {
         worker,
         kind: 'message',
-        text: 'Acted on a ' + m.kind + ' from ' + nameOf(p, m.from),
+        text: 'Acted on a ' + m.kind + ' from ' + messageAuthor(p, m).name,
         ref: m.id,
       },
     })
@@ -700,6 +720,7 @@ export class Coordinator {
         w.queuePaused ||
         w.archived ||
         this.archiving.has(w) ||
+        uniqueWorker(p, w.id) !== w ||
         openIssue(p, w.id) ||
         this.checks.busy(checkout(p, w))
       )
@@ -783,10 +804,8 @@ export class Coordinator {
     const { deferred, skippedDeferred } = selectDeferred(queued, choice)
     // Bind the role and recipients before awaiting turn/start. Promoting a
     // subtask's owner cannot grant a fresh delegation allowance.
-    if (t && !t.parent && w.lead && !r.planning) {
-      r.leadGrant = true
-      rememberDelegationScope(p, r)
-    }
+    if (t && !t.parent && w.lead && !r.planning) r.leadGrant = true
+    rememberDelegationScope(p, r)
     const version = this.contextVersions.get(w)
     const { instructions, hint } = briefLayoutForTurn(
       p,
@@ -845,15 +864,15 @@ export class Coordinator {
       if (t) t.status = 'working'
       for (const item of messages) item.attempt = r.key
     }
-    const { text, chat } = m ? { text: deliveryText(p, messages) } : assignmentInput(t)
+    const { text: assignment, chat } = m ? {} : assignmentInput(t)
     if (m?.kind === 'question' && m.task) r.reservingQuestion = true
-    this.questionTurns.begin(r, messages, text)
     // A late steering failure may open a review on this worker, or a
     // sender may stop while its question is reserved but not yet sent.
     const blocked = () =>
       this.runtimeWrites.hold(p) ||
       p.paused ||
       w.queuePaused ||
+      uniqueWorker(p, w.id) !== w ||
       !this.readyForTurn(p, w) ||
       openIssue(p, w.id) ||
       moveBriefWaitReason(p, t) ||
@@ -943,6 +962,10 @@ export class Coordinator {
         attempt.goal = Object.freeze({ ...w.goal })
         r.goal = attempt.goal
       }
+      // A sender can be renamed during binding or checkout inspection. Render
+      // from the same roster the turn will pin and track the exact input sent.
+      const text = m ? deliveryText(p, messages) : assignment
+      if (m) this.questionTurns.begin(r, messages, text)
       const {
         params,
         deferred,
@@ -954,6 +977,8 @@ export class Coordinator {
         inputReports,
         confirmReports,
       } = textTurn || this.prepareCodexTurn(p, w, r, t, attempt, text, settings, policy)
+      for (const item of messages) rememberPeerAuthor(p, r, item)
+      for (const item of deferred) rememberPeerAuthor(p, r, item)
       attempt.brief = briefReceipt(p)
       delete r.reservingQuestion
       saveDispatch(this, p, w, { fresh, attempt, deferred, skippedDeferred })
@@ -1025,7 +1050,7 @@ export class Coordinator {
       m.state = 'received'
       m.receivedAt = at
       addChat(w, 'peer', messageText(p, m), m.id, at)
-      const text = 'Received a ' + m.kind + ' from ' + nameOf(p, m.from)
+      const text = 'Received a ' + m.kind + ' from ' + messageAuthor(p, m).name
       return { id: id(), at, worker: w.id, kind: 'message', text, ref: m.id }
     })
     this.observe(p, ...receipts)
@@ -1039,7 +1064,8 @@ export class Coordinator {
       'Wait for the current request to finish connecting',
     )
     if (action) return directSteer(this, p, w, action, text)
-    if (!reservePeerSteer(this, p, w, m)) return
+    if (uniqueWorker(p, w.id) !== w || !reservePeerSteer(this, p, w, m)) return
+    if (m) rememberPeerAuthor(p, r, m)
     this.questionTurns.steer(r)
     try {
       await this.client.rpc('turn/steer', { threadId: w.codex, expectedTurnId: r.turn, input: input(text) })
@@ -1089,7 +1115,7 @@ export class Coordinator {
       )
       const scope = delegationState(p, w, w.run?.task && task(p, w.run.task), () => this.slots(p))
       return {
-        team: team(p, planning, scope),
+        team: team(p, planning || needsPeerIds(p, w.run), scope),
         coordination: teamSignals(p, this.capacity.snapshot(this.projects), (worker) =>
           this.workerAvailable(p, worker),
         ),
@@ -1120,6 +1146,7 @@ export class Coordinator {
         'Ask follow-up questions inside an assignment. Otherwise share findings or reply.',
       )
       check(a.key === undefined, 'Relay assigns the message ID.')
+      checkPeerTarget(p, w, a.to)
       return { message: this.post(p, a, w.id, false, ticket) }
     }
     if (tool === 'relay_ack') {
@@ -1449,8 +1476,21 @@ export class Coordinator {
         r.output?.trim() &&
         !r.output.includes('RELAY_' + r.key)
       ) {
-        if (m.from) this.post(p, { kind: 'message', to: m.from, text: r.output, replyTo: m.id }, w.id)
-        else this.ack(p, w.id, m.id, r.output)
+        const { worker: asker, human } = messageAuthor(p, m)
+        if (human) this.ack(p, w.id, m.id, r.output)
+        else {
+          // A stored sender is an exact ID, never a name. If ownership
+          // changed during delivery, let the unanswered question escalate.
+          if (
+            asker &&
+            asker !== w &&
+            !asker.archived &&
+            !this.archiving.has(asker) &&
+            asker.provider !== 'claude' &&
+            uniqueWorker(p, w.id) === w
+          )
+            this.post(p, { kind: 'message', to: asker.id, text: r.output, replyTo: m.id }, w.id)
+        }
       }
       const unanswered = m?.missionQuestion && m.state === 'received' && !m.dismissed
       this.activity(
@@ -1483,7 +1523,7 @@ export class Coordinator {
         reason:
           w.name +
           ' ended the turn without answering ' +
-          nameOf(p, m.from) +
+          messageAuthor(p, m).name +
           '. Respond to unblock the sender.',
         message: m.id,
         at: Date.now(),
@@ -1558,7 +1598,12 @@ export class Coordinator {
       answer = i.questions.map((q) => answers[q.id].answers[0]).join(' · ')
       this.answerRequest(w, i, { answers })
     } else if (i.kind === 'question') {
-      if (i.peerQuestion) return answerPeerQuestion(this, p, i, a, answer)
+      if (i.peerQuestion) {
+        const question = p.messages.find((m) => m.id === i.message)
+        check(question?.from === i.worker, 'Question is not open')
+        this.checkMessageAddress(p, question)
+        return answerPeerQuestion(this, p, i, a, answer)
+      }
       if (i.request != null) {
         const output = toolResult(answer)
         this.answerRequest(w, i, output)
@@ -1920,6 +1965,12 @@ export class Coordinator {
       }
       case 'message':
         if (a.kind === 'missionQuestion') return askMission(this, p, a)
+        if (Object.hasOwn(a, 'exactAddress')) {
+          check(a.exactAddress === true, 'Invalid message address')
+          this.checkMessageAddress(p, a)
+          // A matching request receipt already replayed before dispatch.
+          check(!p.messages.some((m) => m.id === a.key), 'Use a new request key for this message.')
+        }
         return this.post(p, a, a.from ? this.pick(p, a.from).id : undefined, true, manualMessage(a))
       case 'dismissRetry':
         return dismissRetry(this, p, a)
@@ -1935,7 +1986,8 @@ export class Coordinator {
           p.messages.find((m) => m.id === a.id),
           'Unknown message',
         )
-        if (m.kind === 'question' && m.from)
+        if (m.kind === 'question' && m.from) {
+          this.checkMessageAddress(p, m)
           return this.post(
             p,
             { kind: 'message', to: m.from, text: a.result, replyTo: a.id, key: a.key },
@@ -1943,6 +1995,7 @@ export class Coordinator {
             true,
             manualMessage(a),
           )
+        }
         this.ack(p, m.to, m.id, a.result, true, manualMessage(a))
         this.pump(p)
         return m.id
@@ -2118,6 +2171,8 @@ export class Coordinator {
       checkRepairReplay(a, p.calls[op])
       checkProfileReplay(a, p.calls[op])
       checkMessageReplay(a, p.calls[op])
+      if (a.type === 'message' && a.exactAddress === true)
+        check(p.calls[op].messageRequest, 'This request key cannot confirm the message address.')
       if (a.type === 'message' && a.kind === 'missionQuestion')
         check(p.calls[op].messageRequest, 'This request key cannot confirm the mission question.')
       if (

@@ -61,6 +61,8 @@ From **Overview**, use **Back to** in the header to return to the last project a
 - **Messages** shows questions, replies and handoffs. The arrow follows the featured exchange. Select the line to see every exchange between that pair in this layer, including replies in the opposite direction. Open a record to check what was sent, when it arrived and whether the recipient reported acting on it. A past exchange can remain visible after both workers go idle. **Related task** shows the task’s current title when the exchange still has a clear source. For a reply, the title comes from the original question.
 - **Files** groups agents by checkout. Workers in the same group see each other’s uncommitted edits. A fork may share a worktree with its source. A handoff between different worktrees carries context and file references. Integrate the changes before running tests that need both branches.
 
+When a saved project has workers with the same name, look for the ID beside each name on the Map and in the conversation header. When the usual suffixes match, Map cards show a distinguishing tag. Open the thread to see the longer ID. You can also search **Messages** by the displayed name and ID. Selecting a worker still opens that worker’s own thread and account.
+
 Use the mission filter to focus on one run. On narrow screens, select a worker or open the connections panel below the map. When labels would overlap, the panel still lists every connection.
 
 ## Work in a repository
@@ -163,6 +165,10 @@ Changes to the destination agent’s settings before you submit require a new re
 When a response is lost, retry an unchanged submission from the same form. Relay reuses its request ID. A chat retry keeps the original target turn and action, including across tabs. Editing the draft starts a new request.
 
 Editing a task starts from its latest saved fields. If another tab changes the assignment, your draft stays visible. Copy any edits you want to keep before choosing **Reload assignment**. Relay also checks the current owner and turn before cancelling or moving work.
+
+A draft keeps its recipient when you change the sender. If that would send a message to the same thread, **To** clears and you choose again. If either thread disappears, the composer keeps your text and asks you to review the address.
+
+For peer messages, Relay remembers which agent held each name during the turn. If another agent takes that name, the sender can call `relay_team` and use the intended agent’s exact ID for `relay_send`. The reused name stays unavailable for the rest of that turn, even if a roster refresh and a send arrive together.
 
 When you ask a question on behalf of an agent, check **Question source**. If the sender changes turns while you type, Relay keeps the draft. Review the new assignment before choosing **Use current source**. Only send if that work should wait for the answer.
 

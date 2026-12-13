@@ -1,4 +1,4 @@
-import { nameOf, checkout, locationOf, owner, sameCheckout } from './worker-location.mjs'
+import { messageAuthor, checkout, locationOf, sameCheckout } from './worker-location.mjs'
 import { identifier } from './attempt-evidence.mjs'
 import { deferredQueue } from './deferred-messages.mjs'
 import { handoffClaim } from './handoff-evidence.mjs'
@@ -11,13 +11,14 @@ import { handoffClaim } from './handoff-evidence.mjs'
 
 /** @param {Project} project @param {Message[]} messages @returns {DeferredContext[]} */
 export function deferredPayload(project, messages) {
-  return messages.map(({ id, kind, from, to, text, files, remaining }) => {
-    const sender = from && owner(project, from)
+  return messages.map((message) => {
+    const { id, kind, to, text, files, remaining } = message
+    const { name, worker: sender } = messageAuthor(project, message)
     const separate = sender && !sameCheckout(project, sender, to)
     return {
       id,
       kind,
-      from: nameOf(project, from),
+      from: name,
       text,
       ...(files !== undefined && { files }),
       ...(remaining !== undefined && { remaining }),
@@ -52,16 +53,17 @@ export function reviewedQueue(project, target, task) {
       if (m.failed || m.attempt) continue
       if (
         m.defer !== true ||
-        (m.from == null && m.createdByUser === false) ||
         !['message', 'handoff'].includes(m.kind) ||
         m.replyTo != null ||
         m.actedAt != null ||
         !text(m.text)
       )
         return null
-      if (m.from != null) {
-        const sender = unique(project.workers, m.from)
-        if (!sender || sender === target || !text(sender.name)) return null
+      // Dispatch can retain a finding without attribution. A review must
+      // still verify every sender before it can represent the queue.
+      const { worker: sender, human } = messageAuthor(project, m)
+      if (!human) {
+        if (!sender || sender === target) return null
         if (!text(checkout(project, sender)) || !text(checkout(project, target))) return null
         if (
           checkout(project, sender) !== checkout(project, target) &&

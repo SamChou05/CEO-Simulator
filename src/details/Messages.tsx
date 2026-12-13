@@ -1,6 +1,7 @@
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
 import { validDeferredId } from '../../server/deferred-messages.mjs'
 import { questionSource, sameQuestionSource, type QuestionSource } from '../../server/message-source.mjs'
+import { uniqueById } from '../records'
 import { useIntentKey } from '../useIntentKey'
 import {
   ArrowRight,
@@ -55,11 +56,19 @@ function sourceLabel(p: Project, source: QuestionSource) {
 export function ComposeMessage() {
   const { p, panel, run, open, busy } = usePanel()
   const origin = p.tasks.find((t) => t.id === panel.task)
-  const people = p.workers.filter((w) => !w.archived)
+  const workers = uniqueById(p.workers)
+  const people = workers.filter((w) => !w.archived)
   // Preserve the original sender and turn across snapshots and tab changes.
   const [source, setSource] = useState(() => (panel.worker ? questionSource(p, panel.worker) : undefined))
   const from = source?.worker || ''
-  const [to, setTo] = useState(panel.source || people.find((x) => x.id !== from)?.id || '')
+  const recipients = people.filter((w) => w.id !== from)
+  // Only opening a draft may default its destination. Never redirect an
+  // existing message to the next agent when the sender changes.
+  const [to, setTo] = useState(() => {
+    if (panel.source) return panel.source === from ? '' : panel.source
+    if (p.activityStale || p.storageHold) return ''
+    return p.workers.find((w) => !w.archived && w.id !== from)?.id || ''
+  })
   const [kind, setKind] = useState(kinds[panel.tab || ''] ? panel.tab! : 'message')
   const [deferred, setDeferred] = useState(false)
   const [remaining, setRemaining] = useState('')
@@ -71,8 +80,8 @@ export function ComposeMessage() {
   }, [team])
   const handoff = kind === 'handoff',
     question = kind === 'question'
-  const sender = p.workers.find((w) => w.id === from)
-  const recipient = people.find((w) => w.id === to && w.id !== from)
+  const sender = workers.find((w) => w.id === from)
+  const recipient = recipients.find((w) => w.id === to)
   const missingSender = !!from && (!sender || !!sender.archived)
   const missingRecipient = !!to && !recipient
   const current = question && from && !missingSender ? questionSource(p, from) : undefined
@@ -82,6 +91,7 @@ export function ComposeMessage() {
   function save(fields: FormData) {
     if (disabled || busy || team) return
     const data = {
+      exactAddress: true,
       from: from || undefined,
       to,
       kind,
@@ -117,7 +127,7 @@ export function ComposeMessage() {
                 onChange={(e) => {
                   const next = e.target.value
                   setSource(next ? questionSource(p, next) : undefined)
-                  if (next === to || !to) setTo(people.find((x) => x.id !== next)?.id || '')
+                  if (next === to) setTo('')
                 }}
               >
                 <option value="">You</option>
@@ -138,7 +148,7 @@ export function ComposeMessage() {
                     Unavailable recipient
                   </option>
                 )}
-                <ThreadList workers={people.filter((x) => x.id !== from)} />
+                <ThreadList workers={recipients} />
               </select>
             </label>
           </div>
@@ -190,7 +200,7 @@ export function ComposeMessage() {
               )}
             </div>
           )}
-          {!to && (
+          {!to && !recipients.length && (
             <button type="button" className="rd-btn" onClick={() => open({ kind: 'worker' })}>
               <UserRoundPlus size={15} />
               Create a recipient

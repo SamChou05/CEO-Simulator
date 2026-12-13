@@ -22,6 +22,7 @@ import {
   UserRoundSearch,
   X,
 } from 'lucide-react'
+import { displayRoster } from '../agentLabel'
 import type { MissionScope } from '../missions/scope'
 import type { Account, Project, Panel, Worker } from '../types'
 import { connections, connectionOrder, type Link, type Pair } from './connections'
@@ -171,9 +172,10 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
 const touches = (pair: Pair, id: string) => pair.links[0].a === id || pair.links[0].b === id
 
 export function TeamMap({ accounts, ...props }: Props) {
+  const display = useMemo(() => displayRoster(props.p, props.scope), [props.p, props.scope])
   return (
     <MapAccounts.Provider value={{ accounts, lookup: mapAccounts(props.p, accounts) }}>
-      <Board {...props} />
+      <Board {...props} p={display} />
     </MapAccounts.Provider>
   )
 }

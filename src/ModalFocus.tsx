@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type SyntheticEvent } from 'react'
+import { agentLabel } from './agentLabel'
 import type { Panel, Project } from './types'
 
 const names: Record<string, string> = {
@@ -27,7 +28,7 @@ const names: Record<string, string> = {
 export function panelLabel(panel: Panel, project: Project) {
   if (panel.kind === 'thread') {
     const worker = project.workers.find((w) => w.id === panel.id)
-    return worker ? 'Thread with ' + worker.name : 'Agent thread'
+    return worker ? 'Thread with ' + agentLabel(project.workers, worker) : 'Agent thread'
   }
   if (panel.kind === 'worker' && panel.replyFork) return 'Fork from this reply'
   if (panel.kind === 'worker' && panel.importThread) return 'Import a thread'

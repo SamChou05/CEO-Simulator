@@ -289,6 +289,7 @@ export default function WorkflowEditor({ p, plan, proposal, unavailable, back, a
             workflow={workflow}
             owners={preview.owners}
             workers={active}
+            roster={p.workers}
             choices={reviewed}
             assign={assign}
           />

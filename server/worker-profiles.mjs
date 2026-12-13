@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { accountId as storedAccount, accountPattern, belongsTo } from './accounts/routing.mjs'
 import { receivesDelegation } from './delegation-target.mjs'
 import { id } from './store.mjs'
+import { uniqueWorker } from './worker-location.mjs'
 import { supportsSafeMode } from './providers/claude/stream.mjs'
 import { fixedClaudeSettings, modelForAccount } from './turn-settings.mjs'
 import { check, required } from './validation.mjs'
@@ -221,11 +222,20 @@ export function newWorker(p, a, catalog, extra = {}) {
 }
 
 export function pickActive(p, key, archiving) {
-  // Never redirect a stale ID to a different agent with that display name.
-  const worker =
-    p.workers.find((w) => w.id === key) ||
-    p.workers.find((w) => !w.archived && w.name.toLowerCase() === String(key).toLowerCase())
+  check(typeof key === 'string' && key.trim(), 'Choose an active thread')
+  // Even an archived ID takes precedence over a different agent's display name.
+  let worker = p.workers.find((w) => w.id === key)
+  if (!worker) {
+    const name = key.toLowerCase()
+    const matches = p.workers.filter(
+      (w) => !w.archived && typeof w.name === 'string' && w.name.toLowerCase() === name,
+    )
+    check(matches.length <= 1, 'Multiple threads share this name. Choose a thread by ID.')
+    worker = matches[0]
+  }
   check(worker && !worker.archived && !archiving.has(worker), 'Choose an active thread')
+  // The queue stores only the ID, even when the caller supplied a unique name.
+  check(uniqueWorker(p, worker.id) === worker, 'Choose an active thread with a unique ID.')
   return worker
 }
 

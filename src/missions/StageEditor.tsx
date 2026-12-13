@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link2, Trash2, UserRoundPlus } from 'lucide-react'
 import { Avatar } from '../Avatar'
+import { agentLabel } from '../agentLabel'
 import type { DetailProps } from '../types'
 import { descendants, type Step } from './plan'
 
@@ -124,6 +125,7 @@ export default function StageEditor({ p, open, steps, step, change, remove }: Pr
           {owner && <Avatar skin={owner.skin} size={27} />}
           <select
             name="worker"
+            title={agentLabel(p.workers, owner)}
             required
             value={owner?.id || ''}
             onChange={(e) => change({ worker: e.target.value })}
@@ -133,7 +135,7 @@ export default function StageEditor({ p, open, steps, step, change, remove }: Pr
             </option>
             {owners.map((w) => (
               <option key={w.id} value={w.id}>
-                {w.name}
+                {agentLabel(p.workers, w)}
                 {w.queuePaused && ' · Queue paused'}
                 {w.lead && ' · Team lead'} · {w.role}
                 {w.branch && ' · ' + w.branch}
