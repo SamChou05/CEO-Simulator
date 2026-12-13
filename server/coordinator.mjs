@@ -59,6 +59,7 @@ import {
   turnContext,
   prepareTurn,
 } from './turn-context.mjs'
+import { assignmentLayoutForTurn } from './context-entries.mjs'
 import { confirmDecision, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { migrateDecisionPrompts } from './project-notes.mjs'
 import { availableSlots, newWorker, pickActive, receivesDelegation } from './worker-profiles.mjs'
@@ -200,6 +201,7 @@ export class Coordinator {
     this.loaded = new Set()
     this.threadActivity = new ThreadActivity()
     this.contextVersions = new WeakMap()
+    this.assignmentLayouts = new WeakMap()
     this.connection = 0
     this.accountConnections = new Map()
     this.planning = new Planning()
@@ -856,7 +858,10 @@ export class Coordinator {
         r.leadGrant = true
         rememberDelegationScope(p, r)
       }
-      const extra = this.context(p, w, t, deferred, true)
+      const { instructions: extra, signature } = assignmentLayoutForTurn(
+        this.context(p, w, t, deferred, true),
+        this.assignmentLayouts.get(w),
+      )
       // Keep references out of developer instructions, chat and peer receipts.
       // Validate all channels before reserving deliveries or charging usage.
       const { additionalContext, delegatedReports } = prepareTurn(
@@ -883,6 +888,8 @@ export class Coordinator {
       })
       if (w.run !== r) return
       check(turn?.id, 'Codex did not confirm the turn.')
+      if (signature) this.assignmentLayouts.set(w, signature)
+      else this.assignmentLayouts.delete(w)
       this.planning.accepted(w.codex, t, policy)
       r.turn = turn.id
       attempt.turn = turn.id

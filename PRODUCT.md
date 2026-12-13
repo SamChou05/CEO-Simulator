@@ -143,7 +143,7 @@ The [idle team comparison](test/idle-roster.integration.mjs) ran eight successiv
 
 Serialized input fell 26.8% in this trial. Most savings came after the first turn. Changes to instructions or the roster can require a fresh copy. [Scoped work, active peers and open questions](test/solo-ownership.test.mjs) retain the full assignment details.
 
-The [brief trial](test/brief-delta.integration.mjs) compares the same installed CLI with the brief embedded in the assignment or supplied separately. Relay separates a shared brief line of at least 3,600 bytes when it fits the context limits and the project has multiple agents or the task specifies files. Each scoped assignment names a different file so the roster must refresh. The script reconstructs every active prompt and verifies it against the inline version. Each path made eight requests with 81,632 bytes of tool schemas. The large brief used a 13,174-byte goals field.
+The [brief trial](test/brief-delta.integration.mjs) compares the same installed CLI with the brief embedded in the assignment or supplied separately. Relay separates a shared brief line of at least 3,600 bytes when it fits the context limits and the project has multiple agents or the task specifies files. This comparison keeps each changing file assignment in the roster in both arms to isolate the effect of separating the brief. The script reconstructs every active prompt and verifies it against the inline version. Each path made eight requests with 81,632 bytes of tool schemas. The large brief used a 13,174-byte goals field.
 
 | Eight assignments | Change in cumulative input bytes | Change in full request bytes |
 | --- | ---: | ---: |
@@ -164,6 +164,20 @@ The [worker instructions trial](test/instructions-delta.integration.mjs) compare
 | All ten including an edit and a clear | 1,101,086 | 732,944 |
 
 These totals include history, schemas and variable CLI metadata. The first request grew by 440 bytes. Across the first eight assignments, input fell from 522,196 to 276,768 bytes and schemas stayed at 81,632 bytes. The [split rules](test/instructions-delta.test.mjs) apply independently to each formatted line of instructions or shared brief at 3,600 UTF-8 bytes or more on a team or a file-scoped solo assignment. Relay falls back to inline text when needed to fit the existing limits. A [restart trial](test/instructions-resume.integration.mjs) checks edits, compaction, SQLite recovery, a fork and clearing. Previous wording can remain in conversation history even when it no longer applies.
+
+### File assignments on a stable team
+
+The [scripted CLI comparison](test/scoped-assignment.integration.mjs) changes the goal, file scope, expected result and context over eight assignments. The responder computes a refund and reports the current paths from the delivered prompt. Each path used eight requests, one per accepted answer, with 81,632 bytes of tool schemas.
+
+| Serialized input across eight assignments | Inline assignments | Adaptive grouping |
+| --- | ---: | ---: |
+| Solo | 193,466 | 193,466 |
+| One worker with nine idle peers | 239,798 | 196,164 |
+| Same team with alternating brief and name edits | 240,522 | 240,522 |
+
+The first input on the stable team stayed at 15,200 bytes. The second grew by 539 bytes to introduce a separate assignment. Cumulative input fell below the control on the third result and ended 18.2% lower. Solo and changing-team inputs matched their controls on every request.
+
+Relay compares the surrounding instructions with the last confirmed submission on that worker. Only the digest is retained in memory. If the surrounding text repeats, Codex can reuse it while receiving the current assignment in a separate versioned group. [Eligibility checks](test/scoped-assignment.test.mjs) keep active peer work, unresolved questions, reviewed handoffs and retries inline. The [ownership trial](test/solo-ownership.integration.mjs) follows an edited decision through compaction and restart.
 
 **Real tokens per correct result remain unknown.** The loopback supplies fixed synthetic usage. [Accounting tests](test/coordination-usage.test.mjs) exercise chronological provider events, including retries and helper turns. The collector deduplicates readings per account, thread and turn. Cached input is part of input and reasoning output is part of output. Missing or inconsistent coverage leaves totals unknown. Investigate unexplained increases in turns, requests or context before expanding scope. A live comparison needs independently accepted results and complete provider readings.
 
