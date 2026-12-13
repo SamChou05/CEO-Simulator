@@ -361,7 +361,7 @@ To organize multiple checkouts, set a **Project group** under **Settings → Pro
 
 **Inbox**, **Overview**, the office and **Next decision** use the same priorities within their scope. Permissions come first, followed by ordinary decisions and recovery items. Within a group, requests affecting more downstream work come first, then older requests. Expand affected work to see the assignments. The resolved history keeps the prerequisites reviewed at cancellation, including which ones required code. Search by the saved names or IDs.
 
-**Activity** shows the 100 newest matching events first. Use **Show older events** to reveal another page. Search and filters cover the loaded history, including events you haven’t expanded. Reopening Activity in the same tab fetches just the new entries for each project. After a restart or a history reset, Relay reloads the affected history.
+**Activity** shows the 100 newest matching events first. Use **Show older events** to reveal another page. Search and filters cover the loaded history, including events you haven’t expanded. Reopening Activity in the same tab fetches just the new entries for each project. While Activity stays open, Relay catches up when a busy project fills its recent-event window. After a restart or a history reset, Relay reloads the affected history.
 
 Filter **Tasks**, **Messages**, **Activity** and **Inbox** to a project group or your pinned projects, then save the view. Membership follows your sidebar changes. Inbox shows a count of open decisions outside the filter. Press **Home** in the project picker to return to all projects.
 
