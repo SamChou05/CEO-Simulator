@@ -1,0 +1,218 @@
+.sidebar .team .agent-link {
+  min-width: 0;
+}
+.sidebar .team {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sidebar .agent-link:not([data-depth='0'])::before {
+  content: '';
+  position: absolute;
+  left: -7px;
+  top: -3px;
+  height: calc(50% + 3px);
+  width: 10px;
+  border-left: 1px solid var(--control);
+  border-bottom: 1px solid var(--control);
+  border-bottom-left-radius: 6px;
+  pointer-events: none;
+}
+.sidebar .team .branch-fold {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  left: -13px;
+  width: 21px;
+  height: 24px;
+  padding: 0;
+  background: var(--bg);
+  color: var(--secondary);
+  justify-content: center;
+  z-index: 1;
+}
+.sidebar .branch-fold:hover {
+  color: var(--active);
+}
+.sidebar .team .agent-main[data-topic] {
+  min-height: 48px;
+  height: auto;
+  padding: 6px 8px;
+  gap: 6px;
+}
+.sidebar .agent-main .tree-topic {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.tree-topic strong,
+.tree-topic span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tree-topic strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  font-size: 12.5px;
+  font-weight: 570;
+}
+.tree-topic span {
+  font-size: 11px;
+  color: var(--secondary);
+}
+.sidebar .team .agent-link[data-depth]:not([data-depth='0']) .agent-main {
+  padding-left: 9px;
+}
+.rd .rd-thread-title,
+.rd .thread-relations {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+.rd .rd-thread-title {
+  flex-wrap: wrap;
+}
+.rd .rd-thread-title input {
+  min-width: 135px;
+  flex: 1;
+}
+.rd .thread-links {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.rd .thread-relations button,
+.rd .rd-icon.thread-toggle:has(span) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--secondary);
+  font-size: 12px;
+  padding: 6px 9px;
+  white-space: nowrap;
+  width: auto;
+}
+.thread-relations button span {
+  max-width: min(200px, 45vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rd .thread-relations button:hover,
+.rd .thread-relations .new-branch,
+.rd .rd-icon.thread-toggle:hover {
+  color: var(--active);
+  background: var(--tint);
+}
+.thread-relations .new-branch {
+  margin-left: auto;
+}
+
+.app[data-chat-layout] > :is(main, .files-docked) {
+  display: none;
+}
+.app .shade.drawer.docked[data-main-chat] {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  background: var(--surface);
+  container: mainchat / inline-size;
+}
+.app .shade[data-main-chat] > .modal {
+  border: 0;
+  min-width: 0;
+}
+[data-main-chat] .rd-drawer {
+  --inset: max(18px, calc((100cqw - 820px) / 2));
+}
+[data-main-chat]
+  .rd-drawer
+  > :is(.rd-composer, .rd-body, .rd-checkout, .rd-thread-tabs, .rd-worker-goal, .thread-relations) {
+  padding-inline: var(--inset);
+}
+[data-main-chat] .rd-drawer > .rd-body {
+  gap: 24px;
+  padding-block: 28px;
+}
+[data-main-chat] .rd-chat {
+  gap: 9px;
+}
+[data-main-chat] .rd-chat > :is(.rd-chat-user, .rd-md) {
+  font-size: calc(var(--chat-font-size, 13px) + 1px);
+  line-height: 1.65;
+}
+[data-main-chat] .rd-chat:has(> .rd-chat-user) {
+  align-self: flex-end;
+  max-width: 86%;
+  min-width: min(205px, 100%);
+}
+[data-main-chat] .rd-chat .rd-chat-user {
+  border-radius: 16px;
+  padding: 13px 17px;
+  background: var(--bg);
+}
+[data-main-chat] .rd-drawer > .rd-composer {
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+  border-top: 0;
+}
+[data-main-chat] .rd-composer .rd-command-host {
+  border-radius: 18px;
+  box-shadow: 0 3px 14px #1017340c;
+  padding: 12px;
+}
+[data-main-chat] .rd-composer textarea {
+  font-size: 15px;
+}
+[data-main-chat] .rd-thread-tabs {
+  justify-content: flex-start;
+  gap: 22px;
+}
+[data-main-chat] .rd-thread-tabs > button {
+  flex: none;
+}
+@container mainchat (max-width:540px) {
+  [data-main-chat] .thread-links + .new-branch span,
+  [data-main-chat] .rd .rd-icon.thread-toggle span {
+    display: none;
+  }
+  [data-main-chat] .rd .rd-head {
+    padding: 12px;
+    gap: 5px;
+  }
+  [data-main-chat] .rd .rd-head .rd-symbol {
+    display: none;
+  }
+  [data-main-chat] .rd .rd-head .rd-menu {
+    gap: 1px;
+  }
+  [data-main-chat] .rd .rd-thread-tabs {
+    gap: 5px;
+    justify-content: space-between;
+  }
+  [data-main-chat] .rd-drawer {
+    --inset: 13px;
+  }
+}
+@container workspace (max-width:465px) {
+  .workspace-view .seg.view button span {
+    display: none;
+  }
+}
+
+[data-main-chat]
+  .thread-relations[data-compact]
+  ~ :is(.rd-checkout:not(:has(.rd-warn)), .rd-worker-goal:not(:has(.rd-goal-editor)), .rd-thread-tabs) {
+  display: none;
+}
