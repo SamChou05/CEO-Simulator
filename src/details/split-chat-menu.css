@@ -1,0 +1,54 @@
+.thread-split-picker summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 490;
+  padding: 9px 11px;
+  border-radius: 7px;
+}
+.thread-split-picker summary svg:last-child {
+  margin-left: auto;
+}
+.thread-split-picker summary::-webkit-details-marker {
+  display: none;
+}
+.thread-split-picker summary:hover {
+  background: var(--rd-soft);
+}
+.thread-split-picker[open] summary {
+  color: var(--active);
+}
+.thread-split-picker[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.thread-split-picker > div {
+  max-height: min(36dvh, 240px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--rd-soft);
+  border-radius: 8px;
+}
+.rd .thread-split-picker button {
+  padding-block: 6px;
+  text-align: left;
+  line-height: 1.35;
+}
+.rd .thread-split-picker button:hover {
+  background: var(--tint);
+}
+.thread-split-picker button span {
+  min-width: 0;
+}
+.thread-split-picker button > svg:last-child {
+  margin-left: auto;
+  flex: none;
+}
+.thread-split-picker bdi {
+  overflow-wrap: anywhere;
+}
+.thread-split-picker small {
+  display: block;
+}
