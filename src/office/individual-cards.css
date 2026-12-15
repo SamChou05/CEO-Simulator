@@ -1,0 +1,291 @@
+.map-one-card {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  color: var(--active);
+  font-size: 12px;
+  font-weight: 570;
+  padding: 8px 9px;
+  background: var(--tint);
+  border-radius: 8px;
+  margin-top: 8px;
+}
+.map-one-card:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.map-one-card svg:last-child {
+  margin-left: auto;
+}
+.card-sample > select {
+  width: 100%;
+  font-weight: 560;
+}
+.individual-cards select {
+  min-width: 0;
+  border: 1px solid var(--control);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 6px;
+  height: 32px;
+  font-size: 12px;
+  border-radius: 8px;
+  text-overflow: ellipsis;
+}
+.individual-cards label select {
+  width: 119px;
+  flex: none;
+}
+.individual-preview {
+  display: grid;
+  place-items: center;
+  padding-block: 22px;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background:
+    radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 13px 13px,
+    var(--bg);
+}
+/* Keep the first dialog in place for native focus restoration, but show
+   just one editor and one backdrop, even on a tall desktop. */
+.map-appearance:has(.map-one-card[aria-expanded='true']) {
+  opacity: 0;
+}
+.individual-cards::backdrop {
+  background: transparent;
+}
+.individual-cards .batch-card-trigger {
+  font-size: 12px;
+  padding: 0 9px;
+  min-height: 30px;
+}
+.individual-cards:has(.card-editor) {
+  width: min(626px, calc(100vw - 24px));
+}
+.card-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 22px;
+  padding-top: 8px;
+}
+.card-editor .team-map-node {
+  position: relative;
+  max-width: 100%;
+}
+.card-editor fieldset:first-child {
+  margin-top: 0;
+}
+.card-editor fieldset > label {
+  min-height: 39px;
+}
+.card-editor legend {
+  color: var(--secondary);
+}
+.card-editor legend span {
+  text-transform: none;
+  font-size: 12px;
+  font-weight: 520;
+  letter-spacing: 0;
+  margin-left: 5px;
+  color: var(--ink);
+}
+.card-editor p {
+  margin: 8px 0;
+}
+.individual-cards .map-look-actions span {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.individual-cards .card-temporary {
+  padding: 6px 18px;
+  color: var(--active);
+}
+.card-presets > div {
+  display: flex;
+  gap: 6px;
+}
+.card-presets button {
+  display: grid;
+  flex: 1;
+  justify-items: center;
+  gap: 6px;
+  padding: 8px 2px 6px;
+  font-size: 12px;
+  font-weight: 580;
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--subtle);
+  border: 1px solid var(--line);
+}
+.card-presets button:hover,
+.card-presets button[aria-pressed='true'] {
+  border-color: var(--card-color);
+  color: color-mix(in srgb, var(--card-color) 68%, var(--ink));
+  background: color-mix(in srgb, var(--card-color) 9%, var(--surface));
+}
+.card-miniature {
+  width: 58px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 7px;
+  border: 1px solid var(--control);
+  position: relative;
+  background: var(--surface);
+  box-shadow: 0 2px 4px #15103a0c;
+}
+.card-miniature i,
+.card-miniature i::after {
+  display: block;
+  width: 21px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--card-color);
+}
+.card-miniature i {
+  margin-bottom: 7px;
+}
+.card-miniature i::after {
+  content: '';
+  transform: translateY(7px);
+  width: 14px;
+  opacity: 0.48;
+}
+.card-miniature[data-emphasis='stripe']::before {
+  content: '';
+  position: absolute;
+  inset: 0 28% auto;
+  height: 3px;
+  border-radius: 0 0 4px 4px;
+  background: var(--card-color);
+}
+.card-miniature[data-emphasis='fill'] {
+  background: color-mix(in srgb, var(--card-color) 18%, var(--surface));
+}
+.card-miniature[data-emphasis='border'] {
+  border-color: var(--card-color);
+}
+.card-swatches {
+  display: grid;
+  grid-template-columns: 1.35fr repeat(6, 1fr);
+  gap: 3px;
+}
+.card-editor .card-swatches label {
+  position: relative;
+  min-height: 35px;
+  justify-content: center;
+  font-size: 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--secondary);
+}
+.card-swatches label:first-child {
+  border-color: var(--line);
+}
+.card-swatches input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  opacity: 0;
+}
+.card-swatches label:hover {
+  background: var(--hover);
+}
+.card-swatches label:has(:checked) {
+  border-color: var(--accent);
+  color: var(--active);
+  background: var(--tint);
+}
+.card-swatches label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.card-swatches label span {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  color: light-dark(white, #171820);
+  background: var(--card-color);
+  border-radius: 50%;
+}
+@media (max-width: 595px) {
+  .individual-cards:has(.card-editor) {
+    width: min(358px, calc(100vw - 24px));
+  }
+  .card-editor {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .card-sample {
+    display: contents;
+  }
+  .individual-cards :is(.batch-card-trigger, .map-look-actions) span {
+    display: none;
+  }
+  .individual-preview {
+    margin: 0;
+    padding-block: 12px;
+  }
+}
+@media (max-width: 595px) and (min-height: 520px) {
+  .card-editor {
+    scroll-padding-top: 184px;
+  }
+  .individual-preview {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    box-shadow: 0 0 0 6px var(--surface);
+  }
+}
+.individual-cards:has(.batch-card-scroll) {
+  width: min(366px, calc(100vw - 24px));
+}
+.batch-card-scroll {
+  overflow-wrap: anywhere;
+}
+.batch-card-scroll fieldset {
+  position: relative;
+}
+.batch-select {
+  position: absolute;
+  inset: -19px 0 auto auto;
+  padding: 4px 0 4px 6px;
+  color: var(--active);
+  font-size: 12px;
+  font-weight: 580;
+}
+.batch-select:hover {
+  text-decoration: underline;
+}
+.batch-roster {
+  max-height: 185px;
+  overflow-y: auto;
+  padding-inline: 4px;
+  margin-inline: -4px;
+}
+@media (max-height: 620px) {
+  .batch-roster {
+    max-height: 160px;
+  }
+  .batch-roster label {
+    min-height: 32px;
+  }
+}
+.batch-roster input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.batch-card-scroll label select {
+  width: 143px;
+  max-width: 56%;
+  margin-block: 3px;
+}
