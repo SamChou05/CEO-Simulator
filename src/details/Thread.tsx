@@ -1,4 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { DesignSlot } from '../design/WorkspaceDesign'
+import { outline, threadTopics, useThreadNames } from '../threadOutline'
+import { threadKey } from '../attention/signals.mjs'
+import { SavedPrompts, type PromptView } from '../SavedPrompts'
+import { currentPrompt, expandPrompt, fieldNames, type SavedPrompt } from '../promptCommands'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   Archive,
@@ -6,6 +11,7 @@ import {
   ArrowRight,
   ArrowUp,
   SquareSlash,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleHelp,
@@ -17,11 +23,17 @@ import {
   FilePlus2,
   FileText,
   GitFork,
+  GitBranch,
+  PanelsTopLeft,
+  PanelLeft,
+  ArrowUpLeft,
   ListEnd,
   ListPlus,
   ListStart,
   LocateFixed,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Network,
   Pause,
   Pencil,
@@ -36,6 +48,8 @@ import { loginChange } from '../work/loginChange.mjs'
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
 import { messageLabels } from '../peerLabels'
+import { SplitChatMenu } from './SplitChatMenu'
+import { ClaudeCode } from './ClaudeCode'
 import { unique, uniqueById } from '../records'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
@@ -48,6 +62,7 @@ import { deliveryLabel, deliveryHolds } from '../messageDelivery'
 import { turnActivity } from '../office/TurnActivity'
 import './thread-activity.css'
 import { markRepliesRead } from '../office/unread'
+import { useComposerExtras } from './ComposerExtras'
 import { useChatDraft, useLocalText } from '../localDrafts'
 import { receiptMatches } from './receiptThread'
 import { replyIndex } from './replyIndex'
@@ -60,17 +75,24 @@ import { usePanel, useProjectTag } from './context'
 import { Head } from './Panel'
 import { ChatRow, type ChatActions } from './ChatRow'
 import { WorkerGoal, type OpenGoal } from './WorkerGoal'
-import { useThreadCommands } from './ThreadCommands'
+import { peerMode, useThreadCommands } from './ThreadCommands'
+import { useThreadPaths } from './ThreadPaths'
 import { threadTarget } from '../files/threadTask'
+import { replyCheckout, replyPath } from '../files/replyPath'
 import './ThreadFiles.css'
+import './thread-composer.css'
 import { chatClock, date, time, kinds } from './format'
 import { active, done, TaskRow, Delegation } from './TaskRows'
 import { Queue } from './Queue'
 import { NoteEditor } from './NoteEditor'
 import { chatPageSize, useChatWindow } from './useChatWindow'
-import { ThreadMessages, useOpenReceipt } from './ThreadMessages'
+import { useOpenReceipt } from './ThreadMessages'
+import { TeamReports, delegatedGoals } from './TeamReports'
+import { ThreadMailbox } from './ThreadMailbox'
 import { useThreadFind } from './ThreadFind'
 import { useReplyReference } from './ReplyReference'
+import { replyAddress } from '../../server/reply-address.mjs'
+import { connectionRoster } from './connectCommand'
 
 type Turn = ReturnType<typeof turnActivity>
 function chatStatus(signal: Turn, worker: Worker) {
@@ -197,13 +219,32 @@ export function Thread({ w }: { w: Worker }) {
   const peers = useMemo(() => messageLabels(p), [p])
   const clock = useMemo(chatClock, [])
   const displayName = peers.name(w.id)
+  const titles = useThreadNames()
+  const topics = useMemo(() => threadTopics(p, titles.saved), [p, titles.saved])
+  const topic = topics.get(w.id)
+  const family = useMemo(() => outline(p.workers.filter((row) => !row.archived)), [p.workers])
+  const parent = family.parents.get(w)
+  const children = family.children.get(w) ?? []
+  const [rename, editTitle] = useState<string>()
+  const [details, setDetails] = useState(false)
+  const view = scope.splitPane ? undefined : scope.chatView
+  const related = !!parent || !!children.length || !!view?.main
+  const branch = () => {
+    setMenu(false)
+    open({ kind: 'worker', parentThread: w.id })
+  }
+  const visit = (worker: Worker) =>
+    view ? view.navigate(worker.id) : open({ kind: 'thread', id: worker.id })
   const account = threadAccount(scope, w)
   const { textOnly, mismatch } = account
   const codex = !textOnly && !mismatch
   const changedLogin = !p.demo && account.profile?.accountChanged === true
   const blocked = mismatch || (textOnly && !!account.problem)
-  const tabs = ['Chat', 'Tasks', 'Messages', 'Activity']
+  const goals = useMemo(() => delegatedGoals(p.tasks, w.id), [p.tasks, w.id])
+  const tabs = ['Chat', 'Tasks', 'Team', 'Messages', 'Activity']
   const [tab, setTab] = useState(tabs.find((v) => v.toLowerCase() === panel.tab?.toLowerCase()) || 'Chat')
+  // Keep a removed assignment visible as unavailable until the user leaves Team.
+  const visibleTabs = goals.length || tab === 'Team' ? tabs : tabs.filter((name) => name !== 'Team')
   const modSend = useLocalText('relay:send').text === 'mod'
   const [menu, setMenu] = useState(false)
   const [saving, setSaving] = useState('')
@@ -260,29 +301,151 @@ export function Thread({ w }: { w: Worker }) {
   // Preserve local command handling even when the shortcut button is hidden.
   // An unsupported command must never fall through as a text assignment.
   const unsupported = (name?: string) =>
-    (!codex && (name === 'message' || name === 'profile')) || (blocked && name === 'task')
-  const commands = useThreadCommands(text, draft.intentKey, !retry && !w.archived, (name, argument) => {
-    if (busy || foreground === false || unsupported(name)) return
-    draft.localCommand(() => {
-      if (name === 'goal') return goal.current?.(argument) ?? false
-      if (name === 'task' || name === 'message') open({ kind: name, worker: w.id })
-      else if (name === 'profile') open({ kind: 'worker', id: w.id })
-      else if (name === 'queue' || name === 'activity') setTab(name === 'queue' ? 'Tasks' : 'Activity')
-      else open({ kind: name })
-      return true
+    (!codex && (name === 'message' || name === 'profile' || !!peerMode(name))) ||
+    (blocked && (name === 'task' || name === 'template'))
+  const [prompts, setPrompts] = useState<{ view: PromptView; key?: string; text: string; replace: boolean }>()
+  function showPrompts(view: PromptView, replace = false) {
+    setMenu(false)
+    setPrompts({ view, key: draft.intentKey, text, replace })
+  }
+  function putPrompt(value: string) {
+    if (busy || foreground === false || w.archived || !draft.insertPrompt(value)) return false
+    commands.edited()
+    quotedText.current = value
+    return true
+  }
+  function expand(row: SavedPrompt, argument: string) {
+    if (busy || foreground === false) return
+    if (!currentPrompt(row))
+      return showPrompts(
+        { kind: 'library', warning: 'That command changed. Choose a saved prompt again.' },
+        true,
+      )
+    if (row.fields && fieldNames(row.body).length) showPrompts({ kind: 'fill', prompt: row, argument }, true)
+    else putPrompt(expandPrompt(row, new Map(), argument))
+  }
+  const commands = useThreadCommands(
+    draft.literal ? '' : text,
+    draft.intentKey,
+    !retry && !w.archived,
+    { sender: w.id, choices: peers.choices, p, snapshot },
+    expand,
+    (name, argument, targetId, ruleAddress) => {
+      if (busy || foreground === false || unsupported(name)) return
+      if (name === 'prompts') return showPrompts({ kind: 'library' }, true)
+      draft.localCommand(() => {
+        const mode = peerMode(name)
+        if (mode) {
+          if (targetId) {
+            open({
+              kind: 'message',
+              worker: w.id,
+              source: targetId,
+              tab: mode,
+              messageDraft: { text: argument ?? '', command: text, key: draft.intentKey, ruleAddress },
+            })
+          } else {
+            const prefix = '/' + name + ' '
+            commands.edited(prefix)
+            setText(prefix)
+            composer.current?.focus()
+          }
+          // Keep the command on cancel. Only an accepted send or rule save clears it.
+          return false
+        }
+        if (name === 'template') {
+          if (targetId && argument) {
+            open({ kind: 'task', worker: w.id, taskTemplate: { id: targetId, name: argument } })
+            return true
+          }
+          editMessage('/template ')
+          composer.current?.focus()
+          return false
+        }
+        if (name === 'ui') {
+          open({ kind: 'settings', tab: 'workspace', layoutPrompt: { text: argument ?? '' } })
+          return true
+        }
+        if (name === 'goal') {
+          if (view?.main) setDetails(true)
+          return goal.current?.(argument) ?? false
+        }
+        if (name === 'task' || name === 'message') open({ kind: name, worker: w.id })
+        else if (name === 'profile') open({ kind: 'worker', id: w.id })
+        else if (name === 'queue' || name === 'activity') setTab(name === 'queue' ? 'Tasks' : 'Activity')
+        else open({ kind: name })
+        return true
+      })
+    },
+  )
+  function editMessage(value: string) {
+    commands.edited(value)
+    setText(value)
+  }
+  const paths = useThreadPaths(
+    w,
+    draft,
+    composer,
+    codex && !busy && !commands.active && !find.active && tab === 'Chat',
+    editMessage,
+  )
+  const composerId = useId()
+  const pickerOpen = commands.active || !!paths.list
+  const followEnd = useRef(false)
+  const [composerExpanded, setComposerExpanded] = useState(false)
+  function resizeComposer() {
+    const input = composer.current
+    if (!input || foreground === false || input.closest('[inert]')) return
+    followEnd.current = input.selectionStart === input.value.length && atBottom(input)
+    input.focus({ preventScroll: true })
+    setComposerExpanded(!composerExpanded)
+  }
+  useLayoutEffect(() => {
+    const input = composer.current
+    const pane = input?.closest('[data-split-chat]') ?? input?.closest('.rd-drawer')
+    const card = input?.closest('.rd-composer')
+    if (!input || !pane || !card || foreground === false) return
+    // Shrinking a textarea doesn't scroll the last line back into view.
+    if (followEnd.current && document.activeElement === input) input.scrollTop = input.scrollHeight
+    followEnd.current = false
+    if (!composerExpanded && !pickerOpen) return
+    // A picker, a warning or a shorter viewport can move the send controls
+    // below a small pane. Only scroll the chat being edited.
+    if (pickerOpen && document.activeElement === input)
+      card.querySelector('[role="option"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+    const fit = new ResizeObserver(() => {
+      if (document.activeElement === input && pane.scrollHeight > pane.clientHeight)
+        pane.scrollTop = pane.scrollHeight
     })
-  })
+    fit.observe(pane)
+    fit.observe(card)
+    return () => fit.disconnect()
+  }, [composerExpanded, foreground, pickerOpen])
   const retryLabel = retry === 'steer' ? 'steering message' : position ? 'queued task' : 'assignment'
   const hold = useMemo(() => deliveryHolds(p), [p])
   const escalations = useMemo(() => inboxQuestions(p), [p])
+  // When Exchange owns a receipt it needn't appear in three places.
+  // A chat search still covers all messages, as does the Messages tab.
+  const sharedReceipts = find.active ? undefined : scope.splitReceipts
   const { inbox, byMessage, chat, proposals, isPlanning, replies } = useMemo(() => {
     const inbox = messages.filter((m) => m.to === w.id || m.from === w.id)
     const byMessage = new Map(inbox.map((m) => [m.id, m]))
     const index = replyIndex(p, w, tasks)
+    // Confirmed incoming messages can already have a persistent peer row.
+    // Match the same unique receipt used by the chat renderer in both cases.
+    const transcript = sharedReceipts
+      ? w.chat.filter((row) => {
+          const message = row.role === 'peer' && byMessage.get(row.id)
+          return !message || !sharedReceipts.has(message)
+        })
+      : w.chat
     const chat = [
-      ...w.chat,
+      ...transcript,
       ...inbox
-        .filter((m) => !index.chatIds.has(m.id) && (m.from === w.id || m.state !== 'sent'))
+        .filter(
+          (m) =>
+            !sharedReceipts?.has(m) && !index.chatIds.has(m.id) && (m.from === w.id || m.state !== 'sent'),
+        )
         .map((m) => ({
           id: m.id,
           role: 'peer',
@@ -291,7 +454,7 @@ export function Thread({ w }: { w: Worker }) {
         })),
     ].sort((a, b) => a.at - b.at)
     return { ...index, inbox, byMessage, chat }
-  }, [p, w, tasks, messages])
+  }, [p, w, tasks, messages, sharedReceipts])
   const canFork = codex && !running && hasForkSource(p, w)
   const { sourceItem: requested, warning } = useForkOrigin(w, replies)
   const sourceItem = useMemo(() => {
@@ -306,7 +469,13 @@ export function Thread({ w }: { w: Worker }) {
     if (row?.role === 'peer' && byMessage.has(row.id) && chat.indexOf(row) < chat.length - chatPageSize)
       return row
   }, [chat, byMessage, receipt?.id, fromReceipt, requested, sourceItem])
-  const reference = useReplyReference(w.id, replies, tab === 'Chat')
+  const shareSender = useMemo(() => {
+    if (!codex || !replies.size) return
+    const roster = connectionRoster(p, snapshot)
+    if (roster.get(w.id)?.worker !== w || roster.size < 2) return
+    return replyAddress(p, w)
+  }, [p, snapshot, w, codex, replies])
+  const reference = useReplyReference(w.id, replies, tab === 'Chat', shareSender)
   const history = useChatWindow(
     chat,
     find.active && tab === 'Chat',
@@ -343,6 +512,30 @@ export function Thread({ w }: { w: Worker }) {
     (textOnly && retry === 'steer') ||
     changed ||
     (!retry && !position && (muted || transitioning || missingRun))
+  const last = chat.at(-1)
+  const extras = useComposerExtras(
+    draft,
+    busy || foreground === false,
+    tab === 'Chat' &&
+      following &&
+      !find.active &&
+      !issue &&
+      !running &&
+      !current &&
+      !position &&
+      !unavailable &&
+      !p.activityStale &&
+      !p.storageHold &&
+      !changedLogin &&
+      last &&
+      last.role === 'agent' &&
+      replies.get(last.id) === last.text
+      ? last
+      : undefined,
+    () => composer.current?.focus(),
+    editMessage,
+    () => showPrompts({ kind: 'edit', body: text }),
+  )
   const canAppend = running || muted || !!queued.length || position === 'last'
   const showModes = !blocked && !retry && (canAppend || changed || !!position)
   // An idle assignment goes to the back by default. Only an explicit
@@ -364,9 +557,8 @@ export function Thread({ w }: { w: Worker }) {
         ? 'Recording results…'
         : 'Connecting…'
   const incoming = useIncomingLink(w, running && !changed && !position ? 'steer' : 'thread')
-  const last = chat.at(-1)
   useLayoutEffect(() => {
-    if (tab === 'Messages' && area.current) area.current.scrollTop = 0
+    if ((tab === 'Messages' || tab === 'Team') && area.current) area.current.scrollTop = 0
   }, [tab])
   useLayoutEffect(() => {
     if (tab === 'Activity' && area.current && !activitySource) area.current.scrollTop = 0
@@ -397,7 +589,22 @@ export function Thread({ w }: { w: Worker }) {
     if (receipt?.open || (chat.length > chatPageSize && el.contains(document.activeElement)))
       pinned.current = atBottom(el)
     else el.scrollTop = el.scrollHeight
-  }, [last?.text, chat.length, tab, foreground, preview?.id, wait?.hint, !!incoming, activityText])
+  }, [
+    last?.text,
+    chat.length,
+    tab,
+    foreground,
+    preview?.id,
+    wait?.hint,
+    !!incoming,
+    activityText,
+    composerExpanded,
+    // Keep the latest reply visible when the draft controls resize the editor.
+    !!extras.controls,
+    extras.visible,
+    extras.suggestion,
+    draft.parked.length,
+  ])
   useEffect(() => {
     if (!receipt || foreground === false || find.active) return
     // On Back the receipt still owns keyboard focus. Drop its extra page
@@ -513,7 +720,7 @@ export function Thread({ w }: { w: Worker }) {
     input.setSelectionRange(input.value.length, input.value.length)
     input.scrollTop = input.scrollHeight
   }, [text, foreground])
-  const quote: ChatActions['quote'] = (bubble, message) => {
+  function selectedText(bubble: Element | null) {
     const selection = window.getSelection()
     const selected =
       selection &&
@@ -522,6 +729,10 @@ export function Thread({ w }: { w: Worker }) {
       bubble.contains(selection.focusNode)
         ? selection.toString().trim()
         : ''
+    return selected
+  }
+  const quote: ChatActions['quote'] = (bubble, message) => {
+    const selected = selectedText(bubble)
     const source = message.role === 'user' ? 'You' : w.name
     const snippet = (selected || message.text).replace(/^/gm, '> ')
     const next = (text ? text.trimEnd() + '\n\n' : '') + '> ' + source + ' wrote\n' + snippet + '\n\n'
@@ -530,9 +741,22 @@ export function Thread({ w }: { w: Worker }) {
   }
   // A memoized row's clicks must see the latest committed composer,
   // reply index, navigation and fork binding.
+  const checkout = codex ? replyCheckout(p, w.id) : undefined
   const handlers: ChatActions = {
+    file(id, target, address) {
+      if (!checkout || checkout.target !== target || !replies.has(id) || foreground === false) return
+      const ref = replyPath(address, checkout.root)
+      if (ref) open({ kind: 'files', worker: w.id, file: ref.path, replyPath: { target, address } })
+    },
     open,
     save: setSaving,
+    prompt(id, bubble) {
+      const row = unique(w.chat, id)
+      if (!row || w.archived || foreground === false) return
+      const excerpt = selectedText(bubble) || row.text
+      if (row.role === 'user') showPrompts({ kind: 'edit', body: excerpt })
+      else if (replies.has(id)) showPrompts({ kind: 'annotate', quote: excerpt, author: displayName })
+    },
     quote,
     begin: reference.begin,
     fork(id) {
@@ -557,7 +781,11 @@ export function Thread({ w }: { w: Worker }) {
         title={
           <span className="rd-inline">
             {/* Let a shared name wrap so its distinguishing suffix stays visible. */}
-            {displayName === w.name ? (
+            {topic ? (
+              <span className="rd-ellipsis" title={topic}>
+                {topic}
+              </span>
+            ) : displayName === w.name ? (
               <span className="rd-ellipsis">{w.name}</span>
             ) : (
               <bdi>{displayName}</bdi>
@@ -566,7 +794,11 @@ export function Thread({ w }: { w: Worker }) {
           </span>
         }
         detail={
-          p.demo ? (
+          topic ? (
+            <>
+              {displayName} · {tag ? <ProjectName name={p.name} tag={tag} /> : p.name} · {w.role}
+            </>
+          ) : p.demo ? (
             'Demo · Simulated agent · ' + w.role
           ) : tag ? (
             <>
@@ -578,6 +810,28 @@ export function Thread({ w }: { w: Worker }) {
         }
         actions={
           <div className="rd-menu rd-inline" ref={popover}>
+            {view?.sidebar && (
+              <button className="rd-icon" title="Show sidebar" onClick={view.sidebar}>
+                <PanelLeft size={16} />
+              </button>
+            )}
+            {view && (
+              <button
+                className="rd-icon thread-toggle"
+                title={view.main ? 'Workspace view' : 'Maximize chat'}
+                aria-label={view.main ? 'Workspace view' : 'Maximize chat'}
+                onClick={view.toggle}
+              >
+                {view.main ? (
+                  <>
+                    <PanelsTopLeft size={16} />
+                    <span>Workspace</span>
+                  </>
+                ) : (
+                  <Maximize2 size={16} />
+                )}
+              </button>
+            )}
             {find.button}
             <button
               className="rd-icon"
@@ -595,6 +849,26 @@ export function Thread({ w }: { w: Worker }) {
                       <LocateFixed size={15} />
                       Show in Office
                     </button>
+                    {!related && (
+                      <button onClick={branch}>
+                        <GitBranch size={15} />
+                        New subthread
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        setMenu(false)
+                        editTitle(titles.saved[threadKey(p, w.id)] ?? topic ?? '')
+                      }}
+                    >
+                      <Pencil size={15} />
+                      Rename thread
+                    </button>
+                    <button onClick={() => showPrompts({ kind: 'library' })}>
+                      <SquareSlash size={15} />
+                      Saved prompts
+                    </button>
+                    <SplitChatMenu w={w} label={peers.name} dismiss={() => setMenu(false)} />
                     {codex && (
                       <>
                         <button onClick={() => open({ kind: 'worker', id: w.id })}>
@@ -674,6 +948,92 @@ export function Thread({ w }: { w: Worker }) {
           </div>
         }
       />
+      {rename !== undefined && (
+        <form
+          className="rd-thread-title"
+          onSubmit={(e) => {
+            e.preventDefault()
+            titles.rename(p, w, rename)
+            editTitle(undefined)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation()
+              editTitle(undefined)
+            }
+          }}
+        >
+          <input
+            aria-label="Thread title"
+            placeholder="Automatic title"
+            maxLength={100}
+            autoFocus
+            value={rename}
+            onChange={(e) => editTitle(e.target.value)}
+          />
+          <button className="rd-btn rd-mini" type="submit">
+            Save title
+          </button>
+          <button
+            className="rd-link"
+            type="button"
+            onClick={() => {
+              titles.rename(p, w, '')
+              editTitle(undefined)
+            }}
+          >
+            Use automatic title
+          </button>
+          <button className="rd-link" type="button" onClick={() => editTitle(undefined)}>
+            Cancel
+          </button>
+        </form>
+      )}
+      {titles.temporary && (
+        <div className="rd-muted" role="status">
+          Thread titles are only saved in memory.
+        </div>
+      )}
+      {related && (
+        <div
+          className="thread-relations"
+          role="group"
+          aria-label="Related threads"
+          data-compact={(view?.main && tab === 'Chat' && !details) || undefined}
+        >
+          {view?.main && tab === 'Chat' && (
+            <button
+              aria-expanded={details}
+              onClick={() => setDetails(!details)}
+              title="Checkout, goal and thread tabs"
+            >
+              {details ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Details
+            </button>
+          )}
+          {(parent || children.length > 0) && (
+            <div className="thread-links">
+              {parent && (
+                <button onClick={() => visit(parent)} title={'Parent thread · ' + parent.name}>
+                  <ArrowUpLeft size={14} />
+                  <span>{topics.get(parent.id) || parent.name}</span>
+                </button>
+              )}
+              {children.map((child) => (
+                <button key={child.id} title={'Subthread · ' + child.name} onClick={() => visit(child)}>
+                  <GitBranch size={13} />
+                  <span>{topics.get(child.id) || child.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {!w.archived && (
+            <button className="new-branch" onClick={branch} title="New subthread" aria-label="New subthread">
+              <Plus size={14} />
+              <span>New subthread</span>
+            </button>
+          )}
+        </div>
+      )}
       <Checkout worker={w} withModel />
       {changedLogin && (
         <div className="rd-strip rd-warn" role="status">
@@ -689,7 +1049,7 @@ export function Thread({ w }: { w: Worker }) {
       )}
       <WorkerGoal worker={w} opener={goal} />
       <div className="rd-tabs rd-thread-tabs">
-        {tabs.map((item) => (
+        {visibleTabs.map((item) => (
           <button
             key={item}
             ref={item === 'Activity' ? activityTab : item === 'Chat' ? chatTab : undefined}
@@ -700,6 +1060,7 @@ export function Thread({ w }: { w: Worker }) {
           </button>
         ))}
       </div>
+      <DesignSlot location="chat" project={p} />
       {find.bar(history.pending, history.reveal)}
       {w.queuePaused && !w.archived && (
         <div className="rd-strip rd-inline rd-tight" role="status">
@@ -806,7 +1167,9 @@ export function Thread({ w }: { w: Worker }) {
                   <h3>Relay can’t verify this thread’s account.</h3>
                 ) : textOnly ? (
                   <>
-                    <h3>{blocked ? 'Text assignments unavailable' : 'Text assignments only'}</h3>
+                    <h3>
+                      {blocked ? 'Text assignments unavailable' : 'Text assignments and code proposals'}
+                    </h3>
                     <p className="rd-muted">
                       Relay checks this conversation when you send. A restart or disconnect requires a new
                       agent.
@@ -938,6 +1301,9 @@ export function Thread({ w }: { w: Worker }) {
                   canQuote={!w.archived}
                   canFork={canFork && reply}
                   canCite={codex && reply}
+                  canShare={!!shareSender && reply}
+                  fileRoot={reply ? checkout?.root : undefined}
+                  fileTarget={reply ? checkout?.target : undefined}
                   busy={busy && canFork && reply}
                   saved={saved ? saved.id : null}
                   actions={actions}
@@ -1030,6 +1396,13 @@ export function Thread({ w }: { w: Worker }) {
             )}
           </>
         )}
+        {(tab === 'Chat' || tab === 'Tasks') &&
+          w.provider === 'claude' &&
+          !blocked &&
+          !w.archived &&
+          !running &&
+          !issue && <ClaudeCode key={w.id + ':' + w.missionVersion} worker={w} />}
+        {tab === 'Team' && <TeamReports goals={goals} current={current} />}
         {tab === 'Tasks' && (
           <>
             {!blocked && !w.archived && (
@@ -1055,18 +1428,32 @@ export function Thread({ w }: { w: Worker }) {
           </>
         )}
         {tab === 'Messages' && (
-          <>
-            {codex && !w.archived && (
-              <button className="rd-btn" onClick={compose}>
-                <Send size={14} />
-                New message
-              </button>
-            )}
-            <ThreadMessages rows={inbox} peers={peers} hold={hold} escalations={escalations} />
-          </>
+          <ThreadMailbox
+            rows={inbox}
+            peers={peers}
+            hold={hold}
+            escalations={escalations}
+            worker={w.id}
+            canCompose={codex && !w.archived}
+            searching={find.active}
+            closeSearch={find.close}
+          />
         )}
         {tab === 'Activity' && <ThreadActivity w={w} signal={signal} source={activitySource} />}
       </div>
+      {prompts && (
+        <SavedPrompts
+          initial={prompts.view}
+          close={() => setPrompts(undefined)}
+          insert={(body) => {
+            if (prompts.key !== draft.intentKey || prompts.text !== text) return false
+            const value = (!prompts.replace && text ? text.trimEnd() + '\n\n' : '') + body
+            if (!putPrompt(value)) return false
+            setTab('Chat')
+            return true
+          }}
+        />
+      )}
       {w.archived ? (
         <div className="rd-foot">
           <span className="rd-fill">Archived thread</span>
@@ -1077,7 +1464,7 @@ export function Thread({ w }: { w: Worker }) {
           )}
         </div>
       ) : (
-        <div className="rd-composer">
+        <div className="rd-composer" data-expanded={composerExpanded || undefined}>
           {codex && incoming}
           {!blocked && retry && !busy && (
             <div className="rd-muted" role="status">
@@ -1153,46 +1540,78 @@ export function Thread({ w }: { w: Worker }) {
           )}
           <form
             className="rd-command-host"
+            onKeyDown={(event) => {
+              if (
+                composerExpanded &&
+                event.key === 'Escape' &&
+                !event.defaultPrevented &&
+                !event.nativeEvent.isComposing &&
+                !find.active
+              ) {
+                event.preventDefault()
+                event.stopPropagation()
+                resizeComposer()
+              }
+            }}
             onSubmit={(e) => {
               e.preventDefault()
               send()
             }}
           >
             {commands.list}
-            <textarea
-              {...commands.input}
-              ref={composer}
-              autoFocus={
-                panel.focusComposer &&
-                foreground !== false &&
-                !running &&
-                !current &&
-                !queued.length &&
-                !issue &&
-                !chat.length
-              }
-              aria-label={'Message ' + displayName}
-              rows={2}
-              placeholder={composerHint()}
-              value={text}
-              onChange={(e) => {
-                commands.edited()
-                setText(e.target.value)
-              }}
-              onKeyDown={(e) => {
-                if (commands.onKeyDown(e)) return
-                if (
-                  e.key === 'Enter' &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing &&
-                  (!modSend || e.metaKey || e.ctrlKey)
-                ) {
-                  e.preventDefault()
-                  // Choosing a target with Enter moves focus here before keyup.
-                  if (!e.repeat) send()
+            {paths.list}
+            {extras.controls}
+            <div className="rd-writing">
+              <textarea
+                {...commands.input}
+                {...paths.input}
+                id={composerId}
+                ref={composer}
+                autoFocus={
+                  panel.focusComposer &&
+                  foreground !== false &&
+                  !running &&
+                  !current &&
+                  !queued.length &&
+                  !issue &&
+                  !chat.length
                 }
-              }}
-            />
+                aria-label={'Message ' + displayName}
+                rows={2}
+                placeholder={composerHint()}
+                value={text}
+                onChange={(e) => {
+                  paths.edited(e)
+                  editMessage(e.target.value)
+                }}
+                onKeyDown={(e) => {
+                  if (commands.onKeyDown(e) || paths.onKeyDown(e)) return
+                  extras.onKeyDown(e)
+                  if (
+                    e.key === 'Enter' &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    (!modSend || e.metaKey || e.ctrlKey)
+                  ) {
+                    e.preventDefault()
+                    // Choosing a target with Enter moves focus here before keyup.
+                    if (!e.repeat) send()
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="rd-icon"
+                aria-label={composerExpanded ? 'Restore composer' : 'Expand composer'}
+                title={composerExpanded ? 'Restore composer (Esc)' : 'Expand composer'}
+                aria-controls={composerId}
+                aria-expanded={composerExpanded}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={resizeComposer}
+              >
+                {composerExpanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+              </button>
+            </div>
             <div className="rd-inline rd-tight">
               <button
                 type="button"
@@ -1238,6 +1657,7 @@ export function Thread({ w }: { w: Worker }) {
                   <SquareSlash size={16} />
                 </button>
               )}
+              {paths.button}
               <span className="rd-fill rd-muted rd-ellipsis">
                 {text
                   ? temporary
@@ -1285,7 +1705,9 @@ export function Thread({ w }: { w: Worker }) {
                         : sendLabel
                 }
                 disabled={
-                  !text.trim() || busy || (commands.active ? unsupported(commands.selected) : unavailable)
+                  !text.trim() ||
+                  busy ||
+                  (commands.active ? !commands.ready || unsupported(commands.selected) : unavailable)
                 }
               >
                 {commands.active ? (

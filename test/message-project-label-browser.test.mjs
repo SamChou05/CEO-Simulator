@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'
@@ -70,7 +71,7 @@ test('Messages keeps the Overview project tag through filtering, receipt review 
   await page.addStyleTag({ content: app('.css') })
   await page.addScriptTag({ content: app('.js') })
   const publish = () => page.evaluate((s) => window.publish(s), state)
-  const messages = page.locator('nav').getByRole('button', { name: 'Messages', exact: true })
+  const messages = await workspaceLink(page, 'Messages')
   await messages.press('Enter')
   const rows = page.locator('.records .record').filter({ hasText: 'Approved release' })
   const row = rows.filter({ hasText: 'east0001' })

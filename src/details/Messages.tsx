@@ -1,44 +1,65 @@
 import { usePeerAnswerCheck } from './usePeerAnswerCheck'
-import { developerQuestion, developerSenders } from '../peerLabels'
+import { developerSenders } from '../peerLabels'
 import { MessageAnswerOutcome } from './PeerAnswerReceipt'
+import { MessageFiles } from './MessageFiles'
+import { MessagePreview, messageFields } from './MessagePreview'
+import { ReceiptFiles } from './ReceiptFiles'
 import { receiptQuestion } from '../work/peerQuestion'
 import { deliveryConnections, standaloneDelivery } from '../messageWait'
-import { Activity, useLayoutEffect, useRef, useState } from 'react'
+import { Activity, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { connectionTargets } from './connectCommand'
+import { identifier } from '../../server/attempt-evidence.mjs'
 import { validDeferredId } from '../../server/deferred-messages.mjs'
 import { questionSource, sameQuestionSource, type QuestionSource } from '../../server/message-source.mjs'
 import { unique, uniqueById } from '../records'
+import { resolveSplit } from '../splitChatTarget'
+import { pairPlan } from '../pairPlan'
 import { useIntentKey } from '../useIntentKey'
+import { clearSentDraft } from '../localDrafts'
 import {
   ArrowRight,
+  ChartGantt,
   Check,
   ChevronRight,
   CircleAlert,
   CircleHelp,
   CircleX,
   Clock3,
+  Eye,
+  GitPullRequest,
   MessageSquare,
   Network,
+  Pencil,
   Reply,
   Send,
+  Star,
   UserRoundPlus,
   UsersRound,
 } from 'lucide-react'
 import { OpenWorker, ThreadList } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
 import { AttemptHistory } from '../TaskEvidence'
-import { DeferredReceipt, DeliveryTiming } from '../DeferredDelivery'
+import { DeferredReceipt, DeliveryCost, DeliveryTiming } from '../DeferredDelivery'
 import { label as name, status } from '../model'
 import type { Message, Project } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
 import { DeliveryWait, DeliveryReviews, RecipientQueue, ReplyReceipt } from './ReplyReceipt'
 import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
-import { deliveryLabel, deliveryState, priorReceipt, unansweredMissionQuestion } from '../messageDelivery'
+import {
+  completionLabel,
+  deliveryLabel,
+  deliveryState,
+  priorReceipt,
+  unansweredMissionQuestion,
+} from '../messageDelivery'
 import { agentLabel, agentLabels } from '../agentLabel'
 import { ProjectName } from '../ProjectName'
 import { messageLinks } from '../messageExchange'
+import { useMessageStars } from '../messageStars'
 import { AssignmentIdentity } from './AssignmentIdentity'
 import { receiptTasks } from './receiptTasks'
+import { receiptPair, ReceiptPair } from './ReceiptPair'
 import { Context, usePanel, useProjectTag } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
 import { date, time, kinds } from './format'
@@ -46,6 +67,9 @@ import { TaskRow } from './TaskRows'
 import { SharedPassage } from './ShareNote'
 import { TeamUpdate, TeamReceipts } from './TeamUpdate'
 import { QuestionAccount } from './QuestionAccount'
+import { CompletionRuleEditor } from './CompletionRuleEditor'
+import { MessageDraft } from './MessageTemplates'
+import { useDraftDecisions } from './DraftContext'
 
 function sourceLabel(p: Project, source: QuestionSource) {
   if (!source.task) return 'No linked task'
@@ -58,10 +82,15 @@ function sourceLabel(p: Project, source: QuestionSource) {
 }
 
 export function ComposeMessage() {
-  const { p, panel, run, open, busy } = usePanel()
+  const { p, panel, run, open, busy, snapshot, foreground } = usePanel()
   const origin = p.tasks.find((t) => t.id === panel.task)
   const workers = uniqueById(p.workers)
-  const people = workers.filter((w) => !w.archived)
+  const people = workers.filter((w) => !w.archived && (!panel.split || w.provider !== 'claude'))
+  const waitingForPair =
+    p.activityStale ||
+    !!p.storageHold ||
+    !identifier(p.id) ||
+    (!!snapshot && unique(snapshot.projects, p.id) !== p)
   // Preserve the original sender and turn across snapshots and tab changes.
   const [source, setSource] = useState(() => (panel.worker ? questionSource(p, panel.worker) : undefined))
   const from = source?.worker || ''
@@ -70,15 +99,43 @@ export function ComposeMessage() {
   // existing message to the next agent when the sender changes.
   const [to, setTo] = useState(() => {
     if (panel.source) return panel.source === from ? '' : panel.source
-    if (p.activityStale || p.storageHold) return ''
+    if (panel.split || waitingForPair) return ''
     return p.workers.find((w) => !w.archived && w.id !== from)?.id || ''
   })
+  const changedConnection = useMemo(
+    () =>
+      !!panel.connectionReview &&
+      from === panel.worker &&
+      to === panel.source &&
+      connectionTargets(p, snapshot, from).get(to) !== panel.connectionReview,
+    [p, panel, snapshot, from, to],
+  )
+  const changedPair = changedConnection || (!!panel.split && !resolveSplit(p, panel, snapshot))
+  const decisions = useDraftDecisions(!waitingForPair && !changedPair)
   const [kind, setKind] = useState(kinds[panel.tab || ''] ? panel.tab! : 'message')
   const [deferred, setDeferred] = useState(false)
   const [remaining, setRemaining] = useState('')
+  const remainingField = useRef<HTMLTextAreaElement>(null)
+  const form = useRef<HTMLFormElement>(null)
+  const [preview, setPreview] = useState<ReturnType<typeof messageFields>>()
+  const returningToDraft = useRef(false)
+  const enterInEditor = useRef(false)
+  const edited = useRef(false)
+  function markEdited() {
+    edited.current = true
+    setPreview(undefined)
+  }
   const intent = useIntentKey()
   const [team, setTeam] = useState<boolean>()
+  const [rule, editRule] = useState<boolean | undefined>(panel.tab === 'rule' || undefined)
   const toggle = useRef<HTMLButtonElement>(null)
+  const selectedTab = useRef<HTMLButtonElement>(null)
+  const switching = useRef(false)
+  // The Rule tab opens a separate editor with its own row of tabs.
+  useLayoutEffect(() => {
+    if (switching.current) selectedTab.current?.focus()
+    switching.current = false
+  }, [rule])
   useLayoutEffect(() => {
     if (team === false) toggle.current?.focus()
   }, [team])
@@ -97,97 +154,249 @@ export function ComposeMessage() {
     )
   const missingSender = !!from && (!sender || !!sender.archived)
   const missingRecipient = !!to && !recipient
+  const plan = !origin && !changedPair && kind === 'message' && from && to && pairPlan(p, from, to)
   const current = question && from && !missingSender ? questionSource(p, from) : undefined
   const changed = current && !sameQuestionSource(source, current)
   const title = current && sourceLabel(p, current)
-  const disabled = !to || missingSender || missingRecipient || changed || (!!current && !title)
-  function save(fields: FormData) {
-    if (disabled || busy || team) return
+  const linked = handoff && origin?.worker === from ? origin : undefined
+  const textOnly = sender?.provider === 'claude' || recipient?.provider === 'claude'
+  const incomplete = !!preview && (!preview.text || (handoff && !remaining.trim()))
+  const disabled =
+    changedPair ||
+    waitingForPair ||
+    !to ||
+    missingSender ||
+    missingRecipient ||
+    textOnly ||
+    changed ||
+    (!!current && !title)
+  useLayoutEffect(() => {
+    if (disabled) setPreview(undefined)
+  }, [disabled])
+  useLayoutEffect(() => {
+    if (!preview && returningToDraft.current) {
+      returningToDraft.current = false
+      const editor = form.current?.elements.namedItem('text')
+      if (editor instanceof HTMLTextAreaElement) editor.focus()
+    }
+  }, [preview])
+  function togglePreview() {
+    if (!form.current || busy || disabled || foreground === false) return
+    if (preview) {
+      returningToDraft.current = true
+      setPreview(undefined)
+    } else {
+      setPreview(messageFields(new FormData(form.current)))
+    }
+  }
+  async function save(fields: FormData) {
+    // Activity detaches refs immediately, even while a hidden form's
+    // event handlers still carry the previous tab's state.
+    if (!form.current || disabled || incomplete || busy || team || rule || foreground === false) return
     const data = {
       exactAddress: true,
       from: from || undefined,
       to,
       kind,
-      text: value(fields, 'text'),
-      files: value(fields, 'files'),
+      ...messageFields(fields),
       remaining: handoff ? remaining.trim() : undefined,
-      task: handoff && origin?.worker === from ? origin.id : undefined,
+      task: linked?.id,
       ...(current && { expectedSource: source }),
       ...(!question && fields.has('defer') && { defer: true }),
     }
-    run('message', { ...data, key: intent.keyFor(data) }, (id) => {
+    const draft =
+      panel.worker === from && panel.source === to && panel.tab === kind ? panel.messageDraft : undefined
+    const request = draft?.key ? { commandKey: draft.key } : { key: intent.keyFor(data) }
+    const saved = await run('message', { ...data, ...request }, (id) => {
       intent.clear()
       open({ kind: 'message', id })
     })
+    // A receipt can arrive after the user has closed the panel or edited another tab.
+    if (saved && draft) clearSentDraft(p.id, from, draft.command, draft.key)
   }
+  const tabs = (
+    <div className="rd-tabs compose-tabs" onClickCapture={markEdited}>
+      {Object.entries(kinds).map(([id, title]) => (
+        <button
+          key={id}
+          type="button"
+          ref={!rule && kind === id ? selectedTab : undefined}
+          aria-pressed={!rule && kind === id}
+          disabled={busy}
+          onClick={() => {
+            switching.current = !!rule
+            setKind(id)
+            editRule((seen) => seen && false)
+          }}
+        >
+          {title}
+        </button>
+      ))}
+      {(rule ||
+        (!origin &&
+          sender &&
+          !missingSender &&
+          recipient &&
+          sender.provider !== 'claude' &&
+          recipient.provider !== 'claude')) && (
+        <button
+          type="button"
+          ref={rule ? selectedTab : undefined}
+          aria-pressed={!!rule}
+          disabled={busy || changedPair || waitingForPair}
+          onClick={() => {
+            switching.current = !rule
+            editRule(true)
+          }}
+        >
+          Rule
+        </button>
+      )}
+    </div>
+  )
   const single = (
     <>
       <Head icon={<Send size={17} />} title={'New ' + kind} detail={p.name} />
-      <form onSubmit={submit(save)} className="rd-form">
-        <div className="rd-body">
-          <div className="rd-tabs">
-            {Object.entries(kinds).map(([id, title]) => (
-              <button key={id} type="button" aria-pressed={kind === id} onClick={() => setKind(id)}>
-                {title}
+      <form
+        ref={form}
+        onChangeCapture={markEdited}
+        onKeyDownCapture={(event) => {
+          if (event.key === 'Enter' && !event.repeat)
+            enterInEditor.current = event.target instanceof HTMLTextAreaElement
+          if (preview && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            event.stopPropagation()
+            togglePreview()
+            return
+          }
+          if (!event.repeat || event.nativeEvent.isComposing) return
+          // Edit and pickers can return focus before keyup. A held key must
+          // not insert a newline, dismiss the composer or submit the files field.
+          if (
+            event.key === 'Escape' ||
+            (event.key === 'Enter' &&
+              (!enterInEditor.current || !(event.target instanceof HTMLTextAreaElement)))
+          ) {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+        }}
+        onSubmit={submit(save)}
+        className="rd-form message-compose"
+      >
+        <div className="rd-body" inert={busy}>
+          {tabs}
+          {changedPair ? (
+            <div className="rd-box rd-callout" role="alert">
+              {changedConnection
+                ? 'This connection changed. Choose both agents again in Quick search.'
+                : 'This pair changed. Reopen the chats from the current team.'}
+            </div>
+          ) : waitingForPair ? (
+            <div className="rd-box rd-callout" role="status">
+              {p.storageHold
+                ? 'Retry saving project activity before sending.'
+                : 'Waiting for a fresh roster.'}
+            </div>
+          ) : null}
+          <div className="message-edit" hidden={!!preview}>
+            <div className="rd-pair">
+              <label className="rd-field">
+                From
+                <select
+                  value={from}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    editRule(undefined)
+                    setSource(next ? questionSource(p, next) : undefined)
+                    if (next === to) setTo('')
+                  }}
+                >
+                  <option value="">You</option>
+                  {missingSender && (
+                    <option value={from} disabled>
+                      {sender ? sender.name + ' · Archived' : 'Unavailable sender'}
+                    </option>
+                  )}
+                  <ThreadList workers={people} />
+                </select>
+                {selectedId(from)}
+              </label>
+              <label className="rd-field">
+                To
+                <select
+                  value={to}
+                  required
+                  onChange={(e) => {
+                    editRule(undefined)
+                    setTo(e.target.value)
+                  }}
+                >
+                  {!to && <option value="">Choose a thread</option>}
+                  {missingRecipient && (
+                    <option value={to} disabled>
+                      Unavailable recipient
+                    </option>
+                  )}
+                  <ThreadList workers={recipients} />
+                </select>
+                {selectedId(to)}
+              </label>
+            </div>
+            {!from && kind === 'message' && !p.demo && people.length >= 2 && (
+              <button
+                ref={toggle}
+                type="button"
+                className="rd-link rd-team-toggle"
+                disabled={busy}
+                onClick={() => setTeam(true)}
+              >
+                <UsersRound size={15} /> Share team update <ChevronRight size={13} />
               </button>
-            ))}
-          </div>
-          <div className="rd-pair">
-            <label className="rd-field">
-              From
-              <select
-                value={from}
-                onChange={(e) => {
-                  const next = e.target.value
-                  setSource(next ? questionSource(p, next) : undefined)
-                  if (next === to) setTo('')
+            )}
+            {plan && (
+              <button
+                type="button"
+                className="rd-link rd-team-toggle"
+                title="Draft two stages with these agents. Neither starts until you launch the mission."
+                onClick={() => {
+                  if (!form.current || busy || foreground === false) return
+                  // Only the original, untouched pair can go straight to Map
+                  // after launch. Tabs can hide drafts. Templates can insert
+                  // text without dispatching a native change event.
+                  const blank =
+                    !edited.current &&
+                    !panel.messageDraft &&
+                    !panel.tab &&
+                    !panel.task &&
+                    !panel.split &&
+                    panel.worker === from &&
+                    panel.source === to &&
+                    team === undefined &&
+                    rule === undefined &&
+                    Array.from(new FormData(form.current).values()).every((value) => value === '')
+                  open(blank ? { ...plan, fromBlankComposer: true } : plan)
                 }}
               >
-                <option value="">You</option>
-                {missingSender && (
-                  <option value={from} disabled>
-                    {sender ? sender.name + ' · Archived' : 'Unavailable sender'}
-                  </option>
-                )}
-                <ThreadList workers={people} />
-              </select>
-              {selectedId(from)}
-            </label>
-            <label className="rd-field">
-              To
-              <select value={to} required onChange={(e) => setTo(e.target.value)}>
-                {!to && <option value="">Choose a thread</option>}
-                {missingRecipient && (
-                  <option value={to} disabled>
-                    Unavailable recipient
-                  </option>
-                )}
-                <ThreadList workers={recipients} />
-              </select>
-              {selectedId(to)}
-            </label>
+                <GitPullRequest size={15} /> Build and review <ChevronRight size={13} />
+              </button>
+            )}
           </div>
-          {!from && kind === 'message' && !p.demo && people.length >= 2 && (
-            <button
-              ref={toggle}
-              type="button"
-              className="rd-link rd-team-toggle"
-              disabled={busy}
-              onClick={() => setTeam(true)}
-            >
-              <UsersRound size={15} /> Share team update <ChevronRight size={13} />
-            </button>
-          )}
           {(missingSender || missingRecipient) && (
             <div className="rd-box rd-callout" role="alert">
               {missingSender ? 'Choose an available sender.' : 'Choose an available recipient.'}
+            </div>
+          )}
+          {textOnly && !missingSender && !missingRecipient && (
+            <div className="rd-box rd-callout" role="alert">
+              Claude Code supports independent text assignments only. Choose a Codex agent for messages.
             </div>
           )}
           {recipient?.queuePaused && (question || !deferred) && <RecipientQueue worker={recipient} draft />}
           {question && recipient && !missingSender && !recipient.queuePaused && (
             <QuestionAccount worker={recipient} />
           )}
-          {current && source && sender && (
+          {!preview && current && source && sender && (
             <div className={'rd-box' + (changed || !title ? ' rd-callout' : '')} role="status">
               {changed && (
                 <strong>
@@ -224,56 +433,87 @@ export function ComposeMessage() {
               Create a recipient
             </button>
           )}
-          <label className="rd-field">
-            {handoff ? 'Result' : kinds[kind]}
-            <textarea
-              autoFocus
-              required
-              rows={4}
-              name="text"
-              defaultValue={origin?.result}
-              placeholder={
-                handoff
-                  ? 'What is ready to use?'
-                  : question
-                    ? 'What do you need to unblock the work?'
-                    : 'Share a finding or change of direction…'
-              }
+          {preview && decisions.warning(preview.text)}
+          {preview && recipient && (
+            <MessagePreview
+              {...preview}
+              kind={kind}
+              sender={sender}
+              recipient={recipient}
+              labels={duplicates}
+              remaining={handoff ? remaining.trim() : undefined}
+              linked={linked}
+              questionSource={current?.task ? title : undefined}
+              deferred={!question && deferred}
             />
-          </label>
-          <label className="rd-field">
-            Relevant files
-            <input name="files" defaultValue={origin?.files} placeholder="src/types/user.ts" />
-          </label>
-          {handoff && (
-            <label className="rd-field">
-              Remaining work
-              <textarea
-                required
-                name="remaining"
-                value={remaining}
-                onChange={(e) => setRemaining(e.target.value)}
-                rows={2}
-                placeholder="What should the recipient pick up next?"
-              />
-            </label>
           )}
-          <div hidden={question}>
-            <DeliveryTiming onChange={setDeferred} />
+          {/* Keep the original form controls mounted for submission and for returning to edit. */}
+          <div className="message-edit" hidden={!!preview}>
+            <MessageDraft
+              decisions={decisions}
+              edit={markEdited}
+              kind={handoff ? 'handoff' : question ? 'question' : 'message'}
+              result={origin?.result}
+              remaining={remaining}
+              remainingField={remainingField}
+              setRemaining={setRemaining}
+            />
+            <MessageFiles
+              from={from}
+              initial={origin?.files}
+              edit={markEdited}
+              enabled={!changedPair && !rule && !team}
+            />
+            {handoff && (
+              <label className="rd-field">
+                Remaining work
+                <textarea
+                  required
+                  ref={remainingField}
+                  name="remaining"
+                  value={remaining}
+                  onChange={(e) => setRemaining(e.target.value)}
+                  rows={2}
+                  placeholder="What should the recipient pick up next?"
+                />
+              </label>
+            )}
+            {!question && <DeliveryTiming deferred={deferred} onChange={setDeferred} />}
           </div>
-          {sender && !missingSender && (
+          {!preview && sender && !missingSender && (
             <p className="rd-muted">This will be sent on behalf of {sender.name}.</p>
           )}
         </div>
-        <Footer label={'Send ' + kind} disabled={disabled} icon={<Send size={14} />} />
+        <Footer label={'Send ' + kind} disabled={disabled || incomplete} icon={<Send size={14} />}>
+          <DeliveryCost
+            deferred={!question && deferred}
+            queuePaused={recipient?.queuePaused}
+            peerQuestion={question && !!sender && !missingSender}
+          />
+          <button
+            type="button"
+            className="rd-link message-preview-toggle"
+            aria-expanded={!!preview}
+            disabled={disabled || busy}
+            onClick={togglePreview}
+          >
+            {preview ? <Pencil size={14} aria-hidden /> : <Eye size={15} aria-hidden />}
+            {preview ? 'Edit' : 'Preview'}
+          </button>
+        </Footer>
       </form>
     </>
   )
-  // Preserve the uncontrolled single-message draft and mount the team picker
+  // Preserve the single-message draft and mount the team picker
   // only when requested. Neither editor can submit the other editor’s fields.
   return (
     <>
-      <Activity mode={team ? 'hidden' : 'visible'}>{single}</Activity>
+      <Activity mode={team || rule ? 'hidden' : 'visible'}>{single}</Activity>
+      {rule !== undefined && (
+        <Activity mode={rule ? 'visible' : 'hidden'}>
+          <CompletionRuleEditor from={from} to={to} tabs={tabs} />
+        </Activity>
+      )}
       {team !== undefined && (
         <Activity mode={team ? 'visible' : 'hidden'}>
           <TeamUpdate active={team} back={() => setTeam(false)} />
@@ -319,6 +559,13 @@ function receiptLabels(p: Project) {
 export function MessageDetail({ m }: { m: Message }) {
   const panel = usePanel()
   const { p, run, open, close, busy } = panel
+  const stars = useMessageStars()
+  const canStar =
+    !p.activityStale &&
+    !p.storageHold &&
+    stars.eligible(p, m) &&
+    panel.snapshot?.projects.filter((project) => project.id === p.id).length === 1
+  const starred = canStar && stars.matches(p, m)
   const tag = useProjectTag()
   const detail = tag ? (
     <>
@@ -358,12 +605,9 @@ export function MessageDetail({ m }: { m: Message }) {
         </div>
       </>
     )
-  const { origin, request } = receiptTasks(p, m, links)
-  const original = m.replyTo && links.question
-  const originalAsker =
-    original &&
-    developerQuestion(original) &&
-    agentLabel(labels.workers, unique(labels.workers, original.from))
+  const pair = receiptPair(p, m, links, panel.snapshot?.projects)
+  const { origin, request } = receiptTasks(p, m, pair || !links.reply ? links : { origin: links.origin })
+  const original = m.replyTo && pair?.question
   const sender =
     peer !== null && developerSenders(p)(m) && m.from && unique(labels.workers, m.to)
       ? (peer?.from ?? agentLabel(labels.workers, unique(labels.workers, m.from)))
@@ -371,8 +615,8 @@ export function MessageDetail({ m }: { m: Message }) {
   // Both receipt views use the same return delivery. Resolve its account
   // against the live project before applying display-only worker labels.
   const connection = deliveryConnections(p, panel.snapshot)
-  const returning = links.reply && !links.replyHold && !links.paused ? connection(links.reply) : undefined
-  const result = m.result || (question && links.reply?.text)
+  const returning = pair && !links.replyHold && !links.paused ? connection(pair.reply) : undefined
+  const result = m.result || (question && pair?.reply.text)
   const held = links.hold
   const delivery = deliveryState(m)
   const unanswered = unansweredMissionQuestion(m)
@@ -420,10 +664,36 @@ export function MessageDetail({ m }: { m: Message }) {
             <MessageSquare size={18} />
           )
         }
-        title={m.noteSource ? 'Shared passage' : kinds[m.kind] || 'Message'}
+        title={
+          m.completionRule ? completionLabel(m) : m.noteSource ? 'Shared passage' : kinds[m.kind] || 'Message'
+        }
         detail={detail}
+        actions={
+          canStar && (
+            <button
+              type="button"
+              className="rd-icon"
+              aria-pressed={starred}
+              aria-label="Star message"
+              title={starred ? 'Remove star' : 'Find this receipt in Messages → Starred on this browser'}
+              onClick={() => stars.set(p, m, !starred)}
+            >
+              <Star
+                size={17}
+                aria-hidden
+                color={starred ? 'var(--active)' : undefined}
+                fill={starred ? 'var(--active)' : 'none'}
+              />
+            </button>
+          )
+        }
       />
       <div className="rd-body">
+        {canStar && stars.temporary && (
+          <p className="rd-muted" role="status">
+            Message stars are saved in this tab only.
+          </p>
+        )}
         {/* Shared passages show the ID separately. Escalations keep the Inbox labels. */}
         {peer === null ? (
           <p role="status" className="rd-muted">
@@ -441,15 +711,24 @@ export function MessageDetail({ m }: { m: Message }) {
               )}
               {m.noteSource && <bdi className="rd-muted">{m.to}</bdi>}
               {panel.mapLink && !respond && !preparing && !busy && !check.guarding && (
-                <button
+                <div
+                  className="rd-inline rd-wrap"
                   key={JSON.stringify([p.id, m.id, m.from, m.to, m.at, m.kind, panel.mapLink.clearMission])}
-                  type="button"
-                  className="rd-link"
-                  onClick={panel.mapLink.open}
                 >
-                  <Network size={14} aria-hidden />
-                  {panel.mapLink.clearMission ? 'Show on Map · All missions' : 'Show on Map'}
-                </button>
+                  <button type="button" className="rd-link" onClick={() => panel.mapLink?.open()}>
+                    <Network size={14} aria-hidden />
+                    {panel.mapLink.clearMission ? 'Show on Map · All missions' : 'Show on Map'}
+                  </button>
+                  <button
+                    type="button"
+                    className="rd-link"
+                    title="See this exchange in order with surrounding messages"
+                    onClick={() => panel.mapLink?.open('sequence')}
+                  >
+                    <ChartGantt size={14} aria-hidden />
+                    {panel.mapLink.clearMission ? 'View in sequence · All missions' : 'View in sequence'}
+                  </button>
+                </div>
               )}
             </div>
           </Context.Provider>
@@ -464,28 +743,15 @@ export function MessageDetail({ m }: { m: Message }) {
             <bdi>{sender}</bdi>.
           </p>
         )}
-        <div className="rd-box">
-          {m.noteSource ? <SharedPassage message={m} source={m.noteSource} /> : <Rich text={m.text} />}
-        </div>
-        {original ? (
-          <div className="rd-stack rd-tight">
-            <Block
-              label={
-                originalAsker
-                  ? 'You asked on behalf of ' + originalAsker
-                  : 'Question from ' + name(labels, original.from)
-              }
-              text={original.text}
-            />
-            <button className="rd-link" onClick={() => open({ kind: 'message', id: original.id })}>
-              View original question
-              <ChevronRight size={13} />
-            </button>
+        {pair ? (
+          <ReceiptPair current={m} pair={pair} labels={labels} />
+        ) : (
+          <div className="rd-box">
+            {m.noteSource ? <SharedPassage message={m} source={m.noteSource} /> : <Rich text={m.text} />}
           </div>
-        ) : m.replyTo ? (
-          <p className="rd-muted">Original question unavailable.</p>
-        ) : null}
-        {m.files && <Block label="Relevant files" text={m.files} />}
+        )}
+        {!original && m.replyTo && <p className="rd-muted">Original question unavailable.</p>}
+        {typeof m.files === 'string' && m.files && <ReceiptFiles message={m} />}
         {m.remaining && <Block label="Remaining work" text={m.remaining} />}
         {withdrawn ? (
           <div className="rd-box rd-tight" role="status">
@@ -515,11 +781,13 @@ export function MessageDetail({ m }: { m: Message }) {
         )}
         {held && (
           <p className="rd-muted" role="status">
-            {held === 'effort'
-              ? 'Delivery is waiting for compatible reasoning settings.'
-              : held === 'exchange'
-                ? 'Delivery is on hold while the exchange is under review.'
-                : 'Delivery is on hold while the sender’s stop is under review.'}
+            {held === 'accounts'
+              ? 'An agent’s account no longer matches this automatic update. Delivery requires the original accounts.'
+              : held === 'effort'
+                ? 'Delivery is waiting for compatible reasoning settings.'
+                : held === 'exchange'
+                  ? 'Delivery is on hold while the exchange is under review.'
+                  : 'Delivery is on hold while the sender’s stop is under review.'}
           </p>
         )}
         {!held && m !== links.question && links.paused && (
@@ -530,6 +798,9 @@ export function MessageDetail({ m }: { m: Message }) {
         {(wait || (pending && question && m.from)) && <DeliveryWait wait={wait} question={question} />}
         {original && returning && <DeliveryWait wait={returning} />}
         {delivery === 'retry' && !held && !links.paused && !returning && <RetryWait message={m} />}
+        {m.separateDeliveryAt && (
+          <p className="rd-muted">Separate turn requested · {date(m.separateDeliveryAt)}</p>
+        )}
         {queued && <Withdrawal message={m} origin={origin} />}
         {!prior && !withdrawn && (
           <DeferredReceipt
@@ -548,7 +819,7 @@ export function MessageDetail({ m }: { m: Message }) {
             {question ? 'This question is no longer waiting for an answer.' : 'This delivery was dismissed.'}
             {m.dismissReason && ' ' + m.dismissReason}
           </div>
-        ) : result ? (
+        ) : pair && question ? null : result ? (
           <div className="rd-box rd-success">
             <Block label={question ? 'Answer' : 'Action taken'} text={result} />
           </div>
@@ -585,12 +856,12 @@ export function MessageDetail({ m }: { m: Message }) {
         )}
         {question && m.state === 'acted' && <MessageAnswerOutcome question={m} />}
         {original && <MessageAnswerOutcome question={original} />}
-        {question && links.reply && (
+        {question && pair && (
           <Context.Provider value={display}>
             <ReplyReceipt
               connection={returning}
               hold={links.replyHold}
-              reply={links.reply}
+              reply={pair.reply}
               paused={links.paused}
             />
           </Context.Provider>

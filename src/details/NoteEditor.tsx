@@ -67,6 +67,8 @@ export function NoteEditor({
   const { run, busy, p } = usePanel()
   const form = useRef<HTMLFormElement>(null)
   const [sending, setSending] = useState(false)
+  const [changedText, setChangedText] = useState(false)
+  const [decision, setDecision] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const item = chatItem(p, worker, source)
   const [initial] = useState(() => ({
@@ -121,6 +123,7 @@ export function NoteEditor({
     <form
       ref={form}
       aria-busy={sending}
+      data-workspace-draft={changedText || decision ? 'finding' : undefined}
       className="rd-stack rd-tight rd-box"
       onSubmit={submit((fields) => {
         void send('note', {
@@ -144,13 +147,19 @@ export function NoteEditor({
           name="text"
           rows={3}
           defaultValue={initial.text}
+          onChange={(event) => setChangedText(event.target.value !== initial.text)}
           autoFocus
           placeholder="Keep a concise, reusable finding…"
         />
       </label>
       {!note && (
         <label className="rd-check">
-          <input type="checkbox" name="decision" disabled={sending} />
+          <input
+            type="checkbox"
+            name="decision"
+            disabled={sending}
+            onChange={(event) => setDecision(event.target.checked)}
+          />
           <span>Record as a decision that tasks can require</span>
         </label>
       )}

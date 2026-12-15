@@ -1,5 +1,14 @@
-import { memo } from 'react'
-import { BookmarkPlus, Check, GitFork, ListPlus, Quote } from 'lucide-react'
+import { memo, useMemo } from 'react'
+import {
+  BookmarkPlus,
+  Check,
+  GitFork,
+  ListPlus,
+  Quote,
+  Share2,
+  SquareSlash,
+  MessageSquarePlus,
+} from 'lucide-react'
 import type { Panel, Worker } from '../types'
 import { Avatar } from '../Avatar'
 import { Rich } from './Panel'
@@ -16,19 +25,24 @@ const ChatTime = memo(function ChatTime({ at, clock }: { at: number; clock: Retu
 })
 
 export type ChatActions = {
+  file: (id: string, target: string, address: string) => void
   open: (panel: Panel) => void
   save: (id: string) => void
+  prompt: (id: string, bubble: Element | null) => void
   quote: (bubble: Element | null, message: Pick<Worker['chat'][number], 'role' | 'text'>) => void
-  begin: (id: string, button: HTMLElement) => void
+  begin: (id: string, button: HTMLElement, share?: boolean) => void
   fork: (id: string) => void
 }
 
 type ChatRowProps = Pick<Worker['chat'][number], 'id' | 'text' | 'at' | 'role'> & {
+  fileRoot?: string
+  fileTarget?: string
   name: string
   skin: number
   clock: ReturnType<typeof chatClock>
   canQuote: boolean
   canCite: boolean
+  canShare: boolean
   canFork: boolean
   busy: boolean
   picking: boolean
@@ -45,7 +59,18 @@ type ChatRowProps = Pick<Worker['chat'][number], 'id' | 'text' | 'at' | 'role'> 
 // Find can mount the whole thread. Compare visible fields and current
 // permissions by value, without retaining a snapshot or comparing by ID alone.
 export const ChatRow = memo(function ChatRow(row: ChatRowProps) {
-  const { id, text, role, source, searchable } = row
+  const { id, text, role, source, searchable, fileRoot, fileTarget, actions } = row
+  const files = useMemo(
+    () =>
+      fileRoot && fileTarget
+        ? {
+            root: fileRoot,
+            target: fileTarget,
+            open: (address: string) => actions.current.file(id, fileTarget, address),
+          }
+        : undefined,
+    [id, fileRoot, fileTarget, actions],
+  )
   const user = role === 'user'
   return (
     <div
@@ -61,7 +86,7 @@ export const ChatRow = memo(function ChatRow(row: ChatRowProps) {
           {text}
         </div>
       ) : (
-        (row.planning ?? <ChatMarkdown text={text} />)
+        (row.planning ?? <ChatMarkdown text={text} files={files} />)
       )}
       {row.editor}
     </div>
@@ -100,6 +125,31 @@ function header(row: ChatRowProps) {
           onClick={(event) => actions.current.begin(id, event.currentTarget)}
         >
           <ListPlus size={15} />
+        </button>
+      )}
+      {row.canShare && (
+        <button
+          type="button"
+          className="rd-icon rd-bookmark"
+          title="Share reply with an agent"
+          aria-label="Share reply with an agent"
+          disabled={picking || busy}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => actions.current.begin(id, event.currentTarget, true)}
+        >
+          <Share2 size={14} />
+        </button>
+      )}
+      {canQuote && (user || canCite) && (
+        <button
+          type="button"
+          className="rd-icon rd-bookmark"
+          title={user ? 'Save as prompt' : 'Annotate reply'}
+          aria-label={user ? 'Save as prompt' : 'Annotate reply'}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => actions.current.prompt(id, e.currentTarget.closest('.rd-chat'))}
+        >
+          {user ? <SquareSlash size={14} /> : <MessageSquarePlus size={14} />}
         </button>
       )}
       {canQuote && (
