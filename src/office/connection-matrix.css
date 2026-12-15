@@ -1,0 +1,526 @@
+/* Keep New rule legible on a phone. The grid remains a single button. */
+@container board (width < 936px) {
+  .map-edit-bar:has(.matrix-trigger) .map-reset span {
+    display: none;
+  }
+}
+@container board (width < 806px) {
+  .map-edit-bar .matrix-trigger span {
+    display: none;
+  }
+}
+@container board (width < 756px) {
+  .map-edit-bar:has(.matrix-trigger) .map-team-templates span {
+    display: none;
+  }
+}
+@container board (width < 602px) {
+  .map-edit-bar:has(.matrix-trigger) button:not(.map-wire-start, .map-appearance-trigger) span {
+    display: none;
+  }
+}
+@container board (width < 520px) {
+  .map-edit-bar:has(.matrix-trigger) .map-appearance-trigger span {
+    display: none;
+  }
+}
+@container board (width < 354px) {
+  .map-edit-bar:has(.matrix-trigger) .map-wire-start span {
+    display: none;
+  }
+}
+
+/* Messages has both Matrix and a variable-width filter. Tighten spacing
+   before hiding any more labels, keeping every button at least 24px. */
+@container board (width < 1080px) {
+  .map-edit-bar:has(.matrix-trigger):has(.map-message-filter) {
+    padding-inline: 7px;
+    gap: 3px;
+    > button {
+      padding-inline: 7px;
+    }
+  }
+}
+@container board (width < 620px) {
+  .map-edit-bar:has(.matrix-trigger):has(.map-message-filter) {
+    padding-inline: 4px;
+    gap: 1px;
+    > button {
+      padding-inline: 5px;
+      min-width: 24px;
+    }
+  }
+}
+@container board (width < 385px) {
+  .map-edit-bar:has(.matrix-trigger):has(.map-message-filter) {
+    padding-inline: 1px;
+    gap: 0;
+    > button {
+      padding-inline: 4px;
+    }
+    .map-zoom {
+      padding-left: 0;
+    }
+  }
+}
+/* With Reset there are ten icon targets plus the filter and zoom value
+   in a 320px row. Keep both readouts intact at the smallest size. */
+@container board (width < 350px) {
+  .map-edit-bar:has(.matrix-trigger):has(.map-reset + .map-message-filter[data-active]) {
+    padding-inline: 0;
+    .map-zoom {
+      border: 0;
+    }
+    .map-zoom-value {
+      min-width: 30px;
+      font-size: 10.5px;
+      letter-spacing: -0.4px;
+    }
+    .map-message-filter[data-active='true'] {
+      border: 0;
+      padding-inline: 0;
+    }
+    .map-message-filter span {
+      padding-inline: 0;
+      font-size: 10.5px;
+      letter-spacing: -0.25px;
+    }
+  }
+}
+.connection-matrix {
+  padding: 0;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 20px);
+  border: 1px solid var(--control);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--popup);
+}
+.connection-matrix::backdrop {
+  background: #14152966;
+}
+.matrix-content {
+  --matrix-accent: var(--active);
+  --axis-width: 134px;
+  --axis-height: 66px;
+  width: clamp(604px, calc(166px + var(--matrix-count) * 84px), 960px);
+  max-width: calc(100vw - 22px);
+  max-height: min(810px, calc(100dvh - 22px));
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+}
+.matrix-header,
+.matrix-legend,
+.matrix-legend span,
+.matrix-content footer,
+.matrix-actions,
+.matrix-modes,
+.matrix-axis span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.matrix-header {
+  padding: 14px 16px 10px;
+}
+.matrix-header,
+.matrix-content footer,
+.matrix-legend {
+  flex: none;
+}
+.matrix-content h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.35px;
+  margin: 0 auto 0 0;
+}
+.matrix-modes {
+  background: var(--panel);
+  border-radius: 9px;
+  padding: 3px;
+  gap: 2px;
+}
+.matrix-modes button {
+  height: 29px;
+  color: var(--secondary);
+  font-size: 12px;
+  border-radius: 6px;
+  padding-inline: 12px;
+}
+.matrix-modes button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 3px #19183d22;
+}
+.matrix-legend {
+  padding: 0 16px 14px;
+  color: var(--secondary);
+  font-size: 12px;
+  gap: 16px;
+  min-height: 30px;
+  flex-wrap: wrap;
+}
+.matrix-legend span {
+  gap: 4px;
+}
+.matrix-jump {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 5px;
+}
+.matrix-jump span {
+  margin-right: auto;
+}
+.matrix-jump button {
+  border: 1px solid var(--line);
+}
+.matrix-legend:has(.matrix-jump) {
+  padding-bottom: 8px;
+}
+.matrix-legend span:nth-child(-n + 2) svg {
+  color: var(--active);
+}
+.matrix-legend span:last-child svg,
+.matrix-content button[data-state='review'] {
+  color: light-dark(#9b5310, #ffc685);
+}
+.matrix-scroller {
+  margin-inline: 15px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overscroll-behavior: contain;
+  overflow: auto;
+  scroll-padding: var(--axis-height) 1px 1px var(--axis-width);
+  min-height: 118px;
+}
+.matrix-scroller table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.matrix-scroller th {
+  position: sticky;
+  z-index: 1;
+  font-weight: 550;
+  padding: 0;
+  background: var(--subtle);
+  box-shadow:
+    inset 0 -1px var(--line),
+    inset -1px 0 var(--line);
+}
+.matrix-scroller th[data-highlight='true'] {
+  background: color-mix(in srgb, var(--active) 10%, var(--surface));
+  color: var(--active);
+}
+.matrix-scroller th div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  overflow: hidden;
+}
+.matrix-scroller bdi,
+.matrix-selection bdi {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.matrix-scroller th small {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--secondary);
+}
+.matrix-scroller th canvas,
+.matrix-selection svg {
+  flex-shrink: 0;
+}
+.matrix-scroller thead th {
+  top: 0;
+  min-width: 72px;
+  height: var(--axis-height);
+}
+.matrix-scroller thead th div {
+  flex-direction: column;
+}
+.matrix-scroller thead th bdi {
+  max-width: 68px;
+}
+.matrix-scroller tbody th {
+  left: 0;
+  min-width: var(--axis-width);
+  width: var(--axis-width);
+}
+.matrix-scroller tbody th div {
+  box-sizing: border-box;
+  width: var(--axis-width);
+  padding-inline: 10px;
+  gap: 7px;
+  justify-content: flex-start;
+}
+.matrix-scroller .matrix-axis {
+  z-index: 2;
+  left: 0;
+  color: var(--secondary);
+  padding: 0 13px;
+}
+.matrix-axis span {
+  gap: 4px;
+  line-height: 22px;
+}
+.matrix-axis span:first-child {
+  justify-content: flex-end;
+}
+.matrix-scroller td {
+  height: 49px;
+  padding: 3px;
+  text-align: center;
+  color: var(--muted);
+  background: var(--surface);
+}
+.matrix-scroller td button {
+  transition: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 40px;
+  color: var(--secondary);
+  background: var(--subtle);
+  border-radius: 7px;
+  font-weight: 570;
+  font-size: 13px;
+}
+.matrix-scroller td [data-state='none'] {
+  color: var(--muted);
+}
+.matrix-scroller td [data-state='ready'] {
+  color: var(--matrix-accent);
+  background: color-mix(in srgb, var(--matrix-accent) 12%, var(--surface));
+}
+.matrix-scroller td [data-state='traffic'] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--matrix-accent) var(--strength), var(--surface));
+}
+.matrix-scroller td [data-state='review'] {
+  background: light-dark(#fff2df, #3f3124);
+}
+.matrix-scroller td [data-state='paused'] {
+  background: var(--panel);
+}
+.matrix-scroller td button:hover {
+  box-shadow: inset 0 0 0 1px var(--matrix-accent);
+}
+.matrix-scroller td[aria-selected='true'] button {
+  box-shadow: inset 0 0 0 2px var(--matrix-accent);
+}
+.matrix-scroller td button:focus-visible {
+  outline: 1px solid var(--matrix-accent);
+  outline-offset: -5px;
+}
+.matrix-content footer {
+  padding: 16px;
+  justify-content: space-between;
+}
+.matrix-selection {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.matrix-selection strong {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 14px minmax(0, max-content);
+  align-items: center;
+  font-weight: 610;
+  gap: 6px;
+  min-width: 0;
+}
+/* Reserve each namesake's identifying suffix. Only the name can ellipsize. */
+.matrix-person {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 4px;
+}
+.matrix-person small {
+  flex: none;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.matrix-selection > span {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.matrix-actions {
+  flex-shrink: 0;
+  gap: 6px;
+}
+.matrix-actions .btn {
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 0 10px;
+}
+@media (max-width: 620px) {
+  .matrix-content {
+    --axis-width: 100px;
+    --axis-height: 62px;
+  }
+  .matrix-header {
+    flex-wrap: wrap;
+    padding: 9px 11px;
+  }
+  .matrix-modes {
+    order: 3;
+    width: 100%;
+  }
+  .matrix-modes button {
+    flex: 1;
+    justify-content: center;
+  }
+  .matrix-scroller {
+    margin-inline: 9px;
+  }
+  .matrix-legend {
+    gap: 4px 12px;
+    padding: 0 12px 9px;
+  }
+  .matrix-scroller thead th {
+    min-width: 60px;
+  }
+  .matrix-scroller thead th bdi {
+    max-width: 57px;
+  }
+  .matrix-scroller tbody th div {
+    padding: 4px 5px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 1px 5px;
+    text-align: start;
+  }
+  .matrix-scroller tbody th canvas {
+    grid-row: 1 / span 2;
+  }
+  .matrix-scroller tbody th small {
+    grid-column: 2;
+  }
+  .matrix-content footer {
+    padding: 12px;
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .matrix-actions .btn {
+    padding: 0 8px;
+    justify-content: center;
+  }
+  .matrix-actions .btn:last-child {
+    flex: 1;
+  }
+}
+@media (max-width: 396px) {
+  .matrix-exchange span {
+    display: none;
+  }
+}
+@media (max-height: 430px) {
+  .matrix-legend:not(:has(.matrix-jump)) {
+    display: none;
+  }
+  .matrix-content footer,
+  .matrix-header {
+    padding-block: 6px;
+  }
+}
+/* At phone landscape heights the Pending controls need their own row.
+   Keep Close and the actions visible while only the grid scrolls. */
+@media (max-width: 620px) and (max-height: 430px) {
+  .matrix-header {
+    flex-wrap: nowrap;
+  }
+  .matrix-modes {
+    order: 0;
+    width: auto;
+  }
+}
+@media (width < 500px) and (max-height: 430px) {
+  .matrix-header {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .matrix-header h2 {
+    font-size: 13px;
+    line-height: 1.1;
+    text-transform: capitalize;
+  }
+  .matrix-header h2 span {
+    display: none;
+  }
+  .matrix-modes button {
+    padding-inline: 4px;
+  }
+}
+@media (min-width: 500px) and (max-width: 620px) and (max-height: 430px) {
+  .matrix-content footer {
+    flex-direction: row;
+    align-items: center;
+  }
+  .matrix-exchange span {
+    display: none;
+  }
+}
+
+.matrix-finder {
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--control);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--popup);
+}
+.matrix-finder::backdrop {
+  background: #14152966;
+}
+.matrix-finder > div {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+}
+.matrix-finder h3 {
+  margin: 0;
+}
+.matrix-finder fieldset {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.matrix-finder legend {
+  padding: 0 0 3px;
+  font-weight: 600;
+}
+.matrix-finder input,
+.matrix-finder select {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: 8px;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.matrix-find-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
