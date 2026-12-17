@@ -1,0 +1,29 @@
+.map-arrange-grip {
+  position: absolute;
+  top: -12px;
+  left: 9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  color: var(--secondary);
+  background: var(--surface);
+  border: 1px solid var(--control);
+  box-shadow: 0 2px 5px #15103a12;
+}
+.map-arrange-grip:is(:hover, :focus-visible, :active) {
+  border-color: var(--accent);
+  color: var(--active);
+  background: var(--tint);
+}
+.map-arrange-grip:active {
+  cursor: grabbing;
+}
+.team-map-node:has(> .map-arrange-grip[data-moving='true']) .map-card {
+  border-color: var(--accent);
+  box-shadow: 0 6px 18px #15103a24;
+}
