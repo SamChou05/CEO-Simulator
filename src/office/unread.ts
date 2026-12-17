@@ -74,7 +74,7 @@ function observe(p: Project, w: Worker, reading: boolean) {
   } catch {
     temporary.set(id, next)
   }
-  return next.unread !== !!prior?.unread
+  return next.unread || !!prior?.unread
 }
 
 /** Track every project, even while its threads are filtered out or offscreen. */
@@ -101,4 +101,15 @@ export function useUnreadReplies(p?: Project): ReadonlySet<string> {
     () => new Set(p?.workers.filter((w) => load(key(p, w))?.unread).map((w) => w.id)),
     [p, stamp],
   )
+}
+
+// The sidebar spans many repositories. Subscribe once, including when the
+// newest unread replaces another unread reply on the same thread.
+export function useReplyUpdates() {
+  useSyncExternalStore(subscribe, () => revision)
+}
+
+export function unreadAt(p: Project, w: Worker) {
+  const cursor = load(key(p, w))
+  return cursor?.unread ? cursor.at : undefined
 }
