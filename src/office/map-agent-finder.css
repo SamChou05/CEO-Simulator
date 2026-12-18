@@ -1,0 +1,129 @@
+.map-account-dialog:has(.map-agent-picks) .map-account-results {
+  max-height: min(52dvh, 370px, 100dvh - 155px);
+}
+.map-account-results .map-agent-detail {
+  color: var(--secondary);
+  min-width: 0;
+  max-width: 54%;
+  margin-inline-start: auto;
+}
+/* Preserve the exact suffix on namesakes, even with the selection checkbox
+   taking space and with long, unbroken identifiers on a phone. */
+.map-account-results .map-agent-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.map-wire-context {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 14px 0;
+  color: var(--secondary);
+  font-size: 12px;
+  white-space: normal;
+  max-height: 22dvh;
+  overflow: auto;
+}
+.map-wire-context bdi {
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.map-account-dialog:has(.map-wire-context) > div {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 48px);
+}
+.map-account-dialog:has(.map-wire-context) .map-account-results {
+  min-height: 56px;
+}
+.map-account-dialog:has(.map-agent-picks) .map-account-results button[aria-pressed] {
+  position: relative;
+  padding-inline-start: 34px;
+}
+.map-account-dialog:has(.map-agent-picks) .map-account-results button[aria-pressed] > svg {
+  position: absolute;
+  left: 9px;
+  top: calc(50% - 8px);
+}
+.map-agent-picks,
+.map-agent-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 540;
+}
+.map-agent-picks {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding: 8px;
+}
+@media (width < 400px) {
+  .map-agent-picks button[aria-label='Find one'] span {
+    display: none;
+  }
+  .map-account-dialog .map-agent-picks button {
+    padding-inline: 5px;
+  }
+}
+.map-account-dialog .map-agent-picks button,
+.map-agent-group button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 8px;
+  color: var(--active);
+  border-radius: 7px;
+  font-weight: 580;
+}
+.map-account-dialog .map-agent-picks .map-show-agents {
+  background: var(--primary);
+  color: white;
+}
+.map-account-dialog .map-show-agents:hover:not(:disabled) {
+  filter: brightness(0.93);
+}
+.map-agent-group {
+  flex: none;
+  padding: 2px 8px 2px 14px;
+  color: var(--active);
+  background: var(--tint);
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.map-agent-group > span {
+  flex: 1;
+  min-width: 0;
+}
+.map-agent-group small {
+  font-size: inherit;
+  font-weight: 450;
+  color: var(--text);
+}
+.map-agent-group button {
+  flex: none;
+  min-height: 26px;
+}
+.map-agent-group button:hover {
+  background: var(--surface);
+}
+@container board (width < 510px) {
+  .map-agent-group small {
+    display: none;
+  }
+}
+@container board (width < 370px) {
+  .map-agent-group {
+    padding-inline: 8px;
+    gap: 3px;
+  }
+  .map-agent-group > svg {
+    display: none;
+  }
+}

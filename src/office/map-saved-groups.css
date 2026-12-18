@@ -1,0 +1,91 @@
+.map-saved-groups {
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.map-saved-groups > header,
+.map-group-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+}
+.map-saved-groups > header {
+  height: auto;
+  border-bottom: 1px solid var(--line);
+}
+.map-saved-groups h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+  outline: none;
+}
+.map-saved-groups p {
+  margin: 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.map-saved-groups p:is(.map-group-warning, [role='alert']) {
+  color: light-dark(#935013, #ffc780);
+}
+.map-group-list,
+.map-saved-groups form {
+  max-height: min(62dvh, 400px, 100dvh - 98px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.map-group-list > p,
+.map-saved-groups > p {
+  padding: 10px 14px;
+}
+.map-group-row {
+  border-top: 1px solid var(--line);
+  padding-inline-start: 14px;
+}
+.map-group-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.map-group-row strong {
+  color: var(--ink);
+}
+.map-group-row .map-group-members {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.map-account-dialog .map-saved-groups button.map-group-show {
+  background: var(--tint);
+  color: var(--active);
+  font-weight: 580;
+  width: auto;
+  padding-inline: 8px;
+}
+.map-account-dialog .map-saved-groups button.map-group-show:hover:not(:disabled) {
+  background: var(--primary);
+  color: white;
+}
+.map-saved-groups form {
+  padding: 12px 14px 0;
+}
+.map-saved-groups form input {
+  width: 100%;
+  font-size: 14px;
+}
+.map-saved-groups form p {
+  margin-block: 8px;
+}
+.map-saved-groups .map-agent-picks {
+  justify-content: flex-end;
+  margin: 12px -14px 0;
+}
+.map-account-dialog .map-saved-groups .map-group-remove {
+  color: light-dark(#ad3549, #ffadb6);
+}
+.map-account-dialog .map-saved-groups .map-group-remove[type='submit'] {
+  background: light-dark(#ffedf1, #572431);
+}
+.map-account-dialog .map-saved-groups .map-group-remove[type='button'] {
+  margin-right: auto;
+}
