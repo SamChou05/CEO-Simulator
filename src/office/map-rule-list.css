@@ -1,0 +1,160 @@
+.mi-rule-heading {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mi-rule-tools,
+.mi-rule-tools label,
+.mi-rule-count {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.mi-rule-tools {
+  margin-bottom: 6px;
+}
+.mi-rule-tools label {
+  position: relative;
+  flex: 1;
+}
+.mi-rule-tools label svg {
+  pointer-events: none;
+  position: absolute;
+  left: 7px;
+  color: var(--muted);
+}
+.mi-rule-tools input,
+.mi-rule-tools select {
+  font: inherit;
+  color: var(--ink);
+  background-color: var(--surface);
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  height: 32px;
+  padding: 4px 6px;
+  min-width: 0;
+}
+.mi-rule-tools input {
+  width: 100%;
+  padding-left: 26px;
+}
+.mi-rule-tools select {
+  max-width: 49%;
+}
+.mi-rule-count {
+  justify-content: space-between;
+  color: var(--secondary);
+  margin-bottom: 2px;
+}
+.map-inspector .mi-rule-count button,
+.map-inspector .mi-rule-more {
+  padding: 5px;
+  color: var(--active);
+}
+.mi-rules .mi-list {
+  gap: 0;
+}
+.mi-rule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px;
+  align-items: center;
+}
+.mi-rules .mi-list > * + * {
+  border-top: 1px solid var(--line);
+}
+.mi-rule .mi-row {
+  grid-column: 1;
+  padding-inline: 5px;
+}
+.mi-rule .mi-row > svg {
+  margin-top: 3px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.map-inspector .mi-rule-locate {
+  color: var(--secondary);
+  padding: 8px;
+}
+.mi-rule[data-rule='review'] .mi-state,
+.mi-unavailable span {
+  color: var(--mi-warning);
+}
+.mi-rule[data-rule='paused'] .mi-state {
+  color: var(--secondary);
+}
+.mi-unavailable {
+  display: grid;
+  gap: 3px;
+  padding: 10px 5px;
+}
+.mi-unavailable svg {
+  vertical-align: -2px;
+}
+.mi-rules:has(+ *) {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 9px;
+}
+.mi-rule:has(.mi-rule-task) {
+  padding-bottom: 4px;
+}
+.map-inspector .mi-rule-task {
+  grid-column: 1 / -1;
+  justify-self: start;
+  color: var(--active);
+  max-width: 100%;
+  padding: 6px 8px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 580;
+  background: var(--tint);
+}
+.mi-rule-task bdi {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-inspector .mi-rule-reverse {
+  background: transparent;
+}
+.mi-rule .mi-rule-skipped {
+  color: var(--mi-warning);
+}
+.mi-rule .mi-rule-empty {
+  font-size: 11px;
+  color: var(--secondary);
+}
+.map-inspector .mi-rule-update {
+  grid-column: 1 / -1;
+  padding: 5px;
+  color: var(--active);
+  font-weight: 560;
+  font-size: 11.5px;
+}
+.mi-rule:has(.mi-rule-update) .mi-row {
+  padding-bottom: 1px;
+}
+.mi-rule-time {
+  margin-inline-start: auto;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 460;
+  text-align: right;
+  flex: none;
+}
+@container map-inspector (width < 304px) {
+  .mi-rule-update .mi-rule-time {
+    display: none;
+  }
+}
+.mi-rule-update svg {
+  flex: none;
+}
+.mi-rule-update:is([data-state='acted'], [data-state='received']) {
+  color: light-dark(#17735f, #86dbc7);
+}
+.mi-rule-update[data-state='failed'] {
+  color: var(--mi-warning);
+}
