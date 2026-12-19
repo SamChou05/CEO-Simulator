@@ -2,6 +2,7 @@ import {
   Component,
   createRef,
   Fragment,
+  memo,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -17,38 +18,44 @@ import {
   CircleAlert,
   CirclePause,
   Clock3,
+  Columns2,
   FolderGit2,
   MessageSquare,
+  MessagesSquare,
   Network,
   Plus,
   Send,
   Waypoints,
+  Workflow,
   X,
 } from 'lucide-react'
+import { splitChats } from '../splitChatTarget'
+import { MapBuildReview, suggestedPair } from './MapBuildReview'
+import { ruleHold, type MapRule } from './mapRules'
+import { MapRuleList } from './MapRuleList'
 import { mapMessage } from './mapMessage'
-import { messagePairs } from '../../server/message-pairs.mjs'
+import { mapMessageWait, dismissReason, receiptContext } from './mapReceiptContext'
 import { Avatar } from '../Avatar'
 import { confirmedNext, TurnSettings } from '../TurnSettings'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { workerWait } from '../attention/workerWait'
-import { attemptReceipts } from '../deferredAttachments'
 import type { MissionProject } from '../missions/plan'
 import { missionWork, type MissionScope } from '../missions/scope'
-import { unique, uniqueById } from '../records'
+import { uniqueById } from '../records'
 import { date } from '../details/format'
 import { deliveryLabel, deliveryHolds, type DeliveryHold } from '../messageDelivery'
 import { currentTask, priorityIssue, statuses } from '../model'
-import type { Account, Message, Panel, Project, Worker } from '../types'
+import type { Message, Panel, Project, Worker } from '../types'
 import { acted, type Link, type Pair } from './connections'
 import { checkoutGroup, MapAccounts, mapPauseLabel } from './MapCard'
-import { deliveryConnections } from '../messageWait'
+import { MapWaits } from './MapWaits'
+import { MapLabelEditor } from './MapLabelEditor'
 
 import { reportedTurn } from './observations'
+import { PairConversation } from './PairConversation'
+import { PairReview, pairReviews } from './PairReview'
 import { colors, icons } from './Routes'
 import './map-inspector.css'
-
-const mapMessageWait = (p: MissionProject, accounts: Account[]) =>
-  deliveryConnections(p, { accounts, online: accounts.some((a) => a.online) })
 
 type Props = {
   p: Project
@@ -56,91 +63,29 @@ type Props = {
   pairs: Pair[]
   worker?: Worker
   pair?: Pair
+  projectConflict?: boolean
+  messageContext?: ReturnType<typeof receiptContext>
+  messageEmpty?: string
+  messageGuide?: ReactNode
+  unlabelled?: boolean
+  ruleRows?: MapRule[]
+  startRule?: () => void
   revealMessage?: string
   open: (panel: Panel) => void
   focus: (id?: string) => void
-  inspect: (key: string) => void
+  inspect: (key: string, source?: 'list') => void
   scope?: MissionScope
-}
-
-function dismissReason(m?: Message) {
-  return m?.dismissed && typeof m.dismissReason === 'string' && m.dismissReason.trim()
-    ? m.dismissReason
-    : undefined
-}
-
-// Only expand context for a specific receipt. The collapsed pair can
-// represent several unrelated assignments in both directions.
-function receiptContext(p: MissionProject, accounts?: Account[], scope?: MissionScope) {
-  let waits: ReturnType<typeof mapMessageWait> | undefined
-  const exchange = messagePairs(p)
-  const peers = new Set(
-    uniqueById(p.workers)
-      .filter((w) => !w.archived)
-      .map((w) => w.id),
-  )
-  const replyTargets = new Set(p.messages.map((m) => m.replyTo))
-  let runs: ReturnType<typeof attemptReceipts> | undefined
-  const current =
-    !!p.id?.trim() &&
-    !p.activityStale &&
-    !p.storageHold &&
-    (!scope || unique(p.missions ?? [], scope.mission.id) === scope.mission)
-  return (m: Message) => {
-    const links = exchange(m)
-    if (!links) return
-    const reply = m === links.question ? links.reply : undefined
-    const replyReason = reply && (!scope || scope.messages.has(reply.id)) ? dismissReason(reply) : undefined
-    // A reply's own task may be unrelated work on the answering agent.
-    // Neither the shared budget root nor the recipient's run identifies it.
-    const returning = m.replyTo !== undefined || m.resume !== undefined
-    const source = returning ? (links.reply === m ? links.question : undefined) : m
-    const task = returning ? links.request : links.origin
-    if (
-      !current ||
-      !source ||
-      !['message', 'question', 'handoff'].includes(m.kind) ||
-      !m.from ||
-      !peers.has(m.from) ||
-      !peers.has(m.to) ||
-      (replyTargets.has(source.id) && links.question !== source) ||
-      (scope && (!scope.messages.has(m.id) || !scope.messages.has(source.id)))
-    )
-      return { replyReason }
-
-    function accountWait() {
-      if (!accounts?.length || p.demo || p.paused || m.state !== 'sent') return
-      waits ??= mapMessageWait(p, accounts)
-      return waits(m)
-    }
-    if (!source.task && !m.resume && source.at <= m.at) return { replyReason, wait: accountWait() }
-    if (
-      !task ||
-      source.from !== task.worker ||
-      source.task !== task.id ||
-      !(task.at <= source.at && source.at <= m.at) ||
-      (scope && !scope.tasks.has(task.id)) ||
-      typeof task.title !== 'string' ||
-      !task.title.trim()
-    )
-      return { replyReason }
-    if ('senderAttempt' in source && source.senderAttempt !== undefined) {
-      runs ??= attemptReceipts(p)
-      const run = typeof source.senderAttempt === 'string' && runs.confirmed(source.senderAttempt)
-      if (!run || run.task !== task || run.attempt.worker !== source.from) return { replyReason }
-    }
-    return { replyReason, related: task.title, wait: accountWait() }
-  }
 }
 
 type Row = {
   link: Link
+  overview: boolean
   accountWait?: string
   related?: string
   more?: number
   sameRequest?: string
   replyReason?: string
-  visit: () => void
+  visit: (keyboard: boolean) => void
   onFocus?: () => void
   selected?: boolean
   reveal?: Ref<HTMLButtonElement>
@@ -149,6 +94,7 @@ type Row = {
 function ConnectionRow({
   accountWait,
   link,
+  overview,
   related,
   more = 0,
   sameRequest,
@@ -158,7 +104,7 @@ function ConnectionRow({
   selected,
   reveal,
 }: Row) {
-  const Icon = link.queuePaused ? CirclePause : icons[link.kind]
+  const Icon = link.rule ? Workflow : link.queuePaused ? CirclePause : icons[link.kind]
   const receipt = link.receipt?.state
   const alert =
     link.priority === 0 || link.priority === 1 || receipt === 'failed' || !!link.message?.deliveryHold
@@ -167,10 +113,37 @@ function ConnectionRow({
     link.queuePaused ||
     link.kind === 'dependency' ||
     link.waits?.some((edge) => edge.relation === 'Shared files')
+  const state = [
+    sameRequest && 'Same request',
+    link.kind === 'delegation' && 'Delegation',
+    link.state,
+    accountWait,
+    receipt === 'reply' && link.receipt?.text,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const dismissed = replyReason && 'Reply dismissed · ' + replyReason
+  const extra = more > 0 && more + ' more links'
+  // Offscreen overview rows may not have laid out their text yet. Keep
+  // their complete names on the buttons themselves for screen reader users.
+  const label = overview
+    ? [
+        link.heading,
+        state,
+        link.sharing,
+        link.detail,
+        dismissed,
+        related && 'Related task · ' + related,
+        extra,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : undefined
   return (
     <button
       type="button"
       className="mi-row"
+      aria-label={label}
       aria-current={selected || undefined}
       data-kind={link.kind}
       data-receipt={receipt}
@@ -179,7 +152,7 @@ function ConnectionRow({
       title={sameRequest && 'Same request as “' + sameRequest + '”'}
       ref={reveal}
       onFocus={onFocus}
-      onClick={visit}
+      onClick={(event) => visit(event.detail === 0)}
     >
       <span className="mi-symbol">
         <Icon size={15} aria-hidden />
@@ -187,14 +160,12 @@ function ConnectionRow({
       <span className="mi-copy">
         <strong>{link.heading}</strong>
         <span className="mi-state">
-          {sameRequest ? 'Same request · ' : alert && <CircleAlert size={12} aria-hidden />}
-          {link.kind === 'delegation' && 'Delegation · '}
-          {link.state}
-          {accountWait && ' · ' + accountWait}
-          {receipt === 'reply' && ' · ' + link.receipt?.text}
+          {alert && !sameRequest && <CircleAlert size={12} aria-hidden />}
+          {state}
         </span>
-        <span className="mi-snippet">{link.detail}</span>
-        {replyReason && <span>Reply dismissed · {replyReason}</span>}
+        {link.sharing && <span>{link.sharing}</span>}
+        {link.detail && <span className="mi-snippet">{link.detail}</span>}
+        {dismissed && <span>{dismissed}</span>}
         {related && (
           <span className="mi-related">
             Related task · <bdi>{related}</bdi>
@@ -203,8 +174,8 @@ function ConnectionRow({
       </span>
       <span className="mi-end">
         <ChevronRight size={14} aria-hidden />
-        {more > 0 && (
-          <span className="mi-count" aria-label={more + ' more links'}>
+        {extra && (
+          <span className="mi-count" aria-label={extra}>
             +{more}
           </span>
         )}
@@ -289,7 +260,7 @@ class ReceiptList extends Component<{ detail: boolean; children: ReactNode }> {
   }
 }
 
-function ConnectionRows({
+const ConnectionRows = memo(function ConnectionRows({
   p,
   scope,
   pair,
@@ -297,11 +268,10 @@ function ConnectionRows({
   revealMessage,
   open,
   inspect,
-}: Pick<Props, 'p' | 'scope' | 'pair' | 'pairs' | 'revealMessage' | 'open' | 'inspect'>) {
-  const { accounts } = useContext(MapAccounts)
-  const context = useMemo(() => {
-    if (pair?.links.some((link) => link.message)) return receiptContext(p, accounts, scope)
-  }, [p, pair, scope, accounts])
+  context,
+}: Pick<Props, 'p' | 'scope' | 'pair' | 'pairs' | 'revealMessage' | 'open' | 'inspect'> & {
+  context?: ReturnType<typeof receiptContext>
+}) {
   const [history, update] = useState<{ limit: number; reveal?: string }>({ limit: pageSize })
   const [focused, keep] = useState<string>()
   const reveal = useRef<HTMLButtonElement>(null)
@@ -343,16 +313,17 @@ function ConnectionRows({
       <Fragment key={item.key}>
         <ConnectionRow
           key={selected === link ? 'selected' : 'row'}
+          overview={!pair}
           selected={selected === link}
           onFocus={pair ? () => keep(selected === link ? undefined : link.key) : undefined}
           reveal={selected === link ? jump : history.reveal === link.key ? reveal : undefined}
-          accountWait={wait?.label}
+          accountWait={wait?.label ?? link.accountWait}
           link={link}
           sameRequest={same}
           related={info?.related}
           replyReason={info?.replyReason}
           more={'links' in item ? item.links.length - 1 : 0}
-          visit={() => (pair ? open(link.target) : inspect(item.key))}
+          visit={(keyboard) => (pair ? open(link.target) : inspect(item.key, keyboard ? 'list' : undefined))}
         />
         {wait && recovery && (
           <button
@@ -383,7 +354,7 @@ function ConnectionRows({
       )}
     </>
   )
-}
+})
 
 function questionStatus(m: Message, hold?: DeliveryHold) {
   if (m.state === 'acted' && !m.dismissed && !m.failed)
@@ -424,6 +395,7 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
           </strong>
           <span title={worker.role}>{worker.role}</span>
         </span>
+        <MapLabelEditor key={JSON.stringify([p.id, !!p.demo, worker.id])} id={worker.id} />
       </div>
       {account && (
         <div className="mi-account" data-warning={!!account.problem}>
@@ -526,47 +498,162 @@ export function MapInspector({
   pairs,
   worker,
   pair,
+  projectConflict,
+  messageContext,
+  messageEmpty,
+  messageGuide,
+  unlabelled,
+  ruleRows,
+  startRule,
   open,
   focus,
   inspect,
   scope,
   revealMessage,
 }: Props) {
-  const { lookup } = useContext(MapAccounts)
+  const ruleMode = !!ruleRows && !scope
+  const hold = ruleMode && ruleHold(p, projectConflict)
+  const rules = useMemo(() => {
+    if (!ruleMode || hold) return []
+    if (worker) return ruleRows.filter(({ from, to }) => from === worker || to === worker)
+    if (pair) return ruleRows.filter(({ link }) => link && pair.links.includes(link))
+    return ruleRows
+  }, [ruleRows, ruleMode, hold, worker, pair])
+  const { lookup, accounts } = useContext(MapAccounts)
+  const context = useMemo(() => {
+    if (pair?.links.some((link) => link.message)) return messageContext ?? receiptContext(p, accounts, scope)
+  }, [p, pair, scope, accounts, messageContext])
   const heading = useRef<HTMLHeadingElement>(null)
+  // Pan, zoom and card movement do not change receipts. Keep the list's
+  // handlers stable and dispatch against the latest committed selection.
+  const actions = useRef({ open, inspect })
+  useLayoutEffect(() => {
+    actions.current = { open, inspect }
+  }, [open, inspect])
+  const rowActions = useMemo(
+    () => ({
+      open: (panel: Panel) => actions.current.open(panel),
+      inspect: (key: string, source?: 'list') => {
+        heading.current?.focus({ preventScroll: true })
+        actions.current.inspect(key, source)
+      },
+    }),
+    [],
+  )
   // Keep keyboard focus inside the inspector when its triggering row disappears.
   function select(id?: string) {
     heading.current?.focus({ preventScroll: true })
     focus(id)
   }
   const first = pair?.links[0]
+  const reviews = useMemo(
+    () => (pair && !worker && !projectConflict ? pairReviews(p, pair, scope) : []),
+    [p, pair, scope, worker, projectConflict],
+  )
+  const plan = first && suggestedPair(p, first, !!scope)
   const peers = worker
     ? checkoutGroup(p, worker).filter((w) => w.id !== worker.id)
     : first
       ? p.workers.filter((w) => w.id === first.a || w.id === first.b)
       : []
-  const count = pair?.links.length ?? pairs.length
+  const count = ruleMode ? rules.length : (pair?.links.length ?? pairs.length)
+  const [chat, switchView] = useState<string>()
+  const view =
+    !worker && pair && peers.length === 2 && context
+      ? JSON.stringify([p.id, !!p.demo, scope?.mission.id, scope?.mission.at, pair.key, revealMessage])
+      : undefined
+  if (chat && chat !== view) switchView(undefined)
+  const conversation = !!chat && chat === view
+  const toggle = useRef<HTMLButtonElement>(null)
+  const reviewList = useRef<HTMLDivElement>(null)
+  const back = useRef<'links' | 'reviews' | null>(null)
+  useLayoutEffect(() => {
+    if (back.current && !conversation) {
+      const review = back.current === 'reviews' && reviewList.current?.querySelector('button')
+      ;(review || toggle.current)?.focus()
+    }
+    back.current = null
+  }, [conversation])
   const branch = worker?.cwd && worker.cwd !== p.cwd ? worker.branch : p.branch
   const sharedAcrossAccounts =
     worker &&
     lookup &&
     peers.some((peer) => (peer.accountId ?? 'default') !== (worker.accountId ?? 'default'))
-  const title = worker ? 'Agent' : pair ? 'Connection details' : 'Connections'
+  const title = worker
+    ? ruleMode
+      ? 'Rules · ' + worker.name
+      : 'Agent'
+    : pair
+      ? 'Connection details'
+      : ruleMode
+        ? 'Completion rules'
+        : 'Connections'
+  const note =
+    !ruleMode && !pair && unlabelled
+      ? 'This list includes connections without room for a label on the map.'
+      : undefined
   return (
     <aside className="map-inspector" aria-label="Map inspector">
-      <div className="mi-head">
+      <div className="mi-head" hidden={conversation}>
         <Waypoints size={16} aria-hidden />
-        <h3 ref={heading} tabIndex={-1}>
+        <h3
+          ref={heading}
+          tabIndex={-1}
+          aria-description={note}
+          className={ruleMode ? 'mi-rule-heading' : undefined}
+        >
           {title}
         </h3>
-        {!worker && <span className="mi-count">{count}</span>}
+        {(!worker || ruleMode) && !hold && <span className="mi-count">{count}</span>}
+        {note && <small title={note}>All pairs listed</small>}
         {(worker || pair) && (
-          <button type="button" className="mi-clear" aria-label="Clear selection" onClick={() => select()}>
-            <X size={14} aria-hidden /> Clear
+          <button
+            type="button"
+            className="mi-clear"
+            aria-label="Clear selection"
+            aria-keyshortcuts="Escape"
+            onClick={() => select()}
+          >
+            <X size={14} aria-hidden />
+            <kbd aria-hidden>Esc</kbd> Clear
           </button>
         )}
       </div>
-      <div className="mi-scroll" key={JSON.stringify([p.id, worker?.id, pair?.key])}>
+      {!conversation && reviews.length > 0 && (
+        <div className="mi-pair-reviews" ref={reviewList} role="group" aria-label="Needs your review">
+          {reviews.map((review) => (
+            <PairReview key={review.key} review={review} open={open} />
+          ))}
+        </div>
+      )}
+      <div
+        className="mi-scroll"
+        hidden={conversation}
+        key={JSON.stringify([p.id, p.cwd, !!p.demo, worker?.id, pair?.key, ruleMode])}
+      >
+        {ruleMode &&
+          (hold ? (
+            <p className="mi-empty" role="status">
+              {hold}
+            </p>
+          ) : count ? (
+            <MapRuleList p={p} rows={rules} worker={worker} pair={!!pair} {...rowActions} />
+          ) : (
+            <div className="mi-empty">
+              <Workflow size={21} aria-hidden />
+              <strong>{worker ? 'No rules for this agent' : 'No completion rules yet'}</strong>
+              <span>
+                Send an update when an agent finishes a task. Choose what to share and when it arrives.
+              </span>
+              {startRule && (
+                <button className="mi-create-rule" type="button" onClick={startRule}>
+                  <Plus size={15} aria-hidden />{' '}
+                  {worker && worker.provider !== 'claude' ? 'Choose recipient' : 'Choose agents'}
+                </button>
+              )}
+              {messageGuide}
+            </div>
+          ))}
         {worker && <CurrentWork p={p} worker={worker} scope={scope} open={open} />}
         {(worker || pair) && (
           <div className="mi-peers" data-pair={!!pair || undefined}>
@@ -621,36 +708,89 @@ export function MapInspector({
                 </span>
               )
             })}
+            {pair && peers.length === 2 && (
+              <div className="mi-pair-tools">
+                {view && (
+                  <button
+                    type="button"
+                    className="mi-conversation"
+                    ref={toggle}
+                    onClick={() => switchView(view)}
+                  >
+                    <MessagesSquare size={15} aria-hidden /> View conversation
+                    <ChevronRight size={14} aria-hidden />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="mi-split"
+                  title="Split chats"
+                  aria-label="Split chats"
+                  onClick={() => open(splitChats(p, peers[0], peers[1]))}
+                >
+                  <Columns2 size={15} aria-hidden /> <span>Split chats</span>
+                </button>
+              </div>
+            )}
+            {!worker && plan?.pairPlan && (
+              <MapBuildReview p={p} pair={plan.pairPlan} open={() => open(plan)} />
+            )}
           </div>
         )}
-        {worker && (
+        {worker && !ruleMode && (
           <h4>
             Connections <span className="mi-count">{count}</span>
           </h4>
         )}
-        <ReceiptList detail={!!pair}>
-          <ConnectionRows
-            key={JSON.stringify([scope?.mission.id, revealMessage])}
-            revealMessage={revealMessage}
-            p={p}
-            scope={scope}
-            pair={pair}
-            pairs={pairs}
-            open={open}
-            inspect={(key) => {
-              heading.current?.focus({ preventScroll: true })
-              inspect(key)
-            }}
-          />
-        </ReceiptList>
-        {!count && (
+        {!ruleMode && !projectConflict && (
+          <MapWaits project={p} scope={scope} pair={pair} pairs={pairs} open={rowActions.open} />
+        )}
+        {!ruleMode && (
+          <ReceiptList detail={!!pair}>
+            <ConnectionRows
+              key={JSON.stringify([scope?.mission.id, revealMessage])}
+              revealMessage={revealMessage}
+              p={p}
+              scope={scope}
+              pair={pair}
+              pairs={pairs}
+              context={context}
+              {...rowActions}
+            />
+          </ReceiptList>
+        )}
+        {!ruleMode && !count && (
           <div className="mi-empty">
-            <Network size={21} aria-hidden />
-            <strong>No visible connections</strong>
-            {!worker && <span>Select an agent to inspect its work and checkout.</span>}
+            {messageGuide ?? (
+              <>
+                <Network size={21} aria-hidden />
+                <strong>{messageEmpty ?? 'No visible connections'}</strong>
+                {messageEmpty ? (
+                  <span>Choose All messages to see the full history.</span>
+                ) : (
+                  !worker && <span>Select an agent to inspect its work and checkout.</span>
+                )}
+              </>
+            )}
           </div>
         )}
       </div>
+      {conversation && pair && (
+        <PairConversation
+          p={p}
+          scope={scope}
+          peers={peers}
+          pair={pair}
+          context={context}
+          open={open}
+          reviews={reviews}
+          clear={() => select()}
+          back={(destination) => {
+            back.current = destination
+            switchView(undefined)
+          }}
+        />
+      )}
     </aside>
   )
 }
