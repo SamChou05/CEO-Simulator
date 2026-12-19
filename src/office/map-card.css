@@ -1,4 +1,5 @@
 .map-card {
+  --card-color: var(--accent);
   position: relative;
   width: 100%;
   height: 100%;
@@ -9,6 +10,33 @@
   box-shadow:
     0 2px 3px light-dark(#2221390c, #05051040),
     0 5px 14px light-dark(#22213908, #05051030);
+}
+/* Keep the left edge for sender/label colors and the outer ring for
+   selection and warnings. Decoration never changes the card's hit area. */
+.map-card[data-emphasis='stripe']::after {
+  content: '';
+  position: absolute;
+  inset: 0 28% auto;
+  height: 4px;
+  background: var(--card-color);
+  border-radius: 0 0 5px 5px;
+  pointer-events: none;
+}
+.map-card[data-emphasis='fill'] {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--card-color) 14%, transparent), transparent 85%),
+    color-mix(in srgb, var(--card-color) 4%, var(--surface));
+}
+.map-card[data-emphasis='border'] {
+  border-color: var(--card-color);
+}
+.map-card[data-emphasis='border']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 13px;
+  box-shadow: inset 0 0 0 1px var(--card-color);
+  pointer-events: none;
 }
 .map-card[data-attention='true'] {
   border-color: light-dark(#eeac59, #ae7f44);
@@ -248,4 +276,123 @@
 }
 .map-card .map-card-task:has(+ .map-card-pause) {
   margin-right: 29px;
+}
+
+/* Keep assignment, status and unique IDs legible when the name moves up.
+   The paused badge remains alongside the assignment in its new row. */
+.map-card[data-heading='agent'] {
+  .map-card-focus {
+    position: relative;
+  }
+  .map-card-head {
+    order: -1;
+  }
+  .map-card-name strong {
+    font-size: 15px;
+    font-weight: 680;
+    color: var(--ink);
+  }
+  .map-card-task {
+    font-size: 13px;
+    font-weight: 520;
+    line-height: 16px;
+    color: var(--text);
+    letter-spacing: -0.12px;
+  }
+  .map-card-pause {
+    grid-row: 2;
+    top: 2px;
+  }
+}
+.map-card[data-heading='agent'][data-compact='true'] {
+  .map-card-name strong {
+    font-size: 13px;
+  }
+  .map-card-task {
+    font-size: 11.5px;
+    line-height: 14px;
+  }
+}
+.map-card-footer {
+  height: 34px;
+}
+.map-card[data-compact='true'] .map-card-footer {
+  height: 27px;
+}
+.map-card:has(.map-card-footer) .map-card-chat {
+  left: 5px;
+  width: auto;
+  background: var(--subtle);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.map-card:has(.map-card-footer) .map-card-chat:is(:hover, :focus-visible) {
+  background: var(--tint);
+  color: var(--active);
+}
+.map-card[data-compact='true']:has(.map-card-footer) .map-card-chat {
+  height: 24px;
+  bottom: 2px;
+  font-size: 11px;
+}
+
+/* Keep labels inside the existing footer. The assignment, identity, state
+   and warnings above it retain their original dimensions. */
+.map-card[data-stripe]::before {
+  position: absolute;
+  content: '';
+  inset: 22px auto 38px 2px;
+  background: var(--agent-accent);
+  width: 3px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.map-card-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: max-content;
+  max-width: 100%;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 14px;
+  color: color-mix(in srgb, var(--agent-accent) 73%, var(--ink));
+}
+.map-card-label span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-card-checkout:has(.map-card-label) {
+  position: relative;
+  padding-top: 14px;
+  line-height: 13px;
+}
+.map-card-checkout .map-card-label {
+  position: absolute;
+  top: 2px;
+  left: 13px;
+  max-width: calc(100% - 53px);
+}
+.map-card[data-compact='true'] .map-card-checkout:has(.map-card-label) {
+  padding-top: 12px;
+  .map-card-label {
+    top: 0;
+    left: 8px;
+    line-height: 12px;
+    max-width: calc(100% - 42px);
+  }
+}
+.map-card-footer:has(.map-card-label) {
+  display: flex;
+  padding: 0 38px 0 9px;
+  align-items: center;
+}
+.map-card:has(.map-card-footer .map-card-label) .map-card-chat {
+  width: 29px;
+  left: auto;
 }

@@ -1,21 +1,28 @@
-import { createContext, useContext } from 'react'
+import { createContext, memo, useContext, type CSSProperties } from 'react'
 import {
   CircleAlert,
   CirclePause,
   Crown,
   GitBranch,
   MessageSquare,
+  Tag,
   UserRound,
   UsersRound,
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
+import { fileDrop } from '../files/agentDrop'
 import { agentTag, type DisplayWorker } from '../agentLabel'
 import { modelHint, ModelHint } from './ModelHint'
+import { useMapLook } from './MapAppearance'
+import { MapCardLive, type ActivityViewer } from './MapCardLive'
+import { MapCardExchange, type CardExchange } from './MapCardExchange'
+import { accentStyle, senderColors, useMapAccents } from './mapAccents'
 import { workGate } from '../attention/workGate.mjs'
 import { missionWork, type MissionScope } from '../missions/scope'
 import { currentTask, priorityIssue, status, statuses } from '../model'
 import { accountLabels } from '../work/threadAccount'
 import type { Account, Panel, Project, Task, Worker } from '../types'
+import { cardAvatars, cardEmphasis, type CardSettings } from './mapCardSettings'
 import './map-card.css'
 
 type Props = {
@@ -24,12 +31,20 @@ type Props = {
   scope?: MissionScope
   selected: boolean
   compact?: boolean
-  onSelect: () => void
+  packed?: boolean
+  settings?: CardSettings
+  connection?: 'sender' | 'recipient' | 'cancel' | 'unavailable'
+  inspectorId?: string
+  exchange?: CardExchange
+  activity?: ActivityViewer
+  freeze?: () => void
+  onSelect: (worker: DisplayWorker, trigger?: HTMLButtonElement) => void
   open: (x: Panel) => void
 }
 
 type AccountLabel = { name?: string; problem?: string; description: string }
 export const MapAccounts = createContext<{
+  project?: Project
   accounts?: Account[]
   lookup?: (w: Worker) => AccountLabel
 }>({})
@@ -69,7 +84,7 @@ export function checkoutGroup(p: Project, w: Worker): Worker[] {
   ]
 }
 
-function missionLabel(scope: MissionScope, w: Worker, task?: Task) {
+export function missionLabel(scope: MissionScope, w: Worker, task?: Task) {
   if (!scope.participants.has(w.id)) return 'Outside mission'
   const work = missionWork(scope, w, task)
   if (work === 'task') {
@@ -87,15 +102,49 @@ export function mapPauseLabel(p: Project, w: Worker) {
   return [w.queuePaused && 'Queue paused', p.paused && 'Project paused'].filter(Boolean).join(' · ')
 }
 
-export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Props) {
-  const { accounts, lookup } = useContext(MapAccounts)
+export const MapCard = memo(function MapCard({
+  p,
+  w,
+  scope,
+  selected,
+  compact,
+  packed,
+  settings,
+  connection,
+  inspectorId,
+  exchange: latest,
+  activity,
+  freeze,
+  onSelect,
+  open,
+}: Props) {
+  const { accounts, lookup, project } = useContext(MapAccounts)
+  const look = { ...useMapLook(), ...settings }
+  const exchange = look.heading === 'exchange' ? latest : undefined
+  const { get, sender } = useMapAccents()
+  const accent = get(w.id)
+  const stripe = look.messageColor === 'sender' ? sender(w.id) : accent?.color
+  const style = stripe ? accentStyle(stripe) : undefined
+  const paint = settings?.color
+  const accentTitle = accent && ['Map label', accent.label, accent.color].filter(Boolean).join(' · ')
+  const chip = accent && (
+    <bdi className="map-card-label" title={accentTitle}>
+      <Tag size={11} aria-hidden />
+      <span dir="auto">{accent.label || accent.color}</span>
+    </bdi>
+  )
   const account = lookup?.(w)
   const label = w[agentTag]
   const identity = account?.description
   const task = currentTask(p, w)
   const mission = scope && missionLabel(scope, w, task)
-  const stage = mission && !compact && <b title={mission}>{mission}</b>
+  const stage = mission && (!compact || packed) && <b title={mission}>{mission}</b>
   const state = status(p, w)
+  const running =
+    look.heading === 'live' &&
+    activity &&
+    (p.demo ? state === 'working' : !!w.run) &&
+    activity.workers.includes(w)
   const gate = workGate(p, task)
   const issue =
     priorityIssue(p.issues.filter((i) => i.worker === w.id)) ?? (gate?.direct ? gate.issue : undefined)
@@ -111,11 +160,14 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
   const branch = (isolated ? w.branch : p.branch) || 'No branch'
   const sharing = group.length > 1 ? 'shared ×' + group.length : isolated ? 'isolated' : 'solo'
   const textOnly = w.provider === 'claude'
+  const showCheckout = look.checkout || textOnly
+  const heading = look.heading === 'role' && w.role ? w.role : title
   const checkout = textOnly
     ? 'Text only · No checkout or tools'
     : [branch, sharing, ...group.slice(1).map((peer) => peer.name)].join(' · ')
   const hint = modelHint(p, w, accounts)
   const details = [
+    heading !== title && heading,
     title,
     mission,
     w.lead && 'Team lead',
@@ -125,14 +177,30 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
     hint?.label,
     issue?.title,
     checkout,
+    accentTitle,
   ]
     .filter(Boolean)
     .join(' · ')
   const conversation = 'Open ' + w.name + ' conversation'
+  const action =
+    connection === 'cancel'
+      ? 'Cancel connection for '
+      : connection === 'unavailable'
+        ? 'Unavailable for connections · '
+        : connection
+          ? 'Choose ' + connection + ' '
+          : 'Focus '
 
   return (
     <div
       className="map-card"
+      {...(inspectorId && !connection ? fileDrop(project ?? p, w.id) : {})}
+      style={paint ? ({ ...style, '--card-color': senderColors[paint] } as CSSProperties) : style}
+      data-stripe={stripe}
+      data-emphasis={cardEmphasis(settings)}
+      data-heading={look.heading}
+      data-map-grid={look.grid}
+      data-map-tone={look.tone}
       data-compact={compact}
       data-selected={selected}
       data-status={p.activityStale || paused ? 'idle' : state}
@@ -141,22 +209,36 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
       <button
         type="button"
         className="map-card-focus"
-        aria-label={'Focus ' + w.name}
-        aria-description={details}
-        aria-pressed={selected}
-        title={w.name + ' · ' + details}
-        onClick={onSelect}
+        aria-label={action + w.name}
+        aria-controls={inspectorId}
+        aria-description={
+          inspectorId ? 'Enter opens the inspector. Escape returns here. ' + details : details
+        }
+        aria-pressed={connection ? undefined : selected}
+        aria-disabled={connection === 'unavailable' || undefined}
+        tabIndex={connection === 'unavailable' ? -1 : undefined}
+        title={(connection ? action : '') + w.name + ' · ' + details}
+        onClick={(event) => onSelect(w, inspectorId && event.detail === 0 ? event.currentTarget : undefined)}
       >
-        <span className="map-card-task" dir="auto">
-          {title}
-        </span>
+        {!exchange && !running && (
+          <span className="map-card-task" dir="auto">
+            {heading}
+          </span>
+        )}
         {queue && (
           <span className="map-card-pause" title={queue} aria-hidden>
             <CirclePause size={15} />
           </span>
         )}
         <span className="map-card-head">
-          <Avatar skin={w.skin} size={compact ? 32 : 38} model={hint?.model} />
+          {look.avatars && (
+            <Avatar
+              skin={settings?.avatar ? cardAvatars[settings.avatar] : w.skin}
+              size={compact ? 32 : 38}
+              model={look.model ? hint?.model : undefined}
+              effort={look.model ? hint?.effort : undefined}
+            />
+          )}
           <span className="map-card-identity">
             <span className="map-card-name" title={w.name}>
               <strong dir="auto">{label?.name ?? w.name}</strong>
@@ -175,36 +257,47 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
             </span>
           </span>
         </span>
-        {account && (
+        {account && (look.account || account.problem) && (
           <span className="map-card-account" title={identity} data-warning={!!account.problem}>
             <UserRound size={12} aria-hidden />
             {account.name && <bdi>{account.name}</bdi>}
             {account.problem && <span>{account.problem}</span>}
           </span>
         )}
-        {hint && <ModelHint hint={hint} />}
-        <span className="map-card-checkout" title={checkout}>
-          {textOnly ? (
-            <>
-              <MessageSquare size={13} aria-hidden />
-              <span>Text only</span>
-            </>
-          ) : (
-            <>
-              <GitBranch size={13} aria-hidden />
-              <span>{branch}</span>
-              {compact
-                ? group.length > 1 && (
-                    <>
-                      <UsersRound size={12} aria-hidden />
-                      {group.length}
-                    </>
-                  )
-                : ' · ' + sharing}
-            </>
-          )}
-        </span>
+        {look.model && hint && <ModelHint hint={hint} />}
+        {showCheckout ? (
+          <span className="map-card-checkout" title={checkout}>
+            {chip}
+            {textOnly ? (
+              <>
+                <MessageSquare size={13} aria-hidden />
+                <span>Text only</span>
+              </>
+            ) : (
+              <>
+                <GitBranch size={13} aria-hidden />
+                <span>{branch}</span>
+                {compact
+                  ? group.length > 1 && (
+                      <>
+                        <UsersRound size={12} aria-hidden />
+                        {group.length}
+                      </>
+                    )
+                  : ' · ' + sharing}
+              </>
+            )}
+          </span>
+        ) : (
+          <span aria-hidden className="map-card-footer">
+            {chip}
+          </span>
+        )}
       </button>
+      {running && <MapCardLive p={p} w={w} title={title} viewer={activity} />}
+      {exchange && (
+        <MapCardExchange key={exchange.frame.token} exchange={exchange} open={open} freeze={freeze} />
+      )}
       <button
         type="button"
         className="map-card-chat"
@@ -213,7 +306,8 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
         onClick={() => open({ kind: 'thread', id: w.id })}
       >
         <MessageSquare size={15} aria-hidden />
+        {!showCheckout && !accent && 'Chat'}
       </button>
     </div>
   )
-}
+})

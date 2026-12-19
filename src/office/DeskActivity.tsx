@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Activity, ArrowRight, FilePenLine, MessageSquare, SquareTerminal, X } from 'lucide-react'
 import type { Panel, Project, Worker } from '../types'
+import { DeskCode } from './DeskCode'
 import { recentEvents } from './observations'
 import { turnActivity } from './TurnActivity'
 import './desk-activity.css'
@@ -80,7 +81,7 @@ export function DeskActivity({ project, workers, initial, relation, close, open 
               className="desk-activity-scroll"
               role="region"
               aria-label="Activity details"
-              tabIndex={turn.groups.length ? 0 : undefined}
+              tabIndex={0}
             >
               {turn.groups.length > 0 && (
                 <>
@@ -98,6 +99,14 @@ export function DeskActivity({ project, workers, initial, relation, close, open 
                   </ul>
                 </>
               )}
+              <DeskCode
+                project={project}
+                worker={worker}
+                changes={() => {
+                  dismiss()
+                  open({ kind: 'git', worker: worker.id })
+                }}
+              />
               <h3>{project.demo ? 'Simulated' : 'Recent'} thread events</h3>
               {events.length ? (
                 <>

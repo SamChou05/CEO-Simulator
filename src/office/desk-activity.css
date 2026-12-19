@@ -221,3 +221,104 @@
     padding-block: 6px;
   }
 }
+
+.desk-activity:has(.desk-code) {
+  width: min(460px, calc(100vw - 28px));
+}
+.desk-code {
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--subtle);
+  overflow: hidden;
+}
+.desk-code figure {
+  margin: 0;
+}
+.desk-code figcaption,
+.desk-code button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 10px;
+}
+.desk-code figcaption {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.desk-activity .desk-code time {
+  max-width: unset;
+}
+.desk-code figure > small {
+  display: block;
+  margin: -4px 10px 6px;
+  color: var(--secondary);
+  font-size: 11px;
+}
+@media (max-width: 410px) {
+  .desk-activity .desk-code time {
+    flex-basis: 100%;
+    text-align: left;
+    padding-left: 21px;
+  }
+}
+.desk-code pre {
+  margin: 0;
+  padding-block: 5px;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  tab-size: 2;
+  border-block: 1px solid var(--line);
+  background: var(--surface);
+}
+.desk-code code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  font:
+    var(--code-font-size, 12px) / 1.65 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+}
+.desk-code code span {
+  display: block;
+  min-height: 1lh;
+  padding: 0 10px;
+}
+.desk-code [data-tone='header'] {
+  color: var(--secondary);
+}
+.desk-code [data-tone='add'] {
+  background: light-dark(#e5f8ed, #16362c);
+  color: light-dark(#116248, #95ebc4);
+}
+.desk-code [data-tone='remove'] {
+  background: light-dark(#ffeaec, #44232c);
+  color: light-dark(#a7273c, #ffabb5);
+}
+.desk-code button {
+  text-align: left;
+  width: 100%;
+  color: var(--active);
+  gap: 9px;
+  font-weight: 600;
+}
+.desk-code button span {
+  flex: 1;
+}
+.desk-code button small {
+  display: block;
+  font-weight: 400;
+  font-size: 12px;
+  margin-top: 2px;
+  color: var(--secondary);
+}
+.desk-code button:hover {
+  background: var(--hover);
+}
+.desk-code :is(pre, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}

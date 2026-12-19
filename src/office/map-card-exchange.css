@@ -1,0 +1,105 @@
+.map-card:has(.map-card-action) {
+  display: flex;
+  flex-direction: column;
+  --map-card-rows: 1fr;
+}
+.team-map-node .map-card:has(.map-card-action) .map-card-focus {
+  flex: 1 0 auto;
+  height: auto;
+  padding-top: 0;
+  grid-template-rows: 1fr;
+}
+.map-card:has(.map-card-action) .map-card-pause {
+  top: 16px;
+  right: 6px;
+}
+.map-card-action {
+  order: -1;
+  flex: 1 0 auto;
+  margin: 14px 6px 0;
+  padding-inline: 5px;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 17px;
+  font-weight: 600;
+  text-align: start;
+}
+.map-card-action:is(:hover, :focus-visible) {
+  background: var(--tint);
+}
+.map-card-action > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--active);
+  font-weight: 570;
+}
+.map-card-action > span[data-sender] {
+  color: color-mix(in srgb, var(--agent-accent) 82%, var(--ink));
+}
+.map-card-action bdi {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.map-card-action svg {
+  flex: none;
+}
+.map-card-action small {
+  color: var(--secondary);
+  font-weight: 520;
+  font-size: 11px;
+  margin-left: auto;
+}
+.map-card-action[data-warning='true'] small {
+  color: light-dark(#935013, #ffc780);
+}
+.map-card[data-compact='true'] .map-card-action {
+  margin: 14px 4px 0;
+  line-height: 14px;
+  font-size: 12px;
+}
+.map-card[data-compact='true'] .map-card-action > span {
+  font-size: 11px;
+  line-height: 14px;
+  gap: 2px;
+}
+.map-card[data-compact='true'] .map-card-action small {
+  font-size: 10px;
+}
+.map-card[data-compact='true'] .map-card-action bdi > span {
+  display: none;
+}
+.map-card:has(.map-card-pause) .map-card-action {
+  margin-right: 21px;
+}
+/* Use the spare line on cards without metadata. Full-sized cards also
+   have room for two short lines alongside one account or model row. */
+.map-card:not(:has(.model-hint, .map-card-account)) .map-card-exchange > bdi,
+.map-card:not([data-compact='true']):not(:has(.model-hint):has(.map-card-account)) .map-card-exchange > bdi {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  max-height: 2lh;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.map-card:has(.model-hint, .map-card-account) .map-card-exchange > bdi {
+  line-height: 14px;
+  font-size: 12px;
+}
+
+.map-card-live[data-operation] > span {
+  color: light-dark(#11795f, #76dec4);
+}
+.map-card-live[data-operation='message'] > span {
+  color: var(--active);
+}
+.map-card-live small {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
