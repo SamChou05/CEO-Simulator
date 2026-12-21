@@ -36,7 +36,9 @@ import type { Action, Issue, Project, Worker, WorkspaceCapacity } from '../types
 import { assignments, capacity, decisionRows, missionProgress, reviewActivity, type Row } from './summary.mjs'
 import { cardPeers } from './cardPeers'
 import { workSignals } from './waits.mjs'
+import { AtAGlance } from './AtAGlance'
 import { GitHubChanges } from './githubChanges'
+import { DuplicateWork } from './DuplicateWork'
 import { ResultHandoffs } from './ResultHandoffs'
 import { TurnBudgets } from './TurnBudgets'
 import { WorkspaceTurns } from './WorkspaceTurns'
@@ -457,6 +459,9 @@ export function Overview({ projects, go, nav, capacity, act, snapshot }: Props) 
   const alerts = [...interruptions, ...signals.filter((row) => !row.routine)]
   return (
     <div className="ov" key={storageKey}>
+      {!!real.length && (
+        <AtAGlance projects={real} tags={tags} priority={[...decisions, ...alerts]} go={go} />
+      )}
       {decisions.length || alerts.length ? (
         <div className="ov-priority">
           <Priorities tags={tags} rows={decisions} go={go} decisionProjects={visible} />
@@ -467,6 +472,7 @@ export function Overview({ projects, go, nav, capacity, act, snapshot }: Props) 
           <CircleCheck size={17} /> No open decisions or urgent work
         </div>
       )}
+      <DuplicateWork projects={real} tags={tags} go={go} />
       <ResultHandoffs snapshot={snapshot} projects={visible} go={go} priorities={[...decisions, ...alerts]} />
       {capacity && real.length > 0 && (
         <WorkspaceTurns capacity={capacity} waiting={workspaceWaiting(real)} act={act} />

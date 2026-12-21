@@ -94,6 +94,7 @@ test('phone navigation reaches the activity sidebar by touch, keyboard and quick
   // List opens by default on a phone. No shortcuts or zoom required.
   await open.tap()
   await fits(page.getByRole('dialog', { name: 'Workspace navigation' }))
+  await button('More').tap()
   await fits(sidebar)
   await sidebar.tap()
   await fits(hide)

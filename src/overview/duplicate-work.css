@@ -1,0 +1,60 @@
+.ov-duplicate {
+  border-top: 1px solid var(--line);
+  padding: 8px var(--ov-gap) 12px;
+}
+.ov-duplicate .ov-meta button {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--active);
+  margin-left: auto;
+  min-height: 30px;
+  font-weight: 550;
+}
+.ov-duplicate .ov-meta button:hover {
+  text-decoration: underline;
+}
+.ov-duplicate-path {
+  overflow-wrap: anywhere;
+  margin-bottom: 5px;
+}
+.ov-duplicate-path code {
+  font-size: 12px;
+}
+.ov-duplicate-path summary {
+  color: var(--active);
+  cursor: pointer;
+  font-size: 12px;
+  padding-block: 5px;
+}
+.ov-duplicate-tasks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 5px;
+}
+.ov-duplicate-tasks button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 15px;
+  gap: 2px 8px;
+  align-content: start;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--subtle);
+  text-align: left;
+}
+.ov-duplicate-tasks svg {
+  grid-row: 1 / 3;
+  grid-column: 2;
+  align-self: center;
+  color: var(--muted);
+}
+.ov-duplicate-tasks button:hover {
+  color: var(--active);
+  background: var(--hover);
+}
+@container overview (max-width: 520px) {
+  .ov-duplicate-tasks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

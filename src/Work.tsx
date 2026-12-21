@@ -1,8 +1,9 @@
+import { onDemand } from './onDemand'
 import { agentLabels } from './agentLabel'
 import { projectTags } from './projectLabels'
 import { ProjectName } from './ProjectName'
 import { ScheduledInbox, type ScheduledReview } from './missions/ScheduledInbox'
-import { lazy, Suspense, useMemo, useState, useLayoutEffect, useRef } from 'react'
+import { useMemo, useState, useLayoutEffect, useRef } from 'react'
 import { arrange, type WorkspacePrefs, type ViewFilters } from './preferences'
 import { RunPicker } from './missions/RunPicker'
 import { runSelection, type RunRef } from './missions/runSelection'
@@ -31,6 +32,7 @@ import {
   ArrowRight,
   ChevronRight,
   Search,
+  Star,
   CornerDownRight,
   Crown,
   UserRoundPlus,
@@ -50,6 +52,8 @@ import {
 import { Avatar } from './Avatar'
 import { Pill } from './Office'
 import { deliveryLabel, deliveryState } from './messageDelivery'
+import { useMessageStars } from './messageStars'
+import { uniqueById } from './records'
 import './message-exchange.css'
 import './work/task-reviews.css'
 import { ThreadOperations, turnActivity } from './office/TurnActivity'
@@ -70,7 +74,10 @@ import './office/thread-list.css'
 import { turnAccounts } from './TurnSettings'
 import { threadAccounts } from './work/threadAccount'
 import './work/thread-account.css'
-const Overview = lazy(() => import('./overview/Overview').then((module) => ({ default: module.Overview })))
+const Overview = onDemand(
+  async () => ({ default: (await import('./overview/Overview')).Overview }),
+  'Opening overview…',
+)
 
 export const projectPages = ['office', 'map', 'list'] as const
 export function isProjectPage(page: string | null): page is (typeof projectPages)[number] {
@@ -337,6 +344,7 @@ const receiptIcons = {
 }
 function MessageItem({
   p,
+  starred,
   identity,
   m,
   sender,
@@ -348,7 +356,11 @@ function MessageItem({
   caption,
   hold,
   preview,
-}: ReturnType<typeof messageRows>[number] & { go: Go; identity?: { name: string; tag: string } }) {
+}: ReturnType<typeof messageRows>[number] & {
+  go: Go
+  starred: boolean
+  identity?: { name: string; tag: string }
+}) {
   const projectName = identity ? identity.name + ' · ' + identity.tag : p.name
   const state = deliveryState(m)
   const Icon = hold ? Clock3 : receiptIcons[state]
@@ -363,6 +375,16 @@ function MessageItem({
       )}
       <div className="grow" style={{ flexBasis: '12rem' }}>
         <strong className="inline" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+          {starred && (
+            <Star
+              size={13}
+              role="img"
+              aria-label="Starred"
+              color="var(--active)"
+              fill="var(--active)"
+              style={{ flexShrink: 0 }}
+            />
+          )}
           <bdi>{from}</bdi>
           <ArrowRight size={14} aria-label="to" role="img" style={{ flexShrink: 0 }} />
           <bdi>{to}</bdi>
@@ -748,6 +770,7 @@ export function Work({
   // Share the full project roster (including archived names) with Messages.
   // Keep ambiguous records in the row data so receipt checks still see them.
   const peers = messageRosters(project.set)
+  const stars = useMessageStars()
   const set =
     page === 'messages'
       ? project.set
@@ -785,7 +808,7 @@ export function Work({
     page === 'inbox'
       ? ['Open', 'Resolved']
       : page === 'messages'
-        ? ['All', 'Questions', 'Handoffs', 'Awaiting action']
+        ? ['All', 'Questions', 'Handoffs', 'Awaiting action', 'Starred']
         : page === 'tasks'
           ? ['All', 'Open', 'Needs action', 'Queued', 'Waiting', 'Blocked', 'Completed']
           : page === 'list'
@@ -947,10 +970,14 @@ export function Work({
         const tag = tags.get(id)
         if (tag) labels.set(id, { name, tag })
       }
-      return messageRows(set, projection, peers).map((row) => (
+      const valid = new Set(uniqueById(projects).map((project) => project.id))
+      const matchesStar = (p: Project, m: Project['messages'][number]) =>
+        valid.has(p.id) && stars.matches(p, m)
+      return messageRows(set, { ...projection, matchesStar }, peers).map((row) => (
         <MessageItem
           key={JSON.stringify([row.p.id, row.m.id])}
           {...row}
+          starred={matchesStar(row.p, row.m)}
           identity={labels.get(row.p.id)}
           go={go}
         />
@@ -990,6 +1017,8 @@ export function Work({
     const otherProjects = !!selectedRuns?.size && !set.some((p) => selectedRuns.has(p.id))
     const showProjects = !!unavailable || otherProjects
     if (!showProjects && selectedRuns?.size !== 0) {
+      if (page === 'messages' && filter === 'Starred' && !query && !selectedRuns && !agent.agent)
+        return 'No starred messages here. Open a receipt and choose the star to save it in this browser.'
       return query || selectedRuns ? 'No matches found.' : 'Nothing here yet.'
     }
     return (
@@ -1029,22 +1058,14 @@ export function Work({
       <div className="work-inner">
         {page === 'overview' ? (
           <PanelBoundary close={() => nav('office')}>
-            <Suspense
-              fallback={
-                <div role="status" className="blank">
-                  Opening overview…
-                </div>
-              }
-            >
-              <Overview
-                snapshot={snapshot}
-                projects={projects}
-                go={go}
-                nav={nav}
-                capacity={capacity}
-                act={act}
-              />
-            </Suspense>
+            <Overview
+              snapshot={snapshot}
+              projects={projects}
+              go={go}
+              nav={nav}
+              capacity={capacity}
+              act={act}
+            />
           </PanelBoundary>
         ) : (
           <>
@@ -1057,13 +1078,22 @@ export function Work({
                   <button
                     key={f}
                     aria-pressed={f === filter}
+                    aria-label={f === 'Starred' ? f : undefined}
+                    title={f === 'Starred' ? 'Starred messages' : undefined}
                     className={f === filter ? 'chosen' : ''}
                     onClick={() => {
                       setFilter(f)
                       if (page === 'list') setRosterStatus('')
                     }}
                   >
-                    {f}
+                    {f === 'Starred' ? (
+                      <span className="message-star-filter">
+                        <Star size={14} aria-hidden fill={f === filter ? 'currentColor' : 'none'} />
+                        <span>{f}</span>
+                      </span>
+                    ) : (
+                      f
+                    )}
                   </button>
                 ))}
               </div>

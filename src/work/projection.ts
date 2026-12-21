@@ -13,6 +13,7 @@ import type { Log, Message, Project, Task, Worker } from '../types'
 import { orderedTasks, subtaskProgress, taskContext } from './tasks'
 
 type Filters = {
+  matchesStar?: (p: Project, m: Message) => boolean
   query: string
   filter: string
   matchesAgent: (p: Project, ...ids: (string | undefined)[]) => boolean
@@ -123,11 +124,11 @@ export function messageRosters(projects: Project[]) {
 
 export function messageRows(
   projects: Project[],
-  { query, filter, matchesAgent, selectedRuns }: Filters,
+  { query, filter, matchesAgent, selectedRuns, matchesStar }: Filters,
   rosters = messageRosters(projects),
 ) {
   const matches = matchQuery(query)
-  const kind = ['All', 'Awaiting action'].includes(filter) ? undefined : filter.toLowerCase()
+  const kind = ['All', 'Awaiting action', 'Starred'].includes(filter) ? undefined : filter.toLowerCase()
   const rows: {
     p: Project
     m: Message
@@ -152,6 +153,7 @@ export function messageRows(
       if (!matchesAgent(p, m.to, m.from)) continue
       if (kind !== undefined && m.kind + 's' !== kind) continue
       if (filter === 'Awaiting action' && (m.state === 'acted' || m.dismissed)) continue
+      if (filter === 'Starred' && !matchesStar?.(p, m)) continue
       const mission = names.get(sources?.get(m.id) ?? '')
       const links = lookup(m)
       if (!links) continue

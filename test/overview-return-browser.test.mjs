@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'
@@ -131,7 +132,7 @@ test('Overview returns to the last project view even with the sidebar hidden', a
   await activity.click()
   assert.deepEqual(historyReads, [])
   await page.getByTitle('Show sidebar').click()
-  await button('Activity').click()
+  await (await workspaceLink(page, 'Activity')).click()
   for (const p of [north, south, third])
     await page.getByText('Archive for ' + p.id, { exact: true }).waitFor()
   assert.deepEqual(historyReads.slice().sort(), ['north', 'south', 'third'])

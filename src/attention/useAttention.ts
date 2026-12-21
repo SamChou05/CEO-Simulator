@@ -24,7 +24,7 @@ export function useWakeAt(wakeAt: number) {
 
 /** Mount with the current projects, including those whose folders are collapsed. */
 export function useAttention(projects: Project[]) {
-  const { text, setText, temporary } = useLocalText('relay:attention:threads:v1')
+  const { text, setText, updateText, temporary } = useLocalText('relay:attention:threads:v1')
   const saved = useMemo(() => readQuiet(text), [text])
   const { quiet, required, urgent, keep, wakeAt } = attentionState(projects, saved, Date.now())
   const write = (records: Quiet[]) => setText(records.length ? JSON.stringify(records) : '')
@@ -51,6 +51,21 @@ export function useAttention(projects: Project[]) {
 
   return {
     temporary,
+    settleBatch(rows: { project: Project; worker: Worker }[]) {
+      const now = Date.now()
+      updateText((latest) => {
+        const records = readQuiet(latest)
+        const hidden = new Set(records.map((q) => JSON.stringify([q.project, q.worker])))
+        for (const { project, worker } of rows) {
+          const key = threadKey(project, worker.id)
+          if (required.has(key) || hidden.has(key) || worker.archived || worker.run || project.activityStale)
+            continue
+          records.push(quietThread(project, worker, null, now))
+          hidden.add(key)
+        }
+        return records.length ? JSON.stringify(records) : ''
+      })
+    },
     urgent,
     quiet,
     reason: (p: Project, w: Worker) => required.get(threadKey(p, w.id)),
