@@ -1,17 +1,20 @@
+import { validNavigation, interfaceFonts, corners } from './workspaceAppearance'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useLocalText } from './localDrafts'
-import { changes, mergePreferences } from './preferenceChanges'
+import { changes, mergePreferences, normalizePinOrder } from './preferenceChanges'
+import { validAccent } from './customAccent'
+import {
+  colors,
+  layoutColors,
+  paletteChoice,
+  workspaceTones,
+  type WorkspaceColors,
+  type Hue,
+} from './workspaceColors'
 import type { Project, Worker } from './types'
 import type { Page } from './Work'
 
-export const colors = {
-  Violet: ['#6755e7', '#ae9cff'],
-  Blue: ['#3064d7', '#87b1ff'],
-  Teal: ['#087f75', '#69d9c5'],
-  Rose: ['#bf3874', '#f99ec7'],
-  Orange: ['#c05214', '#ffac78'],
-  Graphite: ['#424558', '#c2c5db'],
-}
+export { colors, type Hue } from './workspaceColors'
 export const bindings = {
   palette: ['Search and run commands', 'mod+k'],
   task: ['New task', 'mod+shift+k'],
@@ -44,18 +47,22 @@ export const bindings = {
   tasks: ['Go to tasks', ''],
   messages: ['Go to messages', ''],
   activity: ['Go to activity', ''],
+  connect: ['Connect agents', ''],
   lastThread: ['Last other thread', 'mod+shift+1'],
+  nextAgent: ['Next agent needing you', 'mod+shift+8'],
+  savedPrompts: ['Saved prompts', ''],
 } as const
 export type Command = keyof typeof bindings
 export const commands = Object.keys(bindings) as Command[]
-export type Hue = keyof typeof colors
 export type ProjectView = {
   tool?: Command
+  shortcuts?: string[]
   label?: string
   group?: string
   color?: Hue
   pin?: boolean
   pins?: string[]
+  pinOrder?: string[]
   collapsed?: boolean
   order?: string[]
   hiddenLayers?: string[]
@@ -70,20 +77,45 @@ export type ViewFilters = {
   agentProject?: string
 }
 export type SavedView = ViewFilters & { id: string; name: string; page: Page }
-export type Prefs = {
+// Empty values leave each reader's original desktop and mobile sizes intact.
+export const readingSizes = {
+  small: { label: 'Small', chat: '12px', code: '11px' },
+  default: { label: 'Default', chat: '', code: '' },
+  large: { label: 'Large', chat: '15px', code: '14px' },
+  larger: { label: 'Larger', chat: '17px', code: '16px' },
+}
+type ReadingSize = keyof typeof readingSizes
+export const validReadingSize = (size: unknown): size is ReadingSize =>
+  typeof size === 'string' && Object.hasOwn(readingSizes, size)
+
+export type Prefs = WorkspaceColors & {
   foldedGroups?: string[]
   savedViews: SavedView[]
   theme: 'dark' | 'light' | 'system'
-  color: Hue
   start: Page | 'last'
+  uiMode: 'simple' | 'full'
   density: 'comfortable' | 'compact'
+  chatTextSize: ReadingSize
+  codeTextSize: ReadingSize
   sort: 'manual' | 'recent' | 'name' | 'status'
   motion: boolean
   room: 'auto' | 'day' | 'night' | 'plain'
   labels: 'task' | 'role' | 'both'
   send: 'enter' | 'mod'
   dock: boolean
+  chatSide: 'left' | 'right'
   showDemo: boolean
+  composerPosition: 'bottom' | 'center' | 'top'
+  composerTools: boolean
+  hiddenNav: string[]
+  mainChat: boolean
+  threadSidebar: boolean
+  threadOrder: 'recent' | 'oldest' | 'attention'
+  threadDetail: 'status' | 'task' | 'account' | 'checkout'
+  reopenChat: boolean
+  interfaceFont: (typeof interfaceFonts)[number]
+  corners: (typeof corners)[number]
+  sidebarSide: 'left' | 'right'
   sidebar?: boolean
   feed?: boolean
   sidebarWidth?: number
@@ -94,16 +126,34 @@ export type Prefs = {
 export const defaults: Prefs = {
   theme: 'light',
   color: 'Violet',
+  palette: 'Classic',
+  accentOverride: undefined,
+  customAccent: undefined,
   start: 'last',
+  uiMode: 'full',
   density: 'comfortable',
+  chatTextSize: 'default',
+  codeTextSize: 'default',
   sort: 'manual',
   motion: true,
   room: 'auto',
   labels: 'task',
   savedViews: [],
   dock: true,
+  chatSide: 'right',
   send: 'enter',
   showDemo: true,
+  interfaceFont: 'default',
+  corners: 'default',
+  sidebarSide: 'left',
+  composerPosition: 'bottom',
+  composerTools: false,
+  hiddenNav: [],
+  mainChat: false,
+  threadSidebar: false,
+  threadOrder: 'recent',
+  threadDetail: 'status',
+  reopenChat: false,
   projectViews: {},
   keys: {},
 }
@@ -119,7 +169,7 @@ export function read<T>(key: string, fallback: T): T {
 export function shortcut(prefs: Prefs, id: Command) {
   // Users could already have assigned this new default to another command.
   if (
-    id === 'lastThread' &&
+    (id === 'lastThread' || id === 'nextAgent') &&
     prefs.keys[id] === undefined &&
     commands.some((other) => prefs.keys[other] === bindings[id][1])
   )
@@ -127,7 +177,7 @@ export function shortcut(prefs: Prefs, id: Command) {
   return prefs.keys[id] ?? bindings[id][1]
 }
 export function displayKey(value: string) {
-  if (!value) return ''
+  if (!value || typeof value !== 'string') return ''
   return value
     .split('+')
     .map((v) =>
@@ -166,13 +216,44 @@ function readSettings() {
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return
     const mirror = localStorage.getItem('relay:send') === 'mod' ? 'mod' : 'enter'
     const prefs: Prefs = { ...defaults, send: mirror, ...stored }
+    Object.assign(prefs, layoutColors(prefs))
+    if (!validAccent(prefs.customAccent)) delete prefs.customAccent
+    if (!['bottom', 'center', 'top'].includes(prefs.composerPosition)) prefs.composerPosition = 'bottom'
+    prefs.composerTools = prefs.composerTools === true
+    if (!validNavigation(prefs.hiddenNav)) prefs.hiddenNav = []
+    if (!interfaceFonts.includes(prefs.interfaceFont)) prefs.interfaceFont = 'default'
+    if (!corners.includes(prefs.corners)) prefs.corners = 'default'
+    if (prefs.sidebarSide !== 'right') prefs.sidebarSide = 'left'
+    prefs.mainChat = prefs.mainChat === true
+    prefs.threadSidebar = prefs.threadSidebar === true
+    prefs.reopenChat = prefs.reopenChat === true
+    if (!['recent', 'oldest', 'attention'].includes(prefs.threadOrder)) prefs.threadOrder = 'recent'
+    if (!['status', 'task', 'account', 'checkout'].includes(prefs.threadDetail)) prefs.threadDetail = 'status'
+    if (prefs.uiMode !== 'simple') prefs.uiMode = defaults.uiMode
+    if (!validReadingSize(prefs.chatTextSize)) prefs.chatTextSize = 'default'
+    if (!validReadingSize(prefs.codeTextSize)) prefs.codeTextSize = 'default'
+    if (prefs.chatSide !== 'left') prefs.chatSide = 'right'
     if (
       !prefs.keys ||
       !prefs.projectViews ||
+      typeof prefs.projectViews !== 'object' ||
+      Array.isArray(prefs.projectViews) ||
       !Array.isArray(prefs.savedViews) ||
       !Object.hasOwn(colors, prefs.color)
     )
       return
+    // The sidebar, pin strip and Quick search share these lists. Ignore a
+    // damaged list without losing valid pins or metadata in other projects.
+    for (const view of Object.values(prefs.projectViews)) {
+      if (!view || typeof view !== 'object' || Array.isArray(view)) return
+      for (const key of ['pins', 'order', 'shortcuts'] as const) {
+        const list = view[key]
+        if (list === undefined) continue
+        if (!Array.isArray(list)) delete view[key]
+        else view[key] = list.filter((id) => typeof id === 'string' && !!id.trim())
+      }
+      normalizePinOrder(view)
+    }
     return { prefs, mirror }
   } catch {
     // Never replace inaccessible settings with this tab's defaults.
@@ -193,6 +274,9 @@ export function useSettings() {
     const { saved, local } = memory.current
     const base = stored?.prefs ?? saved
     const latest = saved === local ? base : mergePreferences(base, saved, changes(saved, local))
+    // A preset click changes the surface. Resolve its accent against the
+    // latest selection in case another tab just picked an override.
+    if (patch?.palette && !('color' in patch)) patch = { ...patch, ...paletteChoice(latest, patch.palette) }
     const next = patch ? mergePreferences(latest, prefs, patch, direct) : latest
     let persisted = !!stored && !patch && saved === local
     if (patch && stored) {
@@ -238,21 +322,49 @@ export function useSettings() {
   useLayoutEffect(() => {
     const root = document.documentElement
     root.dataset.theme = theme
+    root.dataset.interfaceFont = prefs.interfaceFont
+    root.dataset.corners = prefs.corners
+    root.dataset.sidebar = prefs.sidebarSide
+    root.dataset.uiMode = prefs.uiMode
     root.dataset.density = prefs.density
     root.dataset.motion = prefs.motion ? 'on' : 'off'
-    root.style.setProperty('--accent', colors[prefs.color][theme === 'dark' ? 1 : 0])
-    root.style.setProperty('--primary', colors[prefs.color][0])
+    root.dataset.palette = prefs.palette ?? 'Classic'
+    const { accent, primary } = workspaceTones(prefs, theme === 'dark')
+    root.style.setProperty('--accent', accent)
+    root.style.setProperty('--primary', primary)
     root.style.setProperty('--side-size', prefs.sidebarWidth ? prefs.sidebarWidth + 'px' : 'var(--sidebar)')
     root.style.setProperty('--chat-size', (prefs.chatWidth || 430) + 'px')
+    root.style.setProperty('--chat-font-size', readingSizes[prefs.chatTextSize].chat)
+    root.style.setProperty('--code-font-size', readingSizes[prefs.codeTextSize].code)
   }, [prefs, theme])
+  const [history, remember] = useState<{ before: Partial<Prefs>; after: Partial<Prefs> }>()
+  const applyAppearance = (patch: Partial<Prefs>) => {
+    const pairs = Object.keys(patch) as (keyof Prefs)[]
+    const before = Object.fromEntries(pairs.map((key) => [key, prefs[key]]))
+    sync(patch)
+    remember({ before, after: patch })
+  }
+  // A manual edit or another tab may have changed a field since Apply.
+  const undoAppearance =
+    history &&
+    Object.entries(history.after).every(
+      ([key, value]) => JSON.stringify(prefs[key as keyof Prefs]) === JSON.stringify(value),
+    )
+      ? () => {
+          sync(history.before)
+          remember(undefined)
+        }
+      : undefined
   const update: Update = sync
   const view = (id: string, change: ProjectView) => sync({ projectViews: { [id]: change } }, true)
-  return { theme, prefs, update, view, unsaved: unsaved || send.temporary }
+  return { theme, prefs, update, view, applyAppearance, undoAppearance, unsaved: unsaved || send.temporary }
 }
 export type WorkspacePrefs = ReturnType<typeof useSettings>
 
 export function arrange(project: Project, prefs: Prefs): Worker[] {
   const view = prefs.projectViews[project.id] || {}
+  const pins = new Set(view.pins)
+  const pinOrder = view.pinOrder && new Map(view.pinOrder.map((id, i) => [id, i]))
   const rank = (w: Worker) =>
     project.issues.some((i) => !i.closed && i.worker === w.id)
       ? 0
@@ -272,8 +384,12 @@ export function arrange(project: Project, prefs: Prefs): Worker[] {
   return project.workers
     .filter((w) => !w.archived)
     .sort((a, b) => {
-      const pin = Number(!!view.pins?.includes(b.id)) - Number(!!view.pins?.includes(a.id))
+      const pin = Number(pins.has(b.id)) - Number(pins.has(a.id))
       if (pin) return pin
+      if (pinOrder && pins.has(a.id)) {
+        const diff = (pinOrder.get(a.id) ?? Infinity) - (pinOrder.get(b.id) ?? Infinity)
+        if (diff) return diff
+      }
       if (prefs.sort === 'name') return a.name.localeCompare(b.name)
       if (prefs.sort === 'recent') return (recent.get(b.id) ?? 0) - (recent.get(a.id) ?? 0)
       if (prefs.sort === 'status') return rank(a) - rank(b)

@@ -1,3 +1,12 @@
+.sidebar nav .nav-more {
+  color: var(--secondary);
+}
+.nav-more svg:last-child {
+  margin-left: auto;
+}
+.nav-more[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
 .projects .hidden-threads {
   position: sticky;
   z-index: 1;
@@ -134,7 +143,7 @@
 }
 
 /* Allow profile qualifiers and connection status to wrap, even in compact mode. */
-.sidebar .team .agent-main[data-profile] {
+.sidebar .team .agent-main:is([data-profile], [data-qualified]) {
   height: auto;
   flex-wrap: wrap;
   gap: 1px 5px;
@@ -142,7 +151,7 @@
   padding-left: 8px;
   outline-offset: -2px;
 }
-.team .agent-main[data-profile] > span {
+.team .agent-main:is([data-profile], [data-qualified]) > span {
   flex: 1;
   min-width: 0;
 }
@@ -159,7 +168,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.team .agent-main[data-profile] > small {
+.team .agent-main:is([data-profile], [data-qualified]) > :is(small, .tree-identity) {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -170,11 +179,17 @@
   font-size: 11px;
   line-height: 1.3;
 }
-.team .agent-main[data-profile] > small bdi {
+.team .agent-main:is([data-profile], [data-qualified]) > :is(small, .tree-identity) bdi {
   flex: 1;
 }
+.team .agent-main[data-qualified] > .tree-identity {
+  padding-inline-start: 29px;
+  white-space: normal;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
 /* The options trigger replaces the status dot on the first line. */
-.team .agent-main[data-profile] + .tree-menu {
+.team .agent-main:is([data-profile], [data-qualified]) + .tree-menu {
   top: 15px;
 }
 

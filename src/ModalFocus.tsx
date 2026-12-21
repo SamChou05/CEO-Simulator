@@ -3,6 +3,7 @@ import { agentLabel } from './agentLabel'
 import type { Panel, Project } from './types'
 
 const names: Record<string, string> = {
+  splitChats: 'Split chats',
   tools: 'Project tools',
   discover: 'Find Codex threads',
   incoming: 'Incoming context',
@@ -18,6 +19,7 @@ const names: Record<string, string> = {
   terminal: 'Terminal',
   preview: 'App preview',
   teams: 'Team templates',
+  templateRule: 'Review template rule',
   missions: 'Missions',
   usage: 'Usage and limits',
   attention: 'Attention center',
@@ -30,6 +32,7 @@ export function panelLabel(panel: Panel, project: Project) {
     const worker = project.workers.find((w) => w.id === panel.id)
     return worker ? 'Thread with ' + agentLabel(project.workers, worker) : 'Agent thread'
   }
+  if (panel.kind === 'worker' && panel.parentThread) return 'New subthread'
   if (panel.kind === 'worker' && panel.replyFork) return 'Fork from this reply'
   if (panel.kind === 'worker' && panel.importThread) return 'Import a thread'
   if (panel.kind === 'worker') return panel.id ? 'Edit agent' : 'Add agent'
@@ -37,7 +40,16 @@ export function panelLabel(panel: Panel, project: Project) {
     return panel.tab === 'producer' ? 'Code destinations' : 'Code prerequisites'
   if (panel.kind === 'brief' && panel.lookupEvent) return 'Brief lookup'
   if (panel.kind === 'task') return panel.id ? 'Task details' : 'New task'
-  if (panel.kind === 'message') return panel.id ? 'Message details' : 'New message'
+  if (panel.kind === 'message') {
+    if (panel.id) return 'Message details'
+    // Name the lazy-loading panel before its active heading is mounted.
+    if (panel.tab === 'rule')
+      return project.completionRules?.some((r) => r.from === panel.worker && r.to === panel.source)
+        ? 'Edit rule'
+        : 'New rule'
+    if (panel.tab === 'question' || panel.tab === 'handoff') return 'New ' + panel.tab
+    return 'New message'
+  }
   return names[panel.kind] || panel.kind
 }
 
@@ -80,7 +92,7 @@ function isolate(dialog: HTMLElement, root: HTMLElement) {
   }
 }
 
-type Layer = 'search' | 'panel' | 'dock' | 'sidebar' | 'feed' | null
+type Layer = 'search' | 'departure' | 'panel' | 'dock' | 'sidebar' | 'feed' | null
 
 export function useModalFocus(layer: Layer, panel?: Panel) {
   const root = useRef<HTMLDivElement>(null)
@@ -170,5 +182,7 @@ export function useModalFocus(layer: Layer, panel?: Panel) {
       release()
     }
   }, [layer, panel])
-  return { ref: root, onFocusCapture: remember, onClickCapture: remember }
+  // An inline tool can keep the text field focused on pointer activation.
+  // Record the actual keyboard target before a shortcut covers that field.
+  return { ref: root, onFocusCapture: remember, onClickCapture: remember, onKeyDownCapture: remember }
 }

@@ -1,5 +1,7 @@
 import type { Prefs, ProjectView, SavedView } from './preferences'
 
+export const shortcutLimit = 4
+
 // Controls such as the shortcut editor pass a copy of the rendered map.
 // Reapply just their edits to storage, including explicit undefined clears.
 export function changes<T extends object>(from: T, patch: Partial<T>): Partial<T> {
@@ -16,6 +18,25 @@ function membership(current: string[] = [], before: string[] = [], edited: strin
   const merged = new Set(current.filter((id) => !previous.has(id) || wanted.has(id)))
   for (const id of edited) if (!previous.has(id)) merged.add(id)
   return [...merged]
+}
+
+// Pins determine membership. A custom order can only arrange those IDs.
+// Append newly pinned chats in pin order, including changes from other tabs.
+export function normalizePinOrder(view: ProjectView) {
+  const { pinOrder, pins } = view
+  if (pinOrder === undefined) return
+  if (
+    !Array.isArray(pinOrder) ||
+    !pinOrder.every((id) => typeof id === 'string' && !!id.trim()) ||
+    new Set(pinOrder).size !== pinOrder.length
+  ) {
+    delete view.pinOrder
+    return
+  }
+  const remaining = new Set(pins)
+  const kept = pinOrder.filter((id) => remaining.delete(id))
+  if (kept.length) view.pinOrder = [...kept, ...remaining]
+  else delete view.pinOrder
 }
 
 function saved(current: SavedView[], before: SavedView[], edited: SavedView[]) {
@@ -35,9 +56,20 @@ function project(current: ProjectView = {}, before: ProjectView = {}, edited: Pr
   // can explicitly clear a value that wasn't present in the rendered state.
   const delta = direct ? { ...edited } : changes(before, edited)
   if (delta.pins) delta.pins = membership(current.pins, before.pins, delta.pins)
+  if (
+    Object.hasOwn(delta, 'pinOrder') &&
+    JSON.stringify(current.pinOrder) !== JSON.stringify(before.pinOrder)
+  )
+    delete delta.pinOrder
+  // Keep an intentional reorder unless a concurrent edit has changed the
+  // list. In that case rebase just the additions and removals onto it.
+  if (delta.shortcuts && JSON.stringify(current.shortcuts) !== JSON.stringify(before.shortcuts))
+    delta.shortcuts = membership(current.shortcuts, before.shortcuts, delta.shortcuts).slice(0, shortcutLimit)
   if (delta.hiddenLayers)
     delta.hiddenLayers = membership(current.hiddenLayers, before.hiddenLayers, delta.hiddenLayers)
-  return { ...current, ...delta }
+  const next = { ...current, ...delta }
+  normalizePinOrder(next)
+  return next
 }
 
 export function mergePreferences(latest: Prefs, before: Prefs, patch: Partial<Prefs>, direct = false): Prefs {
