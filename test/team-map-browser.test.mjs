@@ -350,7 +350,25 @@ test('stale, idle, blocked and ambiguous receipts stay quiet through recovery', 
   assert.equal(await show(), 0)
   receive()
   receive(recipient, sender)
-  assert.equal(await show(), 0, 'opposing receipts arrived together')
+  assert.equal(await show(), 2, 'one confirmed delivery in each direction')
+  const paths = await page.locator('.team-map-lines .office-traffic').evaluateAll((arrows) => {
+    return arrows.map((el) => {
+      const animation = el.getAnimations()[0]
+      animation.pause()
+      const at = (t) => {
+        animation.currentTime = animation.effect.getTiming().duration * t
+        const { x, y, width, height } = el.getBoundingClientRect()
+        return [x + width / 2, y + height / 2]
+      }
+      return { start: at(0), crossing: at(0.5), end: at(1), direction: el.style.offsetRotate }
+    })
+  })
+  const distance = ([x, y], [u, v]) => Math.hypot(x - u, y - v)
+  assert.deepEqual(paths.map(({ direction }) => direction).sort(), ['auto', 'reverse'])
+  assert.ok(distance(paths[0].start, paths[1].end) < 20)
+  assert.ok(distance(paths[1].start, paths[0].end) < 20)
+  assert.ok(distance(paths[0].start, paths[1].start) > 35)
+  assert.ok(distance(paths[0].crossing, paths[1].crossing) >= 15, JSON.stringify(paths))
   assert.equal(await show({ ...p, activityStale: true }), 0)
   receive()
   assert.equal(await show(), 0, 'first snapshot after reconnect')

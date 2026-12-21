@@ -1,0 +1,247 @@
+// Full app, in-memory SQLite, offline coordinator. No provider, checkout or real tasks.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { chromium } from 'playwright'
+import { Coordinator } from '../server/coordinator.mjs'
+import { Store, makeProject, id } from '../server/store.mjs'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
+
+test('empty map to three agents, reusable rule, exact delivery, and removal', async (t) => {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    return t.skip('Install Playwright Chromium')
+  }
+  t.after(() => browser.close())
+  const output = await workspaceBundle({ fonts: true, production: true })
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const project = makeProject('Studio', '/fixture', 'main')
+  project.paused = true
+  db.save(project)
+  const relay = new Coordinator(db, new EventEmitter())
+  const [p] = relay.projects
+  const page = await browser.newPage({ offline: true, viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(5000)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const actions = []
+  await page.route('**/*', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><body style="margin:0"><div id="root"></div>',
+      })
+    if (path === '/relay.svg')
+      return route.fulfill({ path: 'public/relay.svg', contentType: 'image/svg+xml' })
+    if (path === '/api/state') return route.fulfill({ json: relay.snapshot() })
+    if (path !== '/api/action') return route.abort()
+    const action = route.request().postDataJSON()
+    actions.push(action.type)
+    try {
+      assert.ok(['completionRule', 'worker', 'message'].includes(action.type))
+      return route.fulfill({ json: { result: await relay.action(action) } })
+    } catch (e) {
+      errors.push(e.message)
+      return route.fulfill({ status: 400, json: { error: e.message } })
+    }
+  })
+  async function load(index = 0) {
+    await page.goto('https://relay.invalid/')
+    await page.evaluate(
+      ({ initial, index }) => {
+        localStorage.setItem('relay:view', 'map')
+        localStorage.setItem('relay:project', initial.projects[index].id)
+        window.EventSource = class {
+          set onmessage(callback) {
+            window.publish = (s) => callback({ data: JSON.stringify(s) })
+            window.publish(initial)
+          }
+          close() {}
+        }
+      },
+      { initial: relay.snapshot(), index },
+    )
+    await page.addStyleTag({ content: output('.css') })
+    await page.addScriptTag({ content: output('.js') })
+    await map.waitFor()
+  }
+  const map = page.locator('.team-map')
+  const dialog = page.getByRole('dialog')
+  const button = (container, name) => container.getByRole('button', { name, exact: true })
+  const click = (name) => button(dialog, name).click()
+  await load()
+  await button(map, 'Team templates').click()
+  await dialog.getByTitle('Build and review trio').click()
+  await click('Preview')
+  await click('Create 3 agents')
+  await button(dialog, 'Review rule').waitFor()
+  assert.equal(p.completionRules, undefined)
+  await click('Done')
+  assert.equal(p.workers.length, 3)
+  assert.equal(p.tasks.length, 0)
+  const rio = p.workers.find((w) => w.name === 'Rio')
+  const scout = p.workers.find((w) => w.name === 'Scout')
+  await button(map, 'Connect from Rio').dragTo(button(map, 'Focus Scout'))
+  const from = dialog.getByRole('combobox', { name: 'From', exact: true })
+  await from.waitFor()
+  assert.equal(await from.inputValue(), rio.id)
+  assert.equal(await dialog.getByRole('combobox', { name: 'To', exact: true }).inputValue(), scout.id)
+  await dialog.getByRole('textbox', { name: 'Message', exact: true }).fill('Draft for later')
+  await click('Rule')
+  const note = dialog.getByLabel(/Note to recipient/)
+  await note.waitFor()
+  await note.fill('Review the changed tests.')
+  assert.equal(await dialog.getByRole('combobox', { name: 'Delivery', exact: true }).inputValue(), 'next')
+  await click('Message')
+  assert.equal(
+    await dialog.getByRole('textbox', { name: 'Message', exact: true }).inputValue(),
+    'Draft for later',
+  )
+  await click('Rule')
+  assert.equal(await note.inputValue(), 'Review the changed tests.')
+  const preview = dialog.getByRole('region', { name: 'Message preview' })
+  const toggle = dialog.getByText('Preview message', { exact: true })
+  await toggle.click()
+  await preview.waitFor()
+  assert.match(await preview.textContent(), /Review the changed tests\.$/)
+  const limited = dialog.getByLabel('Only matching task titles')
+  const phrase = dialog.getByLabel('Title contains')
+  await limited.check()
+  assert.ok(await button(dialog, 'Save rule').isDisabled())
+  await phrase.fill('Checkout')
+  await dialog.getByText('Title matches', { exact: true }).waitFor()
+  await phrase.fill('SIGN-IN')
+  await dialog.getByText(/This update would be skipped/).waitFor()
+  const report = dialog.getByLabel(/Include the final report/)
+  await report.check()
+  assert.match(await preview.textContent(), /Report\nFixed the validation/)
+  assert.deepEqual(actions, ['worker', 'worker', 'worker'])
+  await click('Save rule')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(actions, ['worker', 'worker', 'worker', 'completionRule'])
+  assert.equal(p.messages.length, 0)
+  await load()
+  await button(map, 'Rules 1').click()
+  const edge = map.locator('.team-map-link')
+  await edge.click()
+  const openRule = () => map.locator('.mi-row').filter({ hasText: 'Completion rule' }).click()
+  await openRule()
+  assert.equal(await note.inputValue(), 'Review the changed tests.')
+  assert.ok(await dialog.getByLabel(/Include the final report/).isChecked())
+  await dialog.getByRole('combobox', { name: 'Delivery', exact: true }).selectOption('now')
+  await click('Update rule')
+  await dialog.waitFor({ state: 'hidden' })
+  await button(map, 'Team templates').click()
+  await click('Capture team')
+  await click('Save team')
+  await dialog.getByText('Team template saved.').waitFor()
+  await click('Close')
+  const json = await page.evaluate(() => localStorage.getItem('relay:teams:v1'))
+  assert.ok(!json.includes(rio.id) && !json.includes(scout.id))
+  assert.equal(JSON.parse(json)[0].rules.length, 1)
+  assert.equal(JSON.parse(json)[0].rules[0].titleContains, 'SIGN-IN')
+  const task = { id: id(), worker: rio.id, title: 'Fix sign-in', status: 'working', at: Date.now(), deps: [] }
+  p.tasks.unshift(task)
+  relay.complete(p, rio, task, 'All 12 checks passed.')
+  assert.equal(p.messages.length, 1)
+  const [message] = p.messages
+  assert.equal(message.from, rio.id)
+  assert.equal(message.to, scout.id)
+  assert.equal(message.task, task.id)
+  assert.ok(!message.defer)
+  await page.evaluate((s) => window.publish(s), relay.snapshot())
+  await button(map, 'Messages').click()
+  await edge.click()
+  await map.locator('.mi-row').filter({ hasText: 'All 12 checks passed.' }).click()
+  await dialog.getByRole('heading', { name: 'Automatic update' }).waitFor()
+  assert.match(await dialog.innerText(), /Review the changed tests/)
+  await click('Close')
+  await button(map, 'Rules 1').click()
+  await edge.click()
+  await openRule()
+  await toggle.click()
+  await dialog.getByRole('combobox', { name: 'Preview task' }).selectOption(task.id)
+  await dialog.getByText('Title matches', { exact: true }).waitFor()
+  assert.equal(await preview.textContent(), message.text)
+  await report.uncheck()
+  assert.doesNotMatch(await preview.textContent(), /All 12 checks passed/)
+  await report.check()
+  await note.fill('  A draft only.  ')
+  assert.match(await preview.textContent(), /Fix sign-in”\n\nA draft only\.\n\nReport/)
+  assert.doesNotMatch(message.text, /draft only/)
+  assert.equal(p.messages.length, 1)
+  await note.fill('Review the changed tests.')
+  await toggle.click()
+  const pause = dialog.getByLabel('Pause future updates')
+  await pause.check()
+  await click('Pause rule')
+  await dialog.waitFor({ state: 'hidden' })
+  await map.getByText('Completion rule · Paused').first().waitFor()
+  assert.ok(p.completionRules[0].paused)
+  await openRule()
+  assert.ok(await pause.isChecked())
+  await pause.uncheck()
+  await dialog.getByRole('button', { name: /Latest update/ }).click()
+  await dialog.getByRole('heading', { name: 'Automatic update' }).waitFor()
+  await click('Close')
+  await click('Resume rule')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.ok(!p.completionRules[0].paused)
+  // A restored profile must never inherit the old approval or its queued message.
+  scout.accountId = 'recovered'
+  await page.evaluate((s) => window.publish(s), relay.snapshot())
+  await map.getByText('Completion rule · Review accounts').first().waitFor()
+  await openRule()
+  await dialog.getByText(/Updates are on hold/).waitFor()
+  await click('Confirm accounts')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(p.completionRules[0].toAccount, 'recovered')
+  assert.equal(message.toAccount, 'default')
+  await openRule()
+  assert.equal(await dialog.getByRole('button', { name: /Latest update/ }).count(), 0)
+  await click('Remove rule')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(p.completionRules, [])
+  assert.deepEqual(p.messages, [message])
+  assert.equal(await button(map, 'Rules 1').count(), 0)
+  // Replay in a project where both requested names are taken. Neither the
+  // matching original names nor roles that were skipped can own the new rule.
+  const next = makeProject('Radio', '/second', 'main')
+  next.paused = true
+  next.workers = [rio, scout].map((w) => ({ id: id(), name: w.name, role: w.role, skin: w.skin, chat: [] }))
+  db.save(next)
+  relay.projects.push(next)
+  await load(1)
+  await button(map, 'Team templates').click()
+  await dialog.getByTitle('Studio team', { exact: true }).click()
+  await click('Preview')
+  await click('Skip Luna')
+  await click('Create 2 agents')
+  await click('Review rule')
+  await dialog.getByRole('heading', { name: 'Review template rule' }).waitFor()
+  assert.match(await dialog.innerText(), /Rio 2/)
+  assert.match(await dialog.innerText(), /Scout 2/)
+  assert.equal(await note.inputValue(), 'Review the changed tests.')
+  assert.equal(await dialog.getByRole('combobox', { name: 'Delivery', exact: true }).inputValue(), 'now')
+  assert.ok(await dialog.getByLabel(/Include the final report/).isChecked())
+  assert.equal(next.completionRules, undefined)
+  assert.equal(await phrase.inputValue(), 'SIGN-IN')
+  await limited.uncheck()
+  await note.fill('Check the new project’s configuration.')
+  await click('Save rule')
+  await dialog.getByText('Rule active').waitFor()
+  await dialog.getByText('Check the new project’s configuration.').waitFor()
+  await click('Done')
+  assert.equal(next.completionRules.length, 1)
+  assert.equal(next.completionRules[0].titleContains, undefined)
+  assert.equal(next.completionRules[0].from, next.workers.find((w) => w.name === 'Rio 2').id)
+  assert.equal(next.completionRules[0].to, next.workers.find((w) => w.name === 'Scout 2').id)
+  assert.deepEqual(next.messages, [])
+  assert.deepEqual(p.completionRules, [])
+  assert.deepEqual(errors, [])
+})

@@ -10,13 +10,25 @@ const colors = [
 // A pin on the shell identifies the reported model family. Keep the agent's
 // original silhouette and palette when it changes models or loses telemetry.
 function pin(model: string) {
+  if (/^claude-/i.test(model)) return ['#ffc59c', '..X..', 'X.X.X', '.XXX.', 'X.X.X', '..X..']
+  if (/^gemini-/i.test(model)) return ['#9ad6ff', '..X..', '..X..', 'XXXXX', '..X..', '..X..']
   if (/\bcodex\b/i.test(model)) return ['#76eff4', 'XX...', '.XX..', '..XX.', '.XX..', 'XX...']
   if (/^gpt-6\b/i.test(model)) return ['#98cfff', 'X...X', 'XXXXX', 'XXXXX', '.XXX.', '..X..']
   if (/^gpt-5\b/i.test(model)) return ['#d3afff', '..X..', '.XXX.', 'XXXXX', '.XXX.', '..X..']
   if (/^gpt-/i.test(model)) return ['#ffaee0', '.XXX.', 'X...X', 'X.X.X', 'X...X', '.XXX.']
   if (/^o\d/i.test(model)) return ['#fff8ad', '.XXX.', 'XX.XX', 'X...X', 'XX.XX', '.XXX.']
 }
-function draw(c: CanvasRenderingContext2D, skin: number, desk: boolean, frame: number, model?: string) {
+// Light additional segments for higher reasoning levels. An unknown level
+// leaves the shell bare. The adjacent text gives the exact provider label.
+const levels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+function draw(
+  c: CanvasRenderingContext2D,
+  skin: number,
+  desk: boolean,
+  frame: number,
+  model?: string,
+  effort?: string,
+) {
   const [edge, shade, main, hi, glint] = colors[skin % 6]
   const ink = '#27243e',
     white = '#fffdf5'
@@ -167,6 +179,13 @@ function draw(c: CanvasRenderingContext2D, skin: number, desk: boolean, frame: n
     box(23, 5, 7, 7, ink)
     sprite(24, 6, badge.slice(1), { X: badge[0] })
   }
+  const level = levels.indexOf(effort ?? '') + 1
+  if (level) {
+    box(1, 6, 9, 5, ink)
+    rect(2, 7, 7, 3, '#484562')
+    rect(2, 7, level, 3, glint)
+    rect(2, 7, level, 1, white)
+  }
   if (!desk) return
   c.restore()
   // Small silver notebook
@@ -240,17 +259,19 @@ export const Avatar = memo(function Avatar({
   skin = 0,
   size = 32,
   model,
+  effort,
 }: {
   skin?: number
   size?: number
   model?: string
+  effort?: string
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
     const c = ref.current!.getContext('2d')!
     c.clearRect(0, 0, 32, 27)
-    draw(c, skin, false, 0, model)
-  }, [skin, model])
+    draw(c, skin, false, 0, model, effort)
+  }, [skin, model, effort])
   return (
     <canvas
       ref={ref}
@@ -265,10 +286,12 @@ export const Desk = memo(function Desk({
   skin,
   pulse,
   model,
+  effort,
 }: {
   skin: number
   pulse?: string
   model?: string
+  effort?: string
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const prev = useRef(pulse)
@@ -276,14 +299,14 @@ export const Desk = memo(function Desk({
     const c = ref.current!.getContext('2d')!
     const paint = (n: number) => {
       c.clearRect(0, 0, 72, 52)
-      draw(c, skin, true, n, model)
+      draw(c, skin, true, n, model, effort)
     }
     paint(0)
     if (!pulse || prev.current === pulse || matchMedia('(prefers-reduced-motion: reduce)').matches) return
     prev.current = pulse
     const timers = [1, 2, 1, 0].map((n, i) => setTimeout(() => paint(n), i * 130))
     return () => timers.forEach(clearTimeout)
-  }, [skin, pulse, model])
+  }, [skin, pulse, model, effort])
   return (
     <canvas
       aria-hidden

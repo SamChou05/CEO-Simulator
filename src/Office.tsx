@@ -569,6 +569,7 @@ export function Office({
                       }
                       skin={worker.skin}
                       model={hint?.model}
+                      effort={hint?.effort}
                       pulse={pulse}
                     />
                     {showHint && <ModelHint hint={hint} />}
@@ -644,27 +645,39 @@ export function Office({
       </div>
       {starter && <div className="first-office">{starter}</div>}
       <div className="zoom tools" data-tight={size.width < 360 || undefined}>
-        <button title="Zoom out" onClick={() => changeZoom(zoom - 0.1)} disabled={!!compact || zoom <= 0.7}>
-          <Minus size={16} />
-        </button>
-        <button className="zoom-label" title="Reset zoom" onClick={() => changeZoom(1)}>
-          {compact ? 'Fit' : Math.round(zoom * 100) + '%'}
-        </button>
-        <button title="Zoom in" onClick={() => changeZoom(compact ? 1 : zoom + 0.1)} disabled={zoom >= 1.8}>
-          <Plus size={16} />
-        </button>
-        <b />
-        <button
-          title="Fit to view"
-          aria-label="Fit to view"
-          className={jump?.zoom ? 'return-fit' : undefined}
-          aria-pressed={!!compact}
-          onClick={() => {
-            changeZoom(1, true)
-          }}
-        >
-          {jump?.zoom ? 'Fit' : <Maximize size={15} />}
-        </button>
+        {workers.length > 0 && (
+          <>
+            <button
+              title="Zoom out"
+              onClick={() => changeZoom(zoom - 0.1)}
+              disabled={!!compact || zoom <= 0.7}
+            >
+              <Minus size={16} />
+            </button>
+            <button className="zoom-label" title="Reset zoom" onClick={() => changeZoom(1)}>
+              {compact ? 'Fit' : Math.round(zoom * 100) + '%'}
+            </button>
+            <button
+              title="Zoom in"
+              onClick={() => changeZoom(compact ? 1 : zoom + 0.1)}
+              disabled={zoom >= 1.8}
+            >
+              <Plus size={16} />
+            </button>
+            <b />
+            <button
+              title="Fit to view"
+              aria-label="Fit to view"
+              className={jump?.zoom ? 'return-fit' : undefined}
+              aria-pressed={!!compact}
+              onClick={() => {
+                changeZoom(1, true)
+              }}
+            >
+              {jump?.zoom ? 'Fit' : <Maximize size={15} />}
+            </button>
+          </>
+        )}
         <button title={focusMode ? 'Exit focus mode' : 'Focus mode'} onClick={toggleFocus}>
           {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
         </button>
@@ -748,61 +761,65 @@ export function Office({
         >
           <Settings2 size={16} />
         </button>
-        <b />
-        <button
-          ref={menuButton}
-          aria-expanded={menu}
-          className={menu ? 'picked' : ''}
-          onClick={() => setMenu(!menu)}
-          title="Connection settings"
-        >
-          <Network size={16} />
-          <span>Connections</span>
-        </button>
-        {menu && (
-          <div className="layer-pop">
+        {workers.length > 0 && (
+          <>
+            <b />
             <button
-              disabled={!pairs.length}
-              aria-haspopup="dialog"
-              onClick={() => {
-                menuButton.current?.focus()
-                setMenu(false)
-                setPicker('*')
-              }}
+              ref={menuButton}
+              aria-expanded={menu}
+              className={menu ? 'picked' : ''}
+              onClick={() => setMenu(!menu)}
+              title="Connection settings"
             >
-              <List size={15} /> {scope ? 'Mission connections' : 'All connections'}
+              <Network size={16} />
+              <span>Connections</span>
             </button>
-            <hr />
-            {kinds.map((k, i) => {
-              const Icon = icons[k]
-              return (
+            {menu && (
+              <div className="layer-pop">
                 <button
-                  key={k}
-                  aria-pressed={!saved.hiddenLayers?.includes(k)}
+                  disabled={!pairs.length}
+                  aria-haspopup="dialog"
                   onClick={() => {
-                    const set = new Set(kinds.filter((x) => !saved.hiddenLayers?.includes(x)))
-                    if (set.has(k)) set.delete(k)
-                    else set.add(k)
-                    saveView(p.id, { hiddenLayers: kinds.filter((x) => !set.has(x)) })
+                    menuButton.current?.focus()
+                    setMenu(false)
+                    setPicker('*')
                   }}
                 >
-                  <Icon size={16} color={colors[k]} />
-                  {['Messages', 'Handoffs', 'Dependencies', 'Delegation'][i]}
-                  {!saved.hiddenLayers?.includes(k) && <Check size={15} />}
+                  <List size={15} /> {scope ? 'Mission connections' : 'All connections'}
                 </button>
-              )
-            })}
-            <hr />
-            <button
-              onClick={() => {
-                act('move', { reset: true }).catch(() => {})
-                setMenu(false)
-              }}
-            >
-              <RotateCcw size={15} />
-              Reset desks
-            </button>
-          </div>
+                <hr />
+                {kinds.map((k, i) => {
+                  const Icon = icons[k]
+                  return (
+                    <button
+                      key={k}
+                      aria-pressed={!saved.hiddenLayers?.includes(k)}
+                      onClick={() => {
+                        const set = new Set(kinds.filter((x) => !saved.hiddenLayers?.includes(x)))
+                        if (set.has(k)) set.delete(k)
+                        else set.add(k)
+                        saveView(p.id, { hiddenLayers: kinds.filter((x) => !set.has(x)) })
+                      }}
+                    >
+                      <Icon size={16} color={colors[k]} />
+                      {['Messages', 'Handoffs', 'Dependencies', 'Delegation'][i]}
+                      {!saved.hiddenLayers?.includes(k) && <Check size={15} />}
+                    </button>
+                  )
+                })}
+                <hr />
+                <button
+                  onClick={() => {
+                    act('move', { reset: true }).catch(() => {})
+                    setMenu(false)
+                  }}
+                >
+                  <RotateCcw size={15} />
+                  Reset desks
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
       {activity?.project === p.id && (

@@ -5,7 +5,6 @@
   position: relative;
   display: flex;
   container: team / inline-size;
-  flex-wrap: wrap;
   background-color: var(--bg);
   background-image: radial-gradient(
     color-mix(in srgb, var(--secondary) 17%, transparent) 0.9px,
@@ -84,27 +83,76 @@
   color: var(--active);
 }
 .team-map-top .team-map-more {
-  display: none;
   padding: 0;
   width: 30px;
 }
 .team-map-viewport {
   overflow: auto;
+  overflow-anchor: none;
   min-height: 0;
   flex: 1;
+  display: flex;
   overscroll-behavior: contain;
+}
+.team-map-viewport:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.team-map-viewport button:focus-visible {
+  scroll-margin: 12px;
+}
+.team-map-viewport[data-pannable='true'] {
+  cursor: grab;
+  user-select: none;
+}
+.team-map-viewport[data-pannable='true']:active {
+  cursor: grabbing;
+}
+.team-map-frame {
+  margin: auto;
+  flex: none;
+  overflow: clip;
 }
 .team-map-stage {
   position: relative;
-  margin: auto;
+  transform-origin: top left;
 }
 .team-map-node,
 .team-map-link,
 .team-map-lines {
   position: absolute;
 }
+/* Soften the surface and avatar only. Warning borders, status, branch
+   restrictions and account issues retain their normal contrast. */
 .team-map-node[data-dim='true']:not(:hover, :focus-within) {
-  opacity: 0.55;
+  .map-card {
+    background: color-mix(in srgb, var(--bg) 60%, var(--surface));
+    box-shadow: none;
+  }
+  .map-card:not([data-attention='true']) {
+    border-color: var(--line);
+  }
+  .map-card-task,
+  .map-card-name strong,
+  .map-card-account[data-warning='false'] {
+    color: color-mix(in srgb, var(--secondary) 80%, var(--ink));
+  }
+  .map-card canvas {
+    filter: grayscale(70%);
+    opacity: 0.8;
+  }
+  .map-connect-port,
+  .map-arrange-grip {
+    color: var(--secondary);
+    border-color: var(--line);
+    box-shadow: none;
+  }
+}
+.team-map-node[data-peer='true'] .map-card:not([data-attention='true']) {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--control));
+}
+.team-map-node[data-peer='true'] .map-card {
+  box-shadow: 0 2px 9px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .team-map-lines {
   inset: 0;
@@ -132,7 +180,8 @@
   color: color-mix(in srgb, var(--edge) 69%, var(--ink));
   background: color-mix(in srgb, var(--edge) 6%, var(--surface));
 }
-.team-map-link[data-inbox='true'] {
+.team-map-link[data-inbox='true'],
+.team-map-link[data-pending='Blocked'] {
   --edge: light-dark(#b7650c, #ffc780);
   background: light-dark(#fff4d9, #432f1c);
   color: var(--inbox);
@@ -154,57 +203,93 @@
   border-color: var(--edge);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--edge) 15%, transparent);
 }
+.team-map-lines g[data-direct='false'] {
+  opacity: 0.42;
+}
+.team-map-link[data-direct='true'][aria-pressed='true'] {
+  box-shadow:
+    0 0 0 1px var(--surface),
+    0 0 0 3px var(--accent);
+}
+.team-map-link[data-direct='false']:not(
+    :hover,
+    :focus-visible,
+    [data-inbox='true'],
+    [data-pending='Blocked'],
+    [data-rule='review'],
+    [data-rule='paused']
+  ) {
+  color: var(--secondary);
+  background: var(--surface);
+  border-color: var(--control);
+  box-shadow: none;
+}
 .team-map-inspector {
-  width: clamp(284px, 27%, 330px);
+  position: relative;
   min-height: 0;
   flex: none;
 }
-@container team (width < 895px) {
-  .team-map-board {
-    width: 100%;
-    flex: none;
-  }
-  .team-map-top .team-map-more {
-    display: flex;
-  }
-  .team-map-inspector {
-    display: none;
-    width: 100%;
-    height: clamp(155px, 36%, 290px);
-    border-top: 1px solid var(--line);
-  }
-  .team-map[data-expanded='true'] .team-map-inspector {
-    display: block;
-  }
-
-  .team-map[data-expanded='true'] .team-map-board {
-    height: calc(100% - clamp(155px, 36%, 290px));
-  }
+.team-map[data-expanded='false'] .team-map-inspector {
+  display: none;
 }
-@container board (width < 624px) {
-  .team-map-top small {
-    display: none;
-  }
-  .team-map-top {
-    padding: 10px 12px;
-  }
+.team-map[data-dock='left'] .team-map-inspector {
+  order: -1;
 }
-@container board (width < 535px) {
-  .team-map-top h2 {
-    display: none;
-  }
+.team-map[data-dock='left'] .map-inspector {
+  border-inline-start: 0;
+  border-inline-end: 1px solid var(--line);
 }
-@container board (width < 403px) {
-  .team-map-tabs button svg {
-    display: none;
-  }
-  .team-map-top button {
-    padding-inline: 8px;
-  }
-  .team-map-top {
-    gap: 2px;
-    padding-inline: 7px;
-  }
+.team-map[data-dock='bottom'] {
+  flex-direction: column;
+}
+.team-map[data-dock='bottom'] .team-map-board {
+  height: auto;
+}
+.team-map[data-dock='bottom'] .map-inspector {
+  border-inline-start: 0;
+  border-top: 1px solid var(--line);
+  --mi-head-height: 39px;
+  --mi-padding: 8px;
+}
+.map-inspector-divider {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: -5px;
+  width: 10px;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.team-map[data-dock='left'] .map-inspector-divider {
+  left: auto;
+  right: -5px;
+}
+.map-inspector-divider[aria-orientation='horizontal'] {
+  inset: -5px 0 auto;
+  height: 10px;
+  width: auto;
+  cursor: row-resize;
+}
+.map-inspector-divider::before {
+  content: '';
+  border-radius: 4px;
+  width: 3px;
+  height: 36px;
+  background: var(--control);
+}
+.map-inspector-divider[aria-orientation='horizontal']::before {
+  width: 36px;
+  height: 3px;
+}
+.map-inspector-divider:is(:hover, :focus-visible, [data-dragging='true'])::before {
+  background: var(--accent);
+}
+.map-inspector-divider:focus-visible {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .team-map-link[data-receipt] {
   padding-inline: 5px;
@@ -226,116 +311,385 @@
   min-height: 30px;
   color: var(--ink);
 }
-.team-map-top:has(.map-discover) .team-map-tabs {
-  margin-left: auto;
-}
-@container board (width < 735px) {
-  .team-map-top .map-discover span {
-    display: none;
-  }
-  .team-map-top .map-discover {
-    width: 30px;
-    padding: 0;
-  }
-}
-@container board (width < 590px) {
-  .team-map-top:has(.map-discover) h2 {
-    display: none;
-  }
-  .team-map-top:has(.map-discover) .team-map-tabs {
-    margin: 0 auto 0 0;
-  }
-}
-@container board (width < 451px) {
-  .team-map-top:has(.map-discover) .team-map-tabs button svg {
-    display: none;
-  }
-}
-@container board (width < 335px) {
-  .team-map-top:has(.map-discover) .team-map-tabs button {
-    padding-inline: 5px;
-  }
-}
+/* Keep every layer in the same group, including on a phone. */
 .team-map-top .map-find-account {
   color: var(--ink);
 }
-@container board (width < 800px) {
-  .team-map-top .map-find-account span {
+.team-map-top .team-map-tabs {
+  margin-inline: auto;
+  white-space: nowrap;
+}
+.team-map-tabs b {
+  padding: 1px 4px;
+  border-radius: 6px;
+  font-size: 10px;
+  line-height: 1.4;
+  background: var(--panel);
+}
+@container board (width < 950px) {
+  .team-map-top :is(.map-discover, .map-find-account) span {
     display: none;
   }
-  .team-map-top .map-find-account {
+  .team-map-top :is(.map-discover, .map-find-account) {
     width: 30px;
+    min-width: 30px;
     padding: 0;
   }
 }
-@container board (width < 690px) {
-  .team-map-top:has(.map-find-account) small {
+@container board (width < 790px) {
+  .team-map-top small {
+    display: none;
+  }
+  .team-map-top {
+    padding: 10px 12px;
+    gap: 4px;
+  }
+}
+@container board (width < 685px) {
+  .team-map-tabs button svg {
     display: none;
   }
 }
-@container board (width < 488px) {
-  .team-map-top:has(.map-find-account) .team-map-tabs button svg {
+@container board (width < 568px) {
+  .team-map-top h2 {
     display: none;
   }
+  .team-map-top .team-map-tabs {
+    margin-left: 0;
+  }
 }
-.map-account-dialog {
-  width: min(380px, 92vw);
-  padding: 0;
-  border: 1px solid var(--control);
-  border-radius: 14px;
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: var(--popup);
+@container board (width < 452px) {
+  .team-map-top {
+    gap: 2px;
+    padding-inline: 6px;
+  }
+  .team-map-tabs b {
+    display: none;
+  }
+  .team-map-tabs button {
+    padding-inline: 6px;
+  }
 }
-.map-account-dialog::backdrop {
-  background: #17172750;
+@container board (width < 360px) {
+  .team-map-top {
+    padding-inline: 3px;
+  }
+  .team-map-top .team-map-tabs {
+    gap: 0;
+  }
+  .team-map-top .team-map-tabs button {
+    min-width: 24px;
+    padding-inline: 4px;
+  }
+  .team-map-top :is(.map-discover, .map-find-account, .team-map-more) {
+    width: 27px;
+    min-width: 27px;
+  }
 }
-.map-account-query {
+@container board (width < 310px) {
+  .team-map-tabs button svg {
+    display: block;
+  }
+  .team-map-tabs button span {
+    display: none;
+  }
+  .team-map-top .team-map-tabs button {
+    padding-inline: 8px;
+  }
+}
+.map-edit-bar,
+.map-edit-bar > span,
+.map-edit-bar button {
   display: flex;
   align-items: center;
-  padding: 10px;
-  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 540;
   gap: 6px;
 }
-.map-account-query input {
+.map-edit-bar {
+  flex: none;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  flex-wrap: wrap;
+}
+.map-edit-bar:empty {
+  display: none;
+}
+.map-edit-bar button {
+  border-radius: 7px;
+  height: 30px;
+  color: var(--secondary);
+  padding: 0 9px;
+}
+.map-edit-bar .map-wire-start,
+.map-edit-bar [aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--active);
+}
+.map-edit-bar button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.map-edit-bar .map-zoom {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+.map-edit-bar .map-zoom button {
+  justify-content: center;
+  padding: 0;
+  width: 30px;
+}
+.map-edit-bar .map-zoom button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+  color: var(--secondary);
+  background: transparent;
+}
+.map-edit-bar .map-zoom-value {
+  font-variant-numeric: tabular-nums;
+  min-width: 46px;
+  color: var(--ink);
+}
+.map-edit-bar > span bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-edit-bar b {
+  font-weight: 600;
+  background: var(--panel);
+  padding: 1px 4px;
+  border-radius: 5px;
+}
+.map-edit-bar > span {
+  padding-left: 8px;
+  color: var(--active);
+  overflow-wrap: anywhere;
   flex: 1;
   min-width: 0;
 }
-.map-account-results {
-  max-height: min(52dvh, 370px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 6px;
+.map-edit-bar > span svg {
+  flex: none;
 }
-.map-account-results button {
-  width: 100%;
-  height: auto;
-  padding: 8px 10px;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  line-height: 17px;
-  text-align: start;
-  white-space: nowrap;
-}
-.map-account-results strong,
-.map-account-results bdi {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.map-account-results strong {
-  color: var(--ink);
-}
-.map-account-results span {
+.map-message-filter {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-.map-account-results span[data-warning='true'] {
-  color: light-dark(#935013, #ffc780);
-}
-.map-account-results p {
+  align-items: center;
+  position: relative;
+  gap: 5px;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
   color: var(--secondary);
-  font-size: 13px;
-  padding: 12px;
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.map-message-filter:hover {
+  background: var(--hover);
+}
+.map-message-filter[data-active='true'] {
+  border-color: transparent;
+  background: var(--tint);
+  color: var(--active);
+}
+.map-message-filter:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.map-message-filter select {
+  cursor: pointer;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+@container board (width < 1080px) {
+  .map-edit-bar:has(.map-message-filter) .map-reset span {
+    display: none;
+  }
+}
+@container board (width < 970px) {
+  .map-edit-bar:has(.map-message-filter) .map-team-templates span {
+    display: none;
+  }
+}
+@container board (width < 850px) {
+  .map-edit-bar:has(.map-message-filter) .map-replay-start span {
+    display: none;
+  }
+}
+@container board (width < 780px) {
+  .map-edit-bar:has(.map-message-filter) button:not(.map-wire-start) span {
+    display: none;
+  }
+}
+@container board (width < 565px) {
+  .map-edit-bar:has(.map-message-filter) .map-wire-start span,
+  .map-message-filter > svg:last-of-type {
+    display: none;
+  }
+}
+@container board (width < 500px) {
+  .map-message-filter {
+    gap: 2px;
+    padding-inline: 3px;
+  }
+  .map-message-filter span {
+    font-size: 11px;
+  }
+  .map-message-filter b {
+    padding: 0;
+    font-size: 11px;
+    background: transparent;
+  }
+}
+@container board (width < 460px) {
+  .map-message-filter[data-active='false'] span,
+  .map-message-filter[data-active='true'] :is(svg, b) {
+    display: none;
+  }
+  .map-message-filter {
+    padding-inline: 1px;
+    gap: 1px;
+  }
+  .map-message-filter span {
+    padding-inline: 2px;
+  }
+}
+/* Keep the selected type visible even when a custom layout adds Reset. */
+@container board (width < 410px) {
+  .map-edit-bar:has(.map-reset + .map-message-filter[data-active='true']) {
+    gap: 0;
+    padding-inline: 2px;
+  }
+  .map-edit-bar:has(.map-reset + .map-message-filter[data-active='true']) > button {
+    min-width: 24px;
+    padding-inline: 4px;
+  }
+  .map-edit-bar:has(.map-reset + .map-message-filter[data-active='true']) .map-zoom {
+    padding-left: 0;
+  }
+  .map-reset + .map-message-filter span {
+    padding-inline: 1px;
+  }
+}
+.team-map-node .map-card:not(:has(.map-card-action)) .map-card-focus {
+  padding-top: 14px;
+}
+.team-map-node .map-card-pause {
+  top: 16px;
+}
+.team-map-node .map-card:has(.model-hint):has(.map-card-account) .map-card-focus {
+  gap: 0;
+  grid-template-rows: var(--map-card-rows, minmax(36px, 1fr) auto);
+}
+.team-map-node .map-card:has(.model-hint):has(.map-card-account) .map-card-task {
+  line-height: 18px;
+}
+.team-map-node .map-card[data-compact='true']:has(.model-hint):has(.map-card-account) {
+  .map-card-focus {
+    grid-template-rows: var(--map-card-rows, minmax(30px, 1fr) auto);
+  }
+  .map-card-task {
+    line-height: 15px;
+  }
+  .map-card-checkout {
+    height: 26px;
+  }
+}
+@container board (width < 864px) {
+  .map-edit-bar .map-reset span {
+    display: none;
+  }
+}
+@container board (width < 715px) {
+  .map-edit-bar {
+    gap: 3px;
+    padding-inline: 7px;
+  }
+  .map-edit-bar button {
+    padding-inline: 7px;
+  }
+  .map-edit-bar .map-team-templates span {
+    display: none;
+  }
+}
+@container board (width < 565px) {
+  .map-edit-bar button:not(.map-wire-start, .map-appearance-trigger) span {
+    display: none;
+  }
+}
+@container board (width < 490px) {
+  .map-edit-bar .map-appearance-trigger span,
+  .map-edit-bar:has([role='status']) .map-zoom {
+    display: none;
+  }
+}
+@container board (width < 455px) {
+  .map-edit-bar .map-wire-start span {
+    display: none;
+  }
+  .map-edit-bar .map-zoom {
+    padding-left: 3px;
+  }
+  .map-edit-bar .map-zoom button {
+    width: 27px;
+  }
+}
+/* Give the main action a label whenever the tools still fit in one row. */
+@container board (320px <= width < 455px) {
+  .map-edit-bar:not(:has(.map-message-filter, .map-reset)) .map-wire-start span {
+    display: inline;
+  }
+}
+@container board (width < 385px) {
+  .map-edit-bar {
+    gap: 1px;
+    padding-inline: 4px;
+  }
+  .map-edit-bar button {
+    padding-inline: 5px;
+  }
+  .map-edit-bar .map-zoom button {
+    width: 24px;
+  }
+  .map-edit-bar .map-zoom-value {
+    min-width: 39px;
+    font-size: 11px;
+  }
+}
+@media (max-height: 700px) {
+  .team-map-top,
+  .map-edit-bar {
+    padding-block: 3px;
+    min-height: 37px;
+  }
+}
+/* When even a side panel cannot fit, let the toolbar and canvas scroll
+   together. Keep the drawer reachable without covering focused controls. */
+@media (max-height: 560px) {
+  .team-map-board {
+    overflow-y: auto;
+  }
+  .team-map-viewport {
+    min-height: 96px;
+    overscroll-behavior-y: auto;
+  }
+}
+
+.team-map-link:is([data-badges='icons'], [data-badges='counts']) {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.team-map-link[data-rule] {
+  border-style: dashed;
 }
