@@ -61,3 +61,83 @@
 #quick-results .quick-route {
   display: block;
 }
+
+/* Keep both agent qualifiers and the project tag visible on narrow screens. */
+#quick-results [data-quick-rule] .quick-text > * {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Keep the identifying end of a long path and its exact range visible.
+   The option's accessible name and title retain the full citation. */
+#quick-results [data-file-pin] .quick-text .quick-file-name {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  white-space: nowrap;
+}
+.quick-file-name bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quick-file-name span {
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 500px) {
+  #quick-results [data-file-pin] > small {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  #quick-results [data-file-pin] .quick-symbol {
+    display: none;
+  }
+}
+
+.palette .quick-connect,
+.palette .quick-return,
+.quick-direction {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--active);
+  font-size: 12px;
+  font-weight: 550;
+  min-width: 0;
+}
+.palette .quick-connect,
+.palette .quick-return {
+  flex: none;
+  padding: 7px;
+  border-radius: 7px;
+}
+.palette :is(.quick-connect, .quick-return):hover {
+  background: var(--tint);
+}
+.quick-direction {
+  border-bottom: 1px solid var(--line);
+  padding: 0 19px 11px;
+  flex: none;
+}
+.quick-direction > svg {
+  flex: none;
+}
+.quick-direction bdi {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quick-direction .quick-project {
+  margin-inline-start: auto;
+  max-width: 40%;
+  color: var(--secondary);
+}
+@media (max-width: 500px) {
+  .quick-connect span {
+    display: none;
+  }
+}

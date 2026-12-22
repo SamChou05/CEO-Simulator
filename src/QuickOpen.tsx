@@ -9,13 +9,20 @@ import {
   BookOpenText,
   CalendarClock,
   CheckSquare2,
+  Columns2,
+  ArrowLeft,
+  Cable,
+  FileText,
   Folder,
   History,
   Inbox,
+  PanelsTopLeft,
   MessageSquare,
   Search,
   SlidersHorizontal,
   Workflow,
+  UserRound,
+  UsersRound,
   Zap,
   MessagesSquare,
   Pin,
@@ -26,8 +33,18 @@ import { toolIcons } from './ProjectTools'
 import { Avatar } from './Avatar'
 import { threadAccounts } from './work/threadAccount'
 import { quickMissions } from './quickMissions'
+import { quickConnect, quickPairs, quickRules, type Sender } from './quickConnect'
+import { quickPresets, previewScope, useQuickPresets } from './teams/quickPresets'
+import type { Preset } from './teams/presets.mjs'
+import { splitChats } from './splitChatTarget'
+import { useSplitPins, type SplitPair } from './useSplitPins'
+import { layerName } from './office/mapVisit'
+import { starterNames, useLayoutLibrary, type Layout, type Starter } from './workspaceLayoutsStore'
+import { guardEnterRepeat } from './workspaceLayoutKeys'
 import type { RecentThread } from './recentThreads'
-import { uniqueById } from './records'
+import { unique, uniqueById } from './records'
+import { useQuickPins, type QuickPin } from './files/quickPins'
+import { citationFor } from './files/excerpts'
 import { messageLinks, messageCaption, messageSearch } from './messageExchange'
 import { deliveryLabel } from './messageDelivery'
 import { isPermission, threadKey } from './attention/signals.mjs'
@@ -35,7 +52,7 @@ import { label, status, statuses } from './model'
 import { decisionRecord } from './work/decisionRecord'
 import { planningReplies, proposalSearch } from './proposalSearch'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
-import type { Account, Message, Panel, Project, Worker } from './types'
+import type { Account, Message, Panel, Project, Snapshot, Worker } from './types'
 import {
   bindings,
   commands,
@@ -85,13 +102,19 @@ type Result = {
   goalTitle?: string
   timestamp?: string
   priority?: number
+  filePin?: QuickPin
+  revision?: Preset | Layout
+  rule?: boolean
   fixedTarget?: boolean
 }
 type Props = {
+  connect?: Snapshot
   accounts?: Account[]
   recent?: RecentThread[]
   previous?: RecentThread
   openSavedView: (view: SavedView) => void
+  restoreLayout?: (layout: Layout) => void
+  previewStarter?: (name: Starter) => void
   projects: Project[]
   active: Project
   prefs: Prefs
@@ -105,12 +128,42 @@ function preview(text: string, term: string) {
   return (start ? '…' : '') + text.slice(start, start + 150).replace(/\s+/g, ' ')
 }
 function search(
-  { projects, accounts, active, prefs, run, jump, openSavedView, recent = [], previous }: Props,
+  {
+    projects,
+    accounts,
+    active,
+    prefs,
+    run,
+    jump,
+    openSavedView,
+    restoreLayout,
+    previewStarter,
+    recent = [],
+    previous,
+  }: Props,
   query: string,
   section: string,
   tags: ReadonlyMap<string, string>,
+  layouts: Layout[] = [],
+  pairs: SplitPair[] = [],
+  files: QuickPin[] = [],
+  presets: Preset[] = [],
 ) {
   const q = query.trim().toLowerCase()
+  const layout = query.trim().match(/^(?:\/ui\b|ui:|customize relay\b)\s*(.*)$/i)
+  if (layout && (section === 'All' || section === 'Commands')) {
+    const text = layout[1]
+    const result: Result & { score: number } = {
+      key: 'layout-prompt',
+      title: 'Customize Relay',
+      detail: text || 'Describe your workspace',
+      group: 'Commands',
+      icon: SlidersHorizontal,
+      score: 20,
+      action: () => jump(active, { kind: 'settings', tab: 'workspace', layoutPrompt: { text } }),
+    }
+    return [result]
+  }
   const terms = q.split(/\s+/)
   const words = new Set(terms)
   const rows: (Result & { score: number })[] = []
@@ -158,6 +211,35 @@ function search(
     return tag ? p.name + ' · ' + tag : p.name
   }
   const projectName = (p: Project) => projectTitle(p) + (p.demo ? ' · Demo' : '')
+  // Keep ordinary searches unchanged. Explicit rule lookups rank ahead
+  // of even exact pinned titles (20 + 2), without waiting for file pins.
+  const prefix = terms[0] === 'completion' ? 1 : 0
+  const pairQuery = terms[0] === 'connect' && terms.length > 1
+  if (
+    (pairQuery || (active.completionRules?.length && ['rule', 'rules'].includes(terms[prefix]))) &&
+    (section === 'All' || section === 'Commands') &&
+    unique(projects, active.id) === active
+  ) {
+    const snapshot = { projects, accounts, online: !!accounts?.some((a) => a.online) }
+    const rules = pairQuery
+      ? quickPairs(active, snapshot, terms.slice(1).join(' '), resultLimit + 1)
+      : quickRules(active, snapshot, terms.slice(prefix + 1), resultLimit + 1)
+    for (const { key, title, state, panel } of rules) {
+      rows.push({
+        key,
+        title,
+        detail: state + ' · ' + projectName(active),
+        group: 'Commands',
+        groupLabel: pairQuery ? 'Connect' : 'Rule',
+        icon: Cable,
+        rule: true,
+        fixedTarget: true,
+        score: 23,
+        action: () => jump(active, panel),
+      })
+    }
+    if (rows.length > resultLimit) return rows
+  }
   if (section === recentGroup) {
     // Keep visit order even while filtering. Resolve names from this snapshot.
     for (const { project: p, worker: w, current } of recent) {
@@ -209,23 +291,41 @@ function search(
       title: bindings[id][0],
       group: 'Commands',
       detail:
-        toolIcons.has(id) || ['agent', 'task', 'message', 'tools'].includes(id) ? active.name : 'Workspace',
-      source: id,
+        toolIcons.has(id) || ['agent', 'task', 'message', 'tools', 'connect'].includes(id)
+          ? active.name
+          : 'Workspace',
+      source: id === 'connect' ? 'connect completion rules' : id,
+      context:
+        id === 'connect' && q === 'connect'
+          ? 'Type connect with two names, or add → after the sender to see recipients.'
+          : undefined,
       icon:
         toolIcons.get(id) ??
-        (id === 'settings'
-          ? SlidersHorizontal
-          : id === 'task' || id === 'agent'
-            ? Plus
-            : id === 'inbox'
-              ? Inbox
-              : id === 'message'
-                ? MessagesSquare
-                : Zap),
+        (id === 'connect'
+          ? Cable
+          : id === 'settings'
+            ? SlidersHorizontal
+            : id === 'task' || id === 'agent'
+              ? Plus
+              : id === 'inbox'
+                ? Inbox
+                : id === 'message'
+                  ? MessagesSquare
+                  : Zap),
       action: () => run(id),
       shortcut: displayKey(shortcut(prefs, id)),
     }))
   for (const result of actions.slice(0, 5)) collect(result)
+  if (q)
+    collect({
+      key: 'visual-workflow-builder',
+      group: 'Commands',
+      title: 'Workflow builder',
+      icon: Workflow,
+      detail: active.name,
+      source: 'visual stages handoffs graph',
+      action: () => jump(active, { kind: 'missions', tab: 'builder' }),
+    })
   for (const v of prefs.savedViews)
     collect({
       key: 'view:' + v.id,
@@ -289,6 +389,26 @@ function search(
       if (!p.activityStale) live[switchStates.indexOf(state)]?.push(suggestion)
     }
     if (emptyAll) continue
+    // Keep the default switcher and all single-chat pins unchanged. A
+    // project pair appears under Agents or when searching the workspace.
+    if (p === active && roster.has(p) && (section === 'All' || section === 'Agents')) {
+      for (const pair of pairs) {
+        const panel = splitChats(p, ...pair)
+        add({
+          key: JSON.stringify(['splitChats', panel.split?.address]),
+          title: pair.map((w) => names.get(w.id) ?? w.name).join(' ↔ '),
+          taggedTitle: true,
+          group: 'Agents',
+          groupLabel: 'Split chats',
+          detail: project + ' · Pinned pair',
+          source: 'split chats ' + pair.map((w) => w.id).join(' '),
+          icon: Columns2,
+          pin: true,
+          fixedTarget: true,
+          action: () => jump(p, panel),
+        })
+      }
+    }
     const conversations = section === 'All' || section === 'Messages'
     const participants = conversations && roster.has(p) && messageLabels(p)
     const escalations = participants ? inboxQuestions(p) : new Set<Message>()
@@ -403,6 +523,63 @@ function search(
     }
   }
   for (const result of actions.slice(5)) collect(result)
+  // Keep the default command list usable in projects with many checkouts.
+  if (q && files.length && (section === 'All' || section === 'Commands')) {
+    const names = agentLabels(active.workers)
+    const owners = new Map(uniqueById(active.workers).map((worker) => [worker.id, worker]))
+    for (const pin of files) {
+      const { worker, path, lines, branch } = pin
+      const owner = owners.get(worker)
+      const checkout = owner ? (names.get(worker) ?? owner.name) : 'Shared checkout'
+      collect(
+        {
+          key: 'file:' + JSON.stringify(pin),
+          filePin: pin,
+          title: lines ? citationFor(path, lines.start, lines.end) : path,
+          detail: [checkout, branch, projectName(active)].join(' · '),
+          context: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : undefined,
+          source: lines ? 'pinned files locations lines ' + path + ':' + lines.start : 'pinned files',
+          group: 'Commands',
+          groupLabel: lines ? 'Pinned lines' : 'Pinned file',
+          fixedTarget: true,
+          pin: true,
+          icon: FileText,
+          action: () => jump(active, { kind: 'files', file: path, worker, filePin: pin }),
+        },
+        active.id,
+      )
+    }
+  }
+  if (restoreLayout && (q || section === 'Commands'))
+    for (const layout of layouts)
+      collect({
+        key: 'layout:' + layout.id,
+        revision: layout,
+        title: layout.name,
+        detail:
+          'Saved layout · ' + layout.page + (layout.map?.view ? ' · ' + layerName(layout.map.view) : ''),
+        group: 'Commands',
+        fixedTarget: true,
+        icon: PanelsTopLeft,
+        action: () => restoreLayout(layout),
+      })
+  // Keep short chat and task searches uncluttered. A starter result
+  // focuses its preview and leaves the current layout intact.
+  const findStarters = terms.some((term) => /^(starters?|layouts?)$/.test(term))
+  if (previewStarter && (findStarters || terms.length > 1) && (section === 'All' || section === 'Commands'))
+    for (const name of starterNames) {
+      if (!findStarters && !name.toLowerCase().startsWith(q)) continue
+      collect({
+        key: 'starter:' + name,
+        title: name,
+        detail: 'Preview starter layout',
+        source: 'starters layouts',
+        group: 'Commands',
+        fixedTarget: true,
+        icon: PanelsTopLeft,
+        action: () => previewStarter(name),
+      })
+    }
   // The previous-thread command remains searchable without duplicating a suggestion.
   if (previous && (section === 'Commands' || q)) {
     const { project, worker } = previous
@@ -418,6 +595,33 @@ function search(
       shortcut: displayKey(shortcut(prefs, 'lastThread')),
       action: () => run('lastThread'),
     })
+  }
+  // Leave blank All suggestions and existing exact-name ties in place.
+  if (
+    (section === 'Commands' || (section === 'All' && q)) &&
+    !active.activityStale &&
+    !active.storageHold &&
+    unique(projects, active.id) === active
+  ) {
+    const scope = previewScope(active)
+    for (const { preset, detail, source } of quickPresets(presets, q, terms)) {
+      collect(
+        {
+          key: JSON.stringify(['preset', scope, preset.id]),
+          title: preset.name,
+          group: 'Commands',
+          groupLabel: 'Preview',
+          detail: detail + ' · ' + projectName(active),
+          source,
+          revision: preset,
+          fixedTarget: true,
+          icon: preset.kind === 'team' ? UsersRound : UserRound,
+          action: () =>
+            jump(active, { kind: 'teams', id: preset.id, tab: 'preview', presetPreview: { preset, scope } }),
+        },
+        active.id,
+      )
+    }
   }
   rows.sort(byScore)
   if (emptyAll) {
@@ -460,37 +664,99 @@ function search(
   return page
 }
 
-function placeholder(section: string, accounts?: Account[]) {
+function placeholder(section: string, { accounts, active }: Props) {
   const mixed = accounts?.some((a) => a?.id !== 'default')
   if (section === recentGroup) return mixed ? 'Recent thread or account…' : 'Search recent threads…'
   if (section === 'Agents') return mixed ? 'Name, role, goal, or account…' : 'Search by name, role, or goal…'
   if (section === 'Missions') return 'Goal, stage, or owner…'
+  if (active.completionRules?.length) {
+    if (section === 'Commands') return 'Try “rule paused”, a command, layout or preset…'
+    if (section === 'All') return 'Projects, agents, goals, rules, tasks or commands…'
+  }
+  if (section === 'Commands') return 'Commands, layouts, team templates or role presets…'
   return 'Search projects, agents, goals, tasks, or commands…'
 }
 
 export function QuickOpen(props: Props) {
+  const [sender, pick] = useState<Sender>()
+  const connection = useMemo(
+    () => props.connect && quickConnect(props.active, props.connect, sender),
+    [props.active, props.connect, sender],
+  )
+  const { layouts } = useLayoutLibrary()
+  const { pairs } = useSplitPins(props.active, props.accounts)
+  const { pins: files, loading } = useQuickPins(
+    unique(props.projects, props.active.id) === props.active ? props.active : undefined,
+  )
   const [query, setQuery] = useState('')
   const [section, select] = useState<string>('All')
-  const [selection, setSelection] = useState<Pick<Result, 'key' | 'fixedTarget'>>()
+  const [selection, setSelection] = useState<Pick<Result, 'key' | 'fixedTarget' | 'revision'>>()
+  const presets = useQuickPresets(
+    props.active,
+    !connection && (section === 'Commands' || (section === 'All' && !!query.trim())),
+  )
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const value = useDeferredValue(query)
+  const deferred = useDeferredValue(query)
+  const value = connection ? query : deferred
+  function choose(from?: Sender) {
+    pick(from)
+    setQuery('')
+    setSelection(undefined)
+    input.current?.focus()
+  }
   const tags = useMemo(() => projectTags(props.projects), [props.projects])
-  const matches = useMemo(() => search(props, value, section, tags), [props, value, section, tags])
+  const matches = useMemo<Result[]>(() => {
+    if (!connection) return search(props, value, section, tags, layouts, pairs, files, presets)
+    const q = value.trim().toLowerCase()
+    const words = q.split(/\s+/)
+    const rank = (name: string) => (name.toLowerCase() === q ? 2 : +name.toLowerCase().startsWith(q))
+    return connection.entries
+      .filter(({ text }) => words.every((word) => text.includes(word)))
+      .sort((a, b) => rank(b.actor.name) - rank(a.actor.name))
+      .map(({ key, actor, panel, worker, account, state }) => ({
+        key,
+        fixedTarget: true,
+        title: actor.name,
+        taggedTitle: true,
+        worker,
+        group: 'Agents',
+        groupLabel: state,
+        detail: worker.role,
+        account,
+        icon: Cable,
+        action: () => (panel ? props.jump(props.active, panel) : choose(actor)),
+      }))
+  }, [connection, props, value, section, tags, layouts, pairs, files, presets])
   const results = matches.slice(0, resultLimit)
-  const index = results.findIndex((row) => row.key === selection?.key)
+  // Keep the reviewed revision in memory, out of DOM keys and search text.
+  const sameTarget = (row: Result) =>
+    row.key === selection?.key &&
+    (row.revision === selection.revision ||
+      JSON.stringify(row.revision) === JSON.stringify(selection.revision))
+  const index = results.findIndex(sameTarget)
+  // An exact path can appear in a chat before the local pin lookup finishes.
+  // Wait for the ranked list before fixing the default. Explicit keyboard and
+  // pointer selections remain bound to the item that the user chose.
+  const waiting =
+    !connection &&
+    loading &&
+    !selection &&
+    !(value === query && results[0]?.rule) &&
+    !!query.trim() &&
+    (section === 'All' || section === 'Commands')
   const stale =
     value === query && !!selection && index < 0 && (selection.fixedTarget || results[0]?.fixedTarget)
-  const selected = stale ? -1 : Math.max(0, index)
+  const selected = stale || waiting ? -1 : Math.max(0, index)
   // Pin even the initial selection for exact targets. A refresh can retire
   // a thread, reorder runs, or replace a due revision.
-  const first = !selection && value === query && results[0]?.fixedTarget ? results[0].key : undefined
+  const first = !waiting && !selection && value === query && results[0]?.fixedTarget ? results[0] : undefined
   useLayoutEffect(() => {
-    if (first) setSelection({ key: first, fixedTarget: true })
+    if (first) setSelection({ key: first.key, fixedTarget: true, revision: first.revision })
   }, [first])
   useLayoutEffect(() => {
     list.current?.children[selected]?.scrollIntoView({ block: 'nearest' })
-  }, [selected, value, section, results[selected]?.exchange])
+  }, [selected, value, section, sender, results[selected]?.exchange])
   return (
     <div
       className="shade palette-shade"
@@ -498,24 +764,32 @@ export function QuickOpen(props: Props) {
         if (e.target === e.currentTarget) props.close()
       }}
       onKeyDown={(e) => {
-        if (e.target !== input.current || e.nativeEvent.isComposing || e.defaultPrevented) return
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (e.nativeEvent.isComposing) return
+        guardEnterRepeat(e)
+        if (e.target !== input.current || e.defaultPrevented) return
+        if (sender && e.key === 'Backspace' && !query && !e.repeat) {
+          e.preventDefault()
+          choose()
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault()
           if (!results.length) return
           const down = e.key === 'ArrowDown'
-          const from = stale && !down ? 0 : selected
+          const from = selected < 0 && !down ? 0 : selected
           const next = (from + (down ? 1 : -1) + results.length) % results.length
-          const { key, fixedTarget } = results[next]
-          setSelection({ key, fixedTarget })
+          const { key, fixedTarget, revision } = results[next]
+          setSelection({ key, fixedTarget, revision })
         } else if (e.key === 'Enter') {
           e.preventDefault()
-          if (e.repeat) return
+          if (waiting) return
           if (value === query) results[selected]?.action()
           else {
             // Typing resets selection. A later arrow or pointer choice must
             // still match the new filter, even before deferred results commit.
-            const current = search(props, query, section, tags).slice(0, resultLimit)
-            const row = selection ? current.find((r) => r.key === selection.key) : current[0]
+            const current = search(props, query, section, tags, layouts, pairs, files, presets).slice(
+              0,
+              resultLimit,
+            )
+            const row = selection ? current.find(sameTarget) : current[0]
             row?.action()
           }
         }
@@ -524,49 +798,90 @@ export function QuickOpen(props: Props) {
       <section
         className="palette"
         role="dialog"
-        aria-label="Quick search"
+        aria-label={connection ? 'Connect agents' : 'Quick search'}
         aria-modal="true"
         tabIndex={-1}
         data-active-layer="search"
         style={{ display: 'flex', flexDirection: 'column', maxHeight: '84dvh' }}
       >
         <div className="quick-input">
-          <Search size={19} />
+          {connection ? (
+            <button
+              className="quick-return"
+              type="button"
+              onClick={() => (sender ? choose() : props.run('palette'))}
+              aria-label={sender ? 'Change sender' : 'Back to Quick search'}
+            >
+              <ArrowLeft size={17} />
+            </button>
+          ) : (
+            <Search size={19} />
+          )}
           <input
             autoFocus
             ref={input}
             role="combobox"
             aria-expanded
             aria-autocomplete="list"
-            aria-label="Search workspace"
+            aria-label={connection ? (sender ? 'Choose recipient' : 'Choose sender') : 'Search workspace'}
             aria-controls="quick-results"
-            aria-activedescendant={results.length && !stale ? 'quick-' + selected : undefined}
+            aria-activedescendant={results[selected] ? 'quick-' + selected : undefined}
             value={query}
-            placeholder={placeholder(section, props.accounts)}
+            placeholder={
+              connection ? (sender ? 'Choose recipient…' : 'Choose sender…') : placeholder(section, props)
+            }
             onChange={(e) => {
               setQuery(e.target.value)
               setSelection(undefined)
             }}
           />
+          {!connection && props.active.workers.length >= 2 && (
+            <button
+              type="button"
+              className="quick-connect"
+              onClick={() => props.run('connect')}
+              aria-label="Connect agents"
+              title="Connect agents or type connect followed by two names"
+            >
+              <Cable size={15} />
+              <span>Connect</span>
+            </button>
+          )}
           <button onClick={props.close} aria-label="Close quick search">
             <kbd>Esc</kbd>
           </button>
         </div>
-        <div className="quick-filters" style={{ flexShrink: 0 }}>
-          {filters.map((name) => (
-            <button
-              key={name}
-              aria-pressed={section === name}
-              onClick={() => {
-                select(name)
-                setSelection(undefined)
-                input.current?.focus()
-              }}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
+        {connection ? (
+          <div className="quick-direction" role="status">
+            <Cable size={15} />
+            {sender ? (
+              <>
+                <bdi>{sender.name}</bdi>
+                <ArrowRight size={14} />
+                Recipient
+              </>
+            ) : (
+              <strong>Connect agents</strong>
+            )}
+            <bdi className="quick-project">{props.active.name}</bdi>
+          </div>
+        ) : (
+          <div className="quick-filters" style={{ flexShrink: 0 }}>
+            {filters.map((name) => (
+              <button
+                key={name}
+                aria-pressed={section === name}
+                onClick={() => {
+                  select(name)
+                  setSelection(undefined)
+                  input.current?.focus()
+                }}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
         {results.length > 0 && (stale || matches.length > resultLimit) && (
           <div className="quick-mission-note" role="status">
             {stale
@@ -574,7 +889,14 @@ export function QuickOpen(props: Props) {
               : 'Showing the first ' + resultLimit + ' matches. Narrow your search to find more.'}
           </div>
         )}
-        <div ref={list} role="listbox" tabIndex={-1} id="quick-results" aria-label="Search results">
+        <div
+          ref={list}
+          role="listbox"
+          tabIndex={-1}
+          id="quick-results"
+          aria-label="Search results"
+          aria-busy={waiting}
+        >
           {results.map(
             (
               {
@@ -599,11 +921,17 @@ export function QuickOpen(props: Props) {
                 timestamp,
                 priority,
                 fixedTarget,
+                filePin,
+                revision,
+                rule,
               },
               i,
             ) => (
               <button
                 role="option"
+                data-file-pin={filePin ? true : undefined}
+                data-quick-rule={rule}
+                aria-label={filePin ? [title, detail, groupLabel].join(' · ') : undefined}
                 data-mission={state ? true : undefined}
                 data-recent={
                   threadStatus || group === recentGroup || (group === 'Commands' && fixedTarget)
@@ -617,8 +945,8 @@ export function QuickOpen(props: Props) {
                 onClick={action}
                 onMouseDown={(e) => e.preventDefault()}
                 onMouseMove={(e) => {
-                  if ((e.movementX || e.movementY) && key !== selection?.key)
-                    setSelection({ key, fixedTarget })
+                  if ((e.movementX || e.movementY) && (key !== selection?.key || stale))
+                    setSelection({ key, fixedTarget, revision })
                 }}
               >
                 <div className="quick-symbol">
@@ -626,10 +954,18 @@ export function QuickOpen(props: Props) {
                 </div>
                 <div className="quick-text">
                   <strong
+                    className={filePin ? 'quick-file-name' : undefined}
                     title={title}
                     style={taggedTitle ? { whiteSpace: 'normal', overflowWrap: 'anywhere' } : undefined}
                   >
-                    {title}
+                    {filePin ? (
+                      <>
+                        <bdi>{filePin.path.slice(filePin.path.lastIndexOf('/') + 1)}</bdi>
+                        {filePin.lines && <span>{title.slice(filePin.path.length)}</span>}
+                      </>
+                    ) : (
+                      title
+                    )}
                   </strong>
                   <small
                     className={
@@ -681,15 +1017,21 @@ export function QuickOpen(props: Props) {
         </div>
         {!results.length && (
           <div className="blank" role="status">
-            {section === recentGroup
-              ? value.trim()
-                ? 'No matching recent threads.'
-                : 'Open a conversation to see it here in this tab.'
-              : section === 'Missions'
-                ? value.trim()
-                  ? 'No matching missions. Try a goal, stage, or owner.'
-                  : 'No mission runs or scheduled reviews due.'
-                : 'No matches. Try another name or phrase.'}
+            {connection
+              ? connection.empty
+              : waiting
+                ? 'Looking up pinned files…'
+                : section === recentGroup
+                  ? value.trim()
+                    ? 'No matching recent threads.'
+                    : 'Open a conversation to see it here in this tab.'
+                  : section === 'Missions'
+                    ? value.trim()
+                      ? 'No matching missions. Try a goal, stage, or owner.'
+                      : 'No mission runs or scheduled reviews due.'
+                    : (section === 'All' || section === 'Commands') && /^connect\s/i.test(value.trimStart())
+                      ? 'No matching pair. Type the sender’s name followed by → to see available recipients.'
+                      : 'No matches. Try another name or phrase.'}
           </div>
         )}
         <div className="quick-footer">
@@ -697,7 +1039,16 @@ export function QuickOpen(props: Props) {
             <kbd>↑</kbd> <kbd>↓</kbd> Navigate
           </span>
           <span>
-            <kbd>↵</kbd> Open
+            <kbd>↵</kbd>{' '}
+            {connection
+              ? sender
+                ? 'Review connection'
+                : 'Choose sender'
+              : waiting
+                ? 'Looking up pins…'
+                : results[selected]?.rule
+                  ? 'Review connection'
+                  : 'Open'}
           </span>
           <button onClick={() => props.run('settings')}>
             Settings <ArrowRight size={13} />
