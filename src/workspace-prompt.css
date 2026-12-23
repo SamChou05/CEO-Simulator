@@ -1,0 +1,186 @@
+.workspace-prompt,
+.workspace-controls {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.layout-request {
+  border: 1px solid var(--control);
+  border-radius: 14px;
+  padding: 12px;
+  background: var(--surface);
+}
+.layout-request:focus-within {
+  border-color: var(--accent);
+}
+.layout-request textarea,
+.layout-request textarea:focus {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  max-height: 160px;
+  resize: vertical;
+  padding: 2px;
+  line-height: 1.5;
+  font-size: 14px;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--ink);
+}
+.layout-request > div,
+.workspace-prompt li,
+.workspace-prompt .link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.layout-request > div {
+  justify-content: space-between;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.layout-request .btn {
+  font-size: 12px;
+  height: 30px;
+  padding: 0 11px;
+}
+.workspace-prompt ul {
+  list-style: none;
+  padding: 3px 0;
+  margin: 4px 0;
+}
+.workspace-prompt li {
+  font-size: 12px;
+  padding: 5px 1px;
+  color: var(--secondary);
+  text-transform: capitalize;
+}
+.workspace-prompt li span {
+  margin-right: auto;
+  text-transform: none;
+}
+.workspace-prompt li strong {
+  color: var(--active);
+  font-weight: 600;
+}
+.workspace-prompt .link,
+.workspace-prompt p {
+  margin-top: 7px;
+}
+.workspace-controls {
+  margin: 12px 0 18px;
+}
+.workspace-controls summary {
+  cursor: pointer;
+  color: var(--secondary);
+  font-weight: 550;
+  padding: 5px 0;
+}
+.workspace-controls .pref-row {
+  font-size: 13px;
+  gap: 6px;
+}
+.workspace-controls input[type='range'] {
+  min-width: 42px;
+  width: 38%;
+  accent-color: var(--accent);
+}
+.workspace-controls fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.workspace-controls fieldset label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  cursor: pointer;
+}
+.workspace-controls fieldset input {
+  accent-color: var(--accent);
+}
+.workspace-prompt .design-privacy {
+  font-size: 11.5px;
+}
+.workspace-prompt .design-saved,
+.design-local > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.workspace-prompt .design-saved {
+  margin-top: 10px;
+}
+.workspace-prompt .design-saved .link {
+  margin: 0;
+}
+.design-saved strong {
+  margin-right: auto;
+}
+.design-local {
+  margin: 12px 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.design-local .btn {
+  min-height: 28px;
+  height: auto;
+  font-size: 12px;
+  padding: 4px 10px;
+}
+.workspace-prompt [role='alert'] {
+  color: var(--ink);
+}
+.workspace-prompt .layout-request > div {
+  flex-wrap: wrap;
+}
+@media (max-width: 540px) {
+  .layout-request > div > span:first-child {
+    display: none;
+  }
+  .workspace-prompt .layout-request .btn {
+    width: 100%;
+  }
+}
+.design-options {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  font-size: 12px;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+.design-options span {
+  margin-left: auto;
+  color: var(--secondary);
+}
+.design-options input {
+  accent-color: var(--accent);
+}
+.design-access {
+  margin-top: 12px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.workspace-prompt .design-access ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.workspace-prompt .design-access li {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 7px;
+  text-transform: none;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}

@@ -1,0 +1,396 @@
+import { generateDesign, type Failure, type GenerationPhase } from './design/generate'
+import { DesignCode, ComponentAccess } from './design/DesignCode'
+import { useLocalText } from './localDrafts'
+import { DesignReview, useDesign, type Design } from './design/WorkspaceDesign'
+import { useRef, useLayoutEffect, useState } from 'react'
+import { Sparkles, ArrowRight, RotateCcw } from 'lucide-react'
+import type { WorkspacePrefs, Prefs } from './preferences'
+import { navigation, interfaceFonts, corners } from './workspaceAppearance'
+import { workspacePrompt } from './parseWorkspacePrompt'
+import './workspace-prompt.css'
+
+export function WorkspacePrompt({
+  ui,
+  prompt,
+  close,
+}: {
+  ui: WorkspacePrefs
+  prompt?: { text: string }
+  close: () => void
+}) {
+  const { prefs } = ui
+  const ctx = useDesign()
+  const [phase, setPhase] = useState<GenerationPhase>()
+  const reviewSetting = useLocalText('relay:review-components:v1')
+  const auto = reviewSetting.text !== 'off'
+  const busy = !!phase
+  const [dirtyCode, setDirtyCode] = useState(false)
+  const [rejected, reject] = useState<Failure>()
+  const job = useRef<AbortController | null>(null)
+  const [error, setError] = useState('')
+  function cancel() {
+    job.current?.abort()
+    job.current = null
+    setPhase(undefined)
+  }
+  useLayoutEffect(
+    () => () => {
+      job.current?.abort()
+      job.current = null
+    },
+    [prompt],
+  )
+  async function generate(edited?: Design, repair = false) {
+    if (
+      !ctx ||
+      ctx.stale ||
+      busy ||
+      job.current ||
+      (!edited && !repair && dirtyCode) ||
+      (!edited && !repair && (!request.trim() || request.length > 2400))
+    )
+      return
+    const controller = new AbortController()
+    job.current = controller
+    setPhase(edited ? 'checking' : 'generating')
+    setNotice('')
+    setError('')
+    if (!repair) reject(undefined)
+    try {
+      const { turns, reviewed } = await generateDesign({
+        context: ctx,
+        request,
+        signal: controller.signal,
+        phase: setPhase,
+        reject,
+        auto,
+        edited,
+        repair: repair ? rejected : undefined,
+      })
+      reject(undefined)
+      setDirtyCode(false)
+      if (!edited) write('')
+      if (turns > 1)
+        setNotice(
+          (reviewed
+            ? 'Local checks and Codex review passed'
+            : 'Local checks passed without a final Codex review') +
+            ' · ' +
+            turns +
+            ' Codex turns',
+        )
+    } catch (e) {
+      if (!controller.signal.aborted)
+        setError(e instanceof Error ? e.message : 'Could not generate a design.')
+    } finally {
+      if (job.current === controller) {
+        job.current = null
+        setPhase(undefined)
+      }
+    }
+  }
+  const [request, write] = useState('')
+  const [notice, setNotice] = useState('')
+  const editor = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    setPhase(undefined)
+    reject(undefined)
+    setError('')
+    if (prompt) {
+      write(prompt.text)
+      setNotice('')
+      editor.current?.focus()
+      editor.current?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [prompt])
+  const version = JSON.stringify(ctx?.design)
+  useLayoutEffect(() => {
+    reject(undefined)
+    setError('')
+    setDirtyCode(false)
+  }, [version, !!ctx?.preview])
+  const { patch, rows, skipped } = workspacePrompt(request.length > 2400 ? '' : request, prefs)
+  const changed = rows.filter((r) => r.before !== r.after)
+  const canApply = changed.length > 0
+  function apply() {
+    if (!canApply) return
+    ui.applyAppearance(patch)
+    setNotice('Applied ' + changed.map((r) => r.title.toLowerCase()).join(', ') + '.')
+    write(skipped.join(', '))
+  }
+  return (
+    <section className="workspace-prompt" aria-label="Customize Relay">
+      <div className="layout-request">
+        <textarea
+          ref={editor}
+          rows={2}
+          maxLength={2400}
+          readOnly={busy}
+          aria-label="Describe your workspace"
+          value={request}
+          placeholder={
+            ctx?.design
+              ? 'Describe the next change…'
+              : 'Build a focus timer with pause, reset and a chart of my sessions…'
+          }
+          onChange={(e) => {
+            write(e.target.value)
+            reject(undefined)
+            setNotice('')
+            setError('')
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault()
+              if (e.repeat || busy) return
+              void generate()
+            }
+          }}
+        />
+        <div>
+          <span>Default Codex</span>
+          {busy ? (
+            <button className="btn" type="button" onClick={cancel}>
+              Cancel
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn primary"
+              title="Generate with Codex (⌘/Ctrl + Enter)"
+              disabled={dirtyCode || request.length > 2400 || !request.trim() || !ctx || ctx.stale}
+              onClick={() => void generate()}
+            >
+              <Sparkles size={14} />
+              {ctx?.design ? 'Refine with Codex' : 'Generate with Codex'}
+            </button>
+          )}
+        </div>
+      </div>
+      <label className="design-options">
+        <input
+          type="checkbox"
+          disabled={busy}
+          checked={auto}
+          onChange={(e) => reviewSetting.setText(e.target.checked ? 'on' : 'off')}
+        />
+        Review and repair with Codex <span>{auto ? 'Up to 3 turns' : '1 turn'}</span>
+      </label>
+      <p role="status" className="design-privacy">
+        {phase
+          ? {
+              generating: 'Generating your design…',
+              checking: 'Testing interactions and layout locally…',
+              reviewing: 'Reviewing code and the rendered layout…',
+              repairing: 'Repairing the design…',
+            }[phase]
+          : 'Codex receives the prompt, design code and redacted layout images. Component data stays local.'}
+      </p>
+      {ctx?.temporary && <p role="status">This design is only saved in memory.</p>}
+      {request.length > 2400 && (
+        <p role="alert">Shorten the prompt to 2,400 characters to generate a design.</p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {rejected && !busy && (
+        <button
+          className="link"
+          type="button"
+          disabled={ctx?.stale}
+          title="Send the failed design and validation message to Codex"
+          onClick={() => void generate(undefined, true)}
+        >
+          Fix with Codex
+        </button>
+      )}
+      {ctx?.design && <ComponentAccess design={ctx.design} />}
+      {ctx?.preview ? (
+        <>
+          <DesignReview busy={busy || (dirtyCode && !ctx.stale)} />
+          <button type="button" className="link" disabled={busy || dirtyCode} onClick={close}>
+            View workspace <ArrowRight size={14} />
+          </button>
+        </>
+      ) : (
+        ctx &&
+        (ctx.design || ctx.undo) && (
+          <div className="design-saved">
+            <strong>{ctx.design?.name ?? 'Default design'}</strong>
+            {ctx.undo && (
+              <button className="link" type="button" disabled={busy || dirtyCode} onClick={ctx.undo}>
+                Undo design
+              </button>
+            )}
+            {ctx.design && (
+              <button className="link" type="button" disabled={busy || dirtyCode} onClick={ctx.reset}>
+                Reset design
+              </button>
+            )}
+          </div>
+        )
+      )}
+      {dirtyCode && <p role="status">Preview code to test your edits before keeping them.</p>}
+      {ctx?.design?.components?.length ? (
+        <DesignCode
+          key={JSON.stringify([!!ctx.preview, ctx.design.components])}
+          design={ctx.design}
+          onEdit={(changed) => {
+            setDirtyCode(changed)
+            reject(undefined)
+            setError('')
+          }}
+          busy={busy || ctx.stale}
+          preview={(next) => void generate(next)}
+        />
+      ) : null}
+      {!busy && rows.length > 0 && (
+        <div className="design-local">
+          <div>
+            <span>Local settings</span>
+            <button type="button" className="btn" disabled={!canApply} onClick={apply}>
+              Apply
+            </button>
+          </div>
+          {changed.length > 0 && (
+            <ul aria-label="Layout preview">
+              {changed.map((row) => (
+                <li key={row.key}>
+                  <span>{row.title}</span>
+                  <s>{row.before}</s>
+                  <ArrowRight size={13} />
+                  <strong>{row.after}</strong>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div role="status">
+            {skipped.length > 0 && <p>Excluded from local changes · {skipped.join(' · ')}</p>}
+            {!!rows.length && !canApply && <p>Already set.</p>}
+          </div>
+        </div>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      {ui.undoAppearance && (
+        <button
+          type="button"
+          className="link"
+          onClick={() => {
+            ui.undoAppearance?.()
+            setNotice('Layout change undone.')
+          }}
+        >
+          <RotateCcw size={13} /> Undo layout change
+        </button>
+      )}
+    </section>
+  )
+}
+
+export function WorkspaceControls({ ui, feed }: { ui: WorkspacePrefs; feed?: boolean }) {
+  const { prefs, update } = ui
+  return (
+    <details className="workspace-controls">
+      <summary>Composer, panels and sidebar links</summary>
+      {(
+        [
+          ['interfaceFont', 'Interface font', interfaceFonts],
+          ['corners', 'Control corners', corners],
+        ] as const
+      ).map(([key, title, options]) => (
+        <label key={key} className="pref-row">
+          {title}
+          <select aria-label={title} value={prefs[key]} onChange={(e) => update({ [key]: e.target.value })}>
+            {options.map((value) => (
+              <option key={value} value={value}>
+                {value === 'mono' ? 'Monospace' : value[0].toUpperCase() + value.slice(1)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+      <label className="pref-row">
+        Sidebar position
+        <select
+          aria-label="Sidebar position"
+          value={prefs.sidebarSide}
+          onChange={(e) => update({ sidebarSide: e.target.value as Prefs['sidebarSide'] })}
+        >
+          <option value="left">Left</option>
+          <option value="right">Right</option>
+        </select>
+      </label>
+      <label className="pref-row">
+        New thread prompt
+        <select
+          aria-label="New thread prompt"
+          value={prefs.composerPosition}
+          onChange={(e) => update({ composerPosition: e.target.value as Prefs['composerPosition'] })}
+        >
+          <option value="top">Top</option>
+          <option value="center">Center</option>
+          <option value="bottom">Bottom</option>
+        </select>
+      </label>
+      {(
+        [
+          ['composerTools', 'Expand composer actions'],
+          ['mainChat', 'Full-width chat'],
+          ['threadSidebar', 'Show threads instead of projects'],
+          ['sidebar', 'Desktop sidebar'],
+          ['feed', 'Activity panel'],
+        ] as const
+      ).map(([key, label]) => (
+        <label key={key} className="pref-row">
+          {label}
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label={label}
+            checked={key === 'feed' ? (feed ?? prefs.feed !== false) : prefs[key] !== false}
+            onChange={(e) => update({ [key]: e.target.checked })}
+          />
+        </label>
+      ))}
+      {(
+        [
+          ['sidebarWidth', 'Sidebar width', 200, 340, 230],
+          ['chatWidth', 'Chat width', 360, 690, 430],
+        ] as const
+      ).map(([key, label, min, max, normal]) => (
+        <label key={key} className="pref-row">
+          {label}
+          <input
+            type="range"
+            aria-label={label}
+            min={min}
+            max={max}
+            value={prefs[key] ?? normal}
+            onChange={(e) => update({ [key]: Number(e.target.value) })}
+          />
+          <span>{prefs[key] ? prefs[key] + 'px' : 'Auto'}</span>
+        </label>
+      ))}
+      <fieldset>
+        <legend>Sidebar links</legend>
+        {navigation.map((label) => {
+          const id = label.toLowerCase()
+          return (
+            <label key={id}>
+              <input
+                type="checkbox"
+                checked={!prefs.hiddenNav.includes(id)}
+                onChange={(e) =>
+                  update({
+                    hiddenNav: e.target.checked
+                      ? prefs.hiddenNav.filter((item) => item !== id)
+                      : [...prefs.hiddenNav, id],
+                  })
+                }
+              />
+              {label}
+            </label>
+          )
+        })}
+      </fieldset>
+    </details>
+  )
+}
