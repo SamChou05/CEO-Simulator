@@ -1,0 +1,27 @@
+.shade.draft-departure {
+  z-index: 120;
+}
+.draft-departure .modal {
+  width: min(440px, 94vw);
+  padding: 20px;
+  gap: 14px;
+}
+.draft-departure p {
+  color: var(--secondary);
+  line-height: 1.5;
+  font-size: 14px;
+}
+.draft-departure .modal > div {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.draft-departure .btn + .btn {
+  color: light-dark(#ac3048, #ff9dad);
+}
+@media (max-width: 440px) {
+  .draft-departure .btn {
+    width: 100%;
+  }
+}
