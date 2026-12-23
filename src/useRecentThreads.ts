@@ -43,7 +43,7 @@ export function useRecentThreads(projects: Project[] | undefined, active?: Proje
   return { recent, previous, visit: available ? visit : undefined }
 }
 
-// Mount inside the same Suspense boundary as the foreground thread.
+// Mount alongside the loaded foreground thread.
 // Record the visit only after it renders in a visible tab.
 export function ThreadVisit({ visit }: { visit: () => void }) {
   useLayoutEffect(() => {

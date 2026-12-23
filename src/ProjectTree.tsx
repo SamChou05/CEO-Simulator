@@ -1,3 +1,5 @@
+import { outline, threadTopics, useThreadNames } from './threadOutline'
+import './thread-outline.css'
 import { agentLabels, agentLabel } from './agentLabel'
 import { useRef, useState, useLayoutEffect } from 'react'
 import {
@@ -9,6 +11,7 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronRight,
+  GitBranch,
   Crown,
   Ellipsis,
   Folder,
@@ -21,6 +24,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  RotateCcw,
   Settings,
   Target,
   UserRoundCog,
@@ -34,7 +38,8 @@ import type { Account, Project, Worker } from './types'
 import { threadAccounts } from './work/threadAccount'
 import { arrange, chord, colors, commands, shortcut, type WorkspacePrefs } from './preferences'
 import { priorityIssue, status } from './model'
-import { draftKey, useLocalText } from './localDrafts'
+import { draftKey, useDraftPresence } from './localDrafts'
+import { unique, uniqueById } from './records'
 import { attentionScope, isPermission, threadKey } from './attention/signals.mjs'
 import { useAttention } from './attention/useAttention'
 import './navigation.css'
@@ -49,8 +54,8 @@ export function MissionsShortcut({ p, go }: { p: Project; go: Go }) {
 }
 
 function Draft({ project, id }: { project: string; id: string }) {
-  const { text } = useLocalText(draftKey(project, id))
-  return text.trim() ? <PenLine size={12} className="has-draft" aria-label="Unsent draft" /> : null
+  const present = useDraftPresence([draftKey(project, id)])
+  return present === '1' ? <PenLine size={12} className="has-draft" aria-label="Unsent draft" /> : null
 }
 type Props = {
   accounts?: Account[]
@@ -68,17 +73,38 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
   const tags = projectTags(projects)
   const projectTitle = (p: Project) => (tags.has(p.id) ? p.name + ' · ' + tags.get(p.id) : p.name)
   const focus = useAttention(projects)
+  const { saved } = useThreadNames()
+  const [folded, fold] = useState(new Set<string>())
+  useLayoutEffect(() => {
+    if (!activeThread) return
+    const chain = outline(visible(current)).parents
+    let node = current.workers.find((w) => threadKey(current, w.id) === activeThread)
+    const next = new Set(folded)
+    while (node && (node = chain.get(node))) next.delete(threadKey(current, node.id))
+    if (next.size !== folded.size) fold(next)
+  }, [activeThread])
   const hiddenCount = attentionScope(projects, current, focus).quiet.size
   const visible = (p: Project) => arrange(p, prefs).filter((w) => !focus.hidden(p, w))
   const [menu, setMenu] = useState<Menu>()
   const popup = useRef<HTMLDivElement>(null)
-  const menuProject = projects.find((p) => p.id === menu?.project)
-  const menuWorker = menuProject?.workers.find(
-    (w) => w.id === menu?.worker && !w.archived && !focus.hidden(menuProject, w),
-  )
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const menuProject = unique(projects, menu?.project)
+  const candidate = menuProject && unique(menuProject.workers, menu?.worker)
+  const menuWorker =
+    menuProject && candidate && !candidate.archived && !focus.hidden(menuProject, candidate)
+      ? candidate
+      : undefined
   useLayoutEffect(() => {
     const el = popup.current
-    if (!menu) return
+    if (!menu) {
+      const target = returnFocus.current
+      returnFocus.current = null
+      if (target?.isConnected) {
+        target.focus({ preventScroll: true })
+        target.scrollIntoView({ block: 'nearest' })
+      }
+      return
+    }
     if (!el || !menu.anchor.isConnected) {
       setMenu(undefined)
       return
@@ -108,11 +134,23 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
     })
   }
   function reorder(p: Project, id: string, to: string) {
-    const order = arrange(p, prefs).map((w) => w.id)
+    const from = unique(p.workers, id)
+    const target = unique(p.workers, to)
+    if (!from || !target || unique(projects, p.id) !== p || focus.hidden(p, from) || focus.hidden(p, target))
+      return
+    const groups = outline(visible(p)).parents
+    if (groups.get(from) !== groups.get(target)) return
+    const pins = new Set(prefs.projectViews[p.id]?.pins)
+    const pinned = pins.has(id)
+    if (pinned !== pins.has(to)) return
+    const order = arrange(p, prefs)
+      .filter((w) => !pinned || pins.has(w.id))
+      .map((w) => w.id)
     const at = order.indexOf(to)
     if (id === to || at < 0 || !order.includes(id)) return
     order.splice(order.indexOf(id), 1)
     order.splice(at, 0, id)
+    if (pinned) return view(p.id, { pinOrder: order })
     ui.update({ sort: 'manual' })
     view(p.id, { order })
   }
@@ -125,14 +163,26 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
       : projectTitle(p)
     const pv = prefs.projectViews[p.id] || {}
     const pins = pv.pins || []
-    const rows = visible(p)
+    const shown = visible(p)
+    const groups = outline(shown).parents
+    const rows = shown.filter((worker) => groups.get(worker) === (w && groups.get(w)))
     const index = rows.findIndex((z) => z.id === w?.id)
     const reason = w && focus.reason(p, w)
     const issue = w && priorityIssue(p.issues.filter((i) => i.worker === w.id))
     const urgent = w && focus.urgent.find((u) => u.project.id === p.id && u.worker === w.id)
     const isPinned = !!(w ? pins.includes(w.id) : pv.pin)
-    const changePin = () =>
-      view(p.id, w ? { pins: isPinned ? pins.filter((k) => k !== w.id) : [...pins, w.id] } : { pin: !pv.pin })
+    function keepFocus(action: () => void) {
+      return () => {
+        returnFocus.current = menu?.anchor ?? null
+        action()
+      }
+    }
+    const changePin = keepFocus(() =>
+      view(
+        p.id,
+        w ? { pins: isPinned ? pins.filter((k) => k !== w.id) : [...pins, w.id] } : { pin: !pv.pin },
+      ),
+    )
     const item = (Icon: LucideIcon, text: string, action: () => void, disabled = false, title?: string) => (
       <button
         role="menuitem"
@@ -152,8 +202,9 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
       return item(
         offset < 0 ? ArrowUp : ArrowDown,
         offset < 0 ? 'Move up' : 'Move down',
-        () => reorder(p, w!.id, target.id),
-        !target || pins.includes(target.id) !== isPinned,
+        keepFocus(() => reorder(p, w!.id, target.id)),
+        !target || pins.includes(target.id) !== isPinned || !unique(p.workers, target.id),
+        isPinned ? 'Reorder pinned chats in this project' : undefined,
       )
     }
     return (
@@ -183,7 +234,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
         }}
       >
         <div className="side-popup" role="menu" aria-label={title} tabIndex={-1} ref={popup}>
-          <small data-qualified={(!w && tags.has(p.id)) || undefined}>{title}</small>
+          <small data-qualified={(w ? title !== w.name : tags.has(p.id)) || undefined}>{title}</small>
           {item(
             isPinned ? PinOff : Pin,
             (isPinned ? 'Unpin ' : 'Pin ') + (w ? 'agent' : 'project'),
@@ -193,12 +244,22 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
             <>
               {move(-1)}
               {move(1)}
+              {isPinned &&
+                pv.pinOrder &&
+                item(
+                  RotateCcw,
+                  'Follow agent sort',
+                  keepFocus(() => view(p.id, { pinOrder: undefined })),
+                  false,
+                  'Reset the order of pinned chats in this project',
+                )}
             </>
           )}
           <hr />
           {item(Plus, w ? 'Assign task' : 'Add agent', () =>
             go(w ? { kind: 'task', worker: w.id } : { kind: 'worker' }, p),
           )}
+          {w && item(GitBranch, 'New subthread', () => go({ kind: 'worker', parentThread: w.id }, p))}
           {w && item(LocateFixed, 'Show in Office', () => go({ kind: 'desk', id: w.id }, p))}
           {w && item(MessageSquarePlus, 'Send message', () => go({ kind: 'message', source: w.id }, p))}
           {!w && item(Target, 'Missions', () => go({ kind: 'missions' }, p))}
@@ -271,6 +332,10 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
           const chosen = project.id === current.id
           const expanded = !v.collapsed && (!project.demo || current.demo)
           const workers = visible(project)
+          const topics = expanded ? threadTopics(project, saved) : new Map<string, string>()
+          const tree = outline(workers)
+          const uniqueWorkers = new Set(uniqueById(project.workers))
+          const validProject = unique(projects, project.id) === project
           const labels = agentLabels(project.workers.filter((other) => !other.archived))
           const lookup = expanded ? threadAccounts(project, accounts) : undefined
           const needs = project.issues.filter((i) => !i.closed).length
@@ -318,97 +383,139 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
               </div>
               {expanded && (
                 <div className="team">
-                  {workers.map((w) => {
-                    const name = labels.get(w.id) ?? w.name
-                    const profile = lookup?.(w)
-                    const title =
-                      profile || name !== w.name
-                        ? [name, w.role, profile].filter(Boolean).join(' · ')
-                        : w.role
-                    const key = threadKey(project, w.id)
-                    const active = activeThread === key
-                    const pinned = !!v.pins?.includes(w.id)
-                    const marks = (
-                      <>
-                        {w.lead && <Crown className="crown" size={13} />}
-                        {pinned && <Pin size={12} color="var(--accent)" />}
-                        <Draft project={project.id} id={w.id} />
-                      </>
-                    )
-                    return (
-                      <div
-                        key={key}
-                        className={
-                          'agent-link' + (active ? ' active' : '') + (over === key ? ' reorder' : '')
-                        }
-                        draggable
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          reveal(e.currentTarget, project, w)
-                        }}
-                        onDragStart={(e) => {
-                          drag.current = { project: project.id, id: w.id }
-                          e.dataTransfer.effectAllowed = 'move'
-                          e.dataTransfer.setData('text/plain', w.name)
-                        }}
-                        onDragOver={(e) => {
-                          const d = drag.current
-                          if (!d || d.project !== project.id || !!v.pins?.includes(d.id) !== pinned) {
-                            setOver('')
-                            return
+                  {tree
+                    .rows((w) => folded.has(threadKey(project, w.id)))
+                    .map(({ worker: w, depth, count, closed }) => {
+                      const topic = topics.get(w.id)
+                      const name = labels.get(w.id) ?? w.name
+                      const profile = lookup?.(w)
+                      const title =
+                        profile || name !== w.name
+                          ? [name, w.role, profile].filter(Boolean).join(' · ')
+                          : w.role
+                      const key = threadKey(project, w.id)
+                      const active = activeThread === key
+                      const pinned = !!v.pins?.includes(w.id)
+                      const available = validProject && uniqueWorkers.has(w)
+                      const qualified = name !== w.name
+                      const marks = (
+                        <>
+                          {w.lead && <Crown className="crown" size={13} />}
+                          {pinned && <Pin size={12} color="var(--accent)" />}
+                          {available && <Draft project={project.id} id={w.id} />}
+                        </>
+                      )
+                      return (
+                        <div
+                          key={key}
+                          className={
+                            'agent-link' + (active ? ' active' : '') + (over === key ? ' reorder' : '')
                           }
-                          e.preventDefault()
-                          setOver(key)
-                        }}
-                        onDragEnd={() => {
-                          drag.current = null
-                          setOver('')
-                        }}
-                        onDrop={(e) => {
-                          e.preventDefault()
-                          const d = drag.current
-                          if (d?.project === project.id) reorder(project, d.id, w.id)
-                          drag.current = null
-                          setOver('')
-                        }}
-                      >
-                        <button
-                          className="agent-main"
-                          data-profile={profile ? true : undefined}
-                          aria-current={active || undefined}
-                          onClick={() => go({ kind: 'thread', id: w.id }, project)}
-                          title={title}
+                          data-depth={depth}
+                          style={depth ? { marginLeft: Math.min(depth, 4) * 12 } : undefined}
+                          draggable={available}
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            if (available) reveal(e.currentTarget, project, w)
+                          }}
+                          onDragStart={(e) => {
+                            drag.current = { project: project.id, id: w.id }
+                            e.dataTransfer.effectAllowed = 'move'
+                            e.dataTransfer.setData('text/plain', w.name)
+                          }}
+                          onDragOver={(e) => {
+                            const d = drag.current
+                            if (!d || d.project !== project.id || !!v.pins?.includes(d.id) !== pinned) {
+                              setOver('')
+                              return
+                            }
+                            e.preventDefault()
+                            setOver(key)
+                          }}
+                          onDragEnd={() => {
+                            drag.current = null
+                            setOver('')
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault()
+                            const d = drag.current
+                            if (d?.project === project.id) reorder(project, d.id, w.id)
+                            drag.current = null
+                            setOver('')
+                          }}
                         >
-                          <Avatar skin={w.skin} size={24} />
-                          {profile && name !== w.name ? (
-                            <span className="tree-thread">
+                          {!!count && (
+                            <button
+                              className="branch-fold"
+                              aria-expanded={!closed}
+                              aria-label={(closed ? 'Expand' : 'Collapse') + ' subthreads of ' + name}
+                              title={count + ' subthreads'}
+                              onClick={() => {
+                                const next = new Set(folded)
+                                if (closed) next.delete(key)
+                                else next.add(key)
+                                fold(next)
+                              }}
+                            >
+                              {closed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                            </button>
+                          )}
+                          <button
+                            className="agent-main"
+                            data-topic={!!topic || undefined}
+                            aria-description={topic}
+                            data-profile={profile ? true : undefined}
+                            data-qualified={qualified || undefined}
+                            aria-current={active || undefined}
+                            onClick={() => go({ kind: 'thread', id: w.id }, project)}
+                            title={topic ? topic + ' · ' + title : title}
+                          >
+                            <Avatar skin={w.skin} size={24} />
+                            {topic ? (
+                              <span className="tree-topic">
+                                <strong>{topic}</strong>
+                                <span>{w.name}</span>
+                              </span>
+                            ) : profile && name !== w.name ? (
+                              <span className="tree-thread">
+                                <span>{w.name}</span>
+                                <bdi>{name.slice(w.name.length)}</bdi>
+                              </span>
+                            ) : (
                               <span>{w.name}</span>
-                              <bdi>{name.slice(w.name.length)}</bdi>
-                            </span>
-                          ) : (
-                            <span>{name}</span>
-                          )}
-                          {!profile && marks}
-                          <i className={'dot ' + status(project, w)} />
-                          {profile && (
-                            <small>
-                              <bdi>{profile}</bdi>
-                              {marks}
-                            </small>
-                          )}
-                        </button>
-                        <button
-                          className="tree-menu"
-                          aria-haspopup="menu"
-                          aria-expanded={menu?.project === project.id && menu.worker === w.id}
-                          aria-label={'Options for agent ' + name}
-                          onClick={(e) => reveal(e.currentTarget, project, w)}
-                        >
-                          <Ellipsis size={15} />
-                        </button>
-                      </div>
-                    )
-                  })}
+                            )}
+                            {!profile && !qualified && marks}
+                            <i className={'dot ' + status(project, w)} />
+                            {profile && (
+                              <small>
+                                <bdi>
+                                  {topic && qualified ? name.slice(w.name.length) + ' · ' : ''}
+                                  {profile}
+                                </bdi>
+                                {marks}
+                              </small>
+                            )}
+                            {!profile && qualified && (
+                              <span className="tree-identity">
+                                <bdi>{name.slice(w.name.length)}</bdi>
+                                {marks}
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            className="tree-menu"
+                            disabled={!available}
+                            aria-haspopup="menu"
+                            aria-expanded={menu?.project === project.id && menu.worker === w.id}
+                            aria-label={'Options for agent ' + name}
+                            aria-description={projectTitle(project) + (pinned ? ' · Pinned' : '')}
+                            onClick={(e) => reveal(e.currentTarget, project, w)}
+                          >
+                            <Ellipsis size={15} />
+                          </button>
+                        </div>
+                      )
+                    })}
                   <button className="add-agent" onClick={() => go({ kind: 'worker' }, project)}>
                     <Plus size={16} />
                     Add agent
@@ -426,6 +533,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
 
 export function ResizeHandle({ ui, side }: { ui: WorkspacePrefs; side: 'sidebar' | 'chat' }) {
   const sidebar = side === 'sidebar'
+  const direction = (sidebar ? ui.prefs.sidebarSide !== 'right' : ui.prefs.chatSide === 'left') ? 1 : -1
   const min = sidebar ? 200 : 360
   // Keep the requested width in preferences. A temporary viewport cap
   // shouldn't overwrite the user's preferred size for a larger screen.
@@ -462,13 +570,12 @@ export function ResizeHandle({ ui, side }: { ui: WorkspacePrefs; side: 'sidebar'
       aria-valuenow={size}
       aria-valuetext={size + ' pixels'}
       onPointerDown={(e) => {
-        start.current =
-          e.currentTarget.parentElement!.getBoundingClientRect().width + (sidebar ? -1 : 1) * e.clientX
+        if (!e.isPrimary || e.button !== 0) return
+        start.current = e.currentTarget.parentElement!.getBoundingClientRect().width - direction * e.clientX
         e.currentTarget.setPointerCapture(e.pointerId)
       }}
       onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId))
-          resize(start.current + (sidebar ? 1 : -1) * e.clientX)
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(start.current + direction * e.clientX)
       }}
       onDoubleClick={() => ui.update({ [key]: undefined })}
       onKeyDown={(e) => {
@@ -479,7 +586,7 @@ export function ResizeHandle({ ui, side }: { ui: WorkspacePrefs; side: 'sidebar'
           e.preventDefault()
           // Read the rendered width even between consecutive observer frames.
           const current = e.currentTarget.parentElement!.offsetWidth
-          resize(current + (e.key === 'ArrowLeft' ? -10 : 10) * (sidebar ? 1 : -1))
+          resize(current + (e.key === 'ArrowLeft' ? -10 : 10) * direction)
         }
       }}
     />

@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'
@@ -123,7 +124,7 @@ async function workspace(t, browser, output, width) {
     }, views)
   const nav = async (name) => {
     if (phone) await page.getByTitle('Show sidebar').click()
-    await page.locator('nav button').filter({ hasText: name }).click()
+    await (await workspaceLink(page, name)).click()
     await page.locator('header h1').getByText(name, { exact: true }).waitFor()
   }
   const fits = async () => {
