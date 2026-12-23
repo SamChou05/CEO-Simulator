@@ -1,34 +1,25 @@
-import { lazy, useState } from 'react'
-import {
-  BellRing,
-  Blocks,
-  BookOpenText,
-  ChartNoAxesCombined,
-  Files,
-  GitCompare,
-  GitPullRequest,
-  Monitor,
-  MessagesSquare,
-  Pin,
-  SquareTerminal,
-  Users,
-  Workflow,
-  X,
-} from 'lucide-react'
+import { onDemand } from './onDemand'
+import { useState } from 'react'
+import { Blocks, Pin, SquareTerminal, X } from 'lucide-react'
+import { catalog } from './projectToolCatalog'
+import { WorkspaceShortcuts, type LaunchShortcut } from './WorkspaceShortcuts'
+import { unique } from './records'
+import { projectTags } from './projectLabels'
 import type { Action, DetailProps, Panel, Project } from './types'
 import { displayKey, shortcut, type Prefs, type WorkspacePrefs } from './preferences'
 import './project-tools.css'
 
 const panels = {
-  missions: lazy(() => import('./missions/Missions')),
-  teams: lazy(() => import('./teams/Teams')),
-  usage: lazy(() => import('./usage/Usage')),
-  files: lazy(() => import('./files/Files')),
-  attention: lazy(() => import('./attention/Attention')),
-  preview: lazy(() => import('./preview/Preview')),
-  github: lazy(() => import('./github/GitHub')),
-  terminal: lazy(() => import('./terminal/TerminalPanel')),
+  missions: onDemand(() => import('./missions/Missions')),
+  teams: onDemand(() => import('./teams/Teams')),
+  usage: onDemand(() => import('./usage/Usage')),
+  files: onDemand(() => import('./files/Files')),
+  attention: onDemand(() => import('./attention/Attention')),
+  preview: onDemand(() => import('./preview/Preview')),
+  github: onDemand(() => import('./github/GitHub')),
+  terminal: onDemand(() => import('./terminal/TerminalPanel'), 'Opening terminal…'),
 }
+export const TerminalPanel = panels.terminal
 export function isProjectTool(kind: string): kind is keyof typeof panels {
   return Object.hasOwn(panels, kind)
 }
@@ -61,35 +52,7 @@ export function ToolPanel(props: DetailProps & { jump: Jump; actFor: (project: s
   return <Component {...props} />
 }
 
-const catalog = [
-  {
-    id: 'discover',
-    name: 'Find Codex threads',
-    icon: MessagesSquare,
-    description: 'Preview history before importing',
-  },
-  { id: 'missions', name: 'Missions', icon: Workflow, description: 'Plan work and follow dependencies' },
-  { id: 'teams', name: 'Team templates', icon: Users, description: 'Save roles and assemble a team' },
-  {
-    id: 'attention',
-    name: 'Attention center',
-    icon: BellRing,
-    description: 'Review blockers across projects',
-  },
-  { id: 'usage', name: 'Usage', icon: ChartNoAxesCombined, description: 'Inspect runs and set turn limits' },
-  { id: 'files', name: 'Files', icon: Files, description: 'Explore a checkout and cite lines' },
-  { id: 'terminal', name: 'Terminal', icon: SquareTerminal, description: 'Run shells and project scripts' },
-  { id: 'git', name: 'Changes', icon: GitCompare, description: 'Compare code and request fixes' },
-  { id: 'github', name: 'GitHub', icon: GitPullRequest, description: 'Inspect issues and pull requests' },
-  { id: 'preview', name: 'Preview', icon: Monitor, description: 'Open local apps and assign feedback' },
-  {
-    id: 'brief',
-    name: 'Project brief',
-    icon: BookOpenText,
-    description: 'Edit shared context and decisions',
-  },
-] as const
-export const toolIcons = new Map<string, typeof Blocks>(catalog.map(({ id, icon }) => [id, icon]))
+export { toolIcons } from './projectToolCatalog'
 
 function pinned(p: Project, prefs: Prefs) {
   return prefs.projectViews[p.id]?.tool || 'git'
@@ -110,6 +73,7 @@ export function ProjectTools({
   projects,
   ui,
   jump,
+  launch,
   close,
   worker,
 }: {
@@ -117,12 +81,16 @@ export function ProjectTools({
   projects: Project[]
   ui: WorkspacePrefs
   jump: Jump
+  launch: LaunchShortcut
   close: () => void
   worker?: string
 }) {
   const [selected, setSelected] = useState(p.id)
+  const [editing, setEditing] = useState(false)
   const project = projects.find((t) => t.id === selected) || p
   const active = pinned(project, ui.prefs)
+  const available = unique(projects, selected) === project
+  const tags = projectTags(projects)
   return (
     <section className="tool-launcher">
       <div className="tl-heading">
@@ -131,11 +99,15 @@ export function ProjectTools({
         <select
           aria-label="Tools for project"
           value={project.id}
-          onChange={(e) => setSelected(e.target.value)}
+          onChange={(e) => {
+            setEditing(false)
+            setSelected(e.target.value)
+          }}
         >
           {projects.map((x) => (
             <option key={x.id} value={x.id}>
               {x.name}
+              {tags.has(x.id) && ' · ' + tags.get(x.id)}
               {x.demo && ' · Demo'}
             </option>
           ))}
@@ -144,7 +116,17 @@ export function ProjectTools({
           <X size={17} />
         </button>
       </div>
-      <div className="tl-items">
+      {available && (
+        <WorkspaceShortcuts
+          key={project.id}
+          project={project}
+          ui={ui}
+          launch={launch}
+          edit={setEditing}
+          editing={editing}
+        />
+      )}
+      <div className="tl-items" hidden={available && editing}>
         {catalog.map(({ id, name, description, icon: Icon }) => {
           const binding = shortcut(ui.prefs, id)
           const title = active === id ? name + ' pinned to toolbar' : 'Pin ' + name + ' to toolbar'
@@ -179,7 +161,7 @@ export function ProjectTools({
           )
         })}
       </div>
-      <p>Pin a tool to keep it on this project’s toolbar.</p>
+      <p hidden={available && editing}>Pin a tool to keep it on this project’s toolbar.</p>
     </section>
   )
 }
