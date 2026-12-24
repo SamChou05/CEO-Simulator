@@ -1,0 +1,125 @@
+// Offline Chromium with synthetic chats. No repository actions.
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { chatProject } from './helpers/chat-project.mjs'
+
+test('rename independently, opt into capturing a new view and protect another tab’s changes', async (t) => {
+  const app = await chatProject(t)
+  if (!app) return
+  const { page, button, actions, errors } = app
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('relay:workspace-layouts:v1')))
+  const settings = async () => {
+    await page.keyboard.press('ControlOrMeta+,')
+    await button('Workspace').click()
+  }
+  const name = page.getByLabel('Layout name', { exact: true })
+  const group = page.getByRole('region', { name: 'Saved layouts' })
+  const option = group.getByRole('checkbox', { name: /Replace the saved view/ })
+  const add = async (value) => {
+    await name.fill(value)
+    await button('Save layout').click()
+    await button('Edit layout ' + value).waitFor()
+  }
+  const map = page.locator('.team-map')
+  await map.getByRole('button', { name: 'Work', exact: true }).click()
+  await settings()
+  await add('Planning')
+  await add('Weekends')
+  const [, original] = await saved()
+  assert.equal(original.map.view.layer, 'Work')
+  await button('Close settings').click()
+  await button('Office').click()
+  await settings()
+  await name.fill('Another draft')
+  await button('Edit layout Planning').click()
+  assert.equal(await name.inputValue(), 'Planning')
+  assert.ok(!(await option.isChecked()))
+  await name.fill('weekENDS')
+  assert.ok(await button('Rename layout').isDisabled())
+  await name.fill('Work canvas')
+  await name.press('Enter')
+  assert.equal(await name.inputValue(), 'Another draft')
+  assert.deepEqual((await saved())[1], { ...original, name: 'Work canvas' })
+  await button('Edit layout Work canvas').click()
+  await option.check()
+  await name.press('Escape')
+  await name.waitFor()
+  assert.equal(await name.inputValue(), 'Another draft')
+  assert.equal((await saved())[1].page, 'map')
+  await button('Edit layout Work canvas').click()
+  await page.setViewportSize({ width: 320, height: 568 })
+  await option.check()
+  assert.ok(await group.evaluate((n) => n.scrollWidth <= n.clientWidth))
+  await button('Replace layout').click()
+  const edited = (await saved())[1]
+  assert.equal(edited.id, original.id)
+  assert.equal(edited.page, 'office')
+  assert.equal(edited.map, undefined)
+  await button('Edit layout Work canvas').click()
+  await name.fill('New name')
+  await page.evaluate(() => {
+    const key = 'relay:workspace-layouts:v1'
+    const layouts = JSON.parse(localStorage.getItem(key))
+    layouts[1].name = 'Different layout'
+    localStorage.setItem(key, JSON.stringify(layouts))
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: JSON.stringify(layouts) }))
+  })
+  await group.getByText(/This layout changed/).waitFor()
+  assert.ok(await button('Rename layout').isDisabled())
+  await name.press('Enter')
+  assert.equal((await saved())[1].name, 'Different layout')
+  await group.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await button('Restore layout Different layout').waitFor()
+  assert.deepEqual(actions, [])
+  assert.deepEqual(errors, [])
+})
+
+test('save a layout from Customize and return to the exact docked composer', async (t) => {
+  const app = await chatProject(t)
+  if (!app) return
+  const { page, button, actions, errors } = app
+  await page.setViewportSize({ width: 1500, height: 860 })
+  await button('Open Ari conversation').click()
+  const input = page.getByRole('textbox', { name: 'Message Ari', exact: true })
+  await input.fill('Keep this draft intact.')
+  const node = await input.elementHandle()
+  const map = page.getByRole('region', { name: 'Team map' })
+  await map.getByRole('button', { name: 'Work', exact: true }).click()
+  await button('Customize map').click()
+  const dialog = page.getByRole('dialog', { name: 'Customize map' })
+  const layouts = dialog.getByRole('button', { name: 'Layouts', exact: true })
+  await dialog.getByRole('switch', { name: 'Compact cards' }).check()
+  await button('Mint canvas').click()
+  await layouts.press('Enter')
+  const name = page.getByLabel('Layout name', { exact: true })
+  await name.waitFor()
+  assert.equal(await dialog.count(), 0)
+  assert.ok(await name.evaluate((el) => el === document.activeElement))
+  await name.fill('Work and chat')
+  await name.press('Enter')
+  await button('Edit layout Work and chat').waitFor()
+  const [saved] = await page.evaluate(() => JSON.parse(localStorage.getItem('relay:workspace-layouts:v1')))
+  assert.equal(saved.map.view.layer, 'Work')
+  assert.equal(saved.map.look.compact, true)
+  assert.equal(saved.map.look.tone, 'mint')
+  assert.doesNotMatch(JSON.stringify(saved), /draft intact/)
+  await button('Close settings').click()
+  await input.waitFor()
+  assert.equal(await input.inputValue(), 'Keep this draft intact.')
+  assert.ok(await input.evaluate((n, prior) => n === prior, node))
+  await page.keyboard.press('Escape')
+  await input.waitFor({ state: 'hidden' })
+  await page.setViewportSize({ width: 320, height: 600 })
+  await button('Customize map').click()
+  assert.ok(await dialog.evaluate((el) => el.clientWidth === el.scrollWidth))
+  await layouts.click()
+  await name.waitFor()
+  assert.ok(
+    await name.evaluate(
+      (el) => el === document.activeElement && el.getBoundingClientRect().bottom <= innerHeight,
+    ),
+  )
+  await button('Close settings').click()
+  assert.deepEqual(actions, [])
+  assert.deepEqual(errors, [])
+})
