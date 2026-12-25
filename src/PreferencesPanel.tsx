@@ -1,4 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { WorkspacePrompt, WorkspaceControls } from './WorkspacePrompt'
+import { useLocalText } from './localDrafts'
+import { Activity, useId, useLayoutEffect, useRef, useState } from 'react'
 import { matchesDefaults, projectDefaults } from '../server/project-defaults.mjs'
 import { roleModelChoices } from '../server/turn-settings.mjs'
 import {
@@ -9,6 +11,7 @@ import {
   Monitor,
   Moon,
   Palette,
+  Pipette,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
@@ -21,10 +24,17 @@ import { useAlertSettings } from './notifications/settings'
 import { codexStatus } from './codexStatus'
 import { loginChange } from './work/loginChange.mjs'
 import { ConnectionRecovery, connectionState, reviewHelp } from './ConnectionRecovery'
+import { ClaudeProfiles } from './ClaudeProfiles'
 import { AccountOrder } from './AccountOrder'
 import { RoleEffortPolicy } from './RoleEffortPolicy'
+import { WorkspacePalettes } from './WorkspacePalettes'
+import { WorkspaceMode } from './WorkspaceMode'
+import { WorkspaceLayouts } from './workspaceLayouts'
+import { validAccent } from './customAccent'
+import type { LayoutControls } from './workspaceLayoutsStore'
 import type { Account, DetailProps, Snapshot } from './types'
 import './account-settings.css'
+import './workspaceAccent.css'
 import {
   bindings,
   chord,
@@ -33,7 +43,9 @@ import {
   defaults,
   displayKey,
   isMac,
+  readingSizes,
   shortcut,
+  validReadingSize,
   type Command,
   type Hue,
   type WorkspacePrefs,
@@ -103,7 +115,7 @@ function AccountRoster({ accounts }: { accounts: Account[] }) {
                   )}
                 </small>
                 {account.accountChanged === true && (
-                  <small>{account.loginReview !== undefined ? reviewHelp : loginChange.help}</small>
+                  <small>{account.loginReview !== undefined ? reviewHelp(account) : loginChange.help}</small>
                 )}
               </div>
               <span className="pref-account-status">
@@ -193,6 +205,85 @@ function Swatches({ value, change }: { value?: Hue; change: (next: Hue) => void 
           {k === value && <Check size={14} color="white" />}
         </button>
       ))}
+    </div>
+  )
+}
+
+function WorkspaceAccent({ ui }: { ui: WorkspacePrefs }) {
+  const { prefs, update } = ui
+  const custom = prefs.customAccent
+  const color = custom ?? colors[prefs.color][0]
+  const [open, show] = useState(!!custom)
+  const [partial, edit] = useState<string>()
+  const hint = useId()
+  function choose(value: string) {
+    const hex = value.startsWith('#') ? value : '#' + value
+    if (!validAccent(hex)) return edit(value)
+    edit(undefined)
+    update({ customAccent: hex.toLowerCase() })
+  }
+  return (
+    <div className="pref-row workspace-accent">
+      <div>Accent color</div>
+      <div className="accent-options">
+        <Swatches
+          value={custom ? undefined : prefs.color}
+          change={(color) => {
+            update({ color, accentOverride: true, customAccent: undefined })
+            show(false)
+          }}
+        />
+        <button
+          type="button"
+          className="btn accent-custom"
+          aria-label="Custom accent"
+          aria-description={custom && 'Current accent ' + custom}
+          aria-expanded={open}
+          data-active={!!custom}
+          onClick={() => show(!open)}
+        >
+          {custom ? <i style={{ background: custom }} /> : <Pipette size={14} aria-hidden />}
+          Custom
+        </button>
+      </div>
+      {open && (
+        <div className="accent-editor">
+          <div className="accent-inputs">
+            <input
+              type="color"
+              aria-label="Pick accent color"
+              value={color}
+              onChange={(event) => choose(event.target.value)}
+            />
+            <input
+              type="text"
+              aria-label="Accent hex code"
+              autoComplete="off"
+              spellCheck={false}
+              aria-describedby={hint}
+              aria-invalid={partial !== undefined}
+              value={partial ?? color}
+              onChange={(event) => choose(event.target.value)}
+              onBlur={() => edit(undefined)}
+              onKeyDown={(event) => {
+                if (partial !== undefined && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  edit(undefined)
+                }
+              }}
+            />
+          </div>
+          <div className="accent-preview" role="group" aria-label="Accent preview">
+            <span>Selected</span>
+            <span>Primary</span>
+          </div>
+          <small id={hint}>
+            {partial !== undefined
+              ? 'Enter six hex digits, like #197A64.'
+              : 'Tones adjust for readability in light and dark themes.'}
+          </small>
+        </div>
+      )}
     </div>
   )
 }
@@ -307,8 +398,67 @@ function KeyEditor({ ui }: { ui: WorkspacePrefs }) {
     </div>
   )
 }
-function Appearance({ ui, canHideDemo }: { ui: WorkspacePrefs; canHideDemo: boolean }) {
+function ReadingSizes({ ui }: { ui: WorkspacePrefs }) {
+  const help = useId()
+  return (
+    <>
+      {(['chat', 'code'] as const).map((kind) => {
+        const key = kind === 'chat' ? 'chatTextSize' : 'codeTextSize'
+        const label = kind === 'chat' ? 'Chat text size' : 'Code text size'
+        return (
+          <label key={kind} className="pref-row">
+            <div>
+              {label}
+              {kind === 'code' && <small id={help}>Files, Git diffs and chat code</small>}
+            </div>
+            <select
+              aria-label={label}
+              aria-describedby={kind === 'code' ? help : undefined}
+              value={ui.prefs[key]}
+              onChange={(event) => {
+                const size = event.currentTarget.value
+                if (validReadingSize(size)) ui.update({ [key]: size })
+              }}
+            >
+              {Object.entries(readingSizes).map(([value, size]) => (
+                <option key={value} value={value}>
+                  {size.label}
+                  {size[kind] && ' · ' + size[kind]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )
+      })}
+      <div className="reading-preview" role="group" aria-label="Text size preview">
+        <span>Check the retry limit.</span>
+        <code>const retries = 3</code>
+      </div>
+    </>
+  )
+}
+
+function Appearance({
+  ui,
+  close,
+  layoutPrompt,
+  canHideDemo,
+  workspace,
+  keepSettings,
+  focusLayouts,
+  onLayoutDraft,
+}: {
+  ui: WorkspacePrefs
+  layoutPrompt?: { text: string }
+  close: () => void
+  canHideDemo: boolean
+  workspace?: LayoutControls
+  keepSettings: boolean
+  focusLayouts: boolean
+  onLayoutDraft: (dirty: boolean) => void
+}) {
   const { prefs, update } = ui
+  const followUps = useLocalText('relay:follow-ups:v1')
   const choices: [typeof prefs.theme, string, LucideIcon][] = [
     ['light', 'Light', Sun],
     ['dark', 'Dark', Moon],
@@ -317,7 +467,19 @@ function Appearance({ ui, canHideDemo }: { ui: WorkspacePrefs; canHideDemo: bool
   return (
     <div className="pref-content">
       <h2>Workspace</h2>
-      <p>Changes are saved on this device as you make them.</p>
+      <p>Preview a custom design or adjust settings on this device.</p>
+      <WorkspacePrompt ui={ui} close={close} prompt={layoutPrompt} />
+      <WorkspaceControls ui={ui} feed={workspace?.feed} />
+      <WorkspaceMode ui={ui} />
+      {workspace && (
+        <WorkspaceLayouts
+          prefs={prefs}
+          workspace={workspace}
+          keepSettings={keepSettings}
+          focusLayouts={focusLayouts}
+          onDraftChange={onLayoutDraft}
+        />
+      )}
       <h4>Appearance</h4>
       <div className="theme-options">
         {choices.map(([v, title, Icon]) => (
@@ -327,10 +489,9 @@ function Appearance({ ui, canHideDemo }: { ui: WorkspacePrefs; canHideDemo: bool
           </button>
         ))}
       </div>
-      <div className="pref-row">
-        <div>Accent color</div>
-        <Swatches value={prefs.color} change={(color) => update({ color })} />
-      </div>
+      <WorkspacePalettes ui={ui} />
+      <WorkspaceAccent ui={ui} />
+      <ReadingSizes ui={ui} />
       <label className="pref-row">
         <div>Office backdrop</div>
         <select value={prefs.room} onChange={(e) => update({ room: e.target.value as typeof prefs.room })}>
@@ -358,6 +519,12 @@ function Appearance({ ui, canHideDemo }: { ui: WorkspacePrefs; canHideDemo: bool
       />
       <Switch title="Animate new activity" value={prefs.motion} change={(motion) => update({ motion })} />
       <h4>Navigation and chat</h4>
+      <Switch
+        title="Suggest follow-ups"
+        detail="Show a local suggestion after a completed reply. Press Tab to edit it."
+        value={followUps.text !== 'off'}
+        change={(on) => followUps.setText(on ? '' : 'off')}
+      />
       <label className="pref-row">
         <div>On startup</div>
         <select value={prefs.start} onChange={(e) => update({ start: e.target.value as typeof prefs.start })}>
@@ -369,6 +536,14 @@ function Appearance({ ui, canHideDemo }: { ui: WorkspacePrefs; canHideDemo: bool
           <option value="inbox">Inbox</option>
         </select>
       </label>
+      {prefs.start === 'last' && (
+        <Switch
+          title="Reopen chats on reload"
+          detail="Restore the open repository chat or split pair in this tab. No work starts."
+          value={prefs.reopenChat}
+          change={(reopenChat) => update({ reopenChat })}
+        />
+      )}
       <label className="pref-row">
         <div>Sort agents by</div>
         <select value={prefs.sort} onChange={(e) => update({ sort: e.target.value as typeof prefs.sort })}>
@@ -387,10 +562,22 @@ function Appearance({ ui, canHideDemo }: { ui: WorkspacePrefs; canHideDemo: bool
       </label>
       <Switch
         title="Dock conversations"
-        detail="Keep the workspace usable alongside chat on wider screens."
+        detail="Keep chat and the project brief beside your work on wider screens."
         value={prefs.dock}
         change={(dock) => update({ dock })}
       />
+      {prefs.dock && (
+        <label className="pref-row">
+          <div>Chat and brief side</div>
+          <select
+            value={prefs.chatSide}
+            onChange={(e) => update({ chatSide: e.target.value === 'left' ? 'left' : 'right' })}
+          >
+            <option value="left">Left</option>
+            <option value="right">Right</option>
+          </select>
+        </label>
+      )}
       {canHideDemo && (
         <Switch
           title="Show demo in sidebar"
@@ -421,10 +608,12 @@ function Appearance({ ui, canHideDemo }: { ui: WorkspacePrefs; canHideDemo: bool
 }
 export function PreferencesPanel({
   p,
+  panel,
   act,
   s,
   close,
   ui,
+  workspace,
   initial,
   originalName,
   snapshot,
@@ -433,14 +622,30 @@ export function PreferencesPanel({
 }: DetailProps & {
   s: Snapshot
   ui: WorkspacePrefs
+  workspace?: LayoutControls
   initial?: string
   originalName: string
-  openProjectThread?: (projectId: string, workerId: string) => void
+  openProjectThread?: (projectId: string, workerId: string, keepSettings?: boolean) => void
 }) {
-  const [section, setSection] = useState<Section>(tabs.find((x) => x[0] === initial)?.[0] || 'project')
+  const requested = initial === 'layouts' ? 'workspace' : tabs.find((x) => x[0] === initial)?.[0]
+  const [section, setSection] = useState<Section>(requested ?? 'project')
+  const nav = useRef<HTMLDivElement>(null)
+  const request = useRef(panel)
+  useLayoutEffect(() => {
+    // A Quick search command can target the already open Settings frame.
+    // Switch only on a new request. Ordinary edits keep their tab and focus.
+    if (request.current === panel) return
+    request.current = panel
+    if (requested && requested !== section) {
+      setSection(requested)
+      nav.current?.querySelector<HTMLButtonElement>('[data-section="' + requested + '"]')?.focus()
+    }
+  }, [panel, requested, section])
   const { prefs, view } = ui
   const stored = prefs.projectViews[p.id] || {}
+  const [claudeOpen, setClaudeOpen] = useState(false)
   const [orderOpen, editOrder] = useState(false)
+  const [layoutDraft, setLayoutDraft] = useState(false)
   const [initialView] = useState(stored)
   const [baseline, setBaseline] = useState(() => projectDefaults(p))
   const [group, setGroup] = useState(stored.group ?? '')
@@ -460,6 +665,7 @@ export function PreferencesPanel({
   const [pending, setPending] = useState(false)
   const [reset, setReset] = useState(false)
   const accounts = snapshot?.accounts ?? s.accounts ?? []
+  const subagentAccounts = (snapshot ?? s).subagentAccounts ?? []
   const multiple = accounts.some((a) => a.id !== 'default')
   const primary =
     !multiple && accounts.length
@@ -474,7 +680,7 @@ export function PreferencesPanel({
   const connectionHelp = multiple
     ? `${accounts.filter((a) => connectionState(a) === 'Online').length} of ${accounts.length} online`
     : needsReview
-      ? reviewHelp
+      ? reviewHelp(primary)
       : primaryStatus === 'Unknown'
         ? 'Codex status unknown. Reconnect to check again.'
         : primaryStatus === 'Signed out or unconfirmed'
@@ -534,14 +740,16 @@ export function PreferencesPanel({
     setReview(saved.defaultReview)
     setBaseline(saved)
   }
+  const changes = {
+    ...(label.trim() !== (initialView.label || '') && { label: label.trim() }),
+    ...(group.trim() !== (initialView.group || '') && { group: group.trim() || undefined }),
+    ...(color !== initialView.color && { color }),
+    ...(pinned !== !!initialView.pin && { pin: pinned }),
+  }
+  const changedView = Object.keys(changes).length > 0
+  const keepSettings = pending || changedDefaults || changedView || orderOpen || layoutDraft
   function saveView() {
-    const changes = {
-      ...(label.trim() !== (initialView.label || '') && { label: label.trim() }),
-      ...(group.trim() !== (initialView.group || '') && { group: group.trim() || undefined }),
-      ...(color !== initialView.color && { color }),
-      ...(pinned !== !!initialView.pin && { pin: pinned }),
-    }
-    if (Object.keys(changes).length) view(p.id, changes)
+    if (changedView) view(p.id, changes)
   }
   async function run(type: string, data: Record<string, unknown> = {}) {
     setPending(true)
@@ -550,21 +758,24 @@ export function PreferencesPanel({
       if (type === 'limits') saveView()
       if (type === 'reset') view(p.id, { zoom: 1, hiddenLayers: [], order: [], pins: [] })
       if (type === 'reconnect') setChecked(true)
-      else if (type !== 'confirmLogin') close()
+      else if (!['confirmLogin', 'refreshSubagents', 'loginGemini'].includes(type)) close()
     } catch {
     } finally {
       setPending(false)
     }
   }
   return (
-    <section className="preferences">
-      <div className="pref-nav">
+    <section
+      className="preferences"
+      data-workspace-draft={changedDefaults || changedView ? 'settings' : undefined}
+    >
+      <div className="pref-nav" ref={nav}>
         <h2>
           <SlidersHorizontal size={16} />
           Settings
         </h2>
         {tabs.map(([id, text, Icon]) => (
-          <button key={id} aria-pressed={section === id} onClick={() => setSection(id)}>
+          <button key={id} data-section={id} aria-pressed={section === id} onClick={() => setSection(id)}>
             <Icon size={16} />
             {text}
           </button>
@@ -573,9 +784,26 @@ export function PreferencesPanel({
       <button className="icon-btn pref-close" aria-label="Close settings" onClick={close}>
         <X size={18} />
       </button>
-      {section === 'workspace' ? (
-        <Appearance ui={ui} canHideDemo={s.projects.some((x) => !x.demo)} />
-      ) : section === 'keys' ? (
+      {orderOpen && (
+        <Activity mode={section === 'project' ? 'visible' : 'hidden'}>
+          <AccountOrder key={p.id} p={p} accounts={accounts} act={act} back={() => editOrder(false)} />
+        </Activity>
+      )}
+      {(section === 'workspace' || layoutDraft) && (
+        <Activity mode={section === 'workspace' ? 'visible' : 'hidden'}>
+          <Appearance
+            close={close}
+            layoutPrompt={panel.layoutPrompt}
+            ui={ui}
+            focusLayouts={initial === 'layouts'}
+            canHideDemo={s.projects.some((x) => !x.demo)}
+            workspace={workspace}
+            keepSettings={keepSettings}
+            onLayoutDraft={setLayoutDraft}
+          />
+        </Activity>
+      )}
+      {section === 'workspace' ? null : section === 'keys' ? (
         <KeyEditor ui={ui} />
       ) : section === 'account' ? (
         <div className="pref-content">
@@ -595,7 +823,7 @@ export function PreferencesPanel({
           <div className="pref-row">
             <div>
               {multiple ? 'Codex accounts' : 'Codex CLI'}
-              {!multiple && primaryStatus === 'Sign-in changed' && ' · ' + primaryStatus}
+              {!multiple && primary.accountChanged && ' · ' + primaryStatus}
               <small role="status">{pending ? 'Checking Codex…' : connectionHelp}</small>
             </div>
             <button className="btn" onClick={() => run('reconnect')} disabled={pending}>
@@ -620,6 +848,64 @@ export function PreferencesPanel({
           {!multiple && !needsReview && primaryStatus !== 'Online' && (
             <p>Queued work may resume after reconnecting.</p>
           )}
+          <div className="pref-row">
+            <div>
+              Claude subscriptions<small>Use multiple Claude Code profiles side by side in Terminal.</small>
+            </div>
+            <button
+              className="btn"
+              aria-expanded={claudeOpen}
+              disabled={disconnected}
+              onClick={() => setClaudeOpen(!claudeOpen)}
+            >
+              {claudeOpen ? 'Hide profiles' : 'Manage profiles'}
+            </button>
+          </div>
+          {claudeOpen && (
+            <ClaudeProfiles
+              onOpen={
+                p.demo || !p.cwd || disconnected
+                  ? undefined
+                  : ({ name }) => open({ kind: 'terminal', claudeProfile: name })
+              }
+            />
+          )}
+          {subagentAccounts.length > 0 && (
+            <section aria-label="Subagent connections">
+              <h3>Subagent models</h3>
+              <p>
+                Open New task on a project lead and choose Subagent models to approve accounts for that task.
+              </p>
+              {subagentAccounts.map(({ provider, account, choices, state }) => (
+                <div className="pref-row" key={provider + ':' + account}>
+                  <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                    {provider === 'gemini' ? 'Google' : provider === 'claude' ? 'Claude Code' : 'Codex'} ·{' '}
+                    {account}
+                    <small>
+                      {state} · {provider === 'codex' ? 'Checkout worker' : 'Text only'}
+                    </small>
+                    {choices.length > 0 && (
+                      <small>{[...new Set(choices.map((c) => c.label))].join(', ')}</small>
+                    )}
+                  </div>
+                  {provider === 'gemini' && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={pending || disconnected || state === 'Signing in'}
+                      onClick={() => run(state === 'Ready' ? 'refreshSubagents' : 'loginGemini', { account })}
+                    >
+                      {state === 'Ready'
+                        ? 'Refresh models'
+                        : state === 'Signing in'
+                          ? 'Signing in…'
+                          : 'Sign in'}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </section>
+          )}
           <ConnectionRecovery
             blocked={pending || disconnected}
             confirm={(accountId, expectedLoginReview) =>
@@ -628,10 +914,24 @@ export function PreferencesPanel({
             snapshot={{ ...s, ...snapshot, projects }}
             current={p.id}
             openThread={(id) => open({ kind: 'thread', id })}
-            openProjectThread={openProjectThread}
+            openProjectThread={
+              keepSettings && openProjectThread
+                ? (project, worker) => openProjectThread(project, worker, true)
+                : openProjectThread
+            }
           />
           <details className="connection-details pref-account-setup">
             <summary>Set up additional accounts</summary>
+            <p>
+              Google uses a separate Antigravity CLI profile. Run{' '}
+              <code>npm run gemini:login -- personal</code> in the Relay source folder, then restart Relay.
+              Use a different label for each Google account.
+            </p>
+            <p>
+              Automated Claude tasks require a dedicated API key and an approved model list in{' '}
+              <code>RELAY_CLAUDE_ACCOUNTS</code>. See the Claude integration guide in the repository. Never
+              enter keys in chat.
+            </p>
             <p>
               Set <code>RELAY_CODEX_ACCOUNTS</code> to a JSON array such as{' '}
               <code>{'[{"name":"Work","home":"/absolute/path"}]'}</code>. Give each account a unique name and
@@ -649,9 +949,7 @@ export function PreferencesPanel({
             Preferences, templates and drafts stay in this browser.
           </p>
         </div>
-      ) : orderOpen ? (
-        <AccountOrder key={p.id} p={p} accounts={accounts} act={act} back={() => editOrder(false)} />
-      ) : (
+      ) : orderOpen ? null : (
         <form
           className="project-preferences"
           onSubmit={(e) => {

@@ -67,7 +67,7 @@ input:focus,
 select:focus,
 textarea:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px #6755e71a;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
 }
 button,
 input,
@@ -1242,6 +1242,24 @@ time {
   border-radius: 10px;
   box-shadow: 0 5px 20px #24223f33;
   text-align: left;
+}
+/* A stale assignment can refresh while its warning is still visible.
+   Reserve space below the task instead of covering the review controls. */
+.panel-task:has(> .toast) {
+  flex-direction: column;
+  gap: 8px;
+  padding-block: 8px max(8px, env(safe-area-inset-bottom));
+}
+.panel-task > .toast {
+  position: static;
+  transform: none;
+  flex: none;
+  width: min(480px, 94vw);
+  max-width: none;
+  max-height: 25dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  align-items: flex-start;
 }
 .offline button {
   text-decoration: underline;

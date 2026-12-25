@@ -12,6 +12,7 @@
   .sidebar {
     position: relative;
     width: var(--side-size);
+    order: -3;
   }
 }
 .open-search,
@@ -215,6 +216,19 @@ kbd,
   border-left: 1px solid var(--line);
   box-shadow: none;
 }
+/* Mirror the right dock. Files stays next to main (order -1 on the left),
+   with chat outside it and the project tree at the far edge. */
+.drawer.docked[data-side='left'] {
+  order: -2;
+}
+.docked[data-side='left'] > .modal {
+  border-left: 0;
+  border-right: 1px solid var(--line);
+}
+.docked[data-side='left'] .chat-handle {
+  left: auto;
+  right: 0;
+}
 main {
   container: workspace / inline-size;
 }
@@ -265,6 +279,20 @@ main {
     display: none;
   }
 }
+.workspace-view {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+}
+.workspace-view .view button:not(.chosen) span {
+  display: none;
+}
+.workspace-view .open-main-chat {
+  min-width: 30px;
+  min-height: 32px;
+  justify-content: center;
+}
 .workspace-actions {
   display: contents;
 }
@@ -273,12 +301,16 @@ main {
     padding: 0 12px;
     gap: 8px;
   }
-  .vr,
-  .brief-btn span {
+  .vr {
     display: none;
   }
   .brief-btn {
     padding: 2px;
+  }
+}
+@container workspace (max-width:990px) {
+  .brief-btn span {
+    display: none;
   }
 }
 @container workspace (max-width:925px) {
@@ -341,6 +373,10 @@ main {
     display: flex;
     align-items: center;
     flex-basis: 100%;
+    gap: 5px;
+  }
+  .workspace-view {
+    flex: 1;
     gap: 5px;
   }
   .seg.view,
@@ -528,6 +564,27 @@ main {
 .pref-row select {
   width: 165px;
   text-overflow: ellipsis;
+}
+.reading-preview {
+  display: grid;
+  gap: 6px;
+  padding: 11px 13px;
+  margin-bottom: 5px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--subtle);
+  font-size: var(--chat-font-size, 13px);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.reading-preview code {
+  font:
+    var(--code-font-size, 12.5px)/1.6 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  color: var(--active);
 }
 .pref-row [role='switch'] {
   margin: 0;
@@ -958,4 +1015,76 @@ main {
   gap: 8px;
   font-size: 12px;
   color: var(--secondary);
+}
+
+.demo-note .demo-start,
+.demo-connection > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 580;
+}
+.demo-connection > span:first-child {
+  color: var(--ink);
+}
+.demo-connection b {
+  color: var(--active);
+  margin-right: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.demo-connection .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+@media (max-width: 780px) {
+  .demo-connection [role='status'] {
+    order: 1;
+    width: 100%;
+    text-align: center;
+  }
+}
+
+[data-sidebar='right'] .app > .sidebar {
+  order: 5;
+  right: 0;
+  border-right: none;
+  border-left: 1px solid var(--line);
+}
+[data-sidebar='right'] .sidebar-handle {
+  inset: 0 auto 0 -3px;
+}
+
+:root[data-interface-font='system'] {
+  font-family: system-ui, sans-serif;
+}
+:root[data-interface-font='mono'] {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+}
+:root[data-interface-font='serif'] {
+  font-family: Georgia, 'Times New Roman', serif;
+}
+:root[data-corners='square'] .app {
+  --chosen-radius: 2px;
+}
+:root[data-corners='round'] .app {
+  --chosen-radius: 18px;
+}
+:root:is([data-corners='square'], [data-corners='round'])
+  .app
+  :is(
+    .btn,
+    .icon-btn,
+    .seg,
+    .seg button,
+    nav button,
+    .first-assignment,
+    .rd-command-host,
+    .rd-btn,
+    .agent-main,
+    .side-project .agent-link,
+    .layout-request,
+    .mode-choices button,
+    .open-search
+  ) {
+  border-radius: var(--chosen-radius);
 }

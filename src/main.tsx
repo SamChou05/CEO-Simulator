@@ -1,8 +1,21 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Activity } from 'react'
+import { Switcher } from './desks/Switcher'
+import { initialDestination, rememberDesk } from './desks/data'
+import type { Destination } from './desks/types'
+import {
+  DesignContext,
+  DesignSlot,
+  DesignStyle,
+  DesignReview,
+  useWorkspaceDesign,
+} from './design/WorkspaceDesign'
+import { SavedPrompts } from './SavedPrompts'
+import { onDemand } from './onDemand'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { pruneInboxAnswerDrafts } from './details/useInboxAnswerDraft'
 import { codexStatus } from './codexStatus'
-import { unique } from './records'
+import { unique, uniqueById } from './records'
 import { projectTags } from './projectLabels'
 import { useScheduledReviews, ReviewCount } from './missions/ScheduledInbox'
 import { ReplyFollowUp, useReplyFollowUp } from './ReplyFollowUp'
@@ -12,9 +25,9 @@ import { request } from './request'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
 import {
-  Activity,
   ArrowLeft,
   BookOpen,
+  Files,
   Pause,
   Play,
   Search,
@@ -23,15 +36,14 @@ import {
   FolderPlus,
   GitBranch,
   Inbox,
-  LayoutGrid,
   List,
-  ListChecks,
-  MessagesSquare,
+  MessageSquare,
   PanelLeft,
   PanelRight,
   Plus,
   Minimize2,
   Settings,
+  SquareSlash,
   SquareTerminal,
   WifiOff,
   Workflow,
@@ -41,37 +53,59 @@ import {
 } from 'lucide-react'
 import { MissionFilter } from './missions/MissionFilter'
 import { missionChoices } from './missions/missionChoices'
-import type { MissionProject } from './missions/plan'
-import { mapVisitKey } from './office/mapVisit'
-import { mapMessage, type MapRequest } from './office/mapMessage'
+import type { Mission, MissionProject } from './missions/plan'
+import { captureMapView, mapVisitKey, missionMapTarget, type MapDestination } from './office/mapVisit'
+import { mapMessage } from './office/mapMessage'
+import { taskTrace } from './office/taskTrace'
 import { useMissionMemory } from './missions/useMissionMemory'
 import { Office } from './Office'
 import { turnAccounts } from './TurnSettings'
 import { FirstAssignment } from './FirstAssignment'
 import { useFirstAssignment } from './useFirstAssignment'
+import { OrbitGuide } from './OrbitGuide'
 import { Repo } from './Repo'
 import { nextDecision, rankedDecisions } from './attention/decisions.mjs'
 import { derivedIssuePanel } from './attention/workGate.mjs'
 import { useFeedPrivacy } from './work/useFeedPrivacy'
 import { useActivityHistory } from './work/useActivityHistory'
 import { Feed, Work, isProjectPage, projectPages, titles } from './Work'
-import type { Page, Go, Nav } from './Work'
+import type { Page, Go } from './Work'
 import { OverviewReturn } from './overview/OverviewReturn'
-const Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })))
-const TeamMap = lazy(() => import('./office/TeamMap').then((module) => ({ default: module.TeamMap })))
+import { LazyDetails as Details } from './details/LazyDetails'
+const DeskHome = onDemand(
+  async () => ({ default: (await import('./desks/DeskHome')).DeskHome }),
+  'Opening workspace…',
+)
+const SplitChats = onDemand(() => import('./details/SplitChats'))
+const TeamMap = onDemand(
+  async () => ({ default: (await import('./office/TeamMap')).TeamMap }),
+  'Opening map…',
+)
 import { pruneQuota } from './usage/quotaObservation'
 import type { Snapshot, Panel, Action, Project } from './types'
-const Git = lazy(() => import('./Git').then((module) => ({ default: module.Git })))
+const Git = onDemand(async () => ({ default: (await import('./Git')).Git }))
 import { PanelBoundary } from './PanelBoundary'
 import { panelLabel, useModalFocus } from './ModalFocus'
+import { useDraftDeparture } from './useDraftDeparture'
 import { QuickOpen } from './QuickOpen'
-import { ThreadVisit, useRecentThreads } from './useRecentThreads'
-const PreferencesPanel = lazy(() =>
-  import('./PreferencesPanel').then((module) => ({ default: module.PreferencesPanel })),
-)
-import { isProjectTool, ToolPanel, ProjectTools, PinnedTool } from './ProjectTools'
+import { applyLayout, matchesSavedLayout, type Layout } from './workspaceLayoutsStore'
+import { LayoutSwitcher } from './LayoutSwitcher'
+import { useReopenChat } from './useReopenChat'
+import { useRecentThreads } from './useRecentThreads'
+const PreferencesPanel = onDemand(async () => ({
+  default: (await import('./PreferencesPanel')).PreferencesPanel,
+}))
+import { isProjectTool, ToolPanel, ProjectTools, PinnedTool, TerminalPanel } from './ProjectTools'
+import { WorkspaceShortcuts, type LaunchShortcut } from './WorkspaceShortcuts'
+import { useWorkspaceTerminal } from './useWorkspaceTerminal'
+import { PinnedChats } from './PinnedChats'
+import { usePinnedFiles, type PanelFrame as Frame } from './usePinnedFiles'
+import { ToolDock } from './ToolDock'
+import { FilesDivider, useFilesDock } from './FilesDock'
 import { groupId } from './ProjectGroups'
-import { MissionsShortcut, ProjectTree, ResizeHandle } from './ProjectTree'
+import { SidebarThreads } from './SidebarThreads'
+import { WorkspaceNav } from './WorkspaceNav'
+import { ProjectTree, ResizeHandle } from './ProjectTree'
 import {
   chord,
   commands,
@@ -82,30 +116,28 @@ import {
   type Command,
 } from './preferences'
 import { threadKey } from './attention/signals.mjs'
+import { nextAgent } from './attention/nextAgent'
 import { useDesktopNotifications } from './notifications/useDesktopNotifications'
 import { useReplyTracking } from './office/unread'
 import './workspace.css'
 import './themes.css'
 
 const projectIcons = { office: Armchair, map: Workflow, list: List }
-const pages = [
-  ['overview', LayoutGrid],
-  ['inbox', Inbox],
-  ['tasks', ListChecks],
-  ['messages', MessagesSquare],
-  ['activity', Activity],
-] as const
 const localReads = new Set([
   'previewThread',
   'attemptCommands',
   'reviewMissionSchedule',
   'checkPreview',
+  'previewClaudeCode',
+  'previewClaudePatch',
   'reviewIntegration',
+  'previewIntegration',
   'readMoveCheckout',
   'changes',
   'diff',
   'listFiles',
   'readFile',
+  'previewPullDelivery',
   'githubList',
   'githubDetail',
   'readQuota',
@@ -114,7 +146,6 @@ const localReads = new Set([
   'reviewRecovery',
   'searchFiles',
 ])
-type Frame = Panel & { project: string; frameId: string; eventText?: string }
 // Frames retain their identity when the stack evicts its oldest entry.
 // A hidden tool must not restart a read simply because its index changed.
 const frame = (panel: Panel, project: Project): Frame => ({
@@ -124,26 +155,52 @@ const frame = (panel: Panel, project: Project): Frame => ({
   // Keep only the open event when a newer snapshot rolls it out of the window.
   ...(panel.kind === 'event' && { eventText: project.events.find((row) => row.id === panel.id)?.text }),
 })
+// A reversible shortcut visit can be replaced by a tool selection or a
+// receipt. Keep its navigation lifetime out of persisted draft identities.
+const visits = new WeakSet<Frame>()
+function rememberedLocation(key: 'relay:project' | 'relay:view') {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    // Use the normal first-visit defaults when browser storage is blocked.
+    return null
+  }
+}
+
 function App() {
+  const [destination, setDestination] = useState(initialDestination)
+  const coding = destination === 'coding'
+  const [visitedDesks, markVisited] = useState(!coding)
+  function selectDesk(next: Destination) {
+    rememberDesk(next)
+    setDestination(next)
+    setSidebarOverlay(false)
+    if (next !== 'coding') markVisited(true)
+  }
   const ui = useSettings()
+  const design = useWorkspaceDesign()
   const privacy = useFeedPrivacy()
   const { prefs, update: setPrefs } = ui
   const [requested, setRequested] = useState<ViewFilters & { page: Page }>()
-  const [mapRequest, setMapRequest] = useState<MapRequest>()
+  const [mapRequest, setMapRequest] = useState<MapDestination>()
   const [desk, setDesk] = useState<{ project: string; worker: string }>()
-  const [searching, setSearching] = useState(false)
+  const [searching, setSearching] = useState<boolean | 'connect'>(false)
+  const [prompts, setPrompts] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [width, setWidth] = useState(window.innerWidth)
   const [s, setSnapshot] = useState<Snapshot>()
   const [disconnected, setDisconnected] = useState(false)
   useLayoutEffect(() => pruneQuota(disconnected ? undefined : s?.accounts), [s, disconnected])
-  const [selected, setSelected] = useState(() => localStorage.getItem('relay:project') || '')
+  const [selected, setSelected] = useState(() => rememberedLocation('relay:project') || '')
   const [page, setPage] = useState<Page>(() => {
     if (prefs.start !== 'last') return prefs.start
-    const saved = localStorage.getItem('relay:view')
+    const saved = rememberedLocation('relay:view')
     return isProjectPage(saved) ? saved : window.innerWidth < 700 ? 'list' : 'office'
   })
-  const [sidebar, setSidebar] = useState(() => window.innerWidth >= 1010 && prefs.sidebar !== false)
+  // Only the narrow overlay belongs to this tab. Resizing never changes
+  // the desktop layout saved in preferences or restored by another tab.
+  const [sidebarOverlay, setSidebarOverlay] = useState(false)
+  const sidebar = width < 1010 ? sidebarOverlay : prefs.sidebar !== false
   const [feedOverlay, setFeedOverlay] = useState(false)
   const [panels, setPanels] = useState<Frame[]>([])
   const [toast, setToast] = useState('')
@@ -173,18 +230,47 @@ function App() {
   const p = available.find((v) => v.id === selected) || all[0]
   // Keep the initial project selected if a later snapshot reorders the list.
   useEffect(() => {
-    if (!selected && p) setSelected(p.id)
+    if (!selected && p) setSelected((id) => id || p.id)
   }, [selected, p?.id])
-  // Never render a saved panel or its draft with another project's action handler.
-  const orphaned = !!s && panels.some((panel) => !projects.some((v) => v.id === panel.project))
+  const files = usePinnedFiles(projects, p)
+  // A temporary Files dialog must also retire when its pinned checkout
+  // disappears, even if another checkout now has the same project id.
+  const orphaned =
+    !!s &&
+    panels.some((panel) =>
+      panel.peekFiles
+        ? !files.held.some(({ frame }) => frame.frameId === panel.frameId)
+        : !projects.some((v) => v.id === panel.project),
+    )
   const visiblePanels = orphaned ? [] : panels
+  const filePanes = files.held.filter(
+    ({ frame }) => !visiblePanels.some((entry) => entry.frameId === frame.frameId),
+  )
   const current = visiblePanels.at(-1)
+  useReopenChat(s, current, prefs.reopenChat && prefs.start === 'last', (project, panel) => {
+    setSelected(project.id)
+    setPanels([frame(panel, project)])
+  })
   const contextual = current ? projects.find((v) => v.id === current.project) : p
+  const departure = useDraftDeparture(s, current)
+  const launcher = current?.kind === 'tools' && visits.has(current)
   useEffect(() => {
     if (orphaned) setPanels([])
   }, [orphaned])
   const drawerProject = ['brief', 'thread'].includes(current?.kind || '') ? contextual : undefined
-  const docked = prefs.dock && width >= 1120 && !!drawerProject
+  const mainChat = prefs.mainChat && current?.kind === 'thread'
+  const docked = mainChat || (prefs.dock && width >= 1120 && !!drawerProject)
+  const terminal = useWorkspaceTerminal(projects, p, width)
+  const fileDock = useFilesDock(p?.id)
+  // Never put a second modal over a user's work merely because the
+  // viewport shrank. Once unobstructed, keep the checkout in a dialog.
+  useLayoutEffect(() => {
+    if (!terminal.view || terminal.fits || searching || current || !p) return
+    const { worker, cwd, path } = terminal.view
+    const terminalCheckout = { root: cwd ?? path, cwd: path }
+    setPanels([frame({ kind: 'terminal', worker, terminalCheckout }, p)])
+    terminal.close()
+  }, [terminal.view, terminal.fits, searching, current, p?.id])
   // Follow the drawer that actually opened, including after agent creation
   // and Back. A late response to a dismissed form must never switch projects.
   useLayoutEffect(() => {
@@ -195,16 +281,28 @@ function App() {
   const mobileSidebar = sidebar && !focusMode && width < 1010
   // Map has its own inspector. A temporary activity overlay never changes
   // the desktop sidebar preference used by Office and List.
-  const overlayOnly = page === 'map' || width < 1240
-  const showFeed = local && !focusMode && !docked && (overlayOnly ? feedOverlay : prefs.feed !== false)
+  const overlayOnly = page === 'map' || width < 1240 || !!files.active
+  // Leave the composer room in an untouched checkout. An explicit panel
+  // preference always wins, even when switching between repositories.
+  const desktopFeed =
+    prefs.feed ??
+    (!!p &&
+      (p.workers.length > 0 ||
+        p.tasks.length > 0 ||
+        p.messages.length > 0 ||
+        p.issues.length > 0 ||
+        p.events.length > 1 ||
+        p.events.some((event) => event.kind !== 'project')))
+  const showFeed = local && !focusMode && !docked && (overlayOnly ? feedOverlay : desktopFeed)
   const layer =
+    (departure.dialog && 'departure') ||
     (searching && 'search') ||
     (current && !docked && 'panel') ||
     (mobileSidebar && 'sidebar') ||
     (showFeed && overlayOnly && 'feed') ||
     (docked && 'dock') ||
     null
-  const focus = useModalFocus(layer, current)
+  const focus = useModalFocus(coding ? layer : null, coding ? current : undefined)
   const follow = useReplyFollowUp(
     layer === 'panel' && current?.kind === 'issue' && panels.length === 1 ? current.frameId : undefined,
   )
@@ -246,7 +344,7 @@ function App() {
     const clock = setInterval(() => update((x) => x + 1), 20000)
     const resize = () => {
       setWidth(window.innerWidth)
-      if (window.innerWidth < 1010) setSidebar(false)
+      setSidebarOverlay(false)
       setFeedOverlay(false)
     }
     window.addEventListener('resize', resize)
@@ -257,17 +355,29 @@ function App() {
     }
   }, [])
   useEffect(() => {
+    if (!coding) {
+      document.title = destination[0].toUpperCase() + destination.slice(1) + ' · Relay'
+      return
+    }
     document.title =
       (openIssues.length ? '(' + openIssues.length + ') ' : '') + (p?.name || 'Office') + ' · Relay'
-  }, [openIssues.length, p?.name])
-  useDesktopNotifications(s, (project, issue) => jump(project, { kind: 'issue', id: issue.id }))
+  }, [openIssues.length, p?.name, destination])
+  useDesktopNotifications(s, (project, issue) => {
+    selectDesk('coding')
+    jump(project, { kind: 'issue', id: issue.id })
+  })
   const history = useActivityHistory(all, page === 'activity' && !disconnected, notify)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || !s || !p) return
+      if (!coding || e.defaultPrevented || e.isComposing || !s || !p) return
+      if (departure.dialog) {
+        if (e.key === 'Escape') departure.cancel()
+        return
+      }
       if (e.key === 'Escape') {
+        if (e.target instanceof Element && e.target.closest('.files-docked, .terminal-dock')) return
         if (searching) setSearching(false)
-        else if (layer === 'sidebar') setSidebar(false)
+        else if (layer === 'sidebar') setSidebarOverlay(false)
         else if (layer === 'feed') setFeedOverlay(false)
         else if (current) setPanels((stack) => stack.slice(0, -1))
         else if (focusMode) setFocusMode(false)
@@ -282,7 +392,8 @@ function App() {
         setSearching(!searching)
         return
       }
-      if (searching || (current && !['thread', 'brief'].includes(current.kind))) return
+      const settings = action === 'workspace' || action === 'settings'
+      if (searching || (current && !settings && !['thread', 'brief'].includes(current.kind))) return
       e.preventDefault()
       run(action)
     }
@@ -333,7 +444,12 @@ function App() {
         // A lost reply can mean every selected task already advanced.
         // Fetch the latest holds before restoring controls. Never auto-submit.
         const rejected = (e as { rejected?: boolean })?.rejected
-        if (type === 'confirmMoveBriefs' || (type === 'confirmMoveBrief' && rejected)) await refreshSnapshot()
+        if (
+          type === 'confirmMoveBriefs' ||
+          (type === 'confirmMoveBrief' && rejected) ||
+          (type === 'launchMission' && !rejected)
+        )
+          await refreshSnapshot()
         if (type === 'confirmMoveBriefs' && !rejected) {
           notify('Confirmation status unknown. Check the selected tasks before trying again.')
           throw e
@@ -346,7 +462,124 @@ function App() {
     }
   const act = actionFor(p.id)
   const scope = local ? missions.scope(p) : undefined
+  function showPinnedFiles(panel: Frame) {
+    const existing = panels.findIndex((item) => item.frameId === panel.frameId)
+    if (existing >= 0) {
+      if (existing < panels.length - 1) notify('Use Back to return to pinned files.')
+      return
+    }
+    setFeedOverlay(false)
+    setSidebarOverlay(false)
+    // A visible dock shares keyboard ownership with chat. Focus the exact
+    // existing view after any palette or overlay has released its focus trap.
+    const pane = files.pane.current
+    if (panel === files.active && files.fits && pane && (!current || docked)) {
+      const focusFiles = () => {
+        if (pane !== files.pane.current || !pane.getClientRects().length) return
+        const target = pane.querySelector<HTMLElement>('.files-view[tabindex]') || pane
+        target.focus({ preventScroll: true })
+      }
+      if (layer && layer !== 'dock') requestAnimationFrame(focusFiles)
+      else focusFiles()
+      return
+    }
+    // Keep the original key and project. Back returns this view to the dock,
+    // even when the chat underneath still leaves too little room to show it.
+    const prior = current?.kind === 'tools' ? visiblePanels.slice(0, -1) : visiblePanels
+    if (prior.length >= 9) return notify('Use Back before opening pinned files.')
+    setPanels([...(prior.at(-1)?.project === panel.project ? prior : []), { ...panel, peekFiles: true }])
+  }
+  // Settings can be reached from the sidebar, a command or an editor. Keep
+  // the caller's frame, including forms with no persisted draft.
+  function showSettings(panel: Panel, project: Project) {
+    const existing = visiblePanels.find((item) => item.kind === 'settings')
+    if (existing) {
+      if (existing !== current || existing.project !== project.id)
+        return notify('Use Back to return to Settings.')
+      // An explicit section request should not remount the settings form.
+      if (panel.tab)
+        setPanels((stack) =>
+          stack.map((item) =>
+            item === existing
+              ? {
+                  ...item,
+                  tab: panel.tab,
+                  focusStarter: panel.focusStarter,
+                  layoutPrompt: panel.layoutPrompt,
+                }
+              : item,
+          ),
+        )
+      return
+    }
+    if (visiblePanels.length >= 9) return notify('Use Back before opening Settings.')
+    const next = frame(panel, project)
+    setPanels((stack) => [...stack, next])
+    setFeedOverlay(false)
+    setSidebarOverlay(false)
+  }
+  function visit(panel: Panel, project: Project) {
+    if (!current || current.kind === 'choose' || current.project !== project.id) return false
+    const message = panel.kind === 'message' && !panel.id
+    const tool = isProjectTool(panel.kind) || ['git', 'brief', 'discover'].includes(panel.kind)
+    if (!message && panel.kind !== 'tools' && panel.kind !== 'files' && !(launcher && tool)) return false
+    if (panel.kind === 'tools' && current.kind === 'tools') return true
+    if (current.kind === 'tools' && !launcher) return false
+    const prior = launcher ? visiblePanels.slice(0, -1) : visiblePanels
+    if (prior.some((item) => item.kind === panel.kind && !item.id && item.project === project.id)) {
+      if (launcher) back()
+      if (prior.at(-1)?.kind !== panel.kind) notify('Use Back to return to the open panel.')
+      return true
+    }
+    if (prior.length >= 9) {
+      notify('Use Back before opening another panel.')
+      return true
+    }
+    if (panel.kind === 'terminal') {
+      const parent = prior.at(-1)
+      if (
+        terminal.prefs.dock &&
+        parent &&
+        ['thread', 'brief'].includes(parent.kind) &&
+        terminal.dock(project, panel.worker)
+      ) {
+        back()
+        return true
+      }
+      terminal.close()
+    }
+    const next = frame(panel, project)
+    visits.add(next)
+    setPanels([...prior, next])
+    setSidebarOverlay(false)
+    setFeedOverlay(false)
+    return true
+  }
   const go: Go = (panel, project = p) => {
+    if (panel.kind === 'settings') return showSettings(panel, project)
+    if (project !== contextual && departure.guard(() => go(panel, project))) return
+    if (
+      panel.kind === 'files' &&
+      !panel.worker &&
+      !panel.file &&
+      !panel.threadTask &&
+      !panel.diffLocation &&
+      !panel.terminalLocation
+    ) {
+      const pinned = files.held.find(({ frame }) => frame.project === project.id)
+      if (pinned) return showPinnedFiles(pinned.frame)
+    }
+    if (visit(panel, project) || departure.guard(() => go(panel, project))) return
+    if (panel.kind === 'terminal') {
+      if (terminal.prefs.dock && terminal.dock(project, panel.worker)) {
+        if (project.id !== p.id) choose(project.id)
+        if (!docked || current?.project !== project.id) close()
+        setFeedOverlay(false)
+        setSidebarOverlay(false)
+        return
+      }
+      terminal.close()
+    }
     // A desk is a workspace destination. Never push it onto the panel stack.
     if (panel.kind === 'desk') {
       const matches = projects.filter((x) => x.id === project.id)
@@ -372,17 +605,33 @@ function App() {
       panel = { ...panel, id: scope.mission.id }
     setPanels([frame(panel, project)])
     setFeedOverlay(false)
-    if (window.innerWidth < 1010) setSidebar(false)
+    setSidebarOverlay(false)
   }
   const open = (panel: Panel) => {
+    if (panel.kind === 'settings') return showSettings(panel, contextual)
+    if (
+      (current?.kind === 'settings' || visiblePanels.some((item) => visits.has(item))) &&
+      panels.length >= 9
+    )
+      return notify('Use Back before opening another panel.')
     if (panel.kind === 'desk') return go(panel, contextual)
+    if (panel.kind === 'terminal') {
+      if (docked && terminal.prefs.dock) return go(panel, contextual)
+      terminal.close()
+    }
     const next = frame(panel, contextual)
+    if (current && visits.has(current)) visits.add(next)
     // Keep linked receipts on the path back to the draft. Sending a new
     // handoff from a task still closes the completed flow as usual.
     if (current?.returnToMove && panel.kind === 'message' && panel.id) next.returnToMove = true
     setPanels((stack) => {
       const top = stack.at(-1)
-      const sent = current?.kind === 'message' && !current.id && panel.kind === 'message' && panel.id
+      const sent =
+        current?.kind === 'message' &&
+        !current.id &&
+        panel.kind === 'message' &&
+        panel.id &&
+        !panel.returnToRule
       const created = current?.kind === 'worker' && (panel.kind === 'thread' || panel.kind === 'task')
       const delegated =
         current?.kind === 'task' &&
@@ -392,7 +641,11 @@ function App() {
         panel.id === current.source
       if (sent || created || delegated) {
         // The submitter may have left or switched projects before the response.
-        if (top?.frameId !== current?.frameId) return stack
+        if (top?.frameId !== current?.frameId) {
+          // A shortcut may temporarily cover the sender. Replace only its
+          // still-mounted form so returning cannot submit the message twice.
+          return sent ? stack.map((item) => (item.frameId === current.frameId ? next : item)) : stack
+        }
         // Do not return to an already submitted creation form on Back.
         const previous = stack.at(-2)
         if (
@@ -422,16 +675,17 @@ function App() {
       ui.update({ foldedGroups: prefs.foldedGroups.filter((key) => key !== group) })
     if (projectView?.collapsed) ui.view(id, { collapsed: false })
   }
-  const nav: Nav = (next, project) => {
+  const nav = (next: Page, project?: Project, keepPanels = false) => {
+    if (!keepPanels && departure.guard(() => nav(next, project), project ?? p)) return
     follow.clear()
-    close()
+    if (!keepPanels) close()
     setMapRequest(undefined)
     setDesk(undefined)
     setRequested(undefined)
     setPage(next)
     if (project) choose(project.id)
     else if (!isProjectPage(next) && p.demo && real.length) choose(real[0].id)
-    if (window.innerWidth < 1010) setSidebar(false)
+    setSidebarOverlay(false)
     setFeedOverlay(false)
     if (isProjectPage(next)) {
       try {
@@ -443,8 +697,46 @@ function App() {
   }
   const openSavedView = (view: ViewFilters & { page: Page }) => {
     setSearching(false)
+    if (departure.guard(() => openSavedView(view))) return
     nav(view.page)
     setRequested({ ...view })
+  }
+  function selectedMapKey() {
+    // A global page can omit the selected demo from its list. Match the project
+    // the Map will actually open before applying any saved card positions.
+    const target = projects.find((project) => project.id === selected) ?? p
+    return mapVisitKey(target, missions.scope(target))
+  }
+  function restoreSavedLayout(layout: Layout, keepPanels: boolean, project?: Project) {
+    if (!matchesSavedLayout(layout)) {
+      notify('Saved layouts changed. Choose a layout again.')
+      return false
+    }
+    return restoreLayout(layout, keepPanels, project)
+  }
+  function restoreLayout(layout: Layout, keepPanels: boolean, project?: Project) {
+    const key = project ? mapVisitKey(project, missions.scope(project)) : selectedMapKey()
+    const view = layout.map?.view
+    if (view?.group) {
+      const target = project ?? projects.find((row) => row.id === selected) ?? p
+      if (layout.map?.key !== key || unique(projects, target.id) !== target) {
+        notify('Open the original project and mission filter to restore this Map group.')
+        return false
+      }
+    }
+    try {
+      setPrefs(applyLayout(layout, key))
+    } catch {
+      notify('Could not restore map positions. Check browser storage and try again.')
+      return false
+    }
+    setSearching(false)
+    setFocusMode(layout.focusMode)
+    nav(layout.page, project, keepPanels)
+    if (view && layout.map?.key === key) setMapRequest({ layout: view, key })
+    else if (layout.page === 'map' && captureMapView(key, true).group)
+      setMapRequest({ layout: captureMapView(key), key })
+    return true
   }
   const openProject = (id: string) => {
     if (window.matchMedia('(pointer: fine)').matches) first.focusProject.current = id
@@ -459,31 +751,60 @@ function App() {
   const toggleSidebar = () => {
     setFocusMode(false)
     const value = focusMode || !sidebar
-    if (value && width < 1010) setFeedOverlay(false)
-    setSidebar(value)
-    if (width >= 1010) setPrefs({ sidebar: value })
+    if (width < 1010) {
+      if (value) setFeedOverlay(false)
+      setSidebarOverlay(value)
+    } else setPrefs({ sidebar: value })
   }
   const toggleFeed = () => {
+    if (docked && departure.guard(toggleFeed)) return
     setFocusMode(false)
     if (docked) close()
     const value = !showFeed
-    if (value && width < 1010) setSidebar(false)
+    if (value && width < 1010) setSidebarOverlay(false)
     if (overlayOnly) setFeedOverlay(value)
     else setPrefs({ feed: value })
   }
   const jump = (project: Project, panel?: Panel) => {
     setSearching(false)
+    // A saved location or preset preview is a reversible visit over a draft.
+    if (panel?.filePin || panel?.presetPreview) {
+      if (panels.length >= 9)
+        return notify(
+          panel.filePin
+            ? 'Use Back before opening another pinned file.'
+            : 'Use Back before previewing a preset.',
+        )
+      if (project === contextual && unique(projects, project.id) === project) open(panel)
+      return
+    }
     if (!panel) {
       nav(local ? page : 'office', project)
       return
     }
+    if (project !== contextual && departure.guard(() => jump(project, panel))) return
     choose(project.id)
     if (!local && (project.demo || ['thread', 'brief'].includes(panel.kind))) setPage('office')
     go(panel, project)
   }
-  const run = (key: Command) => {
+  const run = (
+    key: Command,
+    target = contextual,
+    worker = current?.kind === 'thread' ? current.id : undefined,
+  ) => {
     setSearching(false)
     switch (key) {
+      case 'savedPrompts':
+        setPrompts(true)
+        break
+      case 'nextAgent': {
+        const active =
+          current?.kind === 'thread' && current.id ? threadKey(contextual, current.id) : undefined
+        const next = nextAgent(projects, p, active)
+        if (next) jump(next.project, { kind: 'thread', id: next.worker.id })
+        else notify('No other agents need you right now.')
+        break
+      }
       case 'lastThread': {
         const target = threads.previous
         if (target) jump(target.project, { kind: 'thread', id: target.worker.id })
@@ -501,7 +822,7 @@ function App() {
         setFocusMode(!focusMode)
         break
       case 'workspace':
-        go({ kind: 'settings', tab: 'workspace' }, contextual)
+        go({ kind: 'settings', tab: 'workspace' }, target)
         break
       case 'map':
       case 'overview':
@@ -525,51 +846,150 @@ function App() {
         break
       case 'task':
       case 'message':
-        if (!contextual.workers.some((w) => !w.archived)) go({ kind: 'worker' }, contextual)
+        if (!target.workers.some((w) => !w.archived)) go({ kind: 'worker' }, target)
         else
           go(
             {
               kind: key,
-              worker: key === 'task' && current?.kind === 'thread' ? current.id : undefined,
-              source: key === 'message' && current?.kind === 'thread' ? current.id : undefined,
+              worker: key === 'task' ? worker : undefined,
+              source: key === 'message' ? worker : undefined,
             },
-            contextual,
+            target,
           )
         break
       case 'agent':
-        go({ kind: 'worker' }, contextual)
+        go({ kind: 'worker' }, target)
+        break
+      case 'files':
+        if (files.active?.project === target.id) showPinnedFiles(files.active)
+        else go({ kind: key, worker }, target)
         break
       case 'missions':
       case 'git':
       case 'terminal':
       case 'teams':
       case 'preview':
-      case 'files':
       case 'tools':
       case 'github':
-        go({ kind: key, worker: current?.kind === 'thread' ? current.id : undefined }, contextual)
+        go({ kind: key, worker }, target)
+        break
+      case 'connect':
+        setSearching('connect')
         break
       case 'palette':
         setSearching(true)
         break
       default:
-        go({ kind: key }, contextual)
+        go({ kind: key }, target)
     }
   }
+  const launchShortcut: LaunchShortcut = (project, action) => {
+    if (unique(projects, project.id) !== project) return
+    const tools = current?.kind === 'tools'
+    if (project !== contextual && departure.guard(() => launchShortcut(project, action))) return
+    if (typeof action !== 'string') {
+      const keep = launcher && project === contextual
+      if (restoreSavedLayout(action, !!current && (!tools || !!keep), tools ? project : undefined) && keep)
+        back()
+      return
+    }
+    if (!tools) return run(action)
+    // The selector in Project tools may point to a different checkout.
+    const worker = project === contextual ? current.worker : undefined
+    const agent = unique(project.workers, worker)
+    if (worker && (!agent || agent.archived)) return notify('Reopen Project tools to use an active checkout.')
+    if (['settings', 'workspace', 'theme', 'sidebar', 'focus', 'feed'].includes(action)) back()
+    if (project !== p) choose(project.id)
+    run(action, project, worker)
+  }
   const back = () => setPanels((x) => x.slice(0, -1))
+  function floatFiles(panel: Frame) {
+    files.release(panel)
+    setPanels((stack) =>
+      panel.peekFiles
+        ? stack.map((item) => (item.frameId === panel.frameId ? { ...item, peekFiles: undefined } : item))
+        : [...stack.slice(-8), panel],
+    )
+  }
+  const topProject = contextual
+  const taskNotice = layer === 'panel' && current?.kind === 'task'
+  const notice = toast && (
+    <button
+      className="toast"
+      role="alert"
+      tabIndex={layer && layer !== 'dock' ? -1 : 0}
+      onMouseDown={taskNotice ? (event) => event.preventDefault() : undefined}
+      onClick={() => setToast('')}
+    >
+      <TriangleAlert size={17} />
+      {toast}
+      <X size={14} />
+    </button>
+  )
   const modal = (panel: Frame, index: number) => {
+    const pinned = index < 0
+    // The project menu can open another project's settings over a docked chat.
+    // A hidden frame must keep its own project and its own action destination.
+    const contextual = pinned
+      ? unique(projects, panel.project)!
+      : projects.find((p) => p.id === panel.project)!
+    const showing = pinned ? files.active === panel && files.fits : index + 1 === panels.length
     if (panel.kind === 'issue' && panel.id) {
       const target = derivedIssuePanel(panel.id)
       if (target) panel = { ...panel, ...target }
     }
     const drawer = ['thread', 'brief'].includes(panel.kind)
     const depth = index + 1
+    const visiting = index > 0 && visits.has(panel)
     // Closing a receipt (or its linked question) must preserve the underlying draft.
     const inspecting =
       index > 0 && (panel.kind === 'incoming' || panels[index - 1].kind === 'incoming' || panel.returnToMove)
-    const dismiss = inspecting ? back : close
+    const dismiss = pinned
+      ? () => files.release(panel)
+      : panel.peekFiles ||
+          panel.filePin ||
+          visiting ||
+          (index > 0 && panel.kind === 'files') ||
+          inspecting ||
+          (index > 0 &&
+            (panel.ruleSuggestion ||
+              panel.taskRule ||
+              panel.pairPlan ||
+              panel.returnToRule ||
+              panel.messageDraft ||
+              panel.presetPreview ||
+              (panel.kind === 'message' && panels[index - 1]?.kind === 'thread') ||
+              panel.rolePreset ||
+              panel.kind === 'settings' ||
+              panels[index - 1]?.kind === 'settings' ||
+              panel.kind === 'splitChats' ||
+              panels[index - 1]?.kind === 'splitChats'))
+        ? back
+        : close
+    const closeTool = panel.peekFiles
+      ? () => {
+          files.release(panel)
+          back()
+        }
+      : pinned
+        ? dismiss
+        : index
+          ? back
+          : close
     // Map navigation closes all panels. Never offer it over a hidden draft.
-    const foreground = depth === panels.length && (layer === 'panel' || layer === 'dock')
+    const foreground =
+      showing && (pinned ? !layer || layer === 'dock' : layer === 'panel' || layer === 'dock')
+    const pinnable =
+      panel.kind === 'files' &&
+      !panel.filePin &&
+      !panel.threadTask &&
+      !panel.diffLocation &&
+      !panel.replyPath &&
+      !panel.terminalLocation &&
+      (index === 0 || (index === 1 && ['thread', 'brief'].includes(panels[0].kind))) &&
+      files.fits &&
+      unique(projects, panel.project) === contextual &&
+      !files.held.some((held) => held.frame.project === panel.project)
     const message =
       foreground &&
       !index &&
@@ -580,21 +1000,86 @@ function App() {
         : undefined
     const filter = message && missions.scope(contextual)
     const clearMission = !!message && !!filter && !filter.messages.has(message.id)
+    const traceId =
+      foreground &&
+      !index &&
+      panel.kind === 'task' &&
+      panel.id &&
+      unique(projects, contextual.id) === contextual
+        ? panel.id
+        : undefined
+    const taskScope = traceId ? missions.scope(contextual) : undefined
+    const outside = !!taskScope && !!traceId && !taskScope.tasks.has(traceId)
+    const trace = traceId && taskTrace(contextual, traceId, outside ? undefined : taskScope)
+    const fromConnect =
+      index === 1 &&
+      page === 'map' &&
+      panel.pairPlan &&
+      panel.fromBlankComposer &&
+      panels[0].kind === 'message' &&
+      !panels[0].id
     const filteredRun =
       scope && contextual === p && panel.kind === 'task' && !panel.id
         ? missionChoices((p as MissionProject).missions).find((row) => row.mission === scope.mission)
         : undefined
     const detail = {
+      chatView:
+        panel.kind === 'thread'
+          ? {
+              main: mainChat,
+              sidebar: mainChat && (!sidebar || focusMode) ? toggleSidebar : undefined,
+              toggle: () => {
+                if (!showing) return
+                if (mainChat) {
+                  const returnToWorkspace = () => {
+                    close()
+                    setPrefs({ mainChat: false })
+                  }
+                  if (!departure.guard(returnToWorkspace)) returnToWorkspace()
+                  return
+                }
+                setPrefs({ mainChat: true })
+              },
+              navigate: (id: string) => {
+                const target = unique(contextual.workers, id)
+                if (showing && target && !target.archived) jump(contextual, { kind: 'thread', id })
+              },
+            }
+          : undefined,
+      filesDocked: pinned,
+      returnToFilesDock: panel.peekFiles ? back : undefined,
+      dockFiles:
+        pinned || panel.peekFiles
+          ? () => floatFiles(panel)
+          : pinnable
+            ? () => {
+                files.hold(panel, contextual)
+                if (p.id !== contextual.id) choose(contextual.id)
+                back()
+              }
+            : undefined,
       // A late success should retire its own form without closing a newer one.
       retire: () => setPanels((stack) => stack.filter((entry) => entry.frameId !== panel.frameId)),
       foreground,
       activeMission:
         filteredRun && scope ? { name: filteredRun.name, participants: scope.participants } : undefined,
       peerAnswered: follow.forProject(contextual),
+      taskMapLink: trace
+        ? {
+            key: trace.key,
+            follow: trace.follow,
+            clearMission: outside,
+            open: () => {
+              if (outside) missions.choose(contextual, '')
+              nav('map', contextual)
+              setMapRequest({ showTask: trace })
+            },
+          }
+        : undefined,
       mapLink: message?.from
         ? {
             clearMission,
-            open: () => {
+            open: (view?: 'sequence') => {
               const { id, from, to, at, kind } = message
               if (!from) return
               if (clearMission) missions.choose(contextual, '')
@@ -603,6 +1088,7 @@ function App() {
                 project: contextual.id,
                 demo: !!contextual.demo,
                 frame: panel.frameId,
+                sequence: view === 'sequence',
                 id,
                 from,
                 to,
@@ -612,6 +1098,32 @@ function App() {
             },
           }
         : undefined,
+      missionMapLink:
+        foreground &&
+        panel.kind === 'missions' &&
+        (!index || fromConnect) &&
+        unique(projects, contextual.id) === contextual
+          ? (mission: Mission) => {
+              const key = missionMapTarget(contextual, mission)
+              if (!key) return
+              return {
+                key,
+                open: () => {
+                  missions.choose(contextual, mission.id)
+                  nav('map', contextual)
+                  setMapRequest({ showMission: key })
+                },
+              }
+            }
+          : undefined,
+      openTeamMap:
+        panel.kind === 'teams' && !contextual.demo && unique(projects, contextual.id) === contextual
+          ? () => {
+              missions.choose(contextual, '')
+              nav('map', contextual)
+              setMapRequest({ showTeam: contextual.id })
+            }
+          : undefined,
       p: contextual,
       activityHistory: panel.lookupEvent ? history[contextual.id] : undefined,
       // The panel stack shares a project. Replace it when following a
@@ -633,150 +1145,219 @@ function App() {
       parentPanel: panels[index - 1],
       act: actionFor(contextual.id),
       refreshSnapshot,
-      open,
+      open: pinned
+        ? (next: Panel) => {
+            if (foreground && topProject.id === panel.project) open(next)
+          }
+        : open,
       close,
     }
     const dock = drawer && docked && depth === panels.length
     return (
       <div
         key={panel.frameId}
-        className={'shade ' + (drawer ? 'drawer ' : '') + (dock ? 'docked ' : '') + 'panel-' + panel.kind}
-        style={{ display: depth === panels.length ? 'flex' : 'none' }}
+        className={
+          pinned
+            ? 'files-docked'
+            : 'shade ' + (drawer ? 'drawer ' : '') + (dock ? 'docked ' : '') + 'panel-' + panel.kind
+        }
+        data-main-chat={(mainChat && dock) || undefined}
+        data-side={pinned ? fileDock.side : dock && !mainChat ? prefs.chatSide : undefined}
+        style={{
+          display: showing ? 'flex' : 'none',
+          width: pinned ? Math.min(files.max, fileDock.width) : undefined,
+        }}
         onMouseDown={(e) => {
-          if (e.target === e.currentTarget) dismiss()
+          if (!pinned && e.target === e.currentTarget) {
+            // Do not let the backdrop blur the field restored on dismissal.
+            if (panel.kind === 'settings' || dismiss === back) e.preventDefault()
+            dismiss()
+          }
         }}
       >
         <div
           className="modal"
-          role="dialog"
+          ref={pinned && showing ? files.pane : undefined}
+          role={pinned ? 'region' : 'dialog'}
           aria-label={panelLabel(panel, contextual)}
-          aria-modal={!dock}
+          aria-modal={pinned ? undefined : !dock}
           aria-description={
             panel.kind === 'terminal'
               ? 'Press Shift+Escape to move from terminal input to Close terminal.'
               : undefined
           }
           tabIndex={-1}
-          data-active-layer={depth === panels.length ? (dock ? 'dock' : 'panel') : undefined}
+          data-active-layer={!pinned && showing ? (dock ? 'dock' : 'panel') : undefined}
         >
-          {dock && <ResizeHandle ui={ui} side="chat" />}
+          {showing && !dock && panel.kind === 'thread' && <DesignReview banner />}
+          {pinned && showing && <FilesDivider dock={fileDock} max={files.max} />}
+          {dock && !mainChat && <ResizeHandle key={prefs.chatSide} ui={ui} side="chat" />}
           {index > 0 && (
             <button className="back" onClick={back}>
               <ArrowLeft size={14} />
               Back
             </button>
           )}
-          <PanelBoundary close={index ? back : close}>
-            <Suspense fallback={<div className="blank">Opening…</div>}>
-              {panel.kind === 'choose' ? (
-                <div className="utility">
-                  <h2>
-                    Choose a project
-                    <button className="icon-btn" aria-label="Close project picker" onClick={close}>
-                      <X size={18} />
-                    </button>
-                  </h2>
-                  {real.map((project) => (
-                    <button
-                      className="quick-path"
-                      key={project.id}
-                      onClick={() => {
-                        choose(project.id)
-                        go(
-                          { kind: project.workers.some((w) => !w.archived) ? panel.tab! : 'worker' },
-                          project,
-                        )
-                      }}
-                    >
-                      <Folder size={16} />
-                      {project.name}
-                      <small>{project.cwd}</small>
-                    </button>
-                  ))}
-                </div>
-              ) : panel.kind === 'repo' ? (
-                <Repo projects={projects} openProject={openProject} act={act} close={close} />
-              ) : panel.kind === 'settings' ? (
-                <PreferencesPanel
-                  {...detail}
-                  ui={ui}
-                  s={s}
-                  initial={panel.tab}
-                  openProjectThread={(projectId, workerId) => {
-                    const target = unique(projects, projectId)
-                    if (target && !target.demo && unique(target.workers, workerId))
-                      go({ kind: 'thread', id: workerId }, target)
-                  }}
-                  originalName={s.projects.find((x) => x.id === contextual.id)!.name}
-                  close={index ? back : close}
-                />
-              ) : panel.kind === 'tools' ? (
-                <ProjectTools
-                  p={contextual}
-                  projects={projects.filter((x) => !x.demo || contextual.demo || prefs.showDemo)}
-                  worker={panel.worker}
-                  ui={ui}
-                  jump={jump}
-                  close={close}
-                />
-              ) : isProjectTool(panel.kind) ? (
-                <ToolPanel
-                  {...detail}
-                  actFor={actionFor}
-                  snapshot={{ ...s, projects }}
-                  jump={jump}
-                  close={index ? back : close}
-                />
-              ) : panel.kind === 'git' ? (
-                <Git {...detail} />
-              ) : panel.kind === 'event' ? (
-                <div className="utility">
-                  <h2>
-                    Activity
-                    <button className="icon-btn" aria-label="Close activity" onClick={close}>
-                      <X size={18} />
-                    </button>
-                  </h2>
-                  {contextual.events.find((e) => e.id === panel.id)?.text ??
-                    panel.eventText ??
-                    history[contextual.id]?.find((e) => e?.id === panel.id && typeof e.text === 'string')
-                      ?.text ??
-                    'This activity is no longer available.'}
-                </div>
-              ) : (
-                <Details {...detail} close={panel.onWorkerCreated ? back : dismiss} />
-              )}
-              {detail.foreground && threads.visit && <ThreadVisit visit={threads.visit} />}
-            </Suspense>
+          <PanelBoundary close={closeTool}>
+            {!pinned && !drawer && <ToolDock kind={panel.kind} />}
+            {panel.kind === 'choose' ? (
+              <div className="utility">
+                <h2>
+                  Choose a project
+                  <button className="icon-btn" aria-label="Close project picker" onClick={close}>
+                    <X size={18} />
+                  </button>
+                </h2>
+                {real.map((project) => (
+                  <button
+                    className="quick-path"
+                    key={project.id}
+                    onClick={() => {
+                      choose(project.id)
+                      go({ kind: project.workers.some((w) => !w.archived) ? panel.tab! : 'worker' }, project)
+                    }}
+                  >
+                    <Folder size={16} />
+                    {project.name}
+                    <small>{project.cwd}</small>
+                  </button>
+                ))}
+              </div>
+            ) : panel.kind === 'repo' ? (
+              <Repo projects={projects} openProject={openProject} act={act} close={close} />
+            ) : panel.kind === 'settings' ? (
+              <PreferencesPanel
+                {...detail}
+                ui={ui}
+                s={s}
+                workspace={{
+                  page,
+                  focusMode,
+                  sidebar: prefs.sidebar !== false,
+                  feed: desktopFeed,
+                  mapKey: selectedMapKey(),
+                  focusStarter: panel.focusStarter,
+                  restore: (layout, keepSettings) => {
+                    const restored = restoreLayout(layout, true)
+                    if (restored && !keepSettings) back()
+                    return restored
+                  },
+                }}
+                initial={panel.tab}
+                openProjectThread={(projectId, workerId, keepSettings) => {
+                  const target = unique(projects, projectId)
+                  if (!target || target.demo || !unique(target.workers, workerId)) return
+                  const thread = { kind: 'thread', id: workerId } as const
+                  if (!index && !keepSettings) return go(thread, target)
+                  if (panels.length >= 9) return notify('Use Back before opening another panel.')
+                  const next = frame(thread, target)
+                  setPanels((stack) => [...stack, next])
+                }}
+                originalName={s.projects.find((x) => x.id === contextual.id)!.name}
+                close={() => {
+                  // A delayed save cannot dismiss a newer panel.
+                  setPanels((stack) => (stack.at(-1)?.frameId === panel.frameId ? stack.slice(0, -1) : stack))
+                }}
+              />
+            ) : panel.kind === 'tools' ? (
+              <ProjectTools
+                p={contextual}
+                launch={launchShortcut}
+                projects={projects.filter((x) => !x.demo || contextual.demo || prefs.showDemo)}
+                worker={panel.worker}
+                ui={ui}
+                jump={jump}
+                close={closeTool}
+              />
+            ) : panel.kind === 'terminal' && !contextual.demo ? (
+              <TerminalPanel
+                {...detail}
+                close={index ? back : close}
+                onDock={
+                  terminal.fits && (!index || ['thread', 'brief'].includes(panels[index - 1].kind))
+                    ? (worker) => {
+                        if (!terminal.dock(contextual, worker)) return
+                        terminal.prefs.change({ dock: true })
+                        if (p.id !== contextual.id) choose(contextual.id)
+                        if (index) back()
+                        else close()
+                      }
+                    : undefined
+                }
+              />
+            ) : isProjectTool(panel.kind) ? (
+              <ToolPanel
+                {...detail}
+                actFor={actionFor}
+                snapshot={{ ...s, projects }}
+                jump={jump}
+                close={closeTool}
+              />
+            ) : panel.kind === 'git' ? (
+              <Git {...detail} close={visiting ? back : close} />
+            ) : panel.kind === 'splitChats' ? (
+              <SplitChats {...detail} close={dismiss} />
+            ) : panel.kind === 'event' ? (
+              <div className="utility">
+                <h2>
+                  Activity
+                  <button className="icon-btn" aria-label="Close activity" onClick={close}>
+                    <X size={18} />
+                  </button>
+                </h2>
+                {contextual.events.find((e) => e.id === panel.id)?.text ??
+                  panel.eventText ??
+                  history[contextual.id]?.find((e) => e?.id === panel.id && typeof e.text === 'string')
+                    ?.text ??
+                  'This activity is no longer available.'}
+              </div>
+            ) : (
+              <Details
+                {...detail}
+                close={panel.onWorkerCreated ? back : dismiss}
+                onVisit={detail.foreground ? threads.visit : undefined}
+              />
+            )}
           </PanelBoundary>
         </div>
+        {taskNotice && !pinned && showing && notice}
       </div>
     )
   }
   const runtime = codexStatus(s)
   const loginNotice = s.loginReviewError
     ? 'Relay couldn’t save a sign-in hold. Check local storage before restarting.'
-    : s.loginReview || s.accounts?.some((account) => account.loginReview)
-      ? 'Work is on hold for a Codex account until you confirm its sign-in.'
-      : undefined
+    : s.defaultHomeChanged || s.accounts?.some((account) => account.defaultHomeChanged)
+      ? 'The Default Codex home changed. Work on that profile is on hold.'
+      : s.loginReview || s.accounts?.some((account) => account.loginReview)
+        ? 'Work is on hold for a Codex account until you confirm its sign-in.'
+        : undefined
   const assignment = local && (
     <FirstAssignment
       key={p.id}
       p={p}
+      prefs={prefs}
       state={first}
+      customize={(text) => showSettings({ kind: 'settings', tab: 'workspace', layoutPrompt: { text } }, p)}
       act={act}
       queue={codexStatus(s, {}).queue}
       account={s.accounts?.find((a) => a.id === 'default')?.name}
       add={() => go({ kind: 'worker' })}
+      accounts={turnAccounts(s)}
+      assign={unique(projects, p.id) === p ? go : undefined}
+      teams={(preset?: string) =>
+        go(preset ? { kind: 'teams', id: preset, tab: 'preview' } : { kind: 'teams' })
+      }
       discover={() => go({ kind: 'discover' })}
     />
   )
   const starter = !scope && first.eligible && assignment
-  return (
-    <div className="app" {...focus}>
+  const workspace = (
+    <div className="app" data-chat-layout={mainChat || undefined} {...focus}>
+      {prompts && <SavedPrompts close={() => setPrompts(false)} />}
       {sidebar && !focusMode && (
         <>
-          <div className="nav-shade" onClick={() => setSidebar(false)} />
+          <div className="nav-shade" onClick={() => setSidebarOverlay(false)} />
           <aside
             className="sidebar"
             aria-label="Workspace navigation"
@@ -786,8 +1367,7 @@ function App() {
             data-active-layer={mobileSidebar ? 'sidebar' : undefined}
           >
             <div className="brand">
-              <img src="/relay.svg" width={30} height={30} />
-              Relay
+              <Switcher select={selectDesk} />
               <button className="icon-btn" onClick={toggleSidebar} title="Hide sidebar">
                 <PanelLeft size={17} />
               </button>
@@ -796,54 +1376,64 @@ function App() {
               <Search size={16} />
               Quick search{shortcut(prefs, 'palette') && <kbd>{displayKey(shortcut(prefs, 'palette'))}</kbd>}
             </button>
-            <nav>
-              {pages.map(([id, Icon]) => {
-                const link = (
-                  <button
-                    key={id}
-                    className={page === id ? 'selected' : ''}
-                    aria-description={id === 'inbox' ? inboxScope : undefined}
-                    onClick={() => nav(id)}
-                  >
-                    <Icon size={17} />
-                    {id === 'inbox' && repoInbox ? 'Repository inbox' : titles[id]}
-                    {id === 'inbox' && !!openIssues.length && <em>{openIssues.length}</em>}
-                    {id === 'inbox' && <ReviewCount count={due.length} />}
-                  </button>
-                )
-                // Keep sidebar activity within reach from compact navigation.
-                if (id !== 'activity' || !local || !mobileSidebar || width > 355) return link
-                return (
-                  <div className="inline mobile-activity" key={id}>
-                    {link}
-                    <button aria-label="Activity sidebar" onClick={toggleFeed}>
-                      <PanelRight size={15} /> Sidebar
-                    </button>
-                  </div>
-                )
-              })}
-              <MissionsShortcut p={p} go={go} />
-            </nav>
-            <div className="projects-title">
-              Projects
-              <button title="Open repository" className="icon-btn" onClick={() => go({ kind: 'repo' })}>
-                <Plus size={17} />
-              </button>
-            </div>
-            <ProjectTree
-              accounts={turnAccounts(s)}
-              projects={projects}
-              current={p}
+            <DesignSlot location="sidebar" />
+            <WorkspaceNav
               page={page}
-              go={go}
+              project={p}
               nav={nav}
-              ui={ui}
-              activeThread={
-                current?.kind === 'thread' && current.id ? threadKey(contextual, current.id) : undefined
-              }
+              go={go}
+              hidden={prefs.hiddenNav}
+              inboxScope={inboxScope}
+              repositoryInbox={!!repoInbox}
+              decisions={openIssues.length}
+              reviews={due.length}
+              activityPanel={local && mobileSidebar && width <= 355 ? toggleFeed : undefined}
             />
+            <div className="projects-title">
+              <div className="thread-switch" role="group" aria-label="Sidebar view">
+                <button
+                  aria-pressed={!prefs.threadSidebar}
+                  onClick={() => setPrefs({ threadSidebar: false })}
+                >
+                  Projects
+                </button>
+                <button aria-pressed={prefs.threadSidebar} onClick={() => setPrefs({ threadSidebar: true })}>
+                  Threads
+                </button>
+              </div>
+            </div>
+            {prefs.threadSidebar ? (
+              <SidebarThreads
+                key={p.demo ? p.id : 'repositories'}
+                projects={projects}
+                current={p}
+                accounts={turnAccounts(s)}
+                ui={ui}
+                jump={jump}
+                active={
+                  current?.kind === 'thread' && current.id ? threadKey(contextual, current.id) : undefined
+                }
+              />
+            ) : (
+              <ProjectTree
+                accounts={turnAccounts(s)}
+                projects={projects}
+                current={p}
+                page={page}
+                go={go}
+                nav={nav}
+                ui={ui}
+                activeThread={
+                  current?.kind === 'thread' && current.id ? threadKey(contextual, current.id) : undefined
+                }
+              />
+            )}
             <ResizeHandle ui={ui} side="sidebar" />
             <div className="side-bottom">
+              <button onClick={() => setPrompts(true)}>
+                <SquareSlash size={17} />
+                Saved prompts
+              </button>
               <button onClick={() => go({ kind: 'repo' })}>
                 <FolderPlus size={17} />
                 Open repository
@@ -861,7 +1451,7 @@ function App() {
           </aside>
         </>
       )}
-      <main>
+      <main ref={files.main} onKeyDownCapture={terminal.onKeyDownCapture}>
         <header>
           {(!sidebar || focusMode) && (
             <button className="icon-btn" title="Show sidebar" onClick={toggleSidebar}>
@@ -939,7 +1529,24 @@ function App() {
             <Blocks size={16} />
             <span>Tools</span>
           </button>
-          {local && <PinnedTool p={p} prefs={prefs} open={go} />}
+          <LayoutSwitcher
+            mapKey={selectedMapKey}
+            restore={(layout) => launchShortcut(p, layout)}
+            manage={() => go({ kind: 'settings', tab: 'layouts' })}
+            notify={notify}
+          />
+          {files.active && !files.fits ? (
+            <button
+              className="icon-btn"
+              title="Open pinned files"
+              aria-label="Open pinned files"
+              onClick={() => showPinnedFiles(files.active!)}
+            >
+              <Files size={16} />
+            </button>
+          ) : (
+            local && <PinnedTool p={p} prefs={prefs} open={go} />
+          )}
           {focusMode && (
             <button className="icon-btn" title="Leave focus mode" onClick={() => setFocusMode(false)}>
               <Minimize2 size={16} />
@@ -947,23 +1554,41 @@ function App() {
           )}
           <div className="workspace-actions">
             {local && (
-              <div className="seg view">
-                {projectPages.map((id) => {
-                  const Icon = projectIcons[id]
-                  return (
-                    <button
-                      key={id}
-                      title={titles[id]}
-                      aria-label={titles[id]}
-                      aria-pressed={page === id}
-                      className={page === id ? 'chosen' : ''}
-                      onClick={() => nav(id)}
-                    >
-                      <Icon size={16} />
-                      <span>{titles[id]}</span>
-                    </button>
-                  )
-                })}
+              <div className="workspace-view">
+                <button
+                  className="brief-btn open-main-chat"
+                  title="Chat view"
+                  aria-label="Chat view"
+                  onClick={() => {
+                    const workers = uniqueById(p.workers).filter((w) => !w.archived)
+                    const recent = threads.recent.find((row) => row.project.id === p.id)?.worker
+                    const target = recent ?? workers.find((w) => w.run) ?? workers[0]
+                    setPrefs({ mainChat: true })
+                    if (target) jump(p, { kind: 'thread', id: target.id })
+                    else go({ kind: 'worker' })
+                  }}
+                >
+                  <MessageSquare size={16} />
+                  <span>Chat</span>
+                </button>
+                <div className="seg view" role="group" aria-label="Project view">
+                  {projectPages.map((id) => {
+                    const Icon = projectIcons[id]
+                    return (
+                      <button
+                        key={id}
+                        title={titles[id]}
+                        aria-label={titles[id]}
+                        aria-pressed={page === id}
+                        className={page === id ? 'chosen' : ''}
+                        onClick={() => nav(id)}
+                      >
+                        <Icon size={16} />
+                        <span>{titles[id]}</span>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
             )}
             {local && !p.demo && (
@@ -1013,6 +1638,22 @@ function App() {
             )}
           </div>
         </header>
+        <DesignSlot location="workspace" />
+        {local &&
+          !focusMode &&
+          !!prefs.projectViews[p.id]?.shortcuts?.length &&
+          unique(projects, p.id) === p && (
+            <WorkspaceShortcuts key={p.id} project={p} ui={ui} launch={launchShortcut} />
+          )}
+        {local && !sidebar && !focusMode && (
+          <PinnedChats
+            p={p}
+            projects={projects}
+            prefs={prefs}
+            active={current?.kind === 'thread' && current.project === p.id ? current.id : undefined}
+            go={go}
+          />
+        )}
         <StorageAlert projects={projects} actionFor={actionFor} />
         {ui.unsaved && (
           <div className="offline" role="alert">
@@ -1033,12 +1674,16 @@ function App() {
           </div>
         ) : p.demo ? (
           local && (
-            <div className="demo-note">
-              Demo agents are simulated.
-              <button className="link" onClick={() => go({ kind: 'repo' })}>
-                Open a repository
-              </button>
-            </div>
+            <OrbitGuide
+              p={p}
+              available={!disconnected && !scope && unique(projects, p.id) === p}
+              open={open}
+              repository={() => go({ kind: 'repo' })}
+              trace={(request) => {
+                nav('map', p, !!current)
+                setMapRequest(request)
+              }}
+            />
           )
         ) : (
           runtime.banner && (
@@ -1114,18 +1759,22 @@ function App() {
               toggleFocus={() => setFocusMode(!focusMode)}
             />
           ) : page === 'map' ? (
-            <Suspense
-              fallback={
-                <div className="blank" role="status">
-                  Opening map…
-                </div>
-              }
-            >
+            <PanelBoundary close={() => nav('office', undefined, true)}>
               <TeamMap
+                act={act}
+                onLayouts={() => open({ kind: 'settings', tab: 'layouts' })}
+                projectConflict={unique(projects, p.id) !== p}
                 request={mapRequest}
                 onRequestHandled={(found) => {
                   setMapRequest(undefined)
-                  if (!found) notify('This connection is no longer available on the Map.')
+                  if (!found)
+                    notify(
+                      mapRequest && 'showMission' in mapRequest
+                        ? 'This mission is no longer available on the Map.'
+                        : mapRequest && 'showTask' in mapRequest
+                          ? 'This task is no longer available on the Map.'
+                          : 'This connection is no longer available on the Map.',
+                    )
                 }}
                 accounts={turnAccounts(s)}
                 key={mapVisitKey(p, scope)}
@@ -1135,7 +1784,7 @@ function App() {
                 starter={starter}
                 motion={prefs.motion}
               />
-            </Suspense>
+            </PanelBoundary>
           ) : (
             <Work
               snapshot={s}
@@ -1176,14 +1825,43 @@ function App() {
             showFeed && <Feed p={p} go={go} nav={nav} privacy={privacy} />
           )}
         </div>
+        {terminal.view && terminal.fits && (
+          <PanelBoundary key={terminal.view.id} close={terminal.close}>
+            <TerminalPanel
+              p={p}
+              panel={{ kind: 'terminal', worker: terminal.view.worker }}
+              act={act}
+              snapshot={{ ...s, projects }}
+              foreground={!layer || layer === 'dock'}
+              open={open}
+              close={terminal.close}
+              onCheckout={terminal.checkout}
+              onUndock={(worker) => {
+                terminal.prefs.change({ dock: false })
+                terminal.close()
+                const dialog = frame({ kind: 'terminal', worker }, p)
+                setPanels((stack) => [...stack.slice(-8), dialog])
+              }}
+            />
+          </PanelBoundary>
+        )}
       </main>
-      {visiblePanels.map(modal)}
+      {[...filePanes.map((item) => item.frame), ...visiblePanels].map((panel, i) =>
+        modal(panel, i - filePanes.length),
+      )}
       {searching && (
         <QuickOpen
+          key={searching === 'connect' ? 'connect' : 'search'}
+          connect={searching === 'connect' ? { ...s, projects } : undefined}
           accounts={turnAccounts(s)}
           recent={threads.recent}
           previous={threads.previous}
           openSavedView={openSavedView}
+          restoreLayout={(layout) => restoreSavedLayout(layout, !!current)}
+          previewStarter={(name) => {
+            setSearching(false)
+            showSettings({ kind: 'settings', tab: 'workspace', focusStarter: { name } }, contextual)
+          }}
           projects={projects.filter((x) => !x.demo || p.demo || prefs.showDemo)}
           active={contextual}
           prefs={prefs}
@@ -1192,19 +1870,33 @@ function App() {
           close={() => setSearching(false)}
         />
       )}
-      {toast && (
-        <button
-          className="toast"
-          role="alert"
-          tabIndex={layer && layer !== 'dock' ? -1 : 0}
-          onClick={() => setToast('')}
-        >
-          <TriangleAlert size={17} />
-          {toast}
-          <X size={14} />
-        </button>
-      )}
+      {departure.dialog}
+      {!taskNotice && notice}
     </div>
+  )
+  return (
+    <>
+      <Activity mode={coding ? 'visible' : 'hidden'}>
+        <DesignContext.Provider value={{ ...design, project: p, run, accounts: s.accounts, refreshSnapshot }}>
+          <DesignStyle />
+          {(!layer || layer === 'dock') && !prompts && <DesignReview banner />}
+          {workspace}
+        </DesignContext.Provider>
+      </Activity>
+      {visitedDesks && (
+        <DeskHome
+          active={destination}
+          select={selectDesk}
+          projects={real}
+          revision={s.deskRevision}
+          disconnected={disconnected}
+          decision={(project, id) => {
+            selectDesk('coding')
+            jump(project, { kind: 'issue', id })
+          }}
+        />
+      )}
+    </>
   )
 }
 createRoot(document.getElementById('root')!).render(<App />)
