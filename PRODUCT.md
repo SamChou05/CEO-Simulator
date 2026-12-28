@@ -6,7 +6,80 @@ Relay takes inspiration from T3 Code’s [project settings](https://github.com/p
 
 ## What gets priority
 
-Start with a developer returning to several active threads. Can they identify who owns each part, follow a handoff to its receipt, see whose files overlap and resolve the decision holding up the most work? A change earns priority when it makes one of those steps clearer or faster. A failure that loses work, misreports an exchange or sends instructions to the wrong worker takes precedence.
+Start with one goal in an empty checkout. Can a developer choose solo work, an independent review or a plan, then see exactly which revision passed which test before accepting the result? Measure [active developer time per correct change](#ten-task-live-comparison), including the cost of setting up and supervising teammates.
+
+When the developer returns to several threads, can they identify the main blocker, see whose files overlap and follow a handoff to its receipt? For repeated work, can they set up a team and explain what each connection shares? A failure that loses work, misreports an exchange or sends instructions to the wrong worker takes precedence.
+
+## Feedback from users of other agent tools
+
+These individual reports come from indexed copies of public posts and examples selected by product teams. They help identify workflows worth testing. They don’t measure how common a preference is.
+
+- [Audrey Sage on Orca](https://x.com/Audrey_Sage_/status/2098916083067731969) praised quick commands and asked for variables. [Theo’s T3 Code release notes](https://x.com/theo/status/2092455706582499815) highlighted improvements to skill discovery. [T3 Code’s composer](https://t3.codes/docs/composer) includes skills in its slash menu. Relay’s [Saved prompts](test/saved-prompts-browser.test.mjs) lets developers paste text under a personal slash command and optionally fill in named fields before sending.
+- [Giovanni Beri](https://x.com/GiovanniBeri/status/2093441576861073767) liked [Herdr Annotate](https://x.com/plannotator/status/2093419561077154287) and wanted feedback to continue in the agent conversation. [Another user](https://x.com/VolSmile666/status/2095825478724575423) liked the tool but reported incorrect selections. Relay’s [reply annotation](test/saved-prompts-browser.test.mjs) shows the captured quote before adding it with feedback to the original chat draft.
+- [Melvyn on T3 Code](https://x.com/melvynx/status/2137237123917115640) singled out drafts and [described switching between three unfinished prompts](https://x.com/melvynx/status/2137237140040003693). Relay lets a developer keep [several drafts per thread](test/composer-extras-browser.test.mjs) and find unfinished chats across projects.
+- [Daniel Chamorro](https://x.com/danchamorro/status/2129039713537532215) praised Tab to accept [Orca’s suggested prompts](https://x.com/orca_build/status/2128949621175300594). Relay uses local rules to choose an editable question after a completed reply. [Offline checks](test/composer-extras-browser.test.mjs) cover Tab, dismissal, disabling suggestions and keeping agent-supplied instructions out of the editor.
+- [Markus Ecker](https://x.com/mme_xyz/status/2093833032385937452) showed how his Herdr integration uses a shortcut to jump to an agent that needs attention. [Thanh Pham](https://www.nitter.cf/runsonai/reposts) described the same benefit with a Stream Deck in an indexed post. Relay’s [Next agent needing you](test/composer-extras-browser.test.mjs) cycles through matching chats, including agents with a failure and no open decision.
+- [Adam on Orca](https://x.com/adamdotenv/status/2135162023763685740) liked switching between project structure and a chronological list for finding finished agents across projects. The [post](https://www.nitter.cf/adamdotenv/status/2135162023763685740) inspired Relay’s **Projects** and **Threads** switch.
+- [Mimukit on T3 Code](https://x.com/mimukit/status/2130963109930230070) liked working with Claude and Codex together. A [separate post on usage](https://x.com/mimukit/status/2129822322156773446) reports settling over a thousand threads across 18 projects in 22 days. Relay’s [bulk selection](test/sidebar-threads-browser.test.mjs) is our response to that volume. The developer can review the selection and leave individual threads visible.
+- [Untoshi on Herdr](https://x.com/untoshi/status/2121527123764736290) valued being able to customize an ongoing workflow. Relay remembers the sidebar order and detail field. An indexed [post by Dennie](https://wew.twstalker.com/dennie_dot_dev) praised session recovery after a laptop crash. Relay covers the narrower case of [reopening a chat or split pair on tab reload](test/sidebar-threads-browser.test.mjs). The setting only restores navigation.
+
+- [Matt Van Horn on T3 Code](https://x.com/mvanhorn/status/2122862147554447803) valued getting work done on mobile. [Eddie Jaoude on Orca](https://x.com/eddiejaoude/status/2081468998982508750) liked hearing about work while away from his desk. Relay’s [paired phone queue](test/phone-queue-browser.test.mjs) brings checked results together and lets a notification focus a choice without fetching the report. [T3 Code](https://t3.codes/) and [Orca](https://www.onorca.dev/) published the excerpts.
+- [Jason Zhou on Orca](https://x.com/jasonzhou1993/status/2076256816934392155) singled out custom commands among several features in [Orca’s collection](https://www.onorca.dev/). Relay’s [template command](test/template-command-browser.test.mjs) uses project task templates so the developer can inspect the assignee, file scope and review setting before launching work.
+- [Anthony on Herdr](https://x.com/anthohad/status/2121377389666074668) liked managing helpers from one conversation and described losing track of simultaneous updates in the [archived post](https://www.teapaw.org/anthohad/status/2121377389666074668). The [Team tab](test/team-reports-browser.test.mjs) groups reports by lead assignment and keeps the lead’s draft in place.
+
+## First goal trial
+
+Run `npm run trial:review` to exercise the [pair and plan launches](test/first-task.integration.mjs) and the [production browser workflow](test/first-review-host.mjs). In the browser trial, a real regression test fails in a disposable checkout. A scripted builder commits a fix and a second thread receives the report. The browser runs the check, confirms that a pass leaves the review open, accepts the result and reopens the receipt after restart. The installed CLI uses scripted responses. A fake GitHub CLI checks two separate publication and merge approvals and the recorded parent commits. The [first-goal timing script](scripts/first-goal.mjs) runs a separate human exercise with scripted responses. Its automated rehearsal covered all three modes. A second scripted path fails CI on the published head. Relay sends one assignment to the original builder, runs the approved local check on the new commit, requires another acceptance and waits for an explicit merge. The push and subsequent CI status are simulated. Human timing remains open.
+
+### Bounded live smoke test
+
+On December 28, 2026, the [smoke test](scripts/live-smoke.mjs) passed with one signed-in Codex CLI 0.151.0 and four live turns. A builder changed only the regular fixture price. A separate conversation reviewed it. The harness accepted the checked result, supplied a simulated GitHub failure and submitted the same approval twice. The original builder corrected the weekend price in one additional turn. Relay ran the local check again and SQLite recorded the two accepted revisions. The fourth turn produced a plan in another disposable project and left it unlaunched.
+
+The test harness supplied the local CI reproduction command, committed validated JSON changes, accepted the results and intercepted all GitHub requests. It verifies routing, fresh local testing and replay on a single account. It does not test a live remote, account switching or independent human evaluation. The four turns are separate from the matched comparison below. Run `npm run trial:live -- --live` only when authorized to use real provider quota.
+
+### Unattended operation
+
+The [accelerated soak](scripts/soak.mjs) killed and restarted a disposable process 100 times with a shared SQLite database and simulated provider. The 100 completed results had 200 unique starts, matching usage totals, no pending approvals and a passing database integrity check. This took 22.6 seconds on the test Mac. A day-long run is still needed to check real elapsed time, sleep and wake behavior. A clean machine, signed update and physical phone also require separate trials.
+
+## First connection trial
+
+Run `npm run trial:map` to exercise the [production browser and host](test/map-host.mjs) with a disposable Git repository, SQLite and the installed Codex CLI. The model responses are scripted on loopback. Count form actions and measure setup independently from running the agents. Start when the empty composer appears. Include opening **+** to reach the trio preview and stop at the saved rule.
+
+In one local automated run, setup took eight actions and 389 ms including opening **+**, editing the note, opting into report sharing and choosing immediate delivery. After refreshing the Rules layer, the browser chose **New task for Rio**. The expanded draft identified Scout and previewed the title and note. From submission to acknowledgement took 275 ms on the local script. The recipient’s prompt included the previewed text and the final report. Rio reported 47 passing cases out of 50. Scout read the update, calculated three outstanding cases and acknowledged the exact message. The trial checked two CLI threads, three scripted requests, zero manual forwards and the same receipt after a server restart. The [extended trial](test/map-host.mjs) also finds the saved Rio → Scout rule in Quick search after restart. It checks that `connect Rio Scout` opens that rule with its original note and `connect Scout -> Rio` opens a blank review. It opens the Message flow preview, applies it, checks both Exchange cards and opens the same receipt through **Messages → Standing rule updates → Matrix**. These inspections leave the rule, receipt and request count unchanged.
+
+These timings measure automation. A first-time human trial with live inference remains open. Ask the participant to distinguish the standing rule from actual traffic and show what Scout did.
+
+The same command runs the [split chat trial](test/split-host.mjs). The local endpoint waits until both agents have submitted independent assignments. The browser changes widths, opens a reviewed update from Rio to Scout, sends once and inspects both receipts. Exchange shows the same saved message ID once between two drafts. The chat copies reappear on request and after closing Exchange. After a host restart, the installed CLI returns one turn in Rio’s thread and two in Scout’s, matching the saved turn IDs. All replies use scripted inference.
+
+In the [paired mission trial](test/pair-host.mjs), the browser saved the trio’s deferred rule, opened **Build and review** on the Map and launched a two-stage plan. The local script held the builder’s reply to confirm the reviewer waited. The second assignment carried the builder’s result as a prerequisite and the automatic note as a separate message. The reviewer acknowledged its ID in the same turn. Relay restored the receipt and the pending human review after restart. The installed CLI reported one turn in each thread. Neither the note nor the result needed manual forwarding.
+
+The [question and handoff trial](test/sequence-host.mjs) follows a two-way exchange across the production UI and installed CLI with scripted loopback inference. Rio asked Scout for the sign-in field. Scout used the question ID and stable sender address from the delivered prompt to return a handoff. Rio resumed the same assignment on its original thread and used the answer. The browser followed both directions in Sequence, opened the linked question and reply, and verified the indicated lines in Scout’s current checkout. The browser pinned those lines. After a host restart the same two receipts appeared under that assignment. The run used two CLI threads, five scripted inference requests, two attempts on the assignment and zero manual forwards. The browser checked the time between sends, used **Find pair** in Matrix and opened **Exchange**. Selecting the pin in Scout’s draft read the file once and inserted `schema.ts#L2-L3`. Filtering to Scout and swapping the chats preserved the sender and the unsent draft. Opening the reply receipt returned to the second arrow in Sequence. The request count stayed at five.
+
+### Timed first use
+
+Run `npm run trial:first-use` to start a disposable desktop exercise. The [timing script](scripts/first-use.mjs) uses the real coordinator and an isolated CLI with scripted responses. Setup starts at the empty Map and ends when the requested Rio → Scout rule is saved. It measures the assignment and receipt separately, checks the receipt ID and asks what saving did and which action Scout recorded. `npm run trial:first-use -- --rehearse` exercises the flow and answers automatically. The automated rehearsal passed. The one-minute first-time human goal is still open.
+
+### Live builder and reviewer trial
+
+On December 26, 2026, an automated browser drove the production Relay host with SQLite and a single signed-in Codex CLI 0.151.0 profile. The CLI advertised GPT-5.6 Luna. It generated real code and responses in disposable Git repositories. The browser created three agents, selected Rio → Scout, included the report and requested immediate delivery. These runs exercised the underlying coordination flow on the build from before the latest visual changes. The integrated UI was subsequently exercised with [scripted inference](test/map-host.mjs).
+
+1. Rio implemented a searchable review queue with duplicate resolution, stable blocker ordering, accessible counts, safe text rendering and tests. The trial allowed only one turn for the whole goal. Relay held the automatic review for budget approval after Rio’s turn. The queue passed five generated Node tests and eleven independent browser checks. This run did not complete peer review.
+2. A fresh fixture started from that code with a two-turn limit. Rio added a **Blocked only** checkbox that combines with search. Scout received the automatic update, independently reviewed the work, ran the tests and acknowledged the receipt. There was one assignment start, one dedicated message start, no manual forward and no third start. After restarting the host, the browser opened the same receipt from Replay. The result passed six generated Node tests and nineteen independent offline Chromium checks including input, keyboard toggling, ordering, arbitrary text and empty results.
+
+| Live turn | Input | Cached within input | Output | Reported total |
+| --- | ---: | ---: | ---: | ---: |
+| Initial implementation | 194,443 | 169,754 | 4,163 | 198,606 |
+| Follow-up implementation | 169,201 | 145,269 | 2,330 | 171,531 |
+| Follow-up review | 58,485 | 38,377 | 382 | 58,867 |
+| All three turns | 422,129 | 353,400 | 6,875 | 429,004 |
+
+The follow-up alone used 230,398 reported tokens. Cached input is included once. No dollar charge was reported. The fixtures had a minor display issue with numbered empty states and assumed one queue per page. These observations cover one coding feature and one reviewed extension. A matched solo comparison, multiple independent accounts, first-time human timing and long-running unattended reliability remain open.
+
+## Team Map at scale
+
+Run [`node test/map-scale.mjs`](test/map-scale.mjs) with Playwright Chromium. Each of the 10, 20 and 40-agent fixtures includes a chain, a reviewer group and a fully connected team. The test checks that a connection still opens its latest receipt after rearranging the Map.
+
+In one local run with 40 simulated agents, 780 pairs and 2,340 messages, the Map drew all 780 routes. It placed 382 badges without overlapping cards or other badges. The inspector listed every pair. Median route calculation took 2.6 ms. Drag input reached the DOM in 13.5 ms and zoom in 6.1 ms. Browser scheduling, machine load and geometry affect these times. They exclude provider latency. On the December 26 integrated build, the same offline fixture retained 780 routes and 382 badges, with 2.47 ms median route calculation, 12.8 ms drag input and 1.3 ms zoom input. Separately, the [Priority filter test](test/map-priority-lines-browser.test.mjs) reduced a 40-agent board from 84 visible routes to five while preserving all 84 in the list.
 
 ## One feature across four threads
 
@@ -19,7 +92,7 @@ Start with a single agent and add teammates when work can proceed independently.
 | QA | Exercise sign-in, expiry and revocation | Both implementations are available in the test checkout |
 | Lead | Review results and integration risks | The assigned workers return their findings |
 
-Make the contract a separate prerequisite if the frontend can start before implementation finishes. Use a shared checkout for tightly coupled edits or isolated worktrees for independent changes. A handoff shares information. The developer still needs to integrate separate branches before end-to-end tests can exercise the combined result.
+Make the contract a separate prerequisite if the frontend can start before implementation finishes. Use a shared checkout for tightly coupled edits or isolated worktrees for independent changes. A handoff shares information. Approve a [local fast-forward or reviewed merge](README.md#git-review-and-isolation) and rerun the check. The [offline payment repair](test/repair-continuity.test.mjs) interrupts the first engineer, moves work across simulated accounts and verifies the result on a divergent QA checkout after an approved text conflict resolution.
 
 ## Design decisions
 
@@ -38,6 +111,33 @@ Use a disposable project with a feature spanning an interface, implementation an
 4. Review changes in each checkout, integrate the intended branches and run the project’s tests.
 
 Count manual relays, missed blockers, unnecessary escalations and duplicate starts. Target zero manual relays and duplicate starts. Use the results to prioritize better integration evidence, grouped decisions or a concise summary of changes since the last visit.
+
+## Ten-task live comparison
+
+**Proposed trial, no results yet.** Measure whether a developer can deliver more correct changes with Relay. Compare ten real engineering tasks twice each, once with direct Codex and once with Relay. Include small fixes, features spanning several files, changes requiring independent review and a repair interrupted after a write. Define the task mix and acceptance tests before starting.
+
+1. Start each pair from separate clean copies of the same commit, with the same goal, model, reasoning effort, permissions, available tests and time limit. Use fresh threads. Allow normal Codex delegation. Alternate which tool goes first and record when the same operator sees a task twice.
+2. Record the workflow chosen, active developer minutes, elapsed minutes, time to act on the main blocker, manual forwards, interruptions, helper turns, retries and token totals for the whole goal. Count setup, reading, corrections and integration as developer time. Keep waiting time separate. Include cached input once and mark unavailable prices or usage unknown.
+3. Have an independent evaluator run the same acceptance tests on each final revision and check for regressions without knowing which tool produced it. Record the commit, command, result and any defects missed during review. Timeouts and abandoned attempts count as failures. Keep the effort spent on them in the totals.
+4. Divide all active developer minutes for each tool by its number of independently passing changes. Compare those rates only if both tools delivered at least one correct change. Target a reduction of at least 30% with Relay, at least as many passing changes and no increase in escaped defects. Also compare elapsed time and tokens per pass. Report individual pairs and the task types that benefited. Ten pairs are an initial signal.
+
+Use [the local comparison tool](scripts/compare.mjs) to create a record and measure each run. Choose a new private file outside your checkout.
+
+```sh
+npm run trial:compare -- --init ~/relay-trial.json
+npm run trial:compare -- --time
+npm run trial:compare -- --report ~/relay-trial.json
+```
+
+The timer starts in work mode. Type `wait` when you stop interacting, `work` to resume counting active time and `done` to print the two durations. Record those seconds with each run. Enter the shared starting conditions once per pair. Set `source` to `live` or `scripted`. Set `independentReview` only after the separate evaluation. Use `pass`, `fail`, `timeout` or `abandoned`. For completed tests record the full final and tested commit IDs. List any release blockers for each run and leave unknown token or cost fields null. The tool scores recorded data and never executes check commands. [Synthetic tests](test/compare.test.mjs) cover the scoring rules. No simulated run or unreviewed result can establish the target.
+
+Record one row per run. Keep source code, credentials and private transcripts out of the report.
+
+| Task and starting commit | Tool, mode and order | Active / elapsed min | Blocker sec / forwards / interruptions | Starts / helpers / retries | Total tokens / cost | Final commit and independent check | Pass / defects |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | | |
+
+Any duplicate dispatch, missed approval, cross-account disclosure, lost work or test attributed to the wrong revision blocks release regardless of the time saved. The [scripted request comparison](#efficiency-per-correct-result) is a regression check. It cannot measure this outcome.
 
 ## Coordination and responsiveness baseline
 
@@ -165,7 +265,7 @@ One local run measured the following totals across both workers. Full request by
 
 Each completed case used revision 2, asked Stock once, returned the correct carton count and recorded three starts. The ambiguous pin supplies the scope up front. With the North rule withdrawn before dispatch, the pinned task stopped for review with zero requests. The lookup path reached a question after two requests. Neither supplied an answer from the other warehouse. This tests delivery and accounting with scripted choices. Human time, model judgment and actual token savings remain unmeasured.
 
-A [scripted lookup with the installed CLI](test/codex-lookup.integration.mjs) searches for a phrase at the end of an older decision. Previously the excerpt omitted the quantity at the beginning, so the script needed a separate exact read. When exactly one result is a decision and the whole text fits within 384 UTF-16 code units, one lookup now returns both the quantity and its revision. [Boundary tests](test/project-lookup.test.mjs) preserve existing behavior for findings, multiple matches and longer entries. This measures the scripted path only. Live model behavior and token cost remain unknown.
+A [scripted lookup with the installed CLI](test/codex-lookup.integration.mjs) searches for a phrase at the end of an older decision. Previously the excerpt omitted the quantity at the beginning, so the script needed a separate exact read. For a single matching decision, a decision-only search can now use the whole page allowance of 1,920 UTF-16 code units. A mixed search still allows 384 per excerpt. In the scripted label calculation, both paths returned 21 labels from revision 2. The complete decision added 884 serialized input bytes through the initial search. It saved one of three model requests when the calculation needed both ends of the rule, reducing cumulative input from 44,574 to 29,492 bytes. If the excerpt already answers the question, the extra text is overhead. [Boundary tests](test/project-lookup.test.mjs) cover competing results, longer entries, revisions and withdrawals. The [live comparison](#live-project-memory-comparison) measures the effect on two independent calculations.
 
 Keep production search literal. Require a correct result, explicit uncertainty when the scope is unclear, and fewer total requests or measured tokens before adopting a more complex lookup. Never infer authority from ranking.
 
@@ -283,19 +383,101 @@ Changing guidance every second goal can retire a new copy before the next turn r
 
 ### File assignments on a stable team
 
-The [scripted CLI comparison](test/scoped-assignment.integration.mjs) changes the goal, file scope, expected result and context over eight assignments. The responder computes a refund and reports the current paths from the delivered prompt. Each path used eight requests, one per accepted answer, with 81,632 bytes of tool schemas.
+The [scripted CLI comparison](test/scoped-assignment.integration.mjs) changes the goal, file scope, expected result and context over eight assignments. The responder computes a refund and reports the current paths from the delivered prompt. Each path used eight requests, one per accepted answer, with 81,624 bytes of tool schemas.
 
 | Serialized input across eight assignments | Inline assignments | Adaptive grouping |
 | --- | ---: | ---: |
-| Solo | 193,466 | 193,466 |
+| Solo with an empty brief | 193,466 | 176,859 |
+| Solo with stable guidance | 299,378 | 220,989 |
+| Solo with guidance edited every turn | 297,326 | 297,326 |
 | One worker with nine idle peers | 239,798 | 196,164 |
 | Same team with alternating brief and name edits | 240,522 | 240,522 |
 
-The first input on the stable team stayed at 15,200 bytes. The second grew by 539 bytes to introduce a separate assignment. Cumulative input fell below the control on the third result and ended 18.2% lower. Solo and changing-team inputs matched their controls on every request.
+The first input on the stable team stayed at 15,200 bytes. The second grew by 539 bytes to introduce a separate assignment. Cumulative input fell below the control on the third result and ended 18.2% lower. A solo worker saved 26.2% of serialized input with stable guidance and 8.6% with an empty brief. Cumulative savings began on the third and fourth assignments respectively. Editing the guidance or roster every turn matched the control input on every request.
 
 Relay compares the surrounding instructions with the last confirmed submission on that worker. Only the digest is retained in memory. If the surrounding text repeats, Codex can reuse it while receiving the current assignment in a separate versioned group. [Eligibility checks](test/scoped-assignment.test.mjs) keep active peer work, unresolved questions, reviewed handoffs and retries inline. The [ownership trial](test/solo-ownership.integration.mjs) follows an edited decision through compaction and restart.
 
-**Real tokens per correct result remain unknown.** The loopback supplies fixed synthetic usage. [Accounting tests](test/coordination-usage.test.mjs) exercise chronological provider events, including retries and helper turns. The collector deduplicates readings per account, thread and turn. Cached input is part of input and reasoning output is part of output. Missing or inconsistent coverage leaves totals unknown. Investigate unexplained increases in turns, requests or context before expanding scope. A live comparison needs independently accepted results and complete provider readings.
+**Comparative token cost for solo versus delegated coding remains open.** The [live builder and reviewer trial](#live-builder-and-reviewer-trial) includes provider counts for one feature and its extension without a matched solo baseline. The loopback supplies fixed synthetic usage. [Accounting tests](test/coordination-usage.test.mjs) exercise chronological provider events, including retries and helper turns. The collector deduplicates readings per account, thread and turn. Cached input is part of input and reasoning output is part of output. Missing or inconsistent coverage leaves totals unknown. Investigate unexplained increases in turns, requests or context before expanding scope. A live comparison needs independently accepted results and complete provider readings.
+
+### Live project memory comparison
+
+The [trial](scripts/live-memory.mjs) ran on Codex CLI 0.151.0 with `gpt-5.6-luna` at low reasoning effort. Two server snapshots differed only in [project lookup](server/project-lookup.mjs) and [turn context](server/turn-context.mjs). Each case used a fresh, temporary read-only conversation. To repeat, run `node scripts/live-memory.mjs --live` on each version with the same model, effort and script. Each invocation uses up to seven live turns.
+
+The two lookup prompts supplied a literal query and requested decisions only. Both needed a quantity near the beginning of a revised rule outside the ten most recent decisions. The earlier version made one search and two read calls per case. The updated version made one search each. Both returned five cartons and 49 backup slots. The solo worker then handled five invoices in its own thread. Each check required the current path, the matching series from the brief and the correct net amount, including a cleared refund on the fourth assignment.
+
+| Completed live cases | Correct in each version | Earlier tokens | Updated tokens | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| Shipping decision | 1 | 37,351 | 18,397 | 50.7% |
+| Retention decision | 1 | 37,351 | 18,379 | 50.8% |
+| Five solo file assignments | 5 | 61,420 | 57,025 | 7.2% |
+| Total | 7 | 136,122 | 93,801 | 31.1% |
+
+| Provider counters | Uncached input | Cached input | Output including reasoning |
+| --- | ---: | ---: | ---: |
+| Earlier | 34,100 | 101,416 | 606 |
+| Updated | 31,144 | 62,375 | 282 |
+
+The solo trial used 9,659, 10,983, 12,279, 13,583 and 14,916 tokens in order before the change. With grouping, it used 9,673, 11,109, 11,590, 12,079 and 12,574. Cumulative savings began on the third assignment. In the completed comparisons, every attempt reconciled with its worker total. Cached input accounted for 39,041 of the 42,321 tokens saved. Uncached input fell 8.7%. The provider supplied no dollar charges.
+
+The table compares complete sequences. Two earlier baseline starts stopped before the first invoice result. An interrupted run of the updated version used another 19,547 tokens on a correct first invoice, including an unexpected `relay_send` call with no teammate, before the second assignment hit a rate limit. The stopped attempts lack complete readings. We spaced out the requests and restarted in new threads. Total usage across all attempts is unknown.
+
+These were synthetic calculations with live inference. The prompts specified the lookup type and the search terms. Repeat with naturally phrased requests, competing decisions and real coding tasks before projecting these savings to other workloads.
+
+### Live coding and delegation comparison
+
+The [live trial](scripts/live-coding.mjs) used Codex CLI 0.151.0, `gpt-5.6-luna` and low reasoning effort. Each run used a fresh Git repository with one [Relay module from 0d9dd94](scripts/coding-fixtures) and visible tests. The solo engineer fixed validation of sparse arrays and blank recipient IDs. A lead delegated grapheme-safe title truncation to an engineer, then reviewed the diff and ran tests in read-only mode. All implementation edits stayed in disposable repositories.
+
+The [grader](scripts/coding-cases.mjs) reran the visible tests and applied separate held-out checks to the final source. [Offline controls](test/coding-cases.test.mjs) cover the original defects, working fixes and a partial fix that passes the visible checks but loses stored titles. Each pair used identical source, tests and task text. The compared server snapshots differed only in [turn context](server/turn-context.mjs) and [delegation guidance](server/delegation-guidance.mjs).
+
+| Live run | Checks before / after | Calls before / after | Tokens before / after |
+| --- | --- | ---: | ---: |
+| Solo validation | 6 of 6 / 6 of 6 | 9 / 4 | 145,622 / 44,114 |
+| Delegated title fix | 4 of 5 / 4 of 5 | 8 / 6 | 114,764 / 90,205 |
+| Clarified retry | 5 of 5 / 5 of 5 | 8 / 9 | 127,435 / 143,779 |
+| Clarified repeat | Ungraded / 5 of 5 | 11 observed / 8 | 142,460 partial / 118,794 |
+
+Both first title fixes passed the two visible checks and missed one of three held-out checks. They failed to recognize some stored titles from the previous surrogate-safe cutoff. Both retries started fresh with identical clarification about preserving the previous behavior. Relay also began asking the engineer and reviewer to check each compatibility constraint against the original code. The updated retry still made two `relay_send` calls after testing. The final revision removed a conflicting instruction encouraging delegated engineers to send findings separately.
+
+Counting the solo run, the initial failure and the first retry on each side, the two verified tasks took 25 versus 19 calls (24% fewer) and 387,821 versus 278,098 reported tokens (28.3% fewer). Uncached input fell from 64,637 to 62,276 (3.7%), cached input from 317,490 to 210,740 and output from 5,694 to 5,082. The solo baseline needed a second patch and called `relay_send` and `relay_team` after testing. It accounts for most of the change. Delegation alone took 16 versus 15 calls and 242,199 versus 233,984 tokens including the failures. Its uncached input rose from 49,887 to 50,599.
+
+The repeat baseline stopped before independent grading with incomplete telemetry. The [run records](scripts/coding-fixtures/live-results.jsonl) include both repeats separately from the totals above. Compared with the earlier verified baseline on the identical clarified task, the final version used eight calls again. An extra review command offset one fewer acknowledgement. The only Relay call was the delegation. Reported tokens fell 6.8% from 127,435 to 118,794, while uncached input rose 4.1% from 25,196 to 26,236. Total usage across all attempts is unknown.
+
+These are two distinct single-module jobs with evolving instructions and one completed baseline per prompt. They cannot establish typical savings or when delegation is cheaper than solo work. The [multi-file comparison](#repeated-live-delegation-trials) follows up with fixed instructions and independent checks.
+
+Count each shell invocation, patch and Relay call once, including attempts that fail. One command can perform multiple operations. The counts exclude the harness and independent grading. Provider tokens include cached input and reasoning output. Each recorded total reconciles with attempt, worker and Codex thread totals. The provider supplied no dollar charges.
+
+To repeat, use the same CLI, account model and effort on both versions. Copy the trial, grader and fixtures unchanged to each snapshot. Run `node scripts/live-coding.mjs --live solo`, then use `delegated` for the original task and `delegated-retry` for the clarified task. Repeat the clarified task in fresh repositories to check variation. Each solo run uses one live turn and each delegated run uses up to three. Retain unsuccessful attempts and check that the fixture hashes agree within each pair.
+
+### Repeated live delegation trials
+
+We ran two rounds on Codex CLI 0.151.0 with `gpt-5.6-luna` at low reasoning effort. [Receipt timing](scripts/multifile/usage.mjs) adds delivery and handling durations while preserving authorization, privacy and retry behavior. [Compact search](scripts/multifile/files.mjs) threads a display option through the search engine and excerpt formatter while preserving pagination and Unicode boundaries. Both tasks use unchanged source copies from `0d9dd94`. The [receipt](test/multifile-usage.test.mjs) and [search](test/multifile-files.test.mjs) controls show offline that the original and either one-file-only fix fail both suites.
+
+Each [live run](scripts/live-coding.mjs) started in an isolated Git repository with a fresh Relay database. The lead assigned the task to one engineer, then independently checked the submitted diff and ran the visible tests in read-only mode. Solo runs used the same coding requirements without this lead review. Verification required both designated files to change, other files to remain intact, successful visible tests by each coding and reviewing role, and a separate grader passing both visible and held-out checks. The three-turn ceiling applies only to the trial. An unexpected follow-up stops the run before grading.
+
+Only [turn instructions](server/turn-context.mjs) and [delegation guidance](server/delegation-guidance.mjs) differed between servers. The updated lead keeps coupled edits together and avoids duplicating the engineer’s inspection. Engineers can group edits and checks. Both sides use automatic reports for completion. The [offline tests](test/delegation-guidance.test.mjs) preserve explicit questions, replies, real acknowledgements and independent review. The instructions were fixed throughout. We reversed which delegation version ran first for each task in the second round and ran live jobs serially.
+
+| Mode | First attempts verified | Verified after retries | Calls observed | Relay calls | Tokens observed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Earlier delegation | 2/4 | 3/4 | 61 | 13 | 885,616 partial |
+| Updated delegation | 4/4 | 4/4 | 31 | 4 | 500,724 |
+| Solo | 4/4 | 4/4 | 15 | 0 | 221,197 |
+
+The earlier version tried to start a fourth turn after a reviewer sent a message on three occasions. Both initial failures received one fresh retry with unchanged requirements. The receipt retry passed. The search retry hit the same limit. These three interrupted runs account for 35 observed calls and 478,626 observed tokens. Their source changes were ungraded and their telemetry was incomplete. The totals include all 14 attempts. Exact savings including retries are unknown.
+
+| Task and round | Earlier calls / tokens | Updated calls / tokens | Solo calls / tokens |
+| --- | ---: | ---: | ---: |
+| Receipt 1 | 7 / 104,046 | 7 / 105,842 | 3 / 46,123 |
+| Search 1 | 8 / 108,325 partial, then 19 / 264,255 partial | 8 / 153,209 | 5 / 79,567 |
+| Search 2 | 11 / 171,349 | 11 / 161,594 | 3 / 48,489 |
+| Receipt 2 | 8 / 106,046 partial, then 8 / 131,595 | 5 / 80,079 | 4 / 47,018 |
+
+Only receipt 1 and search 2 passed on the first attempt with both versions. Each version took 18 calls on those two jobs. Updated delegation used 267,436 tokens versus 275,395 (2.9% fewer). Cached input fell from 221,189 to 205,874 and output from 5,498 to 4,507. Uncached input rose from 48,708 to 57,055 (17.1%). The clearest difference was finishing within the turn limit. Each updated run made just one Relay call to assign the work.
+
+For these small tasks, solo work used fewer calls and tokens than delegation and passed the same grader. It lacked independent lead review. Two tasks with one engineer cannot establish typical savings or the value of parallel engineering. Larger changes should measure defects found during review and allow follow-ups to complete. The separate inline-provider instruction is covered by an [offline test](test/delegation-guidance.test.mjs) and was outside the live trials.
+
+The [run records](scripts/multifile/results.jsonl) retain attempts in execution order. Use `node scripts/multifile/report.mjs` to audit pairings and totals offline. A shell command, patch or Relay invocation counts once even if it performs several operations. Cached tokens are part of input. No dollar amounts were available.
+
+To repeat, use the same trial script, grader, source fixtures, CLI, model and effort on each server version. Run `node scripts/live-coding.mjs --live usage-delegated` and `node scripts/live-coding.mjs --live files-delegated` on each version. Use `usage-solo` and `files-solo` on the updated server for the solo comparison. Two rounds use up to 28 live turns before retries. Compare workload hashes across modes and fixture hashes within each mode.
 
 ## Automated coordination trial
 

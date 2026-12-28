@@ -2,7 +2,7 @@
 
 Relay is a local workspace for a solo developer managing Codex threads across Git repositories. Each agent represents a persistent conversation. Assign work, open a thread from the office, map or list, and use one inbox for decisions across projects.
 
-For proposed features and the next end-to-end trial, see the [Relay roadmap](ROADMAP.md).
+[Start from one prompt](#work-in-a-repository) · [Verify a final revision](#verify-a-final-revision) · [Deliver a pull request](#deliver-a-pull-request) · [Pair a phone](#pair-a-phone) · [Try a simulated handoff](#try-the-demo) · [Connect agents](#connect-agents-on-the-map) · [Draw a workflow](#draw-a-workflow) · [Route future results](#route-future-results) · [Watch conversations](#follow-an-exchange) · [Customize the Map](#customize-the-map) · [Save a layout](#save-a-layout) · [Roadmap](ROADMAP.md)
 
 ## Start
 
@@ -15,6 +15,16 @@ npm run dev
 ```
 
 Open [Relay on port 4321](http://127.0.0.1:4321). To serve the production build, run `npm run build` and then `npm start`. Both modes use the same database. Run one server at a time. Node 22 may warn about experimental SQLite.
+
+### Open a macOS window
+
+Build on macOS 14 or later with Swift build tools and a standalone Node distribution. Run `npm run build`, then `npm run package:macos` for `.relay/Relay.app`. To make a disk image, choose an unused path with `npm run package:macos -- /path/to/Relay.dmg`. Open it and drag Relay to Applications. The portable app bundles Node, Relay and the terminal components for the build machine’s architecture. The Mac that runs it still needs Git and a signed-in Codex CLI. The local build is ad hoc signed. It has no Developer ID signature or notarization.
+
+Quit other Relay servers using this database before starting the app. The app runs its own loopback server on port 14321. Choose **Relay → Set Up Codex…** to find the CLI, and **Keep Running When Window Closes** to leave the server working until you quit. Reopen from the Dock or **Window → Show Relay**. Use the browser for embedded previews, downloads and external links. Browser preferences and drafts are separate from the app’s.
+
+For a local update, quit Relay, build the new source, then run `npm run package:macos -- --update /path/to/Relay.app`. This preserves a backup of the earlier app. Local builds have no feed. The [opt-in release process](desktop/RELEASE.md) builds a Developer ID signed and notarized app with Sparkle updates. It requires release credentials and a hosted HTTPS feed. To keep using a checkout and its original Node installation for development, run `npm run package:macos -- --linked /unused/path/Relay.app`.
+
+Run `npm run test:macos` to check packaging and lifecycle with a disposable child process, then exercise the built workflow canvas offscreen in WebKit. The test uses a temporary database with the provider offline.
 
 ### Use a second Codex account
 
@@ -34,22 +44,239 @@ npm run dev
 - **Recover.** Keep each profile signed into the same account. An extra profile’s canonical folder determines its ID, so renaming the label is safe. Changing folders creates a different binding. If queued work needs an unavailable profile, open **Overview → Connection settings**. Under **Affected agents**, check the project path, the agent’s queue and pending messages, or open the exact thread. Restore a missing profile at its original path and restart Relay. Queued work can resume on that profile when it reconnects. Review interrupted turns in **Inbox** before retrying. If the profile is missing or a different provider now uses its ID, **Resume** stays disabled. Restore the original connection and choose **Check turn** to look for an existing answer. You can also review a move to another configured Codex agent. An offline destination waits for its own connection.
 - **Sign-in changed.** If Codex reports a different ChatGPT email or stops reporting a previously seen email, Relay holds that profile and expires its approvals. Restore the original sign-in in the same Codex home and reconnect in **Settings → Connection**. If the server restarted during the hold, choose **Review account**. Check the original account in the native Codex client before confirming. Queued assignments and messages across projects can start immediately. Interrupted turns still need review in **Inbox**.
 
-Relay compares the email in memory when Codex reports account information. For an unresolved change it saves only the Relay profile ID. After a restart it can verify that Codex reports a ChatGPT login, but relies on you to confirm it is the original one. Check each profile before restarting. Changes made while Relay is stopped can go undetected, as can API key changes and different subscriptions sharing one email. If Relay reports a storage failure, restore the original login and resolve the storage warning before restarting. A crash may lose an unsaved hold.
+Relay remembers an ID derived from the canonical Default Codex home in the workspace database. The first startup with an accessible home establishes the baseline, including when upgrading an older database. Before upgrading, check that **Default** still points to the intended home. If that folder changes later, Relay holds Default work across restarts. Restore the original `CODEX_HOME` and restart. If you moved the same ChatGPT account, verify it in native Codex and use **Settings → Connection → Review sign-in** to confirm the new folder. API-key users should restore the original home. Named profiles continue independently.
+
+Relay compares the email in memory when Codex reports account information. For an unresolved login change it saves the affected Relay profile ID. After a restart it can verify that Codex reports a ChatGPT login, but relies on you to confirm it is the original one. Check each profile before restarting. Sign-in changes inside the same folder while Relay is stopped can go undetected, as can API key changes and different subscriptions sharing one email. If Relay reports a storage failure, restore the original login and resolve the storage warning before restarting. A crash may lose an unsaved hold.
 
 All clients run as the same OS user. Separate profiles keep conversations and request routing distinct. Agents on one checkout still share files and can communicate through Relay. Use **New isolated Git worktree** for independent edits. See [Git review and isolation](#git-review-and-isolation).
 
-This opt-in feature has been tested with independent CLI processes and scripted local responses. Two signed-in subscriptions remain unverified. The [Claude Code offline trial](server/providers/claude/INTEGRATION.md#offline-coordinator-trial) uses a synthetic CLI alongside simulated Codex work. Claude Code and [Antigravity](server/providers/antigravity/README.md) remain unavailable as live workspace connections.
+These Codex account checks used separate CLI processes with scripted local responses. Two signed-in subscriptions remain unverified.
+
+### Use multiple Claude subscriptions
+
+Install the [standalone Claude Code CLI](https://code.claude.com/docs/en/setup) on macOS or Linux. Interactive sessions use your own subscription and require no API key.
+
+1. In **Settings → Connection → Claude subscriptions**, choose **Manage profiles**. Enter a label such as `personal`, click **Add profile**, then **Sign in with browser**. Finish the native Claude Code flow. For a second subscription choose **+ Add profile** and repeat with a different name and login.
+2. From a local project, select the profile and choose **Open in Terminal**. Check the branch and folder, then choose **Start Claude Code**. Verify the intended account with `/status` before entering a prompt. The CLI has normal local tool access. Use a trusted checkout.
+3. In **Terminal → Claude Code**, start the second profile. Use the named tabs or click **Split** next to the other tab to work side by side. Both sessions can edit the same files. Select a separate checkout for independent changes.
+
+You enter prompts and review permissions directly in Claude Code. These profiles stay out of Relay’s automatic assignments, subagent picker and usage totals. Terminal sessions end when the host stops. Profile directories persist. See [profile storage and verification](server/providers/claude/INTEGRATION.md#interactive-subscriptions).
+
+### Let a lead choose subagent models
+
+A Codex lead can pick a new checkout worker on an approved Codex account or consult a Gemini or Claude text specialist. Use a native Relay thread in a real repository. The Orbit demo stays offline.
+
+1. In **Settings → Connection → Subagent models**, check the local model list for each account. Relay reads the models offered by its selected Codex CLI. If the list differs from another installed client, choose its trusted executable in **Relay → Set Up Codex** and reopen Relay.
+2. For Google, install the [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) and run `npm run gemini:login -- personal` in this checkout. Finish sign-in in Google's browser window. Use another label for each additional account. Restart Relay to load new profiles. Existing profiles can sign in again or refresh models in **Settings → Connection**.
+3. In **Thread options → Edit agent**, select **Team lead** and the desired model. In **Settings → Project**, set **Team size limit** above the active agent count. Each concurrent text helper needs one open slot while it works. A new Codex worker keeps its slot.
+4. Open **New task** on the lead. Keep **Automatic delegation** on **Project rules**. Choose **Subagent models**, then check the models and Google thinking levels the lead may choose for this task. Use **Select all** within a profile to let the lead choose among its options. Set a subtask limit to bound calls. For a first trial try “Ask one approved Gemini helper to find an edge case in this example. Compare its answer with your own and report any disagreement.”
+5. Open the task to inspect the approved choices and expand each text helper's sent brief and answer. The Activity view shows starts and outcomes. A fresh Codex checkout worker appears on the team and returns its result through the usual task queue.
+
+**What the selection permits.** These are additional choices for a new helper. Existing agents keep their own account and model. A new worker without an explicit route uses the lead’s account and project defaults. A lead cannot silently rebind an existing agent. Off, existing-only and shortlist policies exclude new helpers. The approved list expires on server restart. Use a fresh task after changing the assignment or account. Imported conversations do not receive the new authorization.
+
+**What leaves the project.** A Codex worker follows the project checkout policy. A text specialist receives only the role, goal, context and expected result written by the lead. This can include project data or source code. Checking a model approves automatic sharing of these briefs for this assignment without a second preview. Only select providers trusted with that material. For human review of exact excerpts use the receipt actions below. Each text request uses a fresh CLI session in an empty temporary folder with tools disabled. Relay retains the sent brief and response in the local database. The provider CLI may retain its own history. The credential filter is incomplete and the temporary folder is not an OS sandbox.
+
+Each text call consumes a turn and a delegation slot, including failed or interrupted attempts. The lead receives its answer inline. Text consultations do not produce Git evidence and cannot be combined with **Require a check before reviewing delegated work**. Inspect provider history before retrying an interrupted request. Billing, actual token use and available quota remain provider-specific. No failed request automatically switches provider.
+
+For an opt-in test, `npm run trial:subagents -- --live personal gpt-6.3-astra` spends one real Codex turn and up to one Gemini turn on synthetic arithmetic. Omit the model to use the Codex default. [The trial](scripts/live-subagents.mjs) uses a temporary Git repository and checks both answers, the saved receipt and the turn count.
+
+### Choose a reviewer or propose code changes
+
+[Configure Claude Code](server/providers/claude/INTEGRATION.md) with a dedicated API key, private home, empty workspace and Claude Code 2.1.286 or later. Relay requires the [bare mode restrictions](https://code.claude.com/docs/en/headless#start-faster-with-bare-mode) for this connection. The adapter is experimental and off by default. With role effort policy off, open **Team templates → Preview → Provider and account** and choose a non-lead role. Claude works from supplied text and has no direct shell or checkout access. Direct assignments include the project brief and selected decisions. API calls can incur charges.
+
+To limit a handoff to one passage, open an accepted Codex result, choose **Share an excerpt with Claude**, select a fresh worker and highlight the passage. Choose **Use selected text**, inspect the excerpt and enter a question before sending it. Files and other conversation history stay out of this transfer. A restart requires a fresh worker. The [host trial](test/claude-launch.test.mjs) uses a synthetic executable. Live authentication and billing remain unverified. For code, choose **Propose code changes** in a fresh Claude thread. Review up to six committed text files within 64 KiB. Inspect the replacements in Inbox before **Create reviewed branch**. Relay uses an isolated local worktree. Choose **Verify final revision** there to run a separate local check. See [code proposal limits](server/providers/claude/INTEGRATION.md#propose-code-changes).
+
+For a separate question about an accepted answer, [configure Antigravity](server/providers/antigravity/README.md) and open **Second opinion from Antigravity** on the receipt. Review the selected excerpt and question. The result stays on the receipt. This experimental connection uses a fresh CLI session and separate billing.
+
+When choosing a Codex account in **Add agent** or a team draft, open **Suggested account** or **Selected match** to compare approved preferences, model support, quota observations and active turns. The picker leaves the choice with you. It reserves no capacity.
+
+### Pair a phone
+
+For a [private Tailscale connection](server/phone/README.md), sign in on both devices as the same owner, review the HTTPS certificate privacy implications and leave port 9443 free. Run `RELAY_PHONE_TAILSCALE=1 npm start` in an interactive terminal and open the printed HTTPS address. Pair using the steps below. For SSH, use the separate loopback port instead.
+
+Start the production server in an interactive terminal with `RELAY_PHONE_PORT=14322 npm start`. The companion is off by default and separate from the main app. Use your own trusted SSH connection to forward **only** the phone’s local `127.0.0.1:14322` to `127.0.0.1:14322` on the Relay host. On the phone open `http://127.0.0.1:14322/`. Keep both ports private. Do not forward the main Relay application or terminal.
+
+Type `pair` in the server terminal. Enter the one-use code within two minutes. The session lasts 15 minutes. Type `unpair` to revoke it or `pair` again to replace it. Reloading the phone tab forgets the credential. Pairing is available only in an interactive server session.
+
+A paired phone can see project names and counts, inspect eligible reports and pause new starts. Review the exact task, agent, report, check and commit before confirming acceptance. Only passing final checks qualify. The report is shared verbatim and may contain sensitive text. Each confirmation expires after one minute. Other reviews, resuming work and tool permissions stay on the desktop. Activity records phone decisions. Alerts require an open tab and browser notification support.
+
+**Ready for review** collects checked results across projects. An alert can focus a new result without opening its report. Choose **Review result** to inspect it. **Next unopened result** moves to another report without accepting the first. **Viewed** applies only to the current pairing session. A changed result needs a fresh inspection.
+
+### Return to work
+
+Open **Overview** to jump to the decision with the most waiting tasks. Expand **Active agents** to visit a thread, **Tested results** to open acceptance and delivery receipts, or **Reported tokens** for per-project totals. Unknown and partial readings stay visible. The latest remote state requires a GitHub refresh.
 
 ## Try the demo
 
-**Orbit** uses editable example data and makes no model calls. In **Office**, choose **Play sample handoff** to follow the message from Fern to Nova and open its receipt. Reduced motion opens the receipt directly. Playback leaves history unchanged.
+**Orbit** uses editable example data and makes no model calls. Choose **Try a connection** to review an automatic update from Nova to Pip. Choose **Save rule**, then **Open Nova’s task → Complete demo task**. With the suggested delivery timing, Pip receives the update immediately. Choose **Trace on Map** to highlight the route, then **View demo receipt** to open the update. Closing the guide leaves the demo changes intact.
+
+In **Office**, choose **Play sample handoff** to follow the message from Fern to Nova and open its receipt. Reduced motion opens the receipt directly. Playback leaves history unchanged.
 
 For a repeatable trial with four Codex threads in two temporary repositories, see the [automated coordination trial](PRODUCT.md#automated-coordination-trial). It uses scripted model responses.
 
-1. Click Bolt’s question in the office. Send the recommended answer or your own decision. Check **Project brief** for the saved decision.
-2. Open **Tasks → Implement session API → Complete demo task**. Answering the question let Bolt continue. Completing the API releases Pip’s dependent tests.
-3. Choose **Hand off result** on the completed task. Include files and remaining work. Open **Messages** to inspect delivery and record an action.
-4. Inspect an example patch under **Changes**. Restore the original scenario with **Settings → Project → Reset demo**.
+1. In **Office**, select Bolt’s question. Choose **Use recommendation → Send and resume**, or send your own decision.
+2. In the resolved question, choose **Implement session API → Complete demo task**. Completing the API releases Pip’s dependent tests and closes the task.
+3. Reopen **Bolt → Tasks → Implement session API → Hand off result**. Check the recipient, enter the remaining work and choose **Send handoff**. On the receipt, choose **Record action**, enter the result and confirm.
+4. In **Project tools**, check **Project brief** for the saved decision and **Changes** for an example patch. Restore the original scenario with **Settings → Project → Reset demo → Confirm reset of Orbit demo**.
+
+## Connect agents on the Map
+
+To practice with a disposable repository, run `npm run trial:first-use`. The exercise uses scripted replies and measures the first setup separately from delivery. For an [automated rehearsal](PRODUCT.md#timed-first-use), add `-- --rehearse`.
+
+1. In an empty project, choose **+ → Build and review trio** in the composer. Check the lead, builder, reviewer and their accounts. Under **Optional connection**, keep Rio → Scout for this example, choose another direction or choose **No connection**. Choose **Create 3 agents**. This starts no turns.
+2. Choose **Review rule** for the suggested connection from Rio to Scout.
+3. Check the direction (**Rio → Scout**) and the delivery timing, then choose **Save rule**. By default the update shares the title and optional note with Scout’s next eligible assignment. To send sooner, **As soon as possible** can steer active work or use a separate turn.
+4. Choose **Open Map → Rules**, then select the line from Rio to Scout on the canvas. Choose **New task for Rio**, enter a **Goal**, check the matching updates and choose **Assign task**. Once the task finishes and any required review is accepted, open **Latest update** or select the line in **Map → Messages** to see the delivery status.
+
+For an existing project, open **Project tools → Team templates → Build and review trio → Preview**. If the project already has a lead, clear **Team lead** on Luna or confirm that you want to replace the lead. Opening the new team on the Map clears the mission filter.
+
+To connect a different pair, drag the sender’s link handle toward the recipient. Check the highlighted card and the two names before releasing. Choose **Rule** for automatic updates. Saving a manually drawn rule returns to the Map.
+
+With focus inside the Map, press **C** to find both agents in one window. On wide boards you can also click the magnifying glass next to **Connect**. Enter a unique sender name, press Enter, then repeat for the recipient. Choose a particular result when names overlap. **Change** returns to the sender. The pair opens for review.
+
+### Draw a workflow
+
+Choose **Map → All → Workflow**, **Missions → Plan → Builder**, or find **Workflow builder** with **Cmd/Ctrl+K**. Give the team a goal. A blank plan with two eligible agents offers **Build & review**, **Parallel research** and **Review and revise**. You can also start with your own stages.
+
+1. Drag an agent onto empty canvas space to add a stage, or onto an existing stage to change its owner. Clicking a name assigns the selected stage. Edit its goal, scope, checks and context on the right.
+2. Drag from the arrow on one stage to another stage. You can also select the arrow and then the receiving card. A stage with several inputs waits for all of them. A cycle is rejected. Stages with the same owner run one at a time.
+3. Select a line to inspect the receiving instructions, check which result will be shared, require a verified commit or disconnect the stages. A code requirement waits for the commit in the receiving checkout. Relay does not merge it for you.
+4. Drag cards or use **Alt+Arrow** on a card to move it. **Arrange** resets manual positions. Choose **Canvas style** for the grid, color, heading, avatars and connectors. **Match team map** uses your Map choices. Undo and redo cover stage edits in this draft.
+5. Choose **Preview** to check owners, readiness and limits. **Launch mission** submits the draft. **Templates** saves reusable stages and **JSON** lets you review a portable workflow. Manual positions stay with this browser’s draft.
+
+**Templates → Review and revise** creates one or two review rounds. Each review passes findings to the builder. The builder can report that no changes are needed. The plan ends with a separate final review. The stages are explicit, and you approve the reviews. It never adds more rounds on its own.
+
+### Route future results
+
+Choose **Map → Rules → Branches**. Pick the sender and drag to a recipient or select that recipient. Set a title condition, optional note, report inclusion and timing for each route. Try a title in **Test title** to see which routes match. Several can match the same task. The test sends nothing.
+
+Name, copy or reopen these drafts in this browser. Choose **Review rules** to select which new rules to activate. Saving affects future completions and leaves existing rules intact. Edit an existing route from the Map’s Rules list.
+
+### Choose what to share
+
+In the composer, **Shorten** previews a shorter excerpt with an omission marker. Review the omitted material before sending. **Decisions** inserts an editable, versioned copy from the project brief. A warning appears if the source changes. To require a specific version for work, use a task decision requirement instead.
+
+To send once, choose **Connect** and select two cards in order. Choose **Message**, **Question** or **Handoff**. Before sending, choose **Preview** to check the outgoing text, file references, any remaining work and delivery timing. **Edit** returns to your draft. A question can hold the sender’s assignment until a reply arrives. Escape cancels selection.
+
+A **Rule** applies to subsequent task completions in this project, including tasks already in progress. Message-only turns and plans do not trigger it. Add an optional note and choose whether to include the first 2,400 characters of the final report. To limit which tasks trigger it, check **Only matching task titles** and enter a phrase such as “checkout”. The match ignores case and treats punctuation literally. Open **Preview message** to see how many of the sender’s last eight eligible task titles match. Try a sample or choose a completed task to see the exact update. Previewing sends nothing.
+
+### Find and edit connections
+
+On the unfiltered Map, choose **Rules**. Dragging from one agent to another opens the rule editor directly. To start from a selected sender, choose **New rule**, then the recipient. Select a line, then its completion rule to edit, pause, resume or remove it. **Latest update** opens the last receipt and returns to your edit. After several updates, choose **History** to check earlier deliveries.
+
+The list shows each direction separately, including which rules share reports or may use another turn. Each direction links to its latest verified update and, if different, the newest one still waiting. If a rule couldn’t send, **Update skipped** shows the task and reason for its most recent verified skip in the last 200 Activity events. Check **Activity** for older events. With four or more rules you can search or filter by **With updates**, **Awaiting delivery** or **Recent skip**. **Show on map** locates the corresponding pair.
+
+For a keyboard shortcut, press **Cmd/Ctrl+K**, type `connect Rio Scout` and press Enter. Review the direction and choose **Save rule**, or switch to a one-time message, question or handoff. A saved rule opens for editing. To see available recipients, type `connect Rio ->`. Use an arrow between multi-word names, as in `connect Scout Park -> Ari Lee`. Opening the review starts no turns.
+
+To pick each agent in turn, press **Cmd/Ctrl+K** and choose **Connect agents**. Search the current project by name, role or account, then choose the sender and recipient. Review the new or existing rule, or switch to **Message** for a one-time send. Press Backspace in the empty recipient search to change the sender. You can assign a shortcut to **Connect agents** under **Settings → Shortcuts**.
+
+Type `rule Rio Scout` in **Cmd/Ctrl+K** to find a saved rule. Matches with Rio as sender come first. Try `rule paused` to find paused connections. This searches the current project by agent and rule state. Notes, title filters and reports stay out of rule results.
+
+Open **Matrix** in **Map → Rules** or **Map → Messages**. Rows are senders and columns are recipients. Use the magnifying glass (**Find pair**) to jump to a cell by name. Type the sender and press Enter, then do the same for the recipient. If several names match, choose from the list. From Messages, you can filter first. For example, choose **Questions** to count just the questions and open the latest matching receipt. Select a cell or use arrow keys, then choose **Add rule** or **Edit rule**. The swap button reverses the selection. Switch to **Messages** for counts in each direction, including pending deliveries. Choose **Latest receipt** to inspect one, or **Exchange** to open both chats and their conversation, even before the first message. Choose **Pending** to count unanswered questions and messages awaiting delivery. The previous and next buttons visit directions in order of their oldest pending message. Choose **Oldest pending** for its receipt. The matrix uses the active Map group and leaves out archived agents, ambiguous identities, dismissed and withdrawn messages.
+
+### Inspect an exchange
+
+On a line with messages, **View conversation** shows both sides in order. In that view or **Exchange**, change **Both directions** to a single sender to narrow the history and search results. Swapping the chats keeps that sender selected. Use **Find** or **Cmd/Ctrl+F** inside the conversation to search its full history. Choose any message for its receipt or write on behalf of either agent.
+
+For a one-time message, question or handoff from an agent, choose **Find file** beside **Relevant files**. Search the sender’s checkout and select a path. Only the path goes into the draft. You can add line numbers such as `src/SignIn.tsx#L2-L4`. On the receipt, click a recognized path to inspect the current file in the sender’s checkout. Files may have changed since the message. Relay checks the checkout and location before reading.
+
+To notify several people with the same settings, start a new rule on the Map and choose **Add recipients**. Pick individuals or choose a saved Map group, review the preview and add the new names. Check the extra names and accounts before saving. Existing directions keep their settings. Editing the group later leaves saved rules unchanged. Each recipient gets an independent rule with the same note, filter, report access and timing. Immediate delivery can start a turn per recipient. Existing connections are excluded. If another connection has the right settings, use **Copy settings from…** in the rule editor. Preview its note, title filter, report choice and timing. You can undo until the next settings edit. Check your recipients before saving.
+
+Use **Map → Messages → Filter messages** to isolate pending exchanges. Choose **Awaiting reply** for questions that reached their recipient, **Awaiting delivery** for sends still in transit, **Blocked** for holds and failures, or **Deferred** for updates waiting for an assignment. Counts follow the selected mission, agent or pair. Switching layers clears this filter. Opening an exact receipt restores its place in the full history. Under **By type**, choose questions, replies or handoffs. A handoff that answers a question appears in both Replies and Handoffs. **Automatic task updates** includes both standing rules and one-time updates. Choose either source separately to check where an update came from.
+
+Choose the star in a message receipt to keep it in **Messages → Starred**. For agent-to-agent traffic, choose **Map → Messages → Filter messages → Starred**, then **Replay** to follow just those exchanges. Stars stay in this browser and save the receipt identifiers without copying the message. A withdrawn message can still have a saved receipt, but it leaves the Map.
+
+### Work with a pair
+
+To assign work to a pair, select a connection and choose **Build and review**. You can also start from **Connect** before sending a message. Enter the mission goal, check the two stages and choose **Swap agents** if needed. **Launch mission** creates both assignments. The reviewer waits for the first stage, receives the result and returns a review for your approval. The review instruction asks the agent to leave files unchanged. It does not change its checkout permissions. When a result needs your approval, open **Review result** on the connection or in its conversation. Choose the relevant mission if the pair has several pending reviews.
+
+The Map shows who builds and who reviews. When the last message was a reply, a single active rule between the pair suggests the direction outside mission views. A saved draft takes precedence. The pair shares that draft from either direction. Different worktrees start with **Require code in this owner’s checkout** enabled on the review. Relay waits for the commit. A [local fast-forward](#git-review-and-isolation) needs your approval. In **Progress**, choose **Show on Map** to open just that mission on the Work layer. If a draft underneath would be lost, use Back to return to it. A separate completion rule is optional. If enabled, the rule can send its own message alongside the prerequisite result.
+
+To work with both agents, select a connection and choose **Split chats**. Without an existing connection, open one chat and choose **Thread options → Split chats** and the other agent. Each side has its own draft, search, task queue and send controls. **Send to teammate** suggests the agent on the other side unless you already named someone. Drag the divider or use the arrow keys to adjust the widths. Double-click it or press Enter to center it. On a phone, select a name to switch sides. The directional buttons open a message for review. Opening the chats starts no turns and sends no messages. On desktop, choose **Expand chat** beside the thread options for a full-width review. Select either name at the top to switch agents. **Restore split chats** or Escape returns to the previous widths and reopens Exchange if it was visible.
+
+Choose **Exchange** for the pair’s searchable conversation, receipts and automatic updates. Open **Add rule** or select a delivery setting to edit the rule for that direction. On screens at least 1,110 pixels wide, use **Exchange position** to put the conversation on the left, in the center or on the right. Drag an inside edge or focus it and press the arrow keys. **Reset Exchange layout** centers the conversation and restores automatic width. Enter or a double-click restores automatic width. Relay remembers the width locally and returns to your previous chat split when you close Exchange. Check **Also show these messages in chats** to repeat each message on the sides. Chat search always includes them. On narrower screens, close **Exchange** to return to your drafts.
+
+Choose **Pin split chats** to keep up to six pairs per project. Find a pair by either name in **Cmd/Ctrl+K** or open **Thread options → Split chats** from either side. Pins remember agent and account IDs, leaving message contents out. If storage is unavailable, your pins last until the tab reloads.
+
+For larger teams, select a card and choose **Add map label** to give the agent a color and optional short label. These labels stay in this browser for that project. Choose **Find** or press **Cmd/Ctrl+F** on the canvas to search by name, role, label or current task. On teams with several accounts, use **Accounts** to search by connection too. During **Connect**, use **Find sender**, then **Find recipient** to reach the right person even when the whole Map is zoomed out. Enter selects a single match. Use the arrow keys to pick among several. Press Enter on an agent card to jump to its first connection. Escape returns to that card. Use **Show matches** to isolate the search results or **Select agents** to handpick a group across searches. Connect and Replay stay inside the group. **Show all** restores the previous view. Choose **Save group** to keep the name and agent IDs for this project in this browser. **Find → Saved groups** lets you preview who is still available, reopen a group, rename it or remove it.
+
+In a message, question or handoff, open **Templates** to start from a suggestion or **Save draft** to reuse your own text within this project and message type. Check the preview before appending to or replacing your draft. Recipients, timing and linked task results stay out of saved templates. Check your text for private information before saving.
+
+### Follow an exchange
+
+In **Task details**, choose **Follow messages on Map** to watch an active assignment, even before its first exchange. **Replay messages on Map** opens a completed assignment at the earliest visible exchange. **All missions** indicates the Map will clear a mission filter that excludes the task.
+
+Choose **Replay** to step through visible messages by send time. Select an agent or line first to narrow the sequence. Drag the slider, press play or step with the arrows. Pick a speed from 0.5× to 4×. Relay remembers it in this browser. With motion enabled, a hollow ring traces confirmed deliveries from sender to recipient. Live traffic uses a filled arrow. Open the excerpt for the receipt. The status reflects the latest known delivery. Replay reads history and never triggers a turn. During Replay the Connections panel becomes a timeline. Pick a row or use the arrow keys, Home or End to move between exchanges. Choose **Task** to find one assignment by title or ID and follow its exchanges across the selected agents. Replies stay with their original question. If the timeline is hidden, use **Show timeline**. Escape exits replay and restores the previous panel. During Replay, press **Cmd/Ctrl+F** to search the full text of the visible exchanges. Use ↑ and ↓ to move between matches, Enter to open the receipt and Escape to return to the timeline.
+
+Choose **Sequence** in Replay to see each agent in a column. Follow the arrows from earlier messages at the top to later ones below. A label such as **+3m** means three minutes elapsed since the previous visible send. Filtering changes which sends are compared. Solid arrows show confirmed deliveries. Dashed arrows show messages without a confirmed delivery for this attempt. Select a row to inspect it, move with ↑ or ↓, or press Home or End. Use the receipt icon on the selected step to see the full message. Select **Sequence** again to return to the Map at the same step.
+
+Enable **Follow** inside Replay to keep the newest visible exchange highlighted. On an empty **Messages** layer you can start following before the first message. Stepping back, moving the slider or focusing the message pauses following so you can inspect a receipt. Use **Pair only** to see just the sender and recipient of the current message. When they switch directions, both stay in place. Exiting Replay brings back the full Map.
+
+### Control updates for a single task
+
+In **New task**, expand **Notify on completion** or the current recipients under the assignee. For a standalone Codex task, choose how Relay should handle completion.
+
+- **Use project rules** follows the rules active when the task finishes. Pick another agent to create a rule or edit an existing one. **Preview message** uses your draft goal. Saving a rule affects the whole project even if you cancel the task.
+- **One-time update** replaces all project rules for this task. Choose a teammate, add an optional note and decide whether to include the report. By default only the title and note travel with the next eligible assignment. Immediate delivery may use another turn. A required review waits for approval. The planned Map connection opens the task. After delivery, open the message for its receipt.
+- **No automatic updates** skips every completion rule for this task, including rules added later. Dependencies and ordinary messages are unaffected.
+
+The one-time recipient stays bound to the original agents and accounts. Reassigning or archiving either endpoint turns off a pending one-time update. You can select new settings in **Edit** on an eligible task. A full deferred queue skips the update and records why in Activity. Reusing the task starts with project rules.
+
+Each direction supports one completion rule. To add the other direction, select the active connection in **Rules** and choose **Add reverse rule**. Review the new sender and recipient. The draft starts with just the title and waits for the next assignment. Both the rule and its updates remember the accounts you reviewed. If an account no longer matches, check **Rules → Review accounts** before confirming future sharing. Earlier updates still require the original accounts. Updates include up to 240 characters of the task title and your note. Check the recipient’s account before sharing reports. By default the update waits for the next eligible assignment. A full deferred queue skips the update and records this in Activity. **As soon as possible** can steer active work or use another turn. Pausing or removing a rule leaves existing messages intact. Resuming starts with the next completion and skips work finished during the pause. Archiving an endpoint removes its rules.
+
+If an automatic update is still waiting for an assignment, open its receipt. **Deliver separately → Confirm separate turn** moves that same update into its own turn. This uses tokens and counts toward the original task’s limits. It is available before the first attempt when the recipient is idle and no assignment filters or unresolved reviews apply. Pauses, account holds and capacity limits still apply. You can withdraw a queued update before dispatch.
+
+### Reuse a role or team
+
+To reuse one agent, choose **Edit agent → Save as role preset**. Review the current form, including unsaved instructions, before saving the preset. Remove anything private. This leaves the original agent unchanged. **New agent…** opens the role preview with a fresh identity. Check its name, connection and model before creation. Applying a role in **Add agent** keeps the current checkout unless you opt into the preset’s checkout setting. **Undo role** reverses the last application and keeps fields you edited afterward. Press **Cmd/Ctrl+K** and type a saved team or role name to open its preview for the current project. Check the roles and connections before creating anything.
+
+**Team templates → Capture team** saves the active roles and their unpaused connections. Use **Choose agents** to filter the roster and keep only selected agents and connections between them. Choose **Connect agents** in the template editor to pick a sender and recipient in the diagram. Edit recipients and notes under each sender. If a name or purpose needs fixing, the button beside the warning takes you to that field, even on another agent. In Preview, **Proposed connections** shows the routes before anyone is created. When reusing a team, check the new agents, their accounts, delivery timing and any report sharing. Skipping a role skips its connections. Each suggested rule stays off until you review and save it, including rules imported from JSON.
+
+For a larger team, choose **Feature squad → Preview → Create 4 agents → Review 3 rules**. Check the agent names, accounts, message contents and timing. Choose which directions to enable together, then save once. **Select all** is available when every suggestion waits for the next assignment and omits the final report. To edit the note or timing for one connection, use its individual **Review rule** button. Saving starts no turns.
+
+### Customize the Map
+
+For busy teams, choose **Customize → Map lines → Priority**. The canvas highlights blocking work, pending messages, rules needing review and selected routes. The Connections list, Matrix and Replay retain the full set for the current filters. Open **Who’s waiting** in Connections to follow each chain to the task or question that can unblock it.
+
+**Customize → Card heading → Live** keeps the assignment on the card and shows the latest kind of operation still open. The extra count includes other open operations. Click the heading for the current turn and recent events. Idle cards and Replay keep the usual task label. The Orbit sample labels simulated activity.
+
+**Customize → Card heading → Exchange** shows the latest visible message on each agent’s card. Verified completion updates show **Rule** or **One-time** and the task title. Open the excerpt to see the full receipt. During Replay the cards follow the selected message. A card without an exchange falls back to its task or role. Choose **Message and rule colors → Sender** to match each arrow and exchange heading to its sender’s card stripe. Two-way exchanges show a sender color at each arrowhead. Set a custom color with **Add map label**. Paused rules and account warnings keep their status colors.
+
+**Customize → Focus connections** shows only the links for the selected agent or pair. Turn it off to keep other lines visible while the inspector follows your selection.
+
+For a starting arrangement, open **Customize** and choose **Rows**, **Lead first**, **Pairs** or **Flow**. Pairs groups agents that share more links. Flow places senders above recipients using the current layer. It keeps cycles on one row and puts unconnected agents below. New traffic leaves the arrangement in place. Use **Undo** or **Redo** in Customize for up to 32 moves, resets and arrangements during this Map visit. With the canvas focused, use **Cmd/Ctrl+Z** or **Cmd/Ctrl+Shift+Z**. Loading saved positions or changing the team clears this history.
+
+Use the grip at the top left of a card to drag it, drop it on a teammate to swap places, or use arrow keys with optional Shift for larger steps. **Reset layout** restores automatic placement. Positions are saved in this browser for the project and mission. A narrower screen can temporarily use automatic placement to prevent overlap.
+
+Choose **Customize** to lead with the task, agent or role, show or hide details, and change the canvas color and grid. Enable **Compact cards** to fit more agents on desktop. Hand-arranged boards can stay taller to preserve saved positions. These preferences apply across Maps in this browser. Drag the background to pan. Hold **Option/Alt** and scroll to zoom at the pointer. Focus the canvas and use **+**, **−**, **0** or **F** to zoom, reset to 100% or fit the whole team. For a board larger than the viewport, open **Map overview** next to Fit when space allows. Click or drag the outlined area to pan, or use arrow keys and Home or End. Choose **Individual cards** to preview a single agent’s heading and details. Switch a field back to **Map** to follow your current layout, or select **Use map defaults** to clear that card’s overrides. These choices stay with that agent in this browser across the project’s layouts and missions.
+
+To style several agents at once, open **Individual cards → Edit multiple cards**. Check the cards or choose **Select all**, change just the fields you want and choose **Apply changes**. **Keep mixed values** preserves each card’s setting for that field. **Use map default** makes that field follow the layout again.
+
+Under **Connection badges**, choose **Labels**, **Icons** or **Counts**. Counts include all links on the selected layer for that pair. Select a badge for the individual entries. On **Messages**, two arrowheads mean the pair has sent messages both ways. The dash-dot lines on **Rules** show configured directions. A rule can exist before either agent has sent a message. Turn on **Preview messages** to see the latest visible message in each direction when hovering or focusing a badge. Escape closes the preview.
+
+When the Map has at least 895 pixels of space, place **Connections** on the left, right or bottom in **Customize**. Drag the divider or focus it and press an arrow key. Hide the panel to make room for the canvas. Selecting an agent or line brings it back. Narrower Maps have an independent bottom drawer. Choose **Settings → Workspace → Chat and brief side** to place docked chats and the project brief on the left or right. Named layouts remember the side.
+
+When the sidebar is hidden, your pinned chats appear under the project header outside focus mode. Click a name or move with arrow keys and press Enter. A draft indicator keeps the text private. Drag a pinned chat in the sidebar or use **Options → Move up** or **Move down**. This sets the order for that project’s sidebar, pin strip and List. **Follow agent sort** restores your usual order.
+
+In **Customize → Individual cards**, preview a different avatar, accent and stripe, fill or border treatment for each teammate. Change several cards together without replacing unrelated custom fields. Turn on **Preview messages** and expand a badge to read the exchange or reply. When the overview is available, **Live activity** highlights agents currently at work.
+
+The activity inspector can show a short, labeled code block from the current agent’s reply. It is reported text. **View current changes** opens the checkout, which can include other contributors. During replay, links open current files while check evidence is limited to what was recorded by that moment.
+
+### Save a layout
+
+Use **Settings → Workspace** to switch between **Simple** and **Full**. In Simple, hover or focus a card or reply to reveal secondary tools. Touch controls stay visible. Save the current mode and workflow canvas style with a named layout. **Export layout** previews the name and appearance settings for a JSON file. **Import layout** adds a separate entry. Choose **Restore** to apply it. Local project IDs, agent positions, account visibility and conversation contents stay out of the file. Check the name before sharing.
+
+Drag pinned chats or docked Files to float or snap them. Positions are remembered per project. The layout bar on tools including Changes, Missions and Preview lets you float, resize a docked panel or use the full window. These tools retain their dialog focus while docked. In Terminal, **Split** shows two running sessions in the same checkout. **Show only** returns to one.
+
+In **Settings → Workspace**, choose **Classic**, **Fjord**, **Grove** or **Clay** to preview a coordinated palette. A saved accent stays in effect until you choose **Match preset**. Named layouts remember the palette and accent. **Reset colors** leaves your pane settings alone.
+
+Try a starter in **Settings → Workspace**. You can also press **Cmd/Ctrl+K**, type `starters` or `message flow`, and open a preview. Select the starter in Settings to apply it. A saved layout with an identical name appears first in search. **Blocker watch** fits compact cards and highlights priority lines. **Pending messages** filters to unanswered questions and messages awaiting delivery. Both preserve your selected group. **Message flow** fits the Messages layer and keeps your selected group. It shows recent message excerpts on cards, enables link previews and colors arrows by sender across Maps in this browser. **Team canvas** fits the Map, **Code review** leaves room for Files and chat beside a compact List, and **Activity watch** shows the Office with the feed on wide screens. To undo, reopen **Settings → Workspace** and choose **Undo** beside the name of the last starter you applied to that board. Applying a starter leaves card positions alone.
+
+For a custom accent, choose **Settings → Workspace → Appearance → Custom**. Use the color picker or enter a six-digit hex value. Relay adjusts shades for contrast in light and dark themes. Select a preset to clear the override.
+
+Under **Settings → Workspace → Appearance**, choose **Chat text size** and **Code text size** independently. The code setting applies to Files, Git diffs and code in chat. Both sizes are saved with new layouts.
+
+Save a named layout in **Settings → Workspace** or **Map → Customize → Layouts** and switch by name with **Cmd/Ctrl+K**. Enter a **Layout name** and choose **Save layout**. After the first save, **Switch layouts** beside **Project tools** also opens the list. Both buttons use icons on phones. Use **Manage layouts** to edit it. Layouts remember the page, appearance, pane visibility, widths, chat docking and focus mode. A Map layout also restores zoom, card positions, layer and the Messages filter when the project and mission match. To keep a focused team, check **Include Map group** when saving or replacing a layout. The layout restores the exact members and group zoom only in the original project and mission. Missing agents stay unavailable. Leaving it unchecked saves the full Map. Layouts omit the selected conversation and playback. Choose **Duplicate layout** to give a saved view a new name and keep both versions. This copies the stored layout without switching views. Choose **Edit layout** to rename one. Check **Replace the saved view** to update it with the current workspace. Applying a layout does not send messages, change rules or reopen conversations.
 
 ## See how agents work together
 
@@ -59,9 +286,9 @@ By default the assignment is the largest label on the desk or card. Idle agents 
 
 From **Overview**, use **Back to** in the header to return to the last project and view visited in this tab, even with the sidebar closed. The Map remembers the layer and selected worker or connection separately for each project and mission in this tab. If the worker or connection disappears, the selection clears.
 
-From **Messages**, open a peer receipt and choose **Show on Map** to focus that exact exchange, even in a long history. **Show on Map · All missions** clears the current project’s mission filter when it would hide the exchange. The shortcut stays hidden while you answer, prepare a handoff or inspect a receipt inside another panel.
+From **Messages**, open a peer receipt and choose **Show on Map** to focus that exact exchange, even in a long history. Choose **View in sequence** to jump directly to the matching arrow in Replay. **Show on Map · All missions** clears the current project’s mission filter when it would hide the exchange. The shortcut stays hidden while you answer, prepare a handoff or inspect a receipt inside another panel.
 
-On a message receipt, select the sender or recipient to open their side of the exchange. Press Escape to return to the receipt. The sender’s thread shows the outgoing message. The recipient’s thread can jump to the recorded delivery once it arrives. If Relay cannot locate a unique entry, it opens the conversation without highlighting one.
+On a message receipt, select the sender or recipient to open their side of the exchange. Press Escape to return to the receipt. The sender’s thread shows the outgoing message. The recipient’s thread can jump to the recorded delivery once it arrives. If Relay cannot locate a unique entry, it opens the conversation without highlighting one. Verified questions and replies appear together at the top of either receipt. Expand each excerpt independently. Opening the opposite receipt and returning preserves your place and draft.
 
 - **All** shows each agent’s assignment and status. Select a card to trace its connections, review a blocker or draft a message. The chat icon opens the thread directly. Press Escape to clear the selection.
 - **Work** shows active delegation from lead to worker and dependencies from prerequisite to dependent. In Orbit, Bolt’s session API blocks Pip’s tests. Select their connection to find the question holding them up.
@@ -72,19 +299,45 @@ When a saved project has workers with the same name, look for the ID beside each
 
 Use the mission filter to focus on one run. Office, Map and List remember it for each project when you reload this tab. **Clear mission filter** shows all work again. A new standalone task stays outside the mission. Check **Assign to** before sending, since the list includes agents outside the filter. On narrow screens, select a worker or open the connections panel below the map. When labels would overlap, the panel still lists every connection.
 
+## Save your own slash commands
+
+1. Open **Saved prompts** in the sidebar or Quick Open. Choose **New prompt**.
+2. Give the command a name like `/cleanup` or `/code-review`. Paste the complete instructions into **Prompt**, review them and choose **Save prompt**.
+3. In any agent chat, type the command and press **Enter**. Relay puts the instructions into the editor. Review the text and target before sending. Press **Escape** in the command menu to keep a slash command as plain text instead.
+
+For example, save `Review {{area}} for regressions. Cite each file and line. Suggest a test for {{area}}.` as `/review-area`. Type `/review-area checkout` to prefill the first field. Review the preview and choose **Insert into chat**. Repeated names share one value. Turn off **Ask for values when inserting** to keep braces literal. For a prompt without fields, text after the command becomes a separate paragraph.
+
+Use `/prompts` in chat to search, edit, rename, favorite or delete commands. Favorites appear first when you type `/`. You can also choose **Save prompt** on a draft or **Save as prompt** on one of your earlier messages. Select a passage first to save just that part. The library uses this browser’s local storage across projects. Clearing site data removes it. Keep secrets out of saved prompts.
+
+To give feedback, highlight a passage of a completed agent reply and choose **Annotate reply**. Check the quote, write a comment or append a saved prompt, and choose **Add to draft**. Repeat to collect multiple comments before sending. A prompt inserted into a comment is plain text, so replace any placeholders yourself.
+
 ## Work in a repository
 
 Choose **Open repository** and paste a local Git folder path or a local file URL. You can also pick one of the five most recently active repositories. Relay checks that the folder still belongs to the selected project.
 
 If two projects have the same display name, use the short ID beside the name to follow a question from **Overview** or **Needs you** to **Messages**, **Map** and the worker’s conversation. Search for the ID in **Quick search** to check the repository path before replying. You can also give each project a distinct local name in its settings.
 
-In an empty shared checkout, type a goal in **Office**, **Map** or **List** and choose **Start task** or press **Cmd/Ctrl+Enter**. Relay creates one Codex developer with the project defaults, saves the assignment and opens the conversation. **Queue task** saves the same work for later if Codex is unavailable or the queue is paused. To inspect the result, open **Git changes** in the thread.
+In an empty shared checkout, type a goal in **Office**, **Map** or **List**. Send it with the arrow or **Cmd/Ctrl+Enter**. Open the **Codex** menu to switch modes. **+** opens team templates, thread import, the workflow builder and workspace settings. All three modes use the Default Codex account. If the project is paused or Codex is offline, the button queues the work for later.
+
+| Mode | What happens |
+| --- | --- |
+| **Codex** | Sending creates one developer and opens the conversation. Choose **Review** to hold completion for your approval. |
+| **Build and review** | Sending creates two threads sharing the checkout. Rio implements the goal, then Scout gets the report and your success criteria. Scout is instructed to inspect the changes without editing. Both threads have file access. Review Scout’s result in **Inbox**. This creates a single mission with no standing message rule. |
+| **Lead plans** | Sending creates Luna as team lead. A read-only planning turn proposes stages for your approval. Open **Inbox** to edit and launch the proposal or decline it. |
+
+For example, try “Fix the checkout total when someone buys multiple items. Add a regression test for three items.” Use **Build and review** to get a second opinion. Use [team templates](#reuse-a-role-or-team) for custom roles, isolated checkouts or different accounts.
+
+After typing a goal, choose **+ → Compare modes** for a local suggestion, initial turns and the per-task limit. The wording of the goal guides the suggestion. You choose the mode. Relay never switches it for you. See the [timed comparison](PRODUCT.md#ten-task-live-comparison) for how to measure the tradeoff.
 
 For the first task or a handoff, use **Add expected result** to describe the checks or evidence you want. Request a review to see the expected result alongside the worker’s report in **Inbox** before marking the task complete. Changing the review choice for one assignment keeps the project default intact.
 
-Your first prompt stays in memory as you switch views or projects. Once submitted, the request also stays in this tab’s session storage until Relay confirms it or you discard it. If the connection drops, **Retry** reuses the original request. Discarding a draft cannot cancel work already accepted. Check **Tasks** before replacing an unconfirmed request.
+Your first prompt stays in memory as you switch views or projects. If you add agents before sending it, choose **Use in new task**. Check the suggested agent, goal, expected result and review setting. Closing the form keeps the original prompt. Collapse **Unassigned draft** to make room for the Map. **Assign task** sends the reviewed version.
 
-**Find Codex threads** is available beside the first prompt, on the team map and in **Project tools**. If you have multiple accounts, select one before searching by name, ID or snippet. Switching accounts clears the previous results and preview. Selecting a conversation reads up to three recent turns and their recorded file names. This is a snapshot of history. Another Codex session can still be working even when the latest recorded turn has ended. A preview leaves the original conversation alone and starts no model turn.
+With one active, unfiltered connection, **Use draft · Build and review** opens an editable plan for the named pair. The first line becomes the goal. The remaining lines, expected result and review choice go to the builder. The second stage asks for your review. This plan stays in the tab until reload, separate from any saved draft for the same pair. If the response is lost, choose **Check launch** and retry the same plan.
+
+When you submit directly from the first prompt, the request also stays in this tab’s session storage until Relay confirms it or you discard it. If the connection drops, **Retry** reuses the original request. Discarding a draft cannot cancel work already accepted. Check **Tasks** before replacing an unconfirmed request.
+
+**Find Codex threads** is available under **+** in the first prompt, on the team map and in **Project tools**. If you have multiple accounts, select one before searching by name, ID or snippet. Switching accounts clears the previous results and preview. Selecting a conversation reads up to three recent turns and their recorded file names. This is a snapshot of history. Another Codex session can still be working even when the latest recorded turn has ended. A preview leaves the original conversation alone and starts no model turn.
 
 Choose **Set up import** to review the agent name, role and thread ID, then confirm **Import thread**. Relay rechecks the checkout and excludes conversations that another worker already owns. Only conversations for this exact folder are listed. Open the appropriate checkout if the thread belongs to another worktree.
 
@@ -97,7 +350,15 @@ Before dispatch, Relay checks for a known active turn on the destination thread.
 - **Fork from this reply** creates a separate agent with the original conversation through the selected final reply. Open an idle agent and choose the action on a completed answer. Both agents use the current files in the same checkout. Tasks and goals stay with the original. The new thread links back to the source reply. Relay checks the exact history before adding the agent. If Codex created a thread but Relay lost confirmation, check the Codex thread list before trying again.
 - When two tabs edit the same agent, **Edit agent** shows what changed. Choose which edits to keep for conflicting fields. Your other draft edits stay in place. A remote rename can finish before a conflicting local save. If Relay reports a mismatch, check the thread name in Codex.
 - **Set goal** gives one agent standing context for future assignments. Saving a goal uses no turns. A running turn keeps its original goal. Open the task’s attempt history to see which version was sent. Clearing the goal stops Relay from adding it to new turns. Codex may replay earlier goals from conversation history, including on a fork with an empty goal field. Use a fresh agent for a clean start. Search the current goal from Quick Search or the agent list.
+- **Insert pinned lines** by typing `@line:` and part of the filename in the agent’s chat. Choose a pin with the arrow keys and press Tab or Enter. Relay checks the file in that checkout and inserts a reference such as `schema.ts#L2-L3` if it still matches. The code stays out of the draft and nothing is sent.
+- **Insert a file path** in chat with the **@** button or type `@file:` followed by part of a name. Matching pins appear first. Choose with the arrow keys and insert with Enter or Tab. Escape leaves the text alone. This inserts only the checkout-relative path. It sends nothing and reads no source text. In a completed agent reply, open an underlined file reference such as `src/SignIn.tsx:12:5` or `src/SignIn.tsx#L12-L18` to read it in that agent’s current checkout. File contents can change after the reply. Relay checks the exact path and branch when you open it. If a filename is ambiguous, choose it directly in Files.
+- Type `/connect Scout` in an agent’s chat to open the rule editor for updates to Scout. Select the intended teammate and review the settings before saving. Cancel keeps your command in the draft. In the chat’s **Messages** tab, choose a teammate from **Everyone** to see both directions and open **Message** or the rule button for that pair. The star filters saved receipts. Press **Cmd/Ctrl+F** to find text in the agent’s message history, including results and reported filenames. Enter focuses the first match.
+- **Share reply with an agent** sends a reviewed excerpt on behalf of the agent who wrote it. Select text in a completed reply first, or choose a passage in the original text. **Use whole reply** is an explicit choice. Choose a recipient, check the outgoing text and delivery timing, then select **Send message**. The preview trims outer whitespace. Sharing leaves both chat drafts in place.
+- **Address a teammate** from an agent thread with `/ask Scout: Which test failed?`, `/tell Rio: The fix is ready` or `/handoff Scout: Review the branch`. You can also choose a teammate from the list. Enter opens the addressed draft for review. Check both names and choose **Send** to send on behalf of the current agent. Cancel returns to the command.
+- **Team** appears in a thread with delegated work. Select a lead assignment and use **Needs you** to find requests or **Done** to read results. Search by agent, task, file or report text. Your draft still goes to the agent named in the thread header.
+- **Start from a template** by typing `/template` and part of a template name in chat. Select a saved project template or a built-in one and press Enter. Review the selection in **New task**, choose **Use template**, then edit the fields before choosing **Assign task**. Save recurring assignments with **Save as template** in a new task.
 - **Thread commands** open local controls. Type `/` in an empty composer, use the arrow keys and press Enter. `/goal` opens the goal editor. Include a goal after the command to draft it, then choose **Save goal** when ready. `/task`, `/message`, `/queue`, `/activity`, `/brief`, `/usage` and `/profile` open their respective views. Press Escape to keep the command as literal text. File paths and unknown commands stay in your message.
+- **Expand composer** gives you more space for a long draft in a regular or split chat. Choose **Restore composer** or press Escape in the editor. If a picker is open, Escape closes it first.
 - **Chat** starts an assignment when idle. While a turn is active, **Steer now** changes direction. **Queue next** puts a separate task at the front. **Queue last** appends it after earlier ready tasks. Queue position is independent of prerequisites. Add a dependency when work must wait for a result. Quote a reply to keep the relevant text in view. You can edit or cancel queued work. Chat shows the next queued assignment and known reasons it is waiting, including a paused queue, missing connection or usage limit. The thread menu supports interrupt, fork, refresh and archive. Restore an agent from **List → Archived**.
 - **Thread options → Pause agent queue** holds new assignments and incoming messages for just that agent. Submitted turns keep running and you can still steer them. **Resume** in the thread releases the queue. The project pause and all prerequisites and budgets still apply. The setting survives a restart. A lead can see paused queues when choosing teammates.
 - **New task** captures a goal, context, expected result and file scope. Choose prerequisites under **Start after…**. From an agent’s **Tasks** tab, choose a queue number to pick a new position. With the number focused, press **↑** or **↓** to move one place. **Move to front** promotes urgent work. If the queue changed in another tab, review the new order first. Active work continues and prerequisites still apply. Enable review to hold dependent tasks until you accept the result. Request changes to send feedback to the owner.
@@ -108,7 +369,7 @@ Before dispatch, Relay checks for a known active turn on the destination thread.
 - **Task templates** cover reviews, bug fixes, tests and planning. Save a custom template for recurring work. It remembers the task fields and review preference. Pick the owner and prerequisites for each assignment.
 - **Team lead** enables delegation. Ask the lead to plan and delegate a task, or assign subtasks yourself. The lead resumes to review its children’s results. That review cannot launch another round of delegation. Assign a new goal to request more work. A team size limit above the current roster permits automatic agent creation. Zero disables that permission. Manual additions remain available.
 - If a new lead has nobody to delegate to, choose **Add teammate** or **Agent limits** from the empty chat or new task form. You can keep the current draft and still ask the lead to work alone.
-- In **Result evidence**, compare **Expected outcome** with **Worker report**. Open the attempt under **Verification** for the checkout, turn ID and recorded revisions. **Compare commits** opens the recorded range when both commits are available and differ. The diff excludes local edits. A passing check before the turn only covers the starting revision. Inspect the changes and test the finished result before accepting. Use **Send back** to request a revision. Relay sends the assignment followed by your latest feedback as the next user message.
+- In **Result evidence**, compare **Expected outcome** with **Worker report**. Open the attempt under **Verification** for the checkout, turn ID and recorded revisions. **Compare commits** opens the recorded range when both commits are available and differ. The diff excludes local edits. A passing check before the turn only covers the starting revision. Inspect the changes and [verify the final revision](#verify-a-final-revision) before accepting. Use **Send back** to request a revision. Relay sends the assignment followed by your latest feedback as the next user message.
 - Open **Review history** on the task or its next Inbox review to see what you asked the worker to change. Each request preserves the original report and feedback. New requests also save the expected outcome and link to the exact run and commands when Relay can confirm the match. Older requests can show the original text without a run link.
 - Open the lead assignment to check **Subtasks**. With multiple subtasks, the collapsed view links to the next blocker. Permission requests come first. A question between agents stays visible without counting as a request for you. Review outstanding decisions, file scopes, who assigned each task and which workers have reported. A cancelled subtask counts as a report for the lead. It cannot satisfy a code requirement.
 - **Overview** ranks decisions and work to check across repositories. Expand a project to see its missions, queued assignments and dependencies. Open a specific prerequisite, thread or decision directly. **Inbox** collects questions, approvals, reviews and failures. Enable browser notifications under **Settings → Connection** while a tab is open. The local server continues when the tab closes. Pause a project to hold new assignments and deliveries. Active turns continue.
@@ -138,6 +399,10 @@ Once a mission launches, use **All missions** in **Office**, **Map** or **List**
 In **Progress → Decision status**, inspect which stages require a decision, compare their accepted versions and open the exact task to review a change. Counts separate unfinished stages that need a decision from downstream waits and past work.
 
 In **Tasks** and **Messages**, filter by one or more mission runs across repositories, then use **Save view**. The view follows the original assignments, delegated work and linked conversations through renames and reassignments. A missing run stays marked as unavailable. The **Needs action** filter shows assignments with a direct request, including those sharing a turn limit. Open a task to see which prerequisite needs attention. Inbox remains independent of mission selection.
+
+After accepting a mission, choose **Missions → Progress → Save this process**. Name it, enter new reusable stage goals and select **Save process**. Relay saves the dependency graph and review requirements in this browser. It leaves the old goal, owners, decisions, GitHub references, approvals and schedules behind. Saving starts no work.
+
+Choose **Saved processes → Prepare new run**. Enter the new issue as the mission goal, choose fresh owners and a turn limit, and select current decisions where needed. Reconfigure any flagged checks with new success criteria and verify the new commit at review. Preview and launch are separate steps.
 
 For a multi-stage mission, open **Progress → Reuse stage layout** to review the current dependency graph, code gates and review requirements. **Create separate draft** gives you fresh stage IDs and blank goals, assignments and turn cap. Reopen the same shortcut to continue that draft. Relay keeps the original run and any unrelated drafts intact. Some layouts with external prerequisites cannot be reused.
 
@@ -197,9 +462,17 @@ Relay asks Codex to disable native goal continuations and native subagents for t
 
 Live turns, messages and delegation can consume Codex usage. Agents have workspace-write access with on-request approvals. Open trusted repositories and manage active threads from one client. Use **Refresh from Codex** after working elsewhere.
 
+### Edit or hand off code
+
+In **Files**, select line numbers and choose **Edit lines**. Preview an edit and download a patch or prepare an agent task. The editor keeps a local draft and never directly writes to the checkout. It needs a complete preview. The maximum is 500 lines per side and 12,000 combined reference characters. Files with a byte order mark or mixed line endings cannot be exported as patches.
+
+From docked Files, drag selected lines or a small complete file to a Map card in the same checkout. You can also activate the handle to choose an agent. Review the task draft before assigning. A request for review leaves existing agent permissions in effect.
+
+Use **Changes → Worktrees** to compare two agents’ versions of a file. For new tasks, review the suggested owner before assigning. **Overview** flags potential duplicate work when goals or active file scopes overlap. Check with the owners before changing assignments.
+
 ## Project tools
 
-Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different project at the top or pin a tool beside the launcher. Shortcuts in a thread use that agent’s checkout when available.
+Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different project at the top or pin a tool beside the launcher. Shortcuts in a thread use that agent’s checkout when available. Use **Edit shortcuts** to pin and reorder up to four actions or saved layouts. Look for them in the toolbar on wide screens and inside **Tools** on small screens. When you open Tools, Files or a new message over a draft, use Back to return. A project switch warns before dropping unsaved text that Relay can’t recover. Closing an editor directly can still discard changes.
 
 | Tool | What you can do |
 | --- | --- |
@@ -210,7 +483,7 @@ Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different 
 | Files | Browse the shared or an agent’s checkout. Search for literal text, optionally matching case. Choose **Search here** on a folder or enter a checkout-relative file or directory. Use Next and Previous to page through matches. Select lines to add a cited excerpt to an editable task. Previews are capped at 256 KiB. Check excerpts for secrets before submitting. |
 | Terminal | Open **Project shells** to see active terminals across checkouts. Attach to one, open a new shell or inspect a script before running it. Send selected output to a task draft. |
 | Changes | Compare a branch or the current checkout, collect line comments and turn them into a single editable task for an agent. |
-| GitHub | Inspect issues, pull requests, checks and reviews from a GitHub.com origin using a signed-in local `gh`. Choose **Track locally** to compare checks and review status on refresh. Open related tasks or prepare follow-up work. Relay makes no GitHub changes. |
+| GitHub | Inspect issues, pull requests, checks and reviews from a GitHub.com origin using a signed-in local `gh`. Choose **Track locally** to compare checks and review status on refresh. Open related tasks or prepare follow-up work. This viewer is read-only. [Publish and merge](#deliver-a-pull-request) require separate approval from a tested result. |
 | Preview | Open a trusted loopback app, bookmark it, mark a location and draft feedback for an agent. **Save check** records steps and observations. **Retest** lets you repeat the steps and record a manual verdict. Bookmarks require an explicit load. Some apps block framing or require cookies. |
 | Project brief | Edit goals, constraints and conventions. Correct a decision or finding and follow it back to its source. |
 
@@ -238,11 +511,15 @@ Choose **Ask an agent**, select the stage and the exact recipient, then choose *
 
 If a question will wait for an account, check the recipient and profile in the warning. You can still queue it while that profile is offline. **Mission conversation** and **Team Map** show the account reason on the message next in line. Open the receipt to reconnect the original profile or inspect a mismatched thread. A queued question only needs to be sent once.
 
+Select a line range in Files and choose **Pin lines** to keep up to eight locations per checkout. Find a saved path or line range in Files or **Quick search**. Search lists pins for the current project when the checkout and branch are unambiguous. Source text stays out of the pin. Changed or incomplete files open without the old selection and show a warning. For a long list of shortcuts, switch between pinned files, pinned lines and recent files using the counts in Files.
+
 When you assign from Files, Relay rereads the cited ranges and compares them with the originals. If they changed, review a proposed refresh or keep the current text. A different checkout requires a new selection. These checks apply to the open draft. They cannot lock the source or refresh an already saved task.
 
 In a chat with unsent instructions, choose **Task with files** to copy the text into a separate assignment. Select lines from the agent’s checkout and review the excerpts before opening the task editor. Your original chat draft stays in place. Assigning the task leaves any active turn running.
 
-Open **Files** and select a path to preview it. You can paste a checkout-relative location such as `src/main.tsx:42:7` or `src/main.tsx#L42-L54` in **Filter files**. Relay checks for literal filenames first and offers a choice for ambiguous locations. Choose **Go to line** or press **Cmd/Ctrl+G** to select a line or range such as `42-57` in the loaded preview. Press Escape to cancel the jump. **Pin file** saves up to eight paths for that checkout and branch in this browser. **Recent** shows up to six other paths opened in this tab. These shortcuts save paths only. Opening one reads the current file, including after a branch is recreated at the same location.
+Open **Files** and select a path to preview it. Open another file to show tabs for up to eight recently viewed files in this checkout. Switching tabs reads the file again. If its preview matches, Relay restores your selected lines, scroll position, Find and Markdown view. Use the arrow keys to focus a tab, Enter to open it and Delete to close it. The **File tabs** menu lists open paths and the last three files you closed. Reopening a file reads it again and restores your place only if the preview still matches. Tabs and closed-file history last until you close Files or switch checkouts.
+
+You can paste a checkout-relative location such as `src/main.tsx:42:7` or `src/main.tsx#L42-L54` in **Filter files**. Relay checks for literal filenames first and offers a choice for ambiguous locations. Choose **Go to line** or press **Cmd/Ctrl+G** to select a line or range such as `42-57` in the loaded preview. Press Escape to cancel the jump. **Pin file** saves up to eight paths for that checkout and branch in this browser. **Recent** shows up to six other paths opened in this tab. These shortcuts save paths only. Opening one reads the current file, including after a branch is recreated at the same location.
 
 ### Schedule a workflow review
 
@@ -268,11 +545,12 @@ In a pull request, open **Inline reviews** to see file locations, discussion exc
 - Mission previews estimate contention from the latest snapshot and declared file scopes. “Independent” means the stage has no prerequisites. In **Preview → What if?**, try a concurrency limit to estimate which stages can take a first turn. Enter zero to try unlimited slots. This leaves project settings and the queue unchanged. The scheduler checks actual conditions at dispatch.
 - Choose **Add excerpt** to collect up to six ranges from one checkout. **Review excerpts** shows the combined text and file scope before you create the task. File searches stop at 750 files, 8 MiB read or 100 matching lines. The preview indicates incomplete results. Review the exact source text before submitting an assignment. Source-based drafts stay in memory when you go back to their tool. Closing the parent tool discards those edits.
 - Track up to 12 GitHub items per project and repository in this browser. List refresh compares visible items. Under **Tracked**, use **Refresh tracked** to check up to four saved items, starting with those outside the current page. **Refresh next** continues through the rest. Cancelling keeps finished comparisons and ignores the pending response. The current GitHub request can still finish on the host. New tasks keep a project-specific GitHub link even when you edit the context. Uncheck the link to remove it. Older tasks are recognized from their generated heading and URL. The tool warns when it finds unfinished work. If another tab starts or reassigns related work while you draft, review the updated list before creating a separate task.
+- **Check every 2 minutes while Tracked is visible** opts into bounded refreshes. The visible panel reads up to four tracked items at a time, advancing through the list. Leaving the panel, hiding the tab or encountering a failed or incomplete read stops monitoring. Existing ownership and acknowledgement rules still apply. A new failure can lead to a reviewed repair draft. No task starts automatically.
 - On a tracked pull request, **Mark reviewed** records your place in this browser. Refresh the details to compare the head commit, checks and submitted review metadata. Partial reads can limit the comparison. This action sends nothing to GitHub.
 - Add a PNG or JPEG screenshot when saving a Preview check, then compare it with the latest retest. Choose **Compare screenshots** to switch between images or move a divider when their dimensions match. Images stay in this browser. Review them for private information. Opening a task from the check links the created assignment to that observation.
 - Preview stores saved checks in your browser, including the full URL. Keep credentials out of URLs and notes. A check records what you observed. It does not automatically run a browser test.
 
-The usage ledger counts attempts at dispatch, including unconfirmed starts and retries. Steering an existing turn does not start another. Token observations can be incomplete. Quota is account-wide and can change outside Relay. Usage marks an elapsed reset window or a failed refresh as a previous reading. Refresh to check the current allowance. There is no cost estimate. Mission stages have separate root assignments. Set a **Turn limit** in the mission plan to cap total starts across its stages, children, retries and peer turns. When exhausted, one inbox decision lists affected work. Increase the limit explicitly from **Usage**. Renewing a task’s budget leaves the mission limit in place. Templates and JSON exports omit this run-specific limit. Catch-up uses recent project events, with up to 200 entries per project.
+The usage ledger counts attempts at dispatch, including unconfirmed starts and retries. Steering an existing turn does not start another. Token observations can be incomplete. Quota is account-wide and can change outside Relay. Usage marks an elapsed reset window or a failed refresh as a previous reading. Refresh to check the current allowance. In **Usage → Set token prices**, enter project-wide USD rates per million uncached input, cached input and output tokens. Estimated savings compare the two input rates for reported cached tokens. Rates stay in this browser and apply to all models in the project. Incomplete coverage is marked and unknown tokens remain unpriced. Treat these as estimates only. Mission stages have separate root assignments. Set a **Turn limit** in the mission plan to cap total starts across its stages, children, retries and peer turns. When exhausted, one inbox decision lists affected work. Increase the limit explicitly from **Usage**. Renewing a task’s budget leaves the mission limit in place. Templates and JSON exports omit this run-specific limit. Catch-up uses recent project events, with up to 200 entries per project.
 
 In **New task → Assignment ceiling**, set an optional limit before the first turn starts. Leave the field blank to keep the existing defaults. Use **Usage → Assignment ceilings** to limit the lifetime starts of one top-level assignment. Its delegated tasks, retries and automatic peer turns share the ceiling. A running turn can finish. Raise or remove the ceiling to allow more starts. Renewing the project allowance leaves lifetime use intact. Other project and mission limits still apply.
 
@@ -284,9 +562,15 @@ Open **Overview → GitHub changes** to see outstanding changes from your tracke
 
 On a tracked open pull request, choose **Review follow-up** when checks start failing, review feedback changes, or GitHub reports new conflicts or a branch falling behind its base. GitHub’s status alone does not identify conflicting files or the base commit. Inspect the observed change and any related work. **Refresh & draft** rereads the pull request and prepares an editable reference if the revision and feedback still match. Write a goal before assigning. This is a manual check. A newer change can arrive after the refresh. Relay leaves the pull request and tracking baseline untouched.
 
+For a newly failing, non-draft PR, **Review follow-up → Save repair draft** offers a separate one-turn assignment. Choose a non-lead Codex agent with a clean checkout of the exact PR head. Relay needs complete check results with at most 20 unique check IDs. The draft survives a restart and uses a fixed instruction without remote titles, logs or comments. Inspect it in Tracked or on the PR before **Start one-turn repair**. Relay reads GitHub again before charging a turn. A changed head, owner or failure blocks dispatch. If the draft is stale, discard it. Review the result and run the local check yourself. A [tested receipt watch](#watch-a-tested-pull-request) and a tracked draft share one repair per head.
+
 After a task linked to a tracked pull request completes, choose **Refresh checks**. Relay distinguishes the last check it read from a result read after completion and compares the two latest manual observations. It can detect a different base branch name. It does not check for new commits on the same base branch.
 
 ### Running local commands
+
+In **Tools → Files**, choose **Dock files** to keep selected code beside the workspace. Use the divider to resize or move the pane to the opposite side. On a smaller screen, **Open pinned files** shows the same selection above your chat. **Back**, **Close** and Escape return to your draft with the file still pinned. Use **Undock files** to release the pane. Each project keeps its own open file pane for the current session. A layout stores the width and side. It never saves source text or opens a file.
+
+On desktops, **Dock terminal** puts Terminal below the workspace. Drag the upper divider or use Up and Down on it to resize. Press **Shift+Escape** to leave terminal input. Use **Undock terminal** to return to the dialog. Named workspace layouts remember the preferred position and height. Restoring a layout never starts a shell.
 
 In Terminal, select a complete checkout-relative location such as `src/app.ts:42:7` and choose **Open in Files**. It resolves from the terminal’s configured checkout, even after a shell `cd`. Back returns to the shell.
 
@@ -330,7 +614,68 @@ Relay retains exit status, timing, revision, command fingerprint, byte counts an
 
 If the latest check failed or timed out, choose **Prepare repair** to send the original agent a separate assignment. Review its goal and expected result. Relay attaches a summary of that run, leaving out command text, approval and output. Each run can have one repair. It requires your review and disables automatic delegation. The original task still waits for a fresh passing check.
 
+### Verify a final revision
+
+Open a pending result in **Inbox → Result evidence**. If Relay observed the completed Codex attempt finish on a clean, committed branch, choose **Verify final revision**. Review the checkout, commit, command and any npm lifecycle steps. Previewing the command leaves the decision open and runs nothing.
+
+Choose **Run check** to require a pass for this review. The same [local command restrictions](#require-a-check-before-work-starts) apply. While the check runs, wait or choose **Stop check**. If it fails, stops or is interrupted, run a fresh check or choose **Send back** after it finishes. A requested revision gets its own review.
+
+**Accept result** is a separate decision. After a final check starts, Relay requires the latest passing run, rechecks the branch, clean commit and command, and links the run to the acceptance receipt. Earlier starting checks do not count. You can still accept an ordinary report without starting a final check. Its receipt records that no final check was made. Uncommitted changes and recovered replies without a recorded final commit need manual verification. Acceptance never publishes or merges code.
+
+### Deliver a pull request
+
+1. Use a clean feature branch with the latest default branch as an ancestor. Push it separately to the GitHub.com origin. Relay uses the host’s signed-in GitHub CLI. In **Overview → Tested results**, open the accepted receipt and choose **Preview pull request**. Confirm the account, destination, diff, title and body. The title comes from the commit subject. The body names the tested revision. Relay does not upload review transcripts or command output.
+2. **Publish pull request** creates the PR on GitHub and may trigger CI. An existing matching PR opens for review. Choose **Inspect checks and reviews** to see details and track changes. Use **Refresh delivery** for a fresh merge decision.
+3. **Merge pull request** needs a separate approval, a matching head, a non-draft PR with successful checks, an approved review and a clean merge status. Relay rereads the remote before writing. The [GitHub merge request](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request) pins the head SHA. A simultaneous change to the destination or base can still affect the remote operation. Relay checks the actual destination and both merge parents before recording a verified receipt. If confirmation fails, inspect GitHub before retrying. The remote action may have completed.
+
+Previews expire after five minutes and are single use. This workflow supports readable text diffs up to 512 KiB. Integrate and retest any changed revision before creating a new approval. Use branch protection on GitHub for server-side requirements.
+
+### Watch a tested pull request
+
+On a non-draft PR awaiting CI, open **Refresh delivery → Authorize one CI repair**. Inspect the proposed owner, account and exact local command. Only approve a trusted checkout. The command can execute code the agent changes, with local access. Relay polls while the server runs for up to 24 hours. **Stop CI automation** ends the authorization. Stop an active turn or command separately from the task.
+
+One verified failure can start one Codex repair on that PR revision. For a pair, the original builder gets the repair when the completed dependency produced the reviewed commit. Relay checks the repository, branches, signed-in GitHub identity, worker settings and failure again before dispatch. It passes no GitHub logs, job names or comments into the task. Incomplete check lists and ambiguous failures stay unassigned. Changes to the checkout, command, identity or PR can stop automation.
+
+A clean descendant with changed content on the same branch gets one automatic rerun of the approved local check. Inspect the new result in Inbox. Acceptance requires the original check to pass. Push the reviewed revision separately and refresh GitHub for the actual CI result. A second failure needs human attention. The local retest verifies only the selected command.
+
 ## Choose defaults and organize the workspace
+
+### Build a custom component
+
+Try `/ui Build a focus log with a session name, a duration picker, Log and Reset buttons, a running total and a bar chart of the last 10 sessions.` Enter it in the new thread composer, an open thread or **Cmd/Ctrl+K** Quick search. Press **Enter** to open **Settings → Workspace**. A saved personal `/ui` command takes priority in chat. Quick search always opens the workspace designer.
+
+**Generate with Codex** or **Cmd/Ctrl+Enter** uses the Default Codex account. Each turn runs in a temporary read-only thread outside your checkout. Relay sends your prompt, the current design including UI and API source and their tests, excerpts of Relay’s validation rules and a diagram of the workspace when available. The diagram uses measured boxes and colors. It omits text, media and generated components. Keep secrets out of prompts and code. Project data and saved component state stay local during generation.
+
+**Review and repair with Codex** is on by default. A request uses at most three turns total. After local checks, Codex can review the candidate source and a layout diagram of the first changed component rendered with sample data. Check failures or review feedback can trigger a repair. A third-turn repair receives local checks only. Disable this option for single-turn generation. **Preview code** checks manual edits locally.
+
+Codex can write JavaScript to build new tools with their own calculations, forms, filters, clocks, charts and interactions. Components appear under the workspace header or sidebar search, above the first prompt or inside chat. Codex can also restyle the sidebar, header, work views, prompt and chat or add simple panels with existing shortcuts.
+
+- **View workspace** lets you try a preview. **Refine** requests another change. **Component code** lets you inspect and edit the JavaScript. Choose **Preview code** to test edits locally.
+- **Keep design** saves the design across projects in this browser. Each project has its own component data. **Discard** drops preview changes. Changing a component's source or ID starts it with fresh browser data. **Undo design** restores the last saved version and its data. **Reset design** removes the active design. Named layouts and their exports are separate.
+- Relay checks repeated rendering, probes up to eight enabled controls per component, replays generated interaction steps and measures layouts at two widths. The checks simulate built-in actions and run generated API code against fixtures. **Fix with Codex** sends the failed source and diagnostic for another attempt. Runtime errors stop the affected component and offer **Retry**.
+
+Try `/ui Add a button to read the Git diff for README.md and show the changes.` The preview lists [requested capabilities](server/component-contract.mjs). **Keep design** enables requests. Each operation needs a button click followed by **Allow once** in Relay’s own dialog. **Deny** cancels the operation. Preview, automatic tests and background updates cannot authorize actions.
+
+- Read a project text file, inspect filtered Git changes or list open issues and pull requests from the reviewed GitHub origin using the host’s signed-in `gh`. Results are limited to 8,000 serialized characters. Whole-checkout diffs inspect up to 12 changed files and skip renames. Relay filters recognized private content. Check the requested target before sharing. After a read, component state and further edits in that instance stay in memory until it closes.
+- Add a Codex agent, then separately approve an assignment to an existing agent. Adding an agent starts no work. An approved task may run immediately, use provider credits and change the checkout. Undoing a design does not undo project actions.
+
+The [component runtime](src/design/runtime/worker.ts) runs each render in a fresh QuickJS environment in a dedicated browser worker. Relay validates and draws the returned [view tree](src/design/component-view-spec.mjs). Components have no direct DOM, filesystem, shell or network access. They can show shortcuts to existing Relay actions that the user activates. They cannot modify Relay's backend, Settings or approval dialogs. The [project snapshot](src/design/componentData.ts) includes the project name, branch, agent names and roles, task titles and statuses, issue count and flags for stale or truncated data. User interactions save up to 12,000 JSON characters of state per component per project in browser storage. The limit is four components per design and 18,000 characters of source per component.
+
+### Generate a backend API and its controls together
+
+Try `/ui Build a project review counter. Log review should increment a tally on the server that survives a restart.` Or ask for `/ui Show how many recent Git commits have subjects that start with Fix.` Codex can write both the interface and a [new handler](server/component-api.mjs) with typed arguments, requested resources and executable examples. Each definition travels with its component. Relay runs the selected handler on demand in a fresh [QuickJS server worker](server/component-api-worker.mjs) with time, memory and output limits. You can inspect and edit both sources in **Component code**.
+
+Before preview, the host runs the generated handler tests on sample inputs and replays the UI checks against the handler. Tests have no project or database access. **Keep design** makes the tool available. Every real call still requires **Allow once**. The dialog shows the API, arguments, project, resource scope and **Inspect source**. Review what the handler receives before continuing.
+
+- Handlers can compute on typed inputs, read up to four declared project text files (12,000 characters each), inspect the filtered file index or process up to 50 recent Git commit subjects, dates and short hashes. They cannot access arbitrary URLs, run commands, install packages, edit checkout files or change Relay permissions.
+- A storage handler has a private JSON document of up to 32 KiB, scoped by project, component ID and API ID. It cannot also read repository resources. Relay checks revisions and records retries in [SQLite](server/component-api-store.mjs). No credentials should be stored here.
+- API components keep browser form data and results in memory. Server data survives restart, editing the handler, undo and design reset. Reusing the same IDs in that project addresses the same data. Removing the project or resetting the demo clears that project's stored API data.
+
+### Adjust built-in settings
+
+For built-in preferences, try `/ui dark mode, compact spacing, larger chat text, hide Activity`. Review **Local settings** and choose **Apply** to use those changes offline. Unmatched phrases stay in the field. **Undo layout change** reverses the last local prompt in this tab while its settings are still unchanged.
+
+Open **Composer, panels and sidebar links** to set the new thread prompt position in Office and Map, keep its tools expanded, set fonts and corners, choose sidebar links and resize panels. Full-width chat applies when you open a thread. Save the result as a named layout to reuse these choices. The startup page stays local to your preferences.
 
 | Scope | Example |
 | --- | --- |
@@ -350,6 +695,14 @@ Open **Settings → Project → Role effort policy** in a local project. Choose 
 
 Review the account and any reasoning hold before approving delegation or a scheduled mission. You can still queue the work. Running turns keep their original settings. Switching the policy off clears the two role model defaults and restores the usual project and agent preferences for future turns. The policy leaves account bindings and Fast mode unchanged.
 
+### Navigate the workspace
+
+Use **Overview** to see what needs attention, **Inbox** for decisions and **Tasks** for assignments. **More** reveals Messages, Activity and Missions. Relay remembers whether you leave it open on this device. A selected page stays visible when you collapse the list.
+
+Choose **Projects** for the project tree or **Threads** to find conversations across repositories. **Chat** opens a conversation in the main area. The adjacent switch changes the project view between Office, Map and List.
+
+In a fresh Office, the Activity panel starts closed. Use **Toggle activity** to set your own preference. Zoom and connection controls appear with the first agent.
+
 ### Notifications and shortcuts
 
 Under **Settings → Workspace → Notifications**, opt into desktop alerts for live projects while Relay is open. **Only blockers and decisions** skips routine result reviews unless other work depends on them. **Hide details** replaces names and issue text with a generic prompt. The full Inbox stays available. Delivery depends on browser permissions. Duplicate suppression across tabs is best effort in browsers without Web Locks.
@@ -368,7 +721,7 @@ With a desk focused, press **A** to check the current turn and five recent event
 
 Choose **Hide activity sidebar details** to replace names, questions and event text in that sidebar with categories and timestamps. Other views, including the office, full Activity and items you open, still show their details. This browser remembers the preference.
 
-On narrow phones without a header toggle, open **Workspace navigation → Sidebar** next to Activity while in Office or List.
+On narrow phones, open the sidebar and choose **More → Sidebar** next to Activity while in Office or List.
 
 While a turn runs, a desk badge shows the latest reported operation and the total number still open. Open **Agent activity** to see commands, edits, searches, tool calls, message actions and context lookups grouped by category. Times come from observed starts. The display clears when the turn ends or contact is lost. While reconnecting, the workspace shows the last known state and hides live counts until a fresh update arrives.
 
@@ -385,6 +738,20 @@ Use the arrow keys to choose a result and press Enter to open it. If a filter or
 Use **Find in chat** to search the full conversation Relay has loaded, including older pages. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. You can start typing while the history loads. Enter and Shift+Enter move between matches. Long searches open the page around the selected result. Choose **Show full chat** to read across gaps. Escape returns to your previous position. Search looks for the visible proposal goal and skips marked planning output, including drafts inherited by forks. Expand **Original response** to inspect structured draft text. **Find in activity** searches the recent event details Relay has loaded, including collapsed command output.
 
 On the thread’s **Messages** tab, **Jump to pending** brings you to an outstanding exchange even if newer updates have filled the first page. Press Enter to inspect the receipt. Use **Show more messages** for older history.
+
+Choose **Chat** next to **Office** to put the most recent thread in the main pane. You can also choose **Maximize chat** inside an open thread. **Details** reveals the checkout, goal and thread tabs. Choose **Workspace** to return to your project view. Relay remembers your layout choice for the next thread you open.
+
+In **Projects**, a thread takes its title from the current assignment, then the saved goal or most recent non-cancelled assignment. The agent name stays visible. Use **Thread options → Rename thread** for a personal title saved in this browser. **Use automatic title** makes it follow the work again.
+
+Choose **New subthread** in Chat or the agent’s sidebar menu to start an empty conversation under that thread. Check the agent name, role and checkout, then choose **Create subthread**. Choose **Fork thread** to carry over the conversation instead. Expand or collapse branches in **Projects**, or use the links in the thread header to move between parent and child. Archiving a parent leaves its active children accessible.
+
+Choose **Threads** beside **Projects** to see recent activity across repositories. Search by title, parent, agent, project, assignment, branch or account. Filter for **Unread**, **Needs you**, **Working**, **Done**, **Drafts**, **Pinned** or **Hidden**. The bell beside a request opens it directly. Under **Customize threads**, choose the sort order and whether to show the task, checkout or account alongside status. Relay remembers the view, order and detail. Demo threads stay separate.
+
+Press **Cmd/Ctrl+Shift+8** or choose **Next agent needing you** in Quick Open to cycle through chats across repositories. Permissions come first, then open decisions and other work needing attention, including failures and blocked tasks. Each agent appears once per cycle. This opens the chat and leaves requests unanswered. **Cmd/Ctrl+Shift+J** opens a decision directly.
+
+For cleanup, choose **Done → Select finished**. Review the checked rows, uncheck anything you want to keep and choose **Settle**. Selection covers the loaded results and skips pinned threads, unread replies, drafts and outstanding requests. Newly arrived threads stay unselected. Settling hides a thread until new activity. Use **Hidden → Wake** to bring it back sooner.
+
+To reopen a chat after refreshing the tab, choose **Settings → Workspace → Navigation and chat**, leave **On startup** set to **Last project view** and enable **Reopen chats on reload**. Relay stores only identifiers in the tab for this setting. It reopens a single repository chat or both sides of a split if the agents and accounts still match. Closing the chat clears the saved view. Reloading never starts a new turn.
 
 To organize multiple checkouts, set a **Project group** under **Settings → Project**. Enter a name or pick one you already use. Pinned projects stay above groups. Fold a group to see its project count and open issues, or search for its name with **Cmd/Ctrl+K**. Clear the group field to remove a project. Saving only display changes leaves agent defaults untouched. If another tab changed those defaults, **Reload defaults** preserves the unsaved group, label and color.
 
@@ -451,7 +818,7 @@ In **Usage**, select **Turns started** for the breakdown by mission, other tasks
 
 When Codex reports a breakdown, **Usage** shows input and output for the project, including delegated turns. Cached tokens are part of input. Reasoning tokens are part of output. Add only input and output to get the reported total. If only some reports include the details, the panel shows how many tokens the breakdown covers. **Run history** shows the figures for each attempt that has them. [Attribution and upstream source](server/usage/t3code/NOTICE.md) are included with the counter.
 
-Expand **Usage by model** to compare confirmed runs by model and reasoning effort. These are the settings Relay sent at launch. An unspecified model leaves the choice to Codex. Incomplete token totals are marked partial.
+Expand **Usage by model** to compare confirmed runs by model and reasoning effort. These are the settings Relay sent at launch. An unspecified model leaves the choice to Codex. Incomplete token totals are marked partial. The **Inspect … peer message runs** button isolates turns started for agent messages. Attached messages add no separate start. Use the source filters to see retries and user-requested separate turns.
 
 Select **Inspect all runs**, or choose a model or effort count. Filter by the last 24 hours or seven days and sort by reported tokens or start time. Follow a run to its task or message.
 
@@ -460,6 +827,10 @@ A dot on a thread in Office or List means a new agent reply arrived in this brow
 Open **Overview → Since last review** on any project to catch up on finished work, decisions and evidence. **Mark project reviewed** advances a marker in this browser. Open requests stay visible, even when you mute routine updates. The first review shows available history.
 
 **Saved views** keep frequently used filters one click away. For example, open **Messages → Handoffs**, choose the lead under **All agents**, then **Save view**. Open it later from Messages or Quick search to see new matches. Tasks, Inbox and Activity also support saved views.
+
+When another idea comes up while typing, choose **New draft** above the editor. The current draft stays in that chat. Choose **Drafts** to switch back or discard one after confirmation. Each draft keeps its queue position or steering target. If the original turn changed, choose how to send the restored text. Only the active draft is sent. **Threads → Drafts** finds chats with unfinished prompts, including hidden threads, without showing their text in the sidebar.
+
+After a completed reply, Relay can suggest a follow-up in an empty chat editor. Click it or press **Tab** in the editor to insert it, then edit or send as usual. The suggestion comes from a small set of local questions. No extra model call is made. Dismiss it with **×** or turn off **Suggest follow-ups** under **Settings → Workspace → Navigation and chat**.
 
 Unsent chat drafts stay with their thread. Drafts, templates, saved views, shortcuts and visual preferences use browser storage. Clearing site data removes those local choices. Project runtime settings, assignments, history and agent instructions live in SQLite. Relay leaves your CLI configuration unchanged.
 
@@ -473,13 +844,15 @@ When you leave an open peer question in **Inbox** to check another task, you can
 
 ## Git review and isolation
 
+In **Changes**, select lines within one change in a working-tree diff, then choose **Ask agent** in that hunk’s header. With no selection, the whole hunk is used. Choose **Review** or **Explain** to open an editable assignment. Check the quoted before and after lines, the agent and the file scope. Relay rechecks the checkout, HEAD, base, patch and current lines before submission. This action requires a complete diff and a current line to verify. The draft asks the agent to leave files untouched. It does not enforce read-only access.
+
 A shared checkout lets agents see one another’s uncommitted work. Declare file scopes to flag overlapping edits. Scope checks are advisory and commands can change other files.
 
 For independent work, choose **New isolated Git worktree** when adding an agent. The project default also applies to agents created by the lead. Each worktree starts from the project’s committed `HEAD` on a `codex/` branch under `~/.codex/worktrees/<unique-name>/<repo>`. Uncommitted edits stay in the original checkout. Forks share their source checkout. Archiving preserves branches and files.
 
 Open **Changes** and select a checkout. Refresh to see staged, unstaged and untracked files. Text previews combine staged and unstaged changes against that checkout’s `HEAD`. Select **New task** on a file to prepare a scoped review. The viewer is read-only, with up to 500 files and roughly 256 KiB per preview. Compare branches from their merge base or open **Run history** to compare two recorded commits. An exact comparison excludes uncommitted edits. Changes are checkout-wide, so overlapping work can affect the result. Completing a task or accepting a review never merges code.
 
-For an ordinary dependency, task completion and any requested review release the waiting task. Select **Require code** when the next worker needs a committed change. Relay checks the producer’s recorded revisions, ancestry, changed paths and the clean target checkout. A dirty, conflicting or unverifiable result stays on hold. Integrate the commit yourself and use **Recheck**. Cherry-picks and equivalent patches with different commit IDs do not count.
+For an ordinary dependency, task completion and any requested review release the waiting task. Select **Require code** when the next worker needs a committed change. Relay checks the producer’s recorded revisions, ancestry, changed paths and the clean target checkout. A dirty, conflicting or unverifiable result stays on hold. When the target is still at the recorded base, choose **Inspect code prerequisites → Preview integration**. Inspect both branches, revisions, files and the patch. **Approve fast-forward** updates the local receiving checkout and requires a new project check there before work starts. Neither branch may move during review. When the branches diverge, review the proposed merge and any overlapping files. For a text conflict, edit each resolution, choose **Preview resolution** and check the combined diff. **Approve merge** creates a two-parent local commit on the receiving branch and requires a fresh check there. Configure a Git author first. An approved same-file resolution applies only to the reviewed task and commit. Complex history, binary or structural conflicts, filters, private content and oversized edits need external integration and **Recheck**. The editor supports up to 12 conflicting files of 64 KiB each. The automatic path supports up to 200 regular files and 256 KiB of readable changes. Cherry-picks and equivalent patches with different commit IDs do not count.
 
 ## Coordination and recovery
 
@@ -579,7 +952,7 @@ If you close a report while sending or checking an answer, switch to the origina
 
 If **Retry save** appears, new dispatch in that project is on hold. An active Codex turn may still be running. Keep Relay open, check disk space and database access, then retry saving. This saves pending runtime activity before releasing the queue. Acknowledged work stays attached to its original turn. If Codex already received an answer, retrying the save records that answer without sending it again. If you restart while storage is unavailable, changes held only in memory can be lost.
 
-Office and Map connections show the direction and status of each exchange. Pending replies and delivery problems take priority over older completed work. A moving arrow marks a newly confirmed receipt or the first confirmed turn of a delegated task. Queued, blocked and historical connections stay still. Select a shared route to inspect its connections. The same records are available with reduced motion.
+Office and Map connections show the direction and status of each exchange. Pending replies and delivery problems take priority over older completed work. A moving arrow marks a newly confirmed receipt or the first confirmed turn of a delegated task. Queued, blocked and historical connections stay still. Select a shared route to inspect its connections. The same records are available with reduced motion. When both agents receive messages together, two arrows pass on opposite sides of the line.
 
 A **Paused** connection points to a message waiting for the receiving agent’s queue. The question can already say **Acted on** while its reply still says **Sent · Queue paused**. Open the connection to see that reply. The Map inspector shows project and agent pauses separately, including while a turn or approval is active.
 
@@ -603,7 +976,7 @@ In **Office**, use **All connections** to follow one agent’s messages, handoff
 
 Codex can reuse a large project brief and long custom instructions independently on the same thread. This works for teams and for a solo agent working on tasks with different file scopes. Each turn still identifies the current files and guidance. Editing or clearing the agent’s instructions changes what applies on the next turn. Earlier wording may remain in conversation history. A fresh teammate gets the current brief without a copy of anyone else’s conversation.
 
-When one agent handles several file-scoped assignments while teammates are idle, Relay lets Codex reuse the unchanged team roster. Each assignment still identifies the current task, files, context and expected result. [Scripted measurements](PRODUCT.md#file-assignments-on-a-stable-team) show when this reduces repeated input.
+When one agent works alone or with idle teammates on successive file-scoped assignments, Relay lets Codex reuse unchanged instructions, project guidance and team details. Each assignment still identifies the current task, files, context and expected result. [Scripted measurements](PRODUCT.md#file-assignments-on-a-stable-team) show when this reduces repeated input.
 
 A worker can save a finding with a suggested rule using `relay_note`. The finding is shared immediately. Relay keeps the proposed wording out of other agents’ instructions, team summaries and searches. Codex retains the original tool arguments even after a suggestion is declined. Relay blocks forks that would copy those arguments. Choose a reply before the suggestion or start a new agent.
 
@@ -628,7 +1001,7 @@ In **Attention → Catch up**, filter the report by project, agent, category and
 
 Under **Attention → Threads → Project progress**, snooze routine results and findings in **Catch up** for 15 minutes to 24 hours. This timer runs in your browser and does not pause work. Decisions, risks and new messages stay visible.
 
-In a repository with two or more agents, open **New message**, set **From** to **You** and choose **Share team update**. Select 2–50 recipients, write one update and review the names and roles before sending. Relay queues all copies together or leaves every queue unchanged. No agent wakes up for the update. Open any copy to see who received or acted on it. Dismissing one pending copy leaves the others in place.
+In a repository with two or more agents, open **New message**, set **From** to **You** and choose **Share team update**. Select 2–50 recipients, write one update and review the names and roles before sending. Relay queues all copies together or leaves every queue unchanged. No agent wakes up for the update. Open any copy to see who received or acted on it. Dismissing one pending copy leaves the others in place. Use **Choose a saved Map group** to preview the group and add it to your current selection. Resolve unavailable members before adding the group, or select individual recipients instead.
 
 In **Project brief**, choose **Share passage** on a decision or finding. Select exactly what to share and review the receiving agent in another local repository. **Queue for next assignment** sends the excerpt as untrusted reference material. It never starts or steers a turn by itself. The message links back to the source. Changes and withdrawals leave historical copies intact. Dismiss an unsent copy from its receipt to keep it out of the next assignment.
 
@@ -670,6 +1043,8 @@ Turn off **Receive assignments from lead** in agent settings to reserve that age
 
 The lead receives a roster with the assignment. Relay asks it to handle small tasks itself unless you request delegation. For independent work it can send separate `relay_delegate` calls to different existing agents in a single response. Each assignment has its own receipt and can succeed or fail independently. The lead can refresh with `relay_team` when a recipient changes. If the tool supports `rosterOnly: true`, the refresh skips the brief and recent findings while keeping ownership, permissions to delegate and waits.
 
+For solo coding with no pending messages, Relay asks the agent to use the supplied scope, read related files together and report directly. When you ask the lead to delegate a fully specified task, Relay encourages it to assign coupled files together. The engineer can batch related edits and checks. Results return automatically, so the lead can review the diff and run the required tests without polling or sending a second handoff. Separate messages can still need a reply or acknowledgement.
+
 An agent can tell when a teammate’s question has reached your Inbox. In `relay_team`, the question stays **received** and gains `awaitingUser: true` while a verified escalation is open. This also works with `rosterOnly`. The flag identifies the wait without revealing the question or asking the specialist again. A missing flag does not prove the question was answered.
 
 On demand, `relay_team` returns a coordination summary alongside the roster. It shows observed turns, project and workspace capacity waits, unanswered peer questions, pending prerequisites and file conflicts between related assignments. It omits question text, private chats and permission prompts. Each list is capped at 32 entries and the coordination summary at 16 KiB. A missing entry does not guarantee availability.
@@ -682,9 +1057,9 @@ A lead and its delegated worker can run in parallel in separate checkouts or on 
 
 When an assignment depends on another result, Relay identifies the prerequisite, checkout and latest attempt separately from the report. Codex gets the end of each report as untrusted reference material. Long reports can be shortened. Open the original task for the full text. A cancelled child returns its title and status. Use a code prerequisite whenever a reported change must be present in the receiving checkout.
 
-Open **Inspect code prerequisites** on a waiting assignment to check all required commits together. On the producer’s completed task, **Inspect code destinations** shows which receiving checkouts have the work. Look for missing commits, changed files and local edits. Inspection is read-only. After integrating the change yourself, choose **Recheck code** on the waiting task to ask Relay to check again and release eligible work.
+Open **Inspect code prerequisites** on a waiting assignment to check all required commits together. On the producer’s completed task, **Inspect code destinations** shows which receiving checkouts have the work. Look for missing commits, changed files and local edits. Inspection is read-only. For a manual integration, choose **Recheck code** on the waiting task to ask Relay to check again and release eligible work.
 
-Agents with the `relay_lookup` tool can search current project decisions and findings by phrase, including older entries. Each search returns up to five excerpts. A worker can read a longer entry by ID and revision. Results exclude withdrawn decisions, revision history and linked chat text. Planning turns and older tool definitions may lack this lookup. Peer communication stays within a project. A fork inherits its source conversation.
+Agents with the `relay_lookup` tool can search current project decisions and findings by phrase, including older entries. Each search returns up to five excerpts. A decision-only search with exactly one match returns the complete current decision if it fits within 1,920 UTF-16 code units. A worker can read a longer entry by ID and revision. Results exclude withdrawn decisions, revision history and linked chat text. Planning turns and older tool definitions may lack this lookup. Peer communication stays within a project. A fork inherits its source conversation.
 
 In **Activity**, select **Brief lookups** and open a row. In a thread’s **Activity** tab, choose **View receipt**. New receipts show which revisions or excerpts Relay returned, including searches with no matches. A receipt cannot tell you whether the agent used an answer. Use **View current decision** or **View current finding** to compare with the brief.
 
@@ -736,7 +1111,29 @@ Relay uses the [Codex App Server](https://developers.openai.com/codex/app-server
 
 ## Verify
 
+Run `npm run trial:review` for the [first-prompt CLI checks](test/first-task.integration.mjs) and the [full browser trial](test/first-review-host.mjs). The installed Codex CLI uses scripted replies on loopback. The fixture commits a fix in a disposable repository. The browser previews and runs a real regression command, accepts the reviewed commit and checks the saved evidence after restart. A temporary fake GitHub CLI then verifies separate publish and merge actions and the saved delivery receipt. The second path returns a failed PR to the builder and retests it before acceptance. No live provider or remote repository is used.
+
+The [component trial](scripts/live-component.mjs) uses a disposable profile in Chromium and the built Relay host. After `npm run build`, `npm run trial:component -- --live` uses one real Default account turn to generate a focus tracker, click it, verify persistence across reload and reset it. Without the flag it prints usage. The [scripted CLI tests](test/workspace-components-host.mjs) run on loopback without live inference.
+
+The [permission trial](scripts/live-permissions.mjs) uses a temporary Git repository, isolated database and Chromium profile. Run `npm run trial:permissions -- --live` for two prompts with up to six design turns, a real read of public openai/codex issues using the signed-in GitHub CLI, and a paused agent queue. Run `npm run trial:permissions -- --live --dispatch` separately to generate the agent controls and complete one fixed assignment in a temporary repository without a remote. It uses up to three design turns plus one task turn.
+
+Run `npm run trial:api -- --live` after building for a [live generated API trial](scripts/live-api.mjs) with a persistent counter and server restart. Add `--history` to test against a temporary repository with a randomly chosen number of fixes. Each variant uses up to three Default Codex turns. The [production browser test](test/workspace-components-host.mjs) uses scripted model replies to test failure, repair, approval and restart offline.
+
+The [live smoke test](scripts/live-smoke.mjs) is opt-in. `npm run trial:live` prints usage. Adding `-- --live` spends up to four real turns on your signed-in Codex account. It uses temporary pricing fixtures and simulated GitHub responses. The harness validates and commits local JSON edits, checks two acceptances and verifies that a proposed plan stays unlaunched. Run it only when those charges and native session history are acceptable.
+
+Run `npm run trial:soak` for 20 accelerated crashes and restarts using a disposable SQLite database with simulated provider requests. Use `npm run trial:soak -- --cycles 100` for more cycles or `npm run trial:soak -- --cycles 144 --interval-ms 600000` for roughly a day. Only the harness's own child processes are interrupted.
+
+Run `npm run trial:first-goal -- --rehearse` to exercise all three first-prompt modes. Omit `--rehearse` for a timed human pair exercise. For solo or lead, use `--mode=solo` or `--mode=lead` after `--`. Inference is scripted in all three. Use [the paired comparison tool](PRODUCT.md#ten-task-live-comparison) to record real tasks separately.
+
 `npm run trial:efficiency` compares [completed tasks and request sizes](PRODUCT.md#efficiency-per-correct-result) against direct Codex. Run it with the installed CLI. The trials use a local scripted endpoint. They count helper work and native tool calls. The same subtotal task runs in direct Codex, solo Relay and two delegation scenarios with the same helpers. See the [24-batch comparison](PRODUCT.md#efficiency-per-correct-result) to measure long sessions with and without explicit compaction. Actual tokens and cost remain unknown. For small tasks, start with one agent. On simple solo assignments, Relay keeps the exact goal in the message and lets Codex reuse unchanged instructions. File scopes and team assignments keep the full ownership list. Under **Automatic delegation**, choose **Off** to keep a lead working solo. The [ten-agent comparison](test/efficiency-ten.integration.mjs) checks one file result and a follow-up per thread across three projects. It runs sequentially to isolate request sizes. Use `npm run trial:core` for concurrent capacity.
+
+Run `node scripts/live-memory.mjs --live` for a [live memory and token comparison](PRODUCT.md#live-project-memory-comparison). This spends up to seven real Codex turns per version using synthetic data, temporary read-only threads and disposable projects. Append `shipping` or `retention` for one decision lookup, or `scope` for five successive file assignments. Compare the same cases across versions using the same model and effort. The script checks answers and reconciles per-attempt usage with worker totals.
+
+Run `node scripts/live-coding.mjs --live solo` for a [live coding trial](PRODUCT.md#live-coding-and-delegation-comparison) that spends one real Codex turn on a disposable copy of a Relay module. Use `delegated` for up to three turns including lead review. Use `delegated-retry` to repeat with a compatibility clarification in a fresh checkout. Include failed attempts when comparing usage. Run `node --test test/coding-cases.test.mjs` to check the grader offline.
+
+For the [multi-file comparison](PRODUCT.md#repeated-live-delegation-trials), use `node scripts/live-coding.mjs --live usage-delegated` for message receipt timing or `files-delegated` for compact search. Each run uses up to three real Codex turns. Use `usage-solo` or `files-solo` for the same work in one turn without lead review. Run `node scripts/multifile/report.mjs` to audit the recorded results offline.
+
+`npm run trial:map` builds Relay and runs the [first connection trial](PRODUCT.md#first-connection-trial) from opening a disposable repository through three-agent setup, an automatic message, acknowledgement and restart. It uses Playwright Chromium and the installed CLI with scripted local model responses. It also covers split chats, a paired mission and [following a question and reply](test/sequence-host.mjs) through a file handoff.
 
 `npm run trial:core` repeats the [coordination and responsiveness baseline](PRODUCT.md#coordination-and-responsiveness-baseline). It uses the installed Codex CLI with scripted responses, disposable Git repositories and local Chromium. The payment repair scenario uses simulated accounts, real Git checkouts and a local test command. It records the original failure, a reviewed transfer and the final revision. The [decision comparison](test/context-pin.integration.mjs) runs the same shipment calculation with a required revision or a lookup. Each scenario prints JSON alongside its test results. Run this separately from busy test suites for comparable timing. The [mission history check](test/mission-history.mjs) exercises a keyboard shortcut and verifies the draft while rendering up to 5,000 linked messages in offline Chromium.
 
