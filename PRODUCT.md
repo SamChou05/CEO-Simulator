@@ -2,14 +2,14 @@
 
 **Tell Relay how you work. Ask for changes as your needs evolve. Keep the work you’ve already done.**
 
-Start with people who prepare recurring deliverables across clients, projects or teams. A consultant should be able to turn Friday notes into a client update, review it, keep it and come back next Friday without rebuilding a prompt. The same flow should work for someone organizing a volunteer group. A repository, an agent hierarchy and a model connection should all be optional for getting started.
+Relay is an AI workspace for anyone. A consultant can turn Friday notes into a client update. A volunteer can organize a neighborhood event. A developer can work with coding agents on a patch, review it and prepare release notes. Lead with the work people want to do. Let them start without a repository, an agent hierarchy or a model connection.
 
 ## What gets priority
 
 1. Make the first useful result easy. Offer a working example, a blank setup and a reviewed AI proposal. Keep the user's writing editable throughout.
 2. Make the second use better. Let people change a routine or redesign the whole workspace by asking. Show where existing answers will go before applying a change. Keep earlier designs, drafts and saved records separate so someone can undo a redesign without undoing their work. Never send other clients' records along with a request.
 3. Expand based on observed repetition. Watch what people copy in and out before choosing the next connection or scheduled action. Keep data sharing and external writes explicit.
-4. Keep coding available as a specialist workspace. Maintain existing models, approval boundaries and recovery. Give new investment to capabilities that also help people doing everyday work.
+4. Support software development end to end. Make repository work, agent coordination, testing, review and delivery easy to reach. Test workspace changes with real development workflows alongside writing, research and planning.
 
 ### Repeat-use trial
 

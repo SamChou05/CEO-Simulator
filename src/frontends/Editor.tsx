@@ -8,6 +8,7 @@ import type { Frontend } from './protocol'
 import type { FrontendTurn } from './useFrontend'
 import { editablePreview, type DesignDraft, type DraftCode } from './designDraft'
 import { preflight } from './runtime'
+import FieldDrafts from './FieldDrafts'
 import './frontend.css'
 
 export type EditorProps = {
@@ -18,7 +19,7 @@ export type EditorProps = {
 }
 export default function Editor(props: EditorProps) {
   const context = useDesign()!
-  return <WorkspaceEditor key={context.space ?? 'coding'} context={context} {...props} />
+  return <WorkspaceEditor key={context.frontend.draftScope} context={context} {...props} />
 }
 
 function WorkspaceEditor({
@@ -34,7 +35,7 @@ function WorkspaceEditor({
   const personal = space?.startsWith('custom-')
   const selection = useDesignAccount(space ?? 'coding', accounts)
   const [text, write, unsaved] = useSession(
-    'relay:frontend-prompt:' + (space ?? 'coding'),
+    'relay:frontend-prompt:' + f.draftScope,
     '',
     (value) => typeof value === 'string' && value.length <= 4000,
   )
@@ -218,6 +219,7 @@ function WorkspaceEditor({
   }
   return (
     <section className="workspace-prompt front-editor" aria-label="Build a full workspace">
+      {!space && !text && <LegacyPrompt recover={writePrompt} />}
       {unsaved && <p role="status">This prompt is only available until you reload.</p>}
       {design.temporary && (
         <p role="status">Browser storage is unavailable. This design draft may not survive a reload.</p>
@@ -297,11 +299,8 @@ function WorkspaceEditor({
             ? 'Codex receives your request and the app code. Saved records stay in Relay.'
             : 'Codex receives this request, the latest source and API definitions. Saved API records stay in Relay.')}
       </p>
-      <p>
-        {personal
-          ? 'App field drafts stay in this browser. Other temporary state can reset.'
-          : 'Unsaved inputs and interactive state reset when the frontend changes or reloads.'}
-      </p>
+      <p>App field drafts stay in this browser. Other temporary state can reset.</p>
+      {!space && !f.active && <FieldDrafts key={f.draftScope} space={f.draftScope} />}
       {f.storageChanges.needsConsent && <p>Review the storage changes in the preview before keeping it.</p>}
       {design.code?.pending && f.preview && (
         <p>The preview shows the last checked version. Preview TSX to try your latest edits.</p>
@@ -465,5 +464,32 @@ function ConversationTurn({ turn }: { turn: FrontendTurn }) {
         <strong>Codex</strong> {turn.change}
       </p>
     </div>
+  )
+}
+
+// Old versions saved a single unsent Coding request without a project ID.
+// Let its author claim it explicitly instead of displaying it in every project.
+function LegacyPrompt({ recover }: { recover: (text: string) => void }) {
+  const scope = useDesign()!.frontend.draftScope
+  const [old, clear] = useSession(
+    'relay:frontend-prompt:coding',
+    '',
+    (v) => typeof v === 'string' && v.length <= 4000,
+  )
+  if (!old) return null
+  return (
+    <button
+      className="btn"
+      type="button"
+      onClick={() => {
+        recover(old)
+        // Keep the original if session storage is full.
+        try {
+          if (sessionStorage.getItem('relay:frontend-prompt:' + scope) === JSON.stringify(old)) clear('')
+        } catch {}
+      }}
+    >
+      Recover earlier unassigned Coding prompt
+    </button>
   )
 }

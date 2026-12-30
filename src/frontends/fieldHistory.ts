@@ -1,0 +1,148 @@
+// Only user-edited controls enter this history. Never persist the guest tree,
+// handler responses or events that could invoke an action.
+import { useEffect, useState } from 'react'
+import { deleteDraft, getDraft, listDrafts, writeDraft, type AppDraft, type DraftField } from './draftStore'
+import type { DraftControl } from './draftFields'
+
+const temporary = new Map<string, Map<string, AppDraft>>()
+const changes = new EventTarget()
+
+export function localHistory(space: string) {
+  const fallback = temporary.get(space)
+  const drafts = listDrafts(space).filter((d) => !fallback?.has(d.id))
+  if (fallback?.size) drafts.push(...fallback.values())
+  return drafts.sort((a, b) => b.updated - a.updated)
+}
+
+export function onlyInMemory(space: string, id: string) {
+  return !!temporary.get(space)?.has(id)
+}
+
+function refresh(space: string, draft?: AppDraft) {
+  changes.dispatchEvent(new CustomEvent(space, { detail: draft }))
+}
+
+export function useFieldHistory(space: string) {
+  const [history, setHistory] = useState(() => localHistory(space))
+  useEffect(() => {
+    const update = (event?: Event) => {
+      if (
+        event instanceof StorageEvent &&
+        event.key &&
+        !event.key.startsWith('relay:frontend-draft:1:' + space + ':')
+      )
+        return
+      const draft = event instanceof CustomEvent ? (event.detail as AppDraft) : undefined
+      if (draft) setHistory((old) => [draft, ...old.filter((d) => d.id !== draft.id)])
+      else setHistory(localHistory(space))
+    }
+    changes.addEventListener(space, update)
+    window.addEventListener('storage', update)
+    update()
+    return () => {
+      changes.removeEventListener(space, update)
+      window.removeEventListener('storage', update)
+    }
+  }, [space])
+  return history
+}
+
+export function removeDraft(space: string, draft: AppDraft) {
+  const fallback = temporary.get(space)
+  if (fallback?.has(draft.id)) {
+    if (fallback.get(draft.id) !== draft) return false
+    const prior = getDraft(space, draft.id)
+    if (prior && !deleteDraft(space, prior)) return false
+    fallback.delete(draft.id)
+  } else if (!deleteDraft(space, draft)) return false
+  refresh(space)
+  return true
+}
+
+// A new canvas (including another window) starts a separate draft. After a
+// button action, a reused input can represent a different record entirely.
+export function fieldRecorder(space: string, app: string) {
+  let current: AppDraft | undefined
+  let lastUpdate = 0
+  let pending: AppDraft[] = []
+  function separate() {
+    current = undefined
+    pending = []
+  }
+  function record(
+    control: DraftControl,
+    value: string,
+    checked: boolean | undefined,
+    preview: boolean,
+    stamp: number,
+  ) {
+    if (current && !onlyInMemory(space, current.id) && !getDraft(space, current.id)) separate()
+    const { key, label, kind } = control
+    const field: DraftField = {
+      key,
+      label,
+      kind,
+      value,
+      ...(kind === 'checkbox' ? { checked: !!checked } : {}),
+    }
+    // A picker can switch between records that use the exact same form.
+    // Keep the old copy and carry only unchanged edits into the new one.
+    const switching = kind === 'select' || kind === 'checkbox'
+    const prior = switching ? current : undefined
+    if (prior) {
+      // Several controls may be edited before the worker answers the first.
+      pending.push(prior)
+      current = undefined
+    }
+    const fields = current?.fields.slice() ?? []
+    const index = fields.findIndex((f) => f.key === key)
+    if (index === -1) fields.push(field)
+    else fields[index] = field
+    const draft: AppDraft = {
+      app,
+      id: current?.id ?? crypto.randomUUID(),
+      updated: Math.max(Date.now(), lastUpdate + 1),
+      stamp,
+      preview,
+      fields,
+    }
+    persist(draft)
+    if (!prior) return
+    return (controls: DraftControl[]) => {
+      if (current?.id !== draft.id || !available(current)) return
+      const candidates = new Map<string, DraftField>()
+      for (const previous of pending)
+        if (available(previous)) {
+          for (const field of previous.fields) candidates.set(field.key, field)
+        }
+      pending = []
+      for (const field of current.fields) candidates.delete(field.key)
+      const retained = [...candidates.values()].filter((old) => {
+        const result = controls.find((c) => c.key === old.key && c.kind === old.kind)
+        return (
+          result && (old.kind === 'checkbox' ? old.checked === result.checked : old.value === result.value)
+        )
+      })
+      if (retained.length)
+        persist({
+          ...current,
+          updated: Math.max(Date.now(), lastUpdate + 1),
+          fields: [...retained, ...current.fields],
+        })
+    }
+  }
+  function available(draft: AppDraft) {
+    return onlyInMemory(space, draft.id) || !!getDraft(space, draft.id)
+  }
+  function persist(draft: AppDraft) {
+    lastUpdate = draft.updated
+    current = draft
+    if (writeDraft(space, draft)) temporary.get(space)?.delete(draft.id)
+    else {
+      if (!temporary.has(space)) temporary.set(space, new Map())
+      temporary.get(space)!.set(draft.id, draft)
+    }
+    refresh(space, draft)
+  }
+  return { record, separate }
+}

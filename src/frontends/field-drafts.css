@@ -1,0 +1,104 @@
+.field-history,
+.field-dialog header,
+.field-dialog footer {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.field-history {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.front-surface .field-history span[role] {
+  padding: 0;
+}
+.field-history span[role='alert'] {
+  color: light-dark(#a52e27, #fdaba3);
+}
+.field-dialog {
+  background: var(--surface);
+  color: var(--ink);
+  width: min(620px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: clamp(14px, 4vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 18px 70px #11132630;
+  font-size: 13px;
+  line-height: 1.5;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.field-dialog::backdrop {
+  background: #18194155;
+}
+.field-dialog header,
+.field-dialog footer {
+  justify-content: space-between;
+}
+.field-dialog h2 {
+  font-size: 19px;
+  letter-spacing: -0.4px;
+  margin: 0;
+}
+.field-dialog label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.field-dialog select {
+  flex: 1 1 170px;
+  min-width: 0;
+  max-width: 100%;
+}
+.field-dialog p,
+.field-dialog small {
+  color: var(--secondary);
+  font-size: 13px;
+}
+.field-dialog .field-list {
+  margin: 14px 0;
+  max-height: 43dvh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 13px;
+  gap: 8px;
+  align-items: center;
+}
+.field-row + .field-row {
+  border-top: 1px solid var(--line);
+}
+.field-row pre,
+.field-row small,
+.field-row label {
+  grid-column: 1/-1;
+}
+.field-row pre {
+  margin: 0;
+  border-radius: 7px;
+  background: var(--bg);
+  padding: 10px;
+  font: inherit;
+  white-space: pre-wrap;
+  max-height: 9em;
+  overflow: auto;
+  user-select: text;
+}
+.field-dialog footer small {
+  flex: 1 1 200px;
+}
+.field-remove {
+  color: var(--secondary);
+  font-size: 12px;
+  text-decoration: underline;
+  padding: 10px 0;
+}

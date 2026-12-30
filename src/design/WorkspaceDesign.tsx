@@ -60,8 +60,8 @@ function read(raw: string, space?: string): Stored {
 }
 
 type Status = 'pending' | 'error'
-export function useWorkspaceDesign(space?: string) {
-  const frontend = useFrontend(space)
+export function useWorkspaceDesign(space?: string, projectId?: string) {
+  const frontend = useFrontend(space, projectId)
   const storage = 'relay:interface:v1' + (space === undefined ? '' : ':' + space)
   const local = useLocalText(storage)
   const saved = useMemo(() => read(local.text, space), [local.text, space])

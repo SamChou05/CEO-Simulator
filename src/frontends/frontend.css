@@ -47,6 +47,7 @@
 .desk-stage .front-surface {
   min-height: clamp(370px, 72dvh, 1000px);
 }
+.front-previous-canvas,
 .front-canvas {
   contain: strict;
   flex: 1;

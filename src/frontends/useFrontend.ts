@@ -83,20 +83,24 @@ function compareStores(current?: Frontend, next?: Frontend) {
   return { disconnected, changed, needsConsent: !!(disconnected.length || changed.length) }
 }
 
-export function useFrontend(space?: string) {
-  const storage = 'relay:frontend:1:' + (space ?? 'coding')
-  const stored = useLocalText(storage)
+export function useFrontend(space?: string, projectId?: string) {
+  // Installed Coding designs are shared. Unfinished work belongs to one project.
+  const libraryKey = 'relay:frontend:1:' + (space ?? 'coding')
+  const storage = space ?? (projectId ? 'coding:' + projectId : 'coding')
+  const stored = useLocalText(libraryKey)
   const saved = useMemo(() => read(stored.text, space), [stored.text, space])
-  const design = useDesignDraft(space)
+  const design = useDesignDraft(storage)
   const [proposal, setProposal] = useState<Preview>()
   const latest = useRef<Preview | undefined>(undefined)
   const scope = useRef<string | undefined>(storage)
   useLayoutEffect(() => {
     scope.current = storage
+    if (latest.current?.storage !== storage) latest.current = undefined
     return () => {
       scope.current = undefined
     }
   }, [storage])
+  if (proposal && proposal.storage !== storage) setProposal(undefined)
   const preview = proposal?.storage === storage ? proposal : undefined
   const [error, warn] = useState('')
   const stale = !!preview && preview.original !== stored.text
@@ -115,7 +119,7 @@ export function useFrontend(space?: string) {
       scope.current !== storage ||
       latestPreview() !== preview ||
       stale ||
-      readLocalText(storage) !== stored.text
+      readLocalText(libraryKey) !== stored.text
     )
       throw Error(conflict)
   }
@@ -154,6 +158,7 @@ export function useFrontend(space?: string) {
     return true
   }
   return {
+    draftScope: storage,
     current,
     preview,
     stale,

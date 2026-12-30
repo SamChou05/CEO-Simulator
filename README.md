@@ -1,6 +1,6 @@
 # Relay
 
-Describe a workspace to Relay, try it, then ask for changes as your work evolves. [Start with a routine or a custom app](#create-a-personal-workspace) for a client update, meeting follow-up or dashboard. [Switch workspaces](#switch-workspaces) for coding, content planning and operations.
+Tell Relay what you want to do. Build a workspace for [client updates, research or release notes](#create-a-personal-workspace), [write and review software with coding agents](#work-in-a-repository), or [plan content and manage operations](#switch-workspaces). Ask Relay to change the workspace as your work evolves.
 
 [Start from one prompt](#work-in-a-repository) · [Verify a final revision](#verify-a-final-revision) · [Deliver a pull request](#deliver-a-pull-request) · [Pair a phone](#pair-a-phone) · [Try a simulated handoff](#try-the-demo) · [Connect agents](#connect-agents-on-the-map) · [Draw a workflow](#draw-a-workflow) · [Route future results](#route-future-results) · [Watch conversations](#follow-an-exchange) · [Customize the Map](#customize-the-map) · [Save a layout](#save-a-layout) · [Roadmap](ROADMAP.md)
 
@@ -167,12 +167,12 @@ Open **Overview** to jump to the decision with the most waiting tasks. Expand **
 
 Open **Today** from the workspace switcher. If you have no projects, **Personal workspaces** in the Coding sidebar also takes you there. Once you have a routine, choose **New routine** on Today to make another.
 
-1. Choose **Client update**, **Meeting follow-up**, **Research brief** or **Start from scratch**. For a custom suggestion, describe the task and choose **Suggest a setup**. For example, “Every Monday I turn garden notes into a short volunteer bulletin. Keep event codes intact.”
+1. Choose **Client update**, **Meeting follow-up**, **Research brief**, **Release notes** or **Start from scratch**. Choose **Software project** to go directly to Coding. For a custom suggestion, describe the task and choose **Suggest a setup**. For example, “Every Monday I turn garden notes into a short volunteer bulletin. Keep event codes intact.”
 2. Edit the name, one to six fields and draft instructions. Choose **Create workspace**. Pick a different name to keep separate histories for two clients.
 3. Fill in the fields. Write a title and output yourself or choose **Draft with Codex**. Review the suggestion and choose **Use draft** to bring it into the editor. You can edit it before saving.
 4. **Save entry** adds a snapshot to history. Use **Copy output** for another app and **Clear for next** to start again. Reopen an entry to reuse it. Saving an edited result adds a new entry. At 100 entries, remove an old one to make room.
 
-Names appear across this Relay installation. Definitions and history live in its SQLite database. In-progress edits use tab storage when available. Removing a history entry does not erase a copy in the editor. Reload to see another window’s history changes. The existing Content and Operations transfers do not include routine history.
+Names appear across this Relay installation. Definitions and history live in its SQLite database. In-progress entries use tab storage and a separate recovery copy in this browser when available. After closing a tab, open the same routine and choose **Draft recovery → Review draft → Reopen draft**. Another tab’s work stays separate. **Clear for next** removes the active recovery copy. Removing a history entry does not erase a copy in the editor. Reload to see another window’s history changes. The existing Content and Operations transfers do not include routine history.
 
 Setup sends only the description to the selected Codex account when requested. Drafting sends the routine definition and current field values. Each request uses a separate read-only conversation without tools or a repository. History stays out of those requests. Relay never sends the finished message to recipients.
 
@@ -180,15 +180,21 @@ Setup sends only the description to the selected Codex account when requested. D
 
 In a routine choose **Talk to Relay**. Try “Put progress first, rename it Highlights, add a budget field and stack the sections.” Review the field matches, correct a source or ask a follow-up. **Apply changes** saves a new setup. Relay sends the setup, your request and the pending proposal to Codex. Draft values and entries stay local.
 
-Saved entries retain their original labels. Values removed from the current draft appear under **Retired inputs**. Open **Setup history**, review an earlier version and choose **Restore setup** to bring the original fields back. Restoring a setup adds a version and leaves entries alone. If another tab changed the setup, reload to see the latest version. Save important work before closing a tab.
+Saved entries retain their original labels. Values removed from the current draft appear under **Retired inputs**. Open **Setup history**, review an earlier version and choose **Restore setup** to bring the original fields back. Restoring a setup adds a version and leaves entries alone. If another tab changed the setup, reload to see the latest version. Save important work as an entry before clearing browser storage.
 
 For a custom app, choose **Today → Custom app** or **New custom app**. You can also choose **Talk to Relay → Full workspace** inside a routine. Describe a dashboard or interactive tool, then choose **Build preview**. Ask for refinements, try the preview and choose **Use this app**. A dashboard can request permission to read up to 100 saved titles, dates and setup versions from this routine. That permission excludes inputs, drafts and output. **Use built-in view** returns to the routine.
 
-Save work inside your custom app before replacing it or reloading. Discarding a preview returns to the current app. Installing one resets temporary interactions. **Edit app → App history** can restore up to five previous designs in this browser. If a change affects how the app stores data, review the warning before installing it.
+Installing a preview keeps it running with your edits intact. Discarding it returns to the current app. If you replace a running app, **Previous session** lets you copy work such as an unsaved list with external actions disabled. That session ends when you leave the app, reload or install another design. **Edit app → App history** can restore up to five previous designs in this browser. If a change affects how the app stores data, review the warning before installing it.
+
+### Recover unfinished work
+
+- **Field drafts** keeps edits to generated app inputs in this browser, separately for each workspace or Coding project. Open it after a redesign or restart. Review suggested matches for empty fields, choose a new destination for a renamed field, or copy a removed value. **Restore fields** passes only your selection to the open app. It leaves the original draft available and never clicks app buttons. Some fields only support copying.
+- Browser copies can contain private text and can remain after submitting a form. Use **Remove this draft** to delete a copy. Clearing site data removes these copies. If storage fills up or a field exceeds 131,072 UTF-16 code units, copy the edits before leaving the tab. Temporary app state created by buttons has no general backup after reload.
+- For an unfinished design, reopen **Full workspace** in the same tab after a reload and choose **Resume design draft**. Review the code if the installed design changed. Unsent design requests, code and previews use tab storage. Coding projects share an installed design, with separate drafts for each project.
 
 To undo a saved data change, use **Recover app data** in the routine’s full workspace designer or **Workspace tools → App data** in a standalone app. Compare the current and earlier data, then restore the version you want. Relay keeps up to ten previous values per tool and storage API in local SQLite, including the value displaced by a restore. This history cannot recover a deleted database or unsaved app inputs.
 
-After building, run `node --test test/routines-host.mjs test/reshape-host.mjs` for offline walkthroughs. The optional `node scripts/live-routines.mjs --live` and `node scripts/live-reshape.mjs --live` each use two real Default Codex turns in a temporary installation with synthetic data. Add `--dashboard` to the second command to generate a dashboard with up to three additional requests.
+After building, run `node --test test/routines-host.mjs test/reshape-host.mjs test/field-drafts-host.mjs` for offline walkthroughs. The optional `node scripts/live-routines.mjs --live` and `node scripts/live-reshape.mjs --live` each use two real Default Codex turns in a temporary installation with synthetic data. Add `--dashboard` to the second command to generate a dashboard with up to three additional requests.
 
 ## Switch workspaces
 

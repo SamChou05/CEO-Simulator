@@ -1,19 +1,19 @@
 # Relay roadmap
 
-**Can someone turn a recurring task into a personal workspace and choose to use it again next week?**
+**Can someone describe their work, from writing a brief to shipping software, and keep working as Relay changes the workspace?**
 
 ## Next release priorities
 
 | Order | Outcome | Next proof |
 | --- | --- | --- |
-| 1 · P0 | **A useful workspace before any technical setup.** Start in [Today](README.md#create-a-personal-workspace), choose an example or describe a task, review the fields, and keep a first result. | The [offline browser trial](test/routines-host.mjs) and [live Codex trial](scripts/live-routines.mjs) cover the flow. Observe first use on a clean install with people outside software development. |
+| 1 · P0 | **A useful workspace before any technical setup.** Start in [Today](README.md#create-a-personal-workspace), choose an example or describe a task, review the fields, and keep a first result. | The [offline browser trial](test/routines-host.mjs) and [live Codex trial](scripts/live-routines.mjs) cover the flow. Observe first use on a clean install with people across roles, including software developers. |
 | 2 · P0 | **Repeated use with real deliverables.** Keep separate workspaces and history across sessions. | Run the [repeat-use trial](PRODUCT.md#repeat-use-trial). Measure return, time, quality and disclosure expectations. |
-| 3 · P1 | **Make recovery understandable.** People can revise routines, preview complete apps and restore saved app data. | Observe someone changing a real workspace, correcting a field match and recovering a previous value without help. Check whether they can distinguish setup history from data history. |
+| 3 · P1 | **Make recovery understandable.** People can revise routines, preview apps and recover [unfinished work](README.md#recover-unfinished-work) separately from saved app data. | Observe someone changing a real workspace, correcting a field match and recovering a previous value without help. Check whether they can distinguish setup history from data history. |
 | 4 · P1 | **Reduce repeated copying.** Choose a file or app connection based on observed work. | Demonstrate explicit source selection, a preview of what leaves the device and recovery when the source is unavailable. |
 
-## Coding maintenance and existing trials
+## Software development and existing trials
 
-The following priorities are local to Coding. Preserve access to agents and supported model connections. New coding-only expansion is secondary to the personal workspace milestones above.
+Support development from a repository task through tested delivery. Include coding projects in workspace creation and recovery trials. Keep agents, model choice and approval controls accessible alongside other workflows.
 
 A developer should be able to give one goal, leave the team working, then return to one decision backed by a diff, the test result for the exact revision and the remaining risks. Keep Office and Map useful for tracing a handoff or finding a blocker. A one-off job should take no team setup.
 
@@ -207,6 +207,8 @@ When you return, the team map shows which agents are waiting on one decision.
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
 ## What has shipped
+
+**Unfinished work across workspace changes.** [Offline Chromium with scripted designs](test/field-drafts-host.mjs) covers live preview installation, access to the previous session, renamed and removed fields, concurrent tabs, restart, Coding drafts, and moving between release notes and a software project. [Matching tests](test/frontend-draft-fields.test.mjs) and [browser storage tests](test/frontend-draft-store.test.mjs) cover incompatible controls, scope and quota. [Design recovery](test/frontend-design-draft.test.mjs) checks same-tab reload and stale changes. [Routine recovery](test/routine-workbench-browser.test.mjs) checks browser restart. Unaided participant recovery remains open.
 
 **Conversational workspace changes.** A [live Codex trial](scripts/live-reshape.mjs) built a dashboard, loaded a synthetic report title with approval and returned to the draft. Two follow-up turns revised the routine. Restoring the earlier setup after restart recovered the removed draft values. [Offline Chromium](test/reshape-host.mjs) exercised historical labels, a stale tab, a dashboard with approved summary access, discarded previews and data recovery. [Scripted full workspace revisions](test/frontend-conversation.test.mjs) check consent when storage changes. [SQLite recovery tests](test/desk-recovery.test.mjs) cover backup limits, conflicts and restoring a displaced value.
 

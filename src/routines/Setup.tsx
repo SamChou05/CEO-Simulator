@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, BookOpen, BriefcaseBusiness, MessagesSquare, Plus, Sparkles, X } from 'lucide-react'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  BriefcaseBusiness,
+  GitPullRequest,
+  MessagesSquare,
+  Plus,
+  Sparkles,
+  X,
+} from 'lucide-react'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { deskRequest, useSession } from '../desks/data'
 import type { CustomId } from '../desks/types'
@@ -38,6 +48,16 @@ const starters = [
       fields: ['Research question', 'Source excerpts and links', 'Audience'],
       instructions:
         'Answer the question for the intended audience. Attribute each finding to a supplied source. Highlight disagreements, gaps in the evidence and what to investigate next.',
+    },
+  },
+  {
+    icon: GitPullRequest,
+    note: 'Explain what shipped and who needs to act.',
+    plan: {
+      name: 'Release notes',
+      fields: ['Version and audience', 'Changes shipped', 'Upgrade steps', 'Known issues'],
+      instructions:
+        'Write concise release notes for the stated audience. Group related changes by user impact. Preserve version numbers, commands and issue references exactly. Highlight breaking changes and upgrade steps first. Mention known issues and workarounds only when supplied. Never invent a fix, test result or release date.',
     },
   },
 ]
@@ -271,6 +291,14 @@ export function RoutineSetup({
                 onClick={() => update({ prompt, appName: appName ?? '' })}
               >
                 Custom app
+              </button>
+              <button
+                className="setup-coding"
+                type="button"
+                disabled={!!busy}
+                onClick={() => select('coding')}
+              >
+                Software project <ArrowUpRight size={14} />
               </button>
             </div>
             {app ? (

@@ -1,6 +1,6 @@
 # Relay agent management checklist
 
-Prioritize [personal workspaces](ROADMAP.md#next-release-priorities). Keep the existing coding integrations usable. The coding checklist below tracks that work separately.
+Build [workspaces for everyone](ROADMAP.md#next-release-priorities). Verify the experience for software developers as well as people writing, researching and organizing work.
 
 ## Personal workspaces
 
@@ -10,9 +10,10 @@ Prioritize [personal workspaces](ROADMAP.md#next-release-priorities). Keep the e
 - [ ] **Validate repeat use.** Run the [participant trial](PRODUCT.md#repeat-use-trial), including first use without a developer. Check whether setup makes sense and whether people return independently.
 - [x] **Support changes to saved setups.** [Versioned storage](test/routine-store.test.mjs) and [offline Chromium](test/reshape-host.mjs) preserve original labels and separate drafts across a stale save, reload and restore. [Two live Codex turns](scripts/live-reshape.mjs) revised and refined a routine with synthetic data.
 - [x] **Review app changes and recover saved data.** A [live dashboard](scripts/live-reshape.mjs) displayed a saved title after approval. The [summary handler test](test/workspace-design.test.mjs) checks isolation and private text filtering. [Scripted conversations](test/frontend-conversation.test.mjs) cover storage warnings. [Offline Chromium](test/reshape-host.mjs) and [SQLite tests](test/desk-recovery.test.mjs) cover returning to a live form and restoring earlier data independently of the design.
-- [ ] **Observe unaided recovery.** Ask a participant to restore a previous setup and separately undo an app data change. Use participant evidence to prioritize additional connections.
+- [x] **Protect unfinished work during a redesign.** [Offline browser tests](test/field-drafts-host.mjs) check preview installation, field recovery across replacement, separate tabs, failed changes, and Coding project drafts. [Design drafts](test/frontend-design-draft.test.mjs) survive same-tab reload. [Routine drafts](test/routine-workbench-browser.test.mjs) survive browser restart. Button-driven state in the previous session is temporary.
+- [ ] **Observe unaided recovery.** Ask a participant to match a renamed field, retrieve a removed value, restore a previous setup and separately undo an app data change. Use participant evidence to prioritize additional connections.
 
-## Coding maintenance
+## Software development
 
 Preserve account recovery and the [payment repair trial](#end-to-end-trial). Link evidence for each pass condition and distinguish simulations, scripted CLI runs and live provider use.
 

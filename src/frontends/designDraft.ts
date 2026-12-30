@@ -48,6 +48,7 @@ export function useDesignDraft(space?: string) {
   const key = space && space !== 'coding' ? 'relay:frontend-design-draft:v1:' + space : undefined
   const [state, set] = useState(() => read(key))
   const current = state.key === key ? state : read(key)
+  if (state.key !== key) set(current)
 
   function write(draft?: DesignDraft, paused = false) {
     if (!key) return

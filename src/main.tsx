@@ -179,7 +179,6 @@ function App() {
     if (next !== 'coding') markVisited(true)
   }
   const ui = useSettings()
-  const design = useWorkspaceDesign()
   const privacy = useFeedPrivacy()
   const { prefs, update: setPrefs } = ui
   const [requested, setRequested] = useState<ViewFilters & { page: Page }>()
@@ -231,9 +230,10 @@ function App() {
   const all = real.length ? real : projects
   const due = useScheduledReviews(all)
   const local = isProjectPage(page)
-  const showFrontend = !!design.frontend.preview || (!!design.frontend.active && page === 'office')
   const available = local ? projects : all
   const p = available.find((v) => v.id === selected) || all[0]
+  const design = useWorkspaceDesign(undefined, p?.id)
+  const showFrontend = !!design.frontend.preview || (!!design.frontend.active && page === 'office')
   // Keep the initial project selected if a later snapshot reorders the list.
   useEffect(() => {
     if (!selected && p) setSelected((id) => id || p.id)
