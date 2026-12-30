@@ -42,6 +42,7 @@ The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within on
 | P0 | **Ask questions across the workspace** | Ask about promises, decisions or deadlines across selected documents, chats and records. Jump to the exact source and see where information conflicts or is missing. |
 | P0 | **Review changes across related work** | Preview affected items across explicitly selected workspaces, compare before and after, accept individual edits and undo the approved set. Keep external sends and publishing separate. |
 | P0 | **Learn and automate repeated work** | Let Relay learn from completed tasks and corrections in a chosen workspace. Review the pattern, try the proposed steps with fresh inputs and approve a recurring run. Inspect, edit, pause or forget what Relay learned. |
+| P0 | **[Work across machines](#p0-work-across-machines)** | Open the same project from another computer, work in local and remote panes together and leave an approved job running on an always-on host. |
 | P1 | **Delegate work in the background** | Assign a deliverable, leave Relay running and return to an editable result with sources, progress, costs where known and any decision needed. Pause or cancel the work. |
 | P1 | **Start the day in Today** | See what changed since the last visit, what is due and which results need review. Open the relevant draft, decision or source in one action. |
 
@@ -54,6 +55,14 @@ The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within on
 With the schedule enabled, Relay uses the next week's figures from the approved source and leaves an editable draft for review. If the figures are missing, it asks for them. It never silently substitutes last week's numbers. Sending the report requires separate approval.
 
 In **Automations**, show the source, instructions, learned preferences, trigger, next run and run history. Let people change or disable the routine and clear learned preferences independently of their original work. Verify the [automation checks](AGENT-MANAGEMENT.md#p0--learn-and-automate-repeated-work) before marking this milestone complete.
+
+### P0 work across machines
+
+**Sequence.** Keep current desktop, pane, memory and automation work moving. Start the [parallel machine work](AGENT-MANAGEMENT.md#p0--work-across-machines) as capacity opens. This P0 is part of the full roadmap commitment. Keep unfinished items open until their acceptance checks pass, including work that needs real devices or participants.
+
+**One workspace across your computers.** Pair trusted machines and see their projects, threads and availability in one sidebar. Open a remote conversation beside a local document. Show where files live, where an agent runs and what a handoff will share. Let people continue a thread on another machine with selected work and approved preferences. Preserve unsaved edits and keep local projects usable offline.
+
+**Desktop walkthrough.** From a laptop, start a report on an office desktop using a file that stays there. Close the laptop while the desktop works. Reopen the thread from either computer, review the result beside a local draft and continue editing. Run a second step on another authorized host using only the approved result. Assign a recurring job to an always-on machine and verify that reconnecting never starts a second copy.
 
 ### How we will evaluate the desktop experience
 

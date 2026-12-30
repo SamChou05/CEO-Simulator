@@ -57,6 +57,17 @@ Use the [weekly report walkthrough](ROADMAP.md#learn-and-automate-repeated-work)
 
 **Pass condition.** Demonstrate a third report generated on schedule with new figures and the approved correction. Verify that disabling prevents the following run and that another client's draft stays intact. Link offline tests, a native Mac restart check and a live provider trial separately. In the [repeat-use trial](PRODUCT.md#repeat-use-trial), compare active time and corrections with the manual workflow and check whether the participant keeps the automation enabled.
 
+### P0 · Work across machines
+
+Queue these workstreams behind work already in progress. Use the [desktop walkthrough](ROADMAP.md#p0-work-across-machines) for integration. The [paired phone checks](test/phone.test.mjs) and [two-window Mac trial](test/macos-linked-windows.mjs) cover different cases. Desktop access across computers still needs its own evidence.
+
+- [ ] **Identity and ownership.** Give each machine a stable identity. Include the owning host in project, thread, pane, record, memory and job references. Migrate an existing local workspace without losing history, layouts or drafts. Check two hosts with identical project names and overlapping local IDs.
+- [ ] **Pairing and access.** Keep local-only operation as the default. Pair over an authenticated, encrypted connection. Show and revoke access per machine and workspace. Test an expired invitation, a revoked session and an attempted handoff to an unapproved third machine. Keep provider credentials on their host and transfer only explicitly shared memory.
+- [ ] **Remote panes and continuity.** Browse connected hosts in the sidebar. Show local and remote panes side by side. Resume a thread, then explicitly move its execution with a preview of files, drafts and context. Interrupt a transfer, reconnect and resolve simultaneous edits without overwriting either copy. Show when a host is unavailable and which edits remain local.
+- [ ] **Remote agents and automations.** Assign one owner per run. Support progress, cancellation and review from another machine. Chain steps across separately approved hosts and record what each received and returned. Extend [scheduler checks](test/routine-jobs.test.mjs) to cover a sleeping client, host restart, lost acknowledgment, retries and a schedule moving between hosts without duplicate execution.
+
+**Pass condition.** Run the walkthrough on two actual computers, including a network interruption, host restart and revocation. Repeat with a coding thread and uncommitted edits. Verify an authorized third-host handoff separately. Record simulated network checks, real device results and live provider trials separately before closing the milestone.
+
 ### P1 · The return visit
 
 - [ ] **Run a background assignment.** Prepare a sourced client brief while another workspace is open. Verify progress, pause, cancellation, restart recovery and a reviewable result. Require separate approval before any external send. Retrying must not duplicate delivery.
