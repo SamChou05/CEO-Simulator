@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { openPeerIssue, peerExchange, peerEndpoint } from '../../server/peer-exchange.mjs'
-import type { Issue, Project } from '../types'
+import type { Issue, Project, Snapshot } from '../types'
 import { usePanel } from './context'
 import { pruneReviewDrafts } from './useReviewDraft'
 
@@ -157,8 +157,9 @@ function remember(scope: string, project: string, issue: string, request: string
 }
 
 // Call for each accepted snapshot, including when the Inbox is not mounted.
-export function pruneInboxAnswerDrafts(projects: Project[]) {
-  pruneReviewDrafts(projects)
+export function pruneInboxAnswerDrafts(snapshot: Snapshot) {
+  const { projects } = snapshot
+  pruneReviewDrafts(snapshot)
   const now = Date.now()
   for (const cache of [copies, drafts]) {
     for (const [key, entry] of cache) {

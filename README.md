@@ -1094,7 +1094,9 @@ Unsent chat drafts stay with their thread. Drafts, templates, saved views, short
 
 Open a result review to see the report and feedback controls beside the downstream work on large screens. On a phone, **Evidence** jumps directly to the report. You can inspect it without accepting the result.
 
-For ordinary result reviews, **Request changes** keeps eligible unsent feedback in this tab for up to 30 minutes after editing. Resolution or a change in assignment, recipient or result clears the saved copy. Reloading the page clears these drafts.
+For ordinary result reviews, **Request changes** saves eligible unsent feedback on this device for up to 30 minutes after the last edit. Wait for **Feedback saved on this device** before closing. After restarting, reopen the same review and choose **Restore feedback**. Check the text before choosing **Send back**. Restoring never submits a decision. Each window keeps a separate copy.
+
+Resolving the review or changing the result, assignment or recipient retires the copy. Pinned and recovered reviews, recognized credentials, links and feedback over 16,384 characters stay in the open panel only. Avoid putting secrets in feedback. Clearing site data removes local drafts.
 
 If the agent’s role or assignment changes while you answer an ordinary Inbox question, the editor clears. When the original request is still open, **Review outdated draft** lets you copy the old answer for up to five minutes in this tab. Permissions and sensitive requests are excluded.
 

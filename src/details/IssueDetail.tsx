@@ -55,6 +55,7 @@ import { isRevision, RevisionRequest, ReviewHistory } from './ReviewHistory'
 import { PermissionActions, PermissionDetails, PermissionOrigin } from './Permission'
 import { answerIdentity, usePeerAnswerCheck, type LocalAnswer } from './usePeerAnswerCheck'
 import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
+import { feedbackLifetime } from './reviewRecovery'
 import { reviewContext, useReviewDraft } from './useReviewDraft'
 import './issue-project.css'
 
@@ -173,7 +174,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
   const agent = byId(p, i.worker)
   const proposal = i.kind === 'review' && !!(i.proposalId || t?.planOnly || t?.proposal)
   const review = useMemo(
-    () => (i.kind === 'review' && !i.closed && !proposal ? reviewContext(p, i, snapshot?.projects) : null),
+    () => (i.kind === 'review' && !i.closed && !proposal ? reviewContext(p, i, snapshot) : null),
     [i, p, proposal, snapshot],
   )
   const receipt = i.kind === 'review' && i.closed === 'Accept result' && !proposal
@@ -714,6 +715,8 @@ function ReviewFeedback({
 }: Pick<IssueProps, 'i' | 'scope' | 'accepted'> & { recovered: boolean }) {
   const { p, busy } = usePanel()
   const feedback = useReviewDraft(scope, i, accepted)
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const { status, options, problem, retry, resume } = feedback.recovery
   const team = p.tasks.some((t) => t.id === i.task && t.subagentGrant?.lead)
   const textOnly = team || p.workers.some((w) => w.id === i.worker && w.provider === 'claude')
   const hint = useId()
@@ -753,6 +756,7 @@ function ReviewFeedback({
           Request changes
           <textarea
             rows={2}
+            ref={editor}
             placeholder="What should the agent revise?"
             autoComplete="off"
             spellCheck={false}
@@ -772,9 +776,47 @@ function ReviewFeedback({
         <span id={hint} className="rd-muted">
           {feedback.localOnly
             ? 'This feedback stays in the open panel only.'
-            : 'Draft kept in this tab for up to 30 minutes.'}
+            : status === 'saved'
+              ? 'Feedback saved on this device for up to 30 minutes.'
+              : status === 'saving'
+                ? 'Saving feedback…'
+                : 'Feedback is only in this tab.'}
         </span>
       )}
+      {!textOnly && (problem || status === 'failed' || status === 'uncleared') && (
+        <div className="rd-inline rd-wrap" role="alert">
+          {problem ||
+            (status === 'uncleared'
+              ? 'Could not remove saved feedback.'
+              : 'Could not save feedback on this device.')}
+          <button type="button" className="rd-btn rd-mini" onClick={retry}>
+            Retry
+          </button>
+        </div>
+      )}
+      {!textOnly &&
+        !feedback.text &&
+        !feedback.sending &&
+        options.map((copy, index) => (
+          <button
+            type="button"
+            className="rd-btn"
+            key={copy.key}
+            aria-label="Restore feedback"
+            aria-description={
+              options.length > 1
+                ? `Draft ${index + 1} of ${options.length}, saved ${new Date(copy.expires - feedbackLifetime).toLocaleTimeString()}`
+                : undefined
+            }
+            onClick={async () => {
+              if (await resume(copy)) editor.current?.focus()
+            }}
+          >
+            Restore feedback
+            {options.length > 1 &&
+              ' · ' + (index + 1) + ' · ' + new Date(copy.expires - feedbackLifetime).toLocaleTimeString()}
+          </button>
+        ))}
       <div className="rd-inline">
         {!textOnly && (
           <button

@@ -1,8 +1,11 @@
-type DraftStore = 'questions' | 'edits'
+type DraftStore = 'questions' | 'edits' | 'feedback'
 
 function open(store: DraftStore) {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('relay-linked-' + store, 1)
+    const request = indexedDB.open(
+      store === 'feedback' ? 'relay-review-feedback' : 'relay-linked-' + store,
+      1,
+    )
     let blocked = false
     request.onblocked = () => {
       blocked = true

@@ -337,7 +337,7 @@ function App() {
     timer.current = window.setTimeout(() => setToast(''), 4800)
   }
   function acceptSnapshot(next: Snapshot) {
-    pruneInboxAnswerDrafts(next.projects)
+    pruneInboxAnswerDrafts(next)
     missions.prune(next.projects)
     setSnapshot(next)
   }

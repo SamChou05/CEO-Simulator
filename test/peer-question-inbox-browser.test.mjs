@@ -404,11 +404,11 @@ for (const quick of [false, true]) {
         if (quick) {
           await page.keyboard.press('Control+k')
           await dialog.getByRole('button', { name: 'Messages', exact: true }).click()
-        } else
-          await page
-            .locator('nav')
-            .getByRole('button', { name: /^Messages/ })
-            .click()
+        } else {
+          const nav = page.getByRole('navigation', { name: 'Workspace', exact: true })
+          await nav.getByRole('button', { name: 'More', exact: true }).click()
+          await nav.getByRole('button', { name: 'Messages', exact: true }).click()
+        }
       }
       await open()
       const row = rows.filter({ hasText: q.text })

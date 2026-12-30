@@ -1,34 +1,34 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { unique } from '../records'
 import { finalCheck } from '../checks/attemptCheck'
-import type { Issue, Project } from '../types'
+import { attemptAccount, profileConflict } from '../../server/accounts/routing.mjs'
+import type { Issue, Project, Snapshot } from '../types'
 import { usePanel } from './context'
+import {
+  clearFeedback,
+  pruneSavedFeedback,
+  feedbackLifetime,
+  saveFeedback,
+  sensitive,
+  unsafeFeedback,
+  useFeedbackRecovery,
+} from './reviewRecovery'
 
 const fields = new Set(
   'id kind worker task title reason at closed result turn reviewChanges checkRuns'.split(' '),
 )
-const maxLength = 16_384
-const lifetime = 30 * 60 * 1000
 const maxDrafts = 20
 const maxIdentity = 80_000
 
-// Secret fields never qualify. Keep recognizable pasted credentials local to the editor too.
-const credentials = [
-  /-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
-  /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|\bBearer\s+\S+/i,
-  /(?:\b|_)(?:api[_-]?key|token|password|secret)["']?\s*[:=]\s*\S/i,
-  /\b(?:gh[pousr]_|github_pat_|glpat-|sk-|sk_live_|xox[baprs]-|AIza)[\w-]{16,}/i,
-]
-
-function sensitive(text?: string) {
-  return !!text && credentials.some((pattern) => pattern.test(text))
-}
-
 // Key even the panel-only feedback and checkboxes by the actual result.
 // An identical reply from another attempt must be reviewed separately.
-export function reviewContext(p: Project, i: Issue, projects?: Project[]) {
+export function reviewContext(p: Project, i: Issue, snapshot?: Snapshot) {
   const t = unique(p.tasks, i.task)
   const w = unique(p.workers, i.worker)
+  const account = attemptAccount(t?.attempts?.at(-1), w)
+  const accounts = snapshot?.accounts ?? []
+  const profile = account && unique(accounts, account)
+  const connection = account === 'default' && !accounts.length ? snapshot : profile
   const attempts = t?.attempts ?? []
   const a = attempts.at(-1)
   const recovered = p.issues.some(
@@ -41,10 +41,24 @@ export function reviewContext(p: Project, i: Issue, projects?: Project[]) {
   const identity = JSON.stringify([
     [p.id, !!p.demo, p.cwd, p.branch],
     [i.id, i.at, i.title, i.reason, i.turn, i.result, i.reviewChanges, recovered],
-    [i.worker, w?.name, w?.role, !!w?.lead, w?.profileRevision, w?.codex, w?.cwd, w?.branch],
+    [
+      i.worker,
+      w?.name,
+      w?.role,
+      !!w?.lead,
+      w?.profileRevision,
+      w?.accountId,
+      w?.provider,
+      w?.threadAccountMismatch,
+      w?.codex,
+      w?.cwd,
+      w?.branch,
+    ],
     [i.task, t?.worker, t?.assignmentVersion, t?.at, t?.status],
     [
       a?.id,
+      a?.accountId,
+      a?.provider,
       a?.worker,
       a?.turn,
       a?.startedAt,
@@ -63,7 +77,7 @@ export function reviewContext(p: Project, i: Issue, projects?: Project[]) {
     i.kind === 'review' &&
     !i.closed &&
     !!p.id &&
-    (!projects || unique(projects, p.id) === p) &&
+    (!snapshot || unique(snapshot.projects, p.id) === p) &&
     unique(p.issues, i.id) === i &&
     Object.keys(i).every((field) => fields.has(field)) &&
     (i.reviewChanges == null || (Array.isArray(i.reviewChanges) && !i.reviewChanges.length)) &&
@@ -79,8 +93,17 @@ export function reviewContext(p: Project, i: Issue, projects?: Project[]) {
     w &&
     !w.archived &&
     !w.run &&
+    !w.threadAccountMismatch &&
+    w.provider !== 'claude' &&
+    !!connection &&
+    !connection.accountChanged &&
+    !connection.loginReview &&
+    !connection.defaultHomeChanged &&
+    !profileConflict(w, profile) &&
+    a?.provider !== 'claude' &&
     t &&
     !t.planOnly &&
+    !t.subagentGrant?.lead &&
     !t.proposal &&
     t.worker === w.id &&
     t.status === 'blocked' &&
@@ -121,26 +144,40 @@ function notify(scope: string, next?: Draft) {
   listeners.forEach((receive) => receive(scope, next))
 }
 
-function forget(scope: string) {
+function forget(scope: string, erase = true) {
   const entry = drafts.get(scope)
   if (entry) clearTimeout(entry.timer)
   drafts.delete(scope)
+  if (erase && entry) clearFeedback(scope)
 }
 
 // Keep the expiry callback independent of the component and its snapshot.
-function keep(scope: string, project: string, issue: string, draft: Draft) {
+function keep(
+  scope: string,
+  project: string,
+  issue: string,
+  draft: Draft,
+  expires = Date.now() + feedbackLifetime,
+) {
   if (drafts.size >= maxDrafts) forget(drafts.keys().next().value!)
-  const timer = window.setTimeout(() => forget(scope), lifetime)
-  drafts.set(scope, { project, issue, draft, expires: Date.now() + lifetime, timer })
+  const timer = window.setTimeout(() => forget(scope), Math.max(0, expires - Date.now()))
+  drafts.set(scope, { project, issue, draft, expires, timer })
+  return expires
 }
 
 // Prune even while the panel is closed, before React can batch a change and
 // a reversal. Unlike ordinary questions, no outdated copy is offered.
-export function pruneReviewDrafts(projects: Project[]) {
+export function pruneReviewDrafts(snapshot: Snapshot) {
+  const { projects } = snapshot
+  pruneSavedFeedback((project, issue) => {
+    const p = unique(projects, project)
+    const i = p && unique(p.issues, issue)
+    return p && i ? reviewContext(p, i, snapshot).scope : ''
+  })
   for (const [scope, entry] of drafts) {
     const p = unique(projects, entry.project)
     const i = p && unique(p.issues, entry.issue)
-    if (!p || !i || reviewContext(p, i).scope !== scope) {
+    if (!p || !i || reviewContext(p, i, snapshot).scope !== scope) {
       forget(scope)
       notify(scope, i?.closed ? resolved : { text: '' })
     } else if (entry.expires <= Date.now()) forget(scope)
@@ -201,16 +238,26 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
     }
   }, [scope, request, foreground])
 
+  const recovery = useFeedbackRecovery(scope, !draft.text && pendingScope === undefined, (text, expires) => {
+    if (!visible.current || current.current.text || pending.has(request) || drafts.has(scope)) return false
+    const next = { text }
+    keep(scope, p.id, i.id, next, expires)
+    notify(scope, next)
+    return true
+  })
+
   function edit(text: string) {
     if (pending.get(request) === scope) return
     const next = { text }
     if (!scope) return show(next)
-    forget(scope)
-    if (text.length > maxLength || sensitive(text)) {
+    forget(scope, false)
+    if (unsafeFeedback(text)) {
+      clearFeedback(scope)
       notify(scope, { text: '' })
       return show(next)
     }
-    if (text) keep(scope, p.id, i.id, next)
+    if (text) saveFeedback(scope, p.id, i.id, text, keep(scope, p.id, i.id, next))
+    else clearFeedback(scope)
     notify(scope, next)
   }
 
@@ -256,6 +303,7 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
     readOnly: pendingScope === scope,
     checking,
     checkRequired,
-    localOnly: !scope || draft.text.length > maxLength || sensitive(draft.text),
+    recovery,
+    localOnly: !scope || unsafeFeedback(draft.text),
   }
 }

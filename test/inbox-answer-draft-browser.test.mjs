@@ -144,7 +144,7 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
         publish: () => page.evaluate((state) => window.publish(state), state),
       }
     }
-    return { ...(await tab()), actions, atlas, tab }
+    return { ...(await tab()), actions, atlas, tab, state }
   }
 
   await t.test('Inbox and Quick Search preserve independent answers through a failed send', async (t) => {
@@ -591,6 +591,170 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
       review: (project = 'Atlas') => quick(project, 'Inspect result'),
     }
   }
+
+  async function savedFeedback(page) {
+    return page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const open = indexedDB.open('relay-review-feedback')
+        open.onsuccess = () => resolve(open.result)
+        open.onerror = () => reject(open.error)
+      })
+      try {
+        return await new Promise((resolve, reject) => {
+          const read = db.transaction('feedback').objectStore('feedback').getAll()
+          read.onsuccess = () => resolve(read.result)
+          read.onerror = () => reject(read.error)
+        })
+      } finally {
+        db.close()
+      }
+    })
+  }
+
+  async function waitForRetirement(page) {
+    for (let i = 0; i < 100; i++) {
+      if (!(await savedFeedback(page)).length) return
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    assert.deepEqual(await savedFeedback(page), [])
+  }
+
+  await t.test(
+    'reopening requires explicit restore and a changed recipient retires closed feedback even across reversal',
+    async (t) => {
+      const { page, feedback, dialog, review, actions, atlas, publish, checkStorage, issue, button } =
+        await reviewFixture(t)
+      const text = 'DRAFT_ONLY Check the totals for March.'
+      const saved = dialog.getByText(/Feedback saved on this device/)
+      const restore = button('Restore feedback')
+      await review()
+      await feedback.fill(text)
+      await saved.waitFor()
+      const rows = await savedFeedback(page)
+      assert.deepEqual(
+        rows.map((row) => row.text),
+        [text],
+      )
+      assert.ok(!JSON.stringify(rows).includes(issue.result))
+      await checkStorage()
+      await page.reload()
+      await page.locator('header h1').waitFor()
+      await review()
+      await restore.waitFor()
+      assert.equal(await feedback.inputValue(), '')
+      assert.ok(await button('Send back').isDisabled())
+      await restore.press('Enter')
+      await saved.waitFor()
+      assert.equal(await feedback.inputValue(), text)
+      assert.ok(await feedback.evaluate((el) => el === document.activeElement))
+      await page.reload()
+      await page.locator('header h1').waitFor()
+      await review()
+      await restore.waitFor()
+      await button('Close').click()
+      const worker = atlas.workers.find((w) => w.id === issue.worker)
+      worker.accountId = 'other-account'
+      await publish()
+      delete worker.accountId
+      await publish()
+      await waitForRetirement(page)
+      await review()
+      assert.equal(await feedback.inputValue(), '')
+      assert.equal(await restore.count(), 0)
+      assert.deepEqual(actions, [])
+    },
+  )
+
+  await t.test(
+    'a sign-in hold on the same worker prevents recovery even after the hold clears',
+    async (t) => {
+      const { state, review, feedback, dialog, publish, page, actions } = await reviewFixture(t)
+      await review()
+      await feedback.fill('DRAFT_ONLY Recheck with original reviewer.')
+      await dialog.getByText(/Feedback saved on this device/).waitFor()
+      state.accountChanged = true
+      await publish()
+      await waitForRetirement(page)
+      await feedback.fill('DRAFT_ONLY While held')
+      await dialog.getByText(/open panel only/).waitFor()
+      delete state.accountChanged
+      await publish()
+      await dialog.getByText(/open panel only/).waitFor({ state: 'hidden' })
+      assert.equal(await feedback.inputValue(), '')
+      assert.deepEqual(await savedFeedback(page), [])
+      assert.deepEqual(actions, [])
+    },
+  )
+
+  await t.test(
+    'clearing a draft never saved to disk releases quit protection during a storage outage',
+    async (t) => {
+      const { page, review, feedback, dialog } = await reviewFixture(t)
+      await review()
+      await page.evaluate(() => {
+        const original = IDBFactory.prototype.open
+        IDBFactory.prototype.open = function (name, ...args) {
+          if (name === 'relay-review-feedback') throw new DOMException('Unavailable', 'SecurityError')
+          return original.call(this, name, ...args)
+        }
+      })
+      const canQuit = () =>
+        page.evaluate(() => window.dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
+      await feedback.fill('DRAFT_ONLY storage unavailable')
+      await dialog.getByText(/Could not save feedback/).waitFor()
+      assert.equal(await canQuit(), false)
+      await feedback.fill('')
+      await dialog.getByText(/Could not save feedback/).waitFor({ state: 'hidden' })
+      assert.equal(await canQuit(), true)
+    },
+  )
+
+  await t.test(
+    'failed writes and erasures guard quit, retry never submits, sensitive replacement stays out of storage',
+    async (t) => {
+      const { page, feedback, dialog, review, actions, checkStorage } = await reviewFixture(t)
+      const canQuit = () =>
+        page.evaluate(() => window.dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
+      await review()
+      await page.evaluate(() => {
+        for (const method of ['put', 'delete']) {
+          const original = IDBObjectStore.prototype[method]
+          let fail = true
+          IDBObjectStore.prototype[method] = function (...args) {
+            if (fail && this.name === 'feedback') {
+              fail = false
+              throw new DOMException('Storage failure', 'QuotaExceededError')
+            }
+            return original.apply(this, args)
+          }
+        }
+      })
+      const text = 'DRAFT_ONLY Restore my chart.'
+      await feedback.fill(text)
+      const warning = dialog.getByRole('alert').filter({ hasText: /Could not (save|remove)/ })
+      await warning.waitFor()
+      assert.equal(await canQuit(), false)
+      assert.equal(await feedback.inputValue(), text)
+      assert.deepEqual(await savedFeedback(page), [])
+      await warning.getByRole('button', { name: 'Retry' }).click()
+      await dialog.getByText(/Feedback saved on this device/).waitFor()
+      assert.equal(await canQuit(), true)
+      await feedback.fill('DRAFT_ONLY password is example')
+      await dialog.getByText(/open panel only/).waitFor()
+      await warning.waitFor()
+      assert.equal(await canQuit(), false)
+      assert.deepEqual(
+        (await savedFeedback(page)).map((row) => row.text),
+        [text],
+      )
+      await warning.getByRole('button', { name: 'Retry' }).click()
+      await warning.waitFor({ state: 'hidden' })
+      await waitForRetirement(page)
+      assert.equal(await canQuit(), true)
+      await checkStorage()
+      assert.deepEqual(actions, [])
+    },
+  )
 
   await t.test(
     'revision feedback survives inspection, search and a failed keyboard send in one tab',
