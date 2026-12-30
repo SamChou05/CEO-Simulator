@@ -1,5 +1,6 @@
 import { characters } from './spriteArt'
 import { themes, tracks, type Kind } from './spriteThemes'
+import { act, type Action } from './spriteActions'
 import { evolve } from './spriteEvolution'
 // 32 × 27 pixel portraits. The same geometry is used standalone and at a desk.
 // Silhouettes carry the family at small sizes, even without color.
@@ -89,6 +90,7 @@ export function portrait(
   effort?: string,
   speed?: Speed,
   phase = 0,
+  action?: Action,
 ) {
   const identity = modelFamily(model)
   const { paint, kind } = identity
@@ -124,7 +126,7 @@ export function portrait(
   const warp = speed === 'ultrafast'
   const idle = speed === 'flex'
   const centered = motion === 'pulse' || motion === 'erupt' || motion === 'roll'
-  const p = phase % 8
+  const p = action === 'thinking' ? Math.floor(phase / 2) % 8 : phase % 8
   const x = 16 + (boosted && !centered ? 3 : 0) + run[p]
   const y = 13 + rise[p] - (idle ? 2 : 0)
   const lean = boosted ? tilt + (warp ? Math.sign(tilt) : 0) : 0
@@ -270,4 +272,5 @@ export function portrait(
       if (kind === 'luna') stamp(seed, 5 + run[p], 4)
     }
   }
+  if (action) act(kind, action, phase, draw)
 }

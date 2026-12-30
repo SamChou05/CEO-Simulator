@@ -39,17 +39,28 @@ test('distinct portraits, reasoning and tier cues survive reduced motion, stale 
       canvas.width = 32
       canvas.height = 27
       const ctx = canvas.getContext('2d', {willReadFrequently: true})
-      window.frame = (model, effort, speed, phase) => {
+      window.frame = (model, effort, speed, phase, action) => {
         ctx.clearRect(0,0,32,27)
-        portrait(ctx, model, effort, speed, phase)
+        portrait(ctx, model, effort, speed, phase, action)
         return new Uint32Array(ctx.getImageData(0,0,32,27).data.buffer)
       }
       import {Avatar,Desk} from './src/Avatar'
       import {SpriteRoster} from './src/SpriteRoster'
+      import {turnActivity} from './src/office/TurnActivity'
+      window.live = (run, project={}, disconnected=false) => {
+        const w = {id:'worker',chat:[],run:run&&{turn:'t',settings:{model:'astra',effort:'high'},...run}}
+        const p = {issues:[],tasks:[],workers:[w],...project}
+        const action = turnActivity(p,w).action
+        flushSync(()=>root.render(<SpriteRoster snapshot={{projects:[p]}} disconnected={disconnected}>
+          <Avatar agent={w}/><Desk model="astra" effort="high" action={disconnected ? undefined:action}/>
+          <Avatar model="astra" effort="high" action={action} motion={false}/>
+        </SpriteRoster>))
+        return action
+      }
       const root = createRoot(document.getElementById('root'))
       window.paint = (props, disconnected=false) => {
         const worker={...props,chat:[],run:{turn:'current',settings:{model:props.model,effort:props.effort,speed:props.speed}}}
-        const snapshot={projects:[{workers:[worker]}]}
+        const snapshot={projects:[{workers:[worker],issues:[],tasks:[]}]}
         flushSync(()=>root.render(<SpriteRoster snapshot={snapshot} disconnected={disconnected}>
           <Avatar {...props}/><Desk {...props}/><Avatar agent={worker}/>
         </SpriteRoster>))
@@ -160,6 +171,25 @@ test('distinct portraits, reasoning and tier cues survive reduced motion, stale 
       }
     }
   }, models)
+  // A family must have its own choreography even after ignoring its face,
+  // its effort art and all the colors in the moving pixels.
+  await page.evaluate((models) => {
+    const sequences = new Map()
+    for (const model of models)
+      for (const action of ['thinking', 'working']) {
+        const frames = []
+        for (let i = 0; i < 16; i++) {
+          const base = window.frame(model, 'high', 'standard', action === 'thinking' ? Math.floor(i / 2) : i)
+          const pose = window.frame(model, 'high', 'standard', i, action)
+          frames.push(pose.map((pixel, j) => Number(pixel !== base[j])).join(''))
+        }
+        const label = model + ' ' + action
+        if (new Set(frames).size < 4) throw Error('Too little movement in ' + label)
+        const key = frames.join('')
+        if (sequences.has(key)) throw Error(label + ' duplicates ' + sequences.get(key))
+        sequences.set(key, label)
+      }
+  }, models)
   const normal = await draw(settings)
   const fast = await draw({ ...settings, speed: 'fast' })
   const flex = await draw({ ...settings, speed: 'flex' })
@@ -192,4 +222,56 @@ test('distinct portraits, reasoning and tier cues survive reduced motion, stale 
     }
   })
   assert.deepEqual(cadence, [80, 48, 215, 0])
+  const live = (run, project, disconnected) =>
+    page.evaluate((args) => window.live(...args), [run, project, disconnected])
+  const poses = () => page.locator('canvas').evaluateAll((els) => els.map((el) => el.toDataURL()))
+  const moving = async () => {
+    const before = await poses()
+    await page.waitForFunction(
+      (first) =>
+        [...document.querySelectorAll('canvas')].slice(0, 2).every((c, i) => c.toDataURL() !== first[i]),
+      before,
+      { timeout: 3000 },
+    )
+    assert.equal((await poses())[2], before[2])
+  }
+  const still = async () => {
+    const before = await poses()
+    await page.waitForTimeout(390)
+    assert.deepEqual(await poses(), before)
+  }
+  const working = { activity: [{ kind: 'command', count: 1, since: 123 }] }
+  assert.equal(await live({}), 'thinking')
+  await moving()
+  assert.equal(await live(working), 'working')
+  await moving()
+  // A repeated snapshot must not reset an active loop to frame zero.
+  await live(working)
+  await page.waitForTimeout(1800)
+  await moving()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.waitForTimeout(80)
+  await still()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await moving()
+  for (const patch of [
+    { turn: null },
+    { stop: 'user' },
+    { finishing: true },
+    { checking: true },
+    { checkingStop: true },
+    { reservingQuestion: true },
+  ]) {
+    assert.equal(await live({ ...working, ...patch }), undefined)
+  }
+  assert.equal(await live(working, { issues: [{ worker: 'worker', kind: 'input' }] }), undefined)
+  await still()
+  assert.equal(await live(working, { activityStale: true }), undefined)
+  assert.equal(await live(working, { demo: true }), undefined)
+  await live(working, {}, true)
+  await still()
+  await live({})
+  await moving()
+  await live(null)
+  await still()
 })

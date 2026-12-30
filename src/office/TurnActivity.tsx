@@ -1,5 +1,6 @@
 import { Activity, BookOpen, FilePenLine, MessagesSquare, Search, SquareTerminal, Wrench } from 'lucide-react'
 import type { Project, Worker } from '../types'
+import type { Action } from '../spriteActions'
 import { reportedTurn } from './observations'
 
 const operations = {
@@ -12,7 +13,8 @@ const operations = {
 } as const
 
 export function turnActivity(p: Project, w: Worker) {
-  const { phase, activity } = reportedTurn(p, w)
+  const report = reportedTurn(p, w)
+  const { phase, activity } = report
   // The server orders categories by latest start. "since" is the earliest
   // open item in a category, so sorting by it would show the wrong icon.
   const groups = Array.isArray(activity)
@@ -33,7 +35,15 @@ export function turnActivity(p: Project, w: Worker) {
     : []
   const summary = groups.length ? 'Open now · ' + groups.map((g) => g.label).join(', ') : undefined
   const total = groups.reduce((sum, g) => sum + g.count, 0)
-  return { phase, groups, summary, total }
+  // Thinking is the visual for a confirmed active turn between operations.
+  // A held or stale turn has no activity property, even when a run remains.
+  const action: Action | undefined =
+    'activity' in report && !w.archived && !w.run?.reservingQuestion
+      ? groups.length
+        ? 'working'
+        : 'thinking'
+      : undefined
+  return { phase, groups, summary, total, action }
 }
 
 export function DeskSignal({

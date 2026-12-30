@@ -1,8 +1,10 @@
 import { createContext, memo, useContext, useLayoutEffect, useRef } from 'react'
 import type { TurnSettings, Worker } from './types'
 import { modelFamily, paints, portrait, type Speed } from './modelSprites'
+import type { Action } from './spriteActions'
 
-export const Roster = createContext(new WeakMap<object, TurnSettings | undefined>())
+export type SpriteSettings = TurnSettings & { action?: Action }
+export const Roster = createContext(new WeakMap<object, SpriteSettings | undefined>())
 
 function drawDesk(
   c: CanvasRenderingContext2D,
@@ -10,6 +12,7 @@ function drawDesk(
   model?: string,
   effort?: string,
   speed?: Speed,
+  action?: Action,
 ) {
   const { paint, kind } = modelFamily(model)
   const [, shade, main, hi, glint] = paints[paint]
@@ -70,18 +73,19 @@ function drawDesk(
     rect(17, 34, 37, 3, '#ac694b')
     c.save()
     c.translate(20, 0)
-    if (frame === 1) c.translate(0, -1)
+    if (action === 'thinking' ? frame >= 4 && frame <= 8 : frame === 1) c.translate(0, -1)
     box(6, 24, 20, 11, ink, 3)
     box(7, 24, 18, 8, shade, 2)
     rect(8, 26, 15, 3, main)
     for (const x of [2, 23]) {
-      box(x, 28 + (frame === 2 ? 1 : 0), 7, 7, ink, 2)
-      box(x + 1, 29, 5, 5, main, 1)
-      rect(x + 2, 29, 3, 1, glint)
-      rect(x + 1, 32, 5, 2, shade)
+      const lift = action === 'working' ? ((frame + (x === 2 ? 0 : 2)) % 4 < 2 ? 2 : 0) : 0
+      box(x, 28 - lift + (frame === 2 && !action ? 1 : 0), 7, 7, ink, 2)
+      box(x + 1, 29 - lift, 5, 5, main, 1)
+      rect(x + 2, 29 - lift, 3, 1, glint)
+      rect(x + 1, 32 - lift, 5, 2, shade)
     }
   }
-  portrait(c, model, effort, speed, frame)
+  portrait(c, model, effort, speed, frame, action)
   c.restore()
   // Small silver notebook
   box(25, 26, 22, 11, ink)
@@ -174,14 +178,61 @@ function animate(paint: (phase: number) => void, speed?: Speed) {
   return stop
 }
 
+// Repaint only a visible, live portrait. The turn can outlast the viewport,
+// and motion preferences may change while a tool is still running.
+function loop(
+  el: HTMLCanvasElement,
+  paint: (frame: number, action?: Action) => void,
+  action: Action,
+  speed?: Speed,
+) {
+  const preference = matchMedia('(prefers-reduced-motion: reduce)')
+  const duration = action === 'thinking' ? 170 : 110
+  const interval =
+    duration * (speed === 'flex' ? 1.4 : speed === 'fast' ? 0.85 : speed === 'ultrafast' ? 0.7 : 1)
+  let visible = false
+  let disposed = false
+  let frame = 0
+  let timer: number | undefined
+  function tick() {
+    paint(frame, action)
+    frame = (frame + 1) % 16
+    timer = window.setTimeout(tick, interval)
+  }
+  function sync() {
+    if (visible && !document.hidden && !preference.matches) {
+      if (timer === undefined) tick()
+    } else {
+      window.clearTimeout(timer)
+      timer = undefined
+      paint(0)
+    }
+  }
+  const observer = new IntersectionObserver(([entry]) => {
+    if (disposed) return
+    visible = entry.isIntersecting
+    sync()
+  })
+  observer.observe(el)
+  document.addEventListener('visibilitychange', sync)
+  preference.addEventListener('change', sync)
+  return () => {
+    disposed = true
+    observer.disconnect()
+    document.removeEventListener('visibilitychange', sync)
+    preference.removeEventListener('change', sync)
+    window.clearTimeout(timer)
+  }
+}
+
 type Subject = Pick<Worker, 'model' | 'effort' | 'nextSettings' | 'run'>
 
 export const Avatar = memo(function Avatar({
   agent,
   ...props
-}: TurnSettings & { agent?: Subject; size?: number }) {
+}: SpriteSettings & { agent?: Subject; size?: number; motion?: boolean }) {
   const roster = useContext(Roster)
-  let settings: TurnSettings | undefined = props
+  let settings: SpriteSettings | undefined = props
   if (agent) {
     // Role templates carry a draft selection. A live agent needs confirmation.
     settings = agent
@@ -190,7 +241,14 @@ export const Avatar = memo(function Avatar({
     else if ('run' in agent || 'chat' in agent) settings = undefined
   }
   return (
-    <Portrait size={props.size} model={settings?.model} effort={settings?.effort} speed={settings?.speed} />
+    <Portrait
+      motion={props.motion}
+      action={settings?.action}
+      size={props.size}
+      model={settings?.model}
+      effort={settings?.effort}
+      speed={settings?.speed}
+    />
   )
 })
 
@@ -199,28 +257,35 @@ const Portrait = memo(function Portrait({
   model,
   effort,
   speed,
-}: TurnSettings & { size?: number }) {
+  action,
+  motion = true,
+}: SpriteSettings & { size?: number; motion?: boolean }) {
+  const previouslyActive = useRef(false)
   const ref = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
+    const wasActive = previouslyActive.current
+    previouslyActive.current = !!action
     const el = ref.current!
     const c = el.getContext('2d')!
-    const paint = (phase: number) => {
+    const paint = (phase: number, current?: Action) => {
       c.clearRect(0, 0, 32, 27)
-      portrait(c, model, effort, speed, phase)
+      portrait(c, model, effort, speed, phase, current)
     }
     paint(0)
+    if (!motion) return
+    if (action) return loop(el, paint, action, speed)
     let stop: (() => void) | undefined
     const replay = () => {
       stop?.()
       stop = animate(paint, speed)
     }
-    if (speed && speed !== 'standard' && size >= 30) replay()
+    if (speed && speed !== 'standard' && size >= 30 && !wasActive) replay()
     el.addEventListener('pointerenter', replay)
     return () => {
       el.removeEventListener('pointerenter', replay)
       stop?.()
     }
-  }, [model, effort, speed, size])
+  }, [model, effort, speed, size, action, motion])
   return (
     <canvas
       ref={ref}
@@ -232,20 +297,27 @@ const Portrait = memo(function Portrait({
   )
 })
 
-export const Desk = memo(function Desk({ pulse, model, effort, speed }: TurnSettings & { pulse?: string }) {
+export const Desk = memo(function Desk({
+  pulse,
+  model,
+  effort,
+  speed,
+  action,
+}: SpriteSettings & { pulse?: string }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const prev = useRef(pulse)
   useLayoutEffect(() => {
     const c = ref.current!.getContext('2d')!
-    const paint = (n: number) => {
+    const paint = (n: number, current?: Action) => {
       c.clearRect(0, 0, 72, 52)
-      drawDesk(c, n, model, effort, speed)
+      drawDesk(c, n, model, effort, speed, current)
     }
     paint(0)
-    if (!pulse || prev.current === pulse) return
+    const fresh = pulse && prev.current !== pulse
     prev.current = pulse
-    return animate(paint, speed)
-  }, [pulse, model, effort, speed])
+    if (action) return loop(ref.current!, paint, action, speed)
+    if (fresh) return animate(paint, speed)
+  }, [pulse, model, effort, speed, action])
   return (
     <canvas
       aria-hidden

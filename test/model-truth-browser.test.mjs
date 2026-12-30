@@ -113,6 +113,13 @@ test('Office, Map and List thread show confirmed next settings only on the assig
   const sprite = (el) => el.locator('canvas').evaluate((canvas) => canvas.toDataURL())
   await show(initial)
   await unknown(mira)
+  async function expectMovement(element) {
+    const canvas = await element.locator('canvas').elementHandle()
+    await page.waitForFunction(
+      ([canvas, first]) => canvas.toDataURL() !== first,
+      [canvas, await sprite(element)],
+    )
+  }
   const deskWithoutEffort = await sprite(mira)
   assert.equal(await hint(ari).getAttribute('title'), 'Next turn · shared · high reasoning')
   await show({ ...initial, signedIn: false })
@@ -180,7 +187,17 @@ test('Office, Map and List thread show confirmed next settings only on the assig
   active.accounts[1].signedIn = false
   await show(active)
   assert.equal(await hint(mira).getAttribute('title'), 'Current turn · shared · medium reasoning')
+  await expectMovement(mira)
+  const unnamed = structuredClone(active)
+  const liveRun = unnamed.projects[0].workers[1].run
+  liveRun.settings = {}
+  liveRun.activity = [{ kind: 'file', since: Date.now(), count: 1 }]
+  await show(unnamed)
+  await unknown(mira)
+  await expectMovement(mira)
+  await show(active)
   await view('Map')
+  await expectMovement(card)
   assert.notEqual(await sprite(card), cardWithoutEffort)
   assert.equal(await hint(card).getAttribute('title'), 'Current turn · shared · medium reasoning')
   // The same selection comes back with live settings, even across other views.
@@ -204,8 +221,11 @@ test('Office, Map and List thread show confirmed next settings only on the assig
     await show(next)
     return next.projects[0].workers[1].run.settings.speed
   }
-  const original = await sprite(card)
   await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
+  const original = await sprite(card)
   assert.equal(await tier('fast'), 'fast')
   assert.match(await hint(card).getAttribute('title'), /medium reasoning · Fast$/)
   assert.match(await settings.innerText(), /Current turn\s+shared · medium reasoning · Fast/)

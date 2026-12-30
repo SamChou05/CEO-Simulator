@@ -14,6 +14,7 @@ import { Avatar } from '../Avatar'
 import { fileDrop } from '../files/agentDrop'
 import { agentTag, type DisplayWorker } from '../agentLabel'
 import { modelHint, ModelHint } from './ModelHint'
+import { turnActivity } from './TurnActivity'
 import { useMapLook } from './MapAppearance'
 import { MapCardLive, type ActivityViewer } from './MapCardLive'
 import { MapCardExchange, type CardExchange } from './MapCardExchange'
@@ -37,6 +38,7 @@ type Props = {
   connection?: 'sender' | 'recipient' | 'cancel' | 'unavailable'
   inspectorId?: string
   exchange?: CardExchange
+  motion?: boolean
   activity?: ActivityViewer
   freeze?: () => void
   onSelect: (worker: DisplayWorker, trigger?: HTMLButtonElement) => void
@@ -115,6 +117,7 @@ export const MapCard = memo(function MapCard({
   inspectorId,
   exchange: latest,
   activity,
+  motion = false,
   freeze,
   onSelect,
   open,
@@ -235,7 +238,14 @@ export const MapCard = memo(function MapCard({
         )}
         <span className="map-card-head">
           {look.avatars && (
-            <Avatar size={compact ? 32 : 38} model={hint?.model} speed={hint?.speed} effort={hint?.effort} />
+            <Avatar
+              motion={motion}
+              action={motion && w.run ? turnActivity(p, w).action : undefined}
+              size={compact ? 32 : 38}
+              model={hint?.model}
+              speed={hint?.speed}
+              effort={hint?.effort}
+            />
           )}
           <span className="map-card-identity">
             <span className="map-card-name" title={w.name}>

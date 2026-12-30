@@ -792,7 +792,7 @@ export function Thread({ w }: { w: Worker }) {
   return (
     <>
       <Head
-        icon={<Avatar size={39} {...sprite} />}
+        icon={<Avatar size={39} action={signal?.action} {...sprite} />}
         title={
           <span className="rd-inline">
             {/* Let a shared name wrap so its distinguishing suffix stays visible. */}
@@ -1177,7 +1177,7 @@ export function Thread({ w }: { w: Worker }) {
             )}
             {!chat.length && !running && !current && !queued.length && !issue && !teammate && !w.archived && (
               <div className="rd-empty">
-                <Avatar size={52} {...sprite} />
+                <Avatar size={52} action={signal?.action} {...sprite} />
                 {mismatch ? (
                   <h3>Relay can’t verify this thread’s account.</h3>
                 ) : textOnly ? (

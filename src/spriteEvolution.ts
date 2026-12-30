@@ -1,6 +1,6 @@
 import type { Kind } from './spriteThemes'
 
-type Canvas = {
+export type Canvas = {
   x: number
   y: number
   p: number
@@ -192,7 +192,7 @@ function luna(level: number, { p, x, y, body, stamp, ellipse, seed, dot }: Canva
 
 // Side profiles and props for the rest of the cast. A character's material
 // colors are 0, 1 and 2. The same shapes can read as ice, enamel or fire.
-const parts = {
+export const parts = {
   tusk: '....2/...21/..211/.2110/21100/11000/10000/11000/.1110',
   brush: '....W/...22/..221/.2210/2211./110../G..../G....',
   cloud: '..W../..WWW.../.WWWWWWW./WWWWWWWWW/IIIIIIII',

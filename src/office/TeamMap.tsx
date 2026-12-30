@@ -1121,6 +1121,7 @@ function Board({
                   }}
                 >
                   <MapCard
+                    motion={motion && !replay.active}
                     activity={activity.viewer}
                     settings={cardSettings.get(id)}
                     p={p}
