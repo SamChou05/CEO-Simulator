@@ -1,7 +1,10 @@
+import { draftTransactions } from './draftTransactions'
 import type { Fields, Item } from './model'
 
 export type Edit = { key: string; item: string; base: number; at: number; values: Fields }
 export const editPrefix = 'relay:linked-edit:v1:'
+const currentPrefix = 'relay:linked-edit:v2:'
+const transact = draftTransactions('edits')
 export const fieldKeys = ['title', 'date', 'status', 'owner', 'body'] as const
 
 export function fields(item: Item): Fields {
@@ -9,51 +12,80 @@ export function fields(item: Item): Fields {
   return { title, date, status, owner, body }
 }
 
-export function readEdits(project: string): Edit[] {
-  const prefix = editPrefix + project + ':'
+function valid(edit: Edit, key: string) {
+  return (
+    edit?.key === key &&
+    typeof edit.item === 'string' &&
+    Number.isSafeInteger(edit.base) &&
+    edit.base > 0 &&
+    Number.isSafeInteger(edit.at) &&
+    edit.at > 0 &&
+    edit.at < 8.64e15 &&
+    fieldKeys.every((k) => typeof edit.values?.[k] === 'string')
+  )
+}
+
+export async function readEdits(project: string) {
+  const prefix = currentPrefix + project + ':'
+  const old = editPrefix + project + ':'
   const found: Edit[] = []
+  const retired = new Map<string, number>()
+  const cleanup = new Map<string, string>()
+  await transact('readonly', (table) => {
+    for (const start of [prefix, old]) {
+      const request = table.openCursor(IDBKeyRange.bound(start, start + '\uffff'))
+      request.onsuccess = () => {
+        const row = request.result
+        if (!row) return
+        const key = String(row.key)
+        if (row.value?.retired) retired.set(key, row.value.retired)
+        else if (valid(row.value, key)) found.push(row.value)
+        row.continue()
+      }
+    }
+  })
+  // v1 keys are immutable. An interrupted cleanup must never resurrect
+  // the old text once its replacement or deletion has committed.
   for (let index = 0; index < localStorage.length; index++) {
     const key = localStorage.key(index)
-    if (!key?.startsWith(prefix)) continue
+    if (!key?.startsWith(old)) continue
     const raw = localStorage.getItem(key)
     if (!raw) continue
-    let edit: Edit
     try {
-      edit = JSON.parse(raw)
-    } catch {
-      continue
-    }
-    if (
-      edit?.key === key &&
-      typeof edit.item === 'string' &&
-      Number.isSafeInteger(edit.base) &&
-      edit.base > 0 &&
-      Number.isSafeInteger(edit.at) &&
-      edit.at > 0 &&
-      edit.at < 8.64e15 &&
-      fieldKeys.every((k) => typeof edit.values?.[k] === 'string')
-    )
-      found.push(edit)
+      const edit = JSON.parse(raw)
+      if (!valid(edit, key)) continue
+      if (retired.get(key) === edit.at) cleanup.set(key, raw)
+      else found.push(edit)
+    } catch {}
   }
-  return found.sort((a, b) => b.at - a.at)
-}
-
-// A copied window can branch off the same unfinished edit. Retire only
-// the exact snapshot we read, never a newer edit in the other window.
-export function forgetEdit(edit: Edit) {
-  if (localStorage.getItem(edit.key) === JSON.stringify(edit)) localStorage.removeItem(edit.key)
-}
-
-export function saveEdit(project: string, item: string, base: number, values: Fields, previous?: Edit): Edit {
-  const key = editPrefix + project + ':' + crypto.randomUUID()
-  const edit = { key, item, base, values, at: Date.now() }
-  localStorage.setItem(key, JSON.stringify(edit))
-  if (previous) {
+  // Cleanup can fail independently of the committed move. A retry only
+  // removes the same legacy bytes, never writes another replacement.
+  let cleanupFailed = false
+  for (const [key, raw] of cleanup) {
     try {
-      forgetEdit(previous)
+      if (localStorage.getItem(key) === raw) localStorage.removeItem(key)
     } catch {
-      /* The prior copy remains recoverable. */
+      cleanupFailed = true
     }
   }
-  return edit
+  return { edits: found.sort((a, b) => b.at - a.at), cleanupFailed }
+}
+
+// Each edit gets a new immutable key. Two windows editing the same snapshot
+// can retire that exact snapshot without deleting each other's newer copy.
+export async function replaceEdit(previous?: Edit, next?: Edit) {
+  if (!previous && !next) return
+  const legacy = previous?.key.startsWith(editPrefix)
+  await transact('readwrite', (table) => {
+    if (next) table.add(next, next.key)
+    if (previous) {
+      if (legacy) table.put({ retired: previous.at }, previous.key)
+      else table.delete(previous.key)
+    }
+  })
+}
+
+export function newEdit(project: string, item: string, base: number, values: Fields): Edit {
+  const key = currentPrefix + project + ':' + crypto.randomUUID()
+  return { key, item, base, values, at: Date.now() }
 }

@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom'
 import { ArrowLeft, Columns3, CalendarDays, LayoutList, Undo2 } from 'lucide-react'
 import type { Account } from '../types'
 import { applyChanges, loadProject, undoInfo, undoLast } from './store'
-import { editPrefix, readEdits, type Edit } from './edits'
+import { editPrefix, type Edit } from './edits'
+import { drafts } from './recordDraft'
 import { kinds, type Change, type Project, type View } from './model'
 import Conversation from './Conversation'
 import Records from './Records'
@@ -22,7 +23,9 @@ export default function Workspace({ initial, accounts, close }: Props) {
   const [tab, select] = useState('')
   const [opened, open] = useState<{ id: string; draft?: Edit }>()
   const [edits, setEdits] = useState<Edit[]>([])
-  const [unavailable, warn] = useState(false)
+  const [dirtyIds, setDirty] = useState<string[]>([])
+  const reading = useRef(0)
+  const [unavailable, warn] = useState('')
   const [notice, report] = useState('')
   const [error, fail] = useState('')
   const [undo, setUndo] = useState<Undo>()
@@ -38,7 +41,6 @@ export default function Workspace({ initial, accounts, close }: Props) {
     : [{ ...all, name: fallback }, ...project.views]
   const active = views.find((v) => v.name === tab) ?? views[0]
   const item = project.items.find((i) => i.id === opened?.id)
-  const dirtyIds = Array.from(new Set(edits.map((edit) => edit.item)))
   const unfinished = edits.filter((edit) => edit.item === item?.id)
   function draftButton(edit: Edit, resume = false) {
     const label = resume ? 'Resume draft' : edit.values.title.trim() || 'Untitled'
@@ -52,13 +54,22 @@ export default function Workspace({ initial, accounts, close }: Props) {
       </button>
     )
   }
-  function readDrafts() {
+  async function readDrafts() {
+    const request = ++reading.current
     try {
-      setEdits(readEdits(id))
-      warn(false)
+      const result = await drafts(id)
+      if (request !== reading.current) return
+      setEdits(result.edits)
+      setDirty(result.dirty)
+      warn(result.cleanupFailed ? 'An older copy could not be removed from this device.' : '')
     } catch {
-      warn(true)
+      if (request === reading.current)
+        warn('Local drafts are unavailable. Copy any unfinished text before closing.')
     }
+  }
+  function draftsChanged() {
+    notify.current?.postMessage('drafts:' + id)
+    void readDrafts()
   }
   function refresh() {
     readDrafts()
@@ -80,7 +91,10 @@ export default function Workspace({ initial, accounts, close }: Props) {
     const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('relay:linked') : null
     notify.current = channel
     channel?.postMessage(id)
-    channel?.addEventListener('message', refresh)
+    channel?.addEventListener('message', ({ data }) => {
+      if (data === 'drafts:' + id) void readDrafts()
+      else if (data === id) refresh()
+    })
     window.addEventListener('storage', changed)
     window.addEventListener('focus', refresh)
     return () => {
@@ -116,9 +130,9 @@ export default function Workspace({ initial, accounts, close }: Props) {
       cancelUndo.current?.closest('.lk-undo')?.scrollIntoView({ block: 'nearest' })
     }
   }, [review, project])
-  function latestDirty() {
+  async function latestDirty() {
     try {
-      return Array.from(new Set(readEdits(id).map((e) => e.item)))
+      return (await drafts(id)).dirty
     } catch {
       throw Error('Cannot check for unfinished work. Restore local storage before applying changes.')
     }
@@ -142,10 +156,12 @@ export default function Workspace({ initial, accounts, close }: Props) {
     }
   }
   async function approve(base: Project, changes: Change[], nextViews?: View[]) {
-    const pending = latestDirty()
-    if (changes.some((c) => pending.includes(c.id)))
-      throw Error('An affected record has an unfinished edit. Review it first.')
-    await change(() => applyChanges(base, changes, nextViews), 'Selected changes applied.')
+    await change(async () => {
+      const pending = await latestDirty()
+      if (changes.some((c) => pending.includes(c.id)))
+        throw Error('An affected record has an unfinished edit. Review it first.')
+      return applyChanges(base, changes, nextViews)
+    }, 'Selected changes applied.')
     if (nextViews?.length) select(nextViews[0].name)
   }
   function reveal(id: string) {
@@ -199,7 +215,12 @@ export default function Workspace({ initial, accounts, close }: Props) {
           {(unavailable || error || notice) && (
             <div className="lk-feedback">
               {unavailable && (
-                <p role="alert">Local drafts are unavailable. Copy any unfinished text before closing.</p>
+                <p role="alert">
+                  {unavailable}{' '}
+                  <button className="btn" onClick={() => void readDrafts()}>
+                    Retry drafts
+                  </button>
+                </p>
               )}
               {error && <p role="alert">{error}</p>}
               {!error && notice && <p role="status">{notice}</p>}
@@ -230,9 +251,10 @@ export default function Workspace({ initial, accounts, close }: Props) {
                   className="btn primary"
                   disabled={busy}
                   onClick={() =>
-                    void change(() => undoLast(review, latestDirty()), 'Last change undone.').catch((e) =>
-                      fail(e.message),
-                    )
+                    void change(
+                      async () => undoLast(review, await latestDirty()),
+                      'Last change undone.',
+                    ).catch((e) => fail(e.message))
                   }
                 >
                   Confirm undo
@@ -266,7 +288,7 @@ export default function Workspace({ initial, accounts, close }: Props) {
           draft={opened?.draft}
           resumeDrafts={unfinished.length > 0 && unfinished.map((edit) => draftButton(edit, true))}
           view={active}
-          update={readDrafts}
+          update={draftsChanged}
           reveal={reveal}
           close={() => open(undefined)}
           save={(patch) => change(() => applyChanges(project, [patch]), 'Record saved.')}

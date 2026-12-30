@@ -212,7 +212,9 @@ On **Today**, choose **Import a plan**. Choose **Try a sample plan** or drop in 
 
 After a restart, open the linked workspace and choose **Resume question** to recover an unsent question from a closed window. Select the records again before sending. If Relay flags a URL or possible credential, that question stays in memory. Keep the window open until you remove the sensitive text. If a save fails, keep the window open and choose **Retry**. Relay waits for the last question edit or deletion to finish saving during normal quit. Recovery requires Web Locks and available IndexedDB storage.
 
-Linked projects and their latest undo live in IndexedDB. Unfinished records and recoverable questions live in local storage in this Mac app or browser profile. Clearing site data removes them. Other devices and browser profiles do not share them. After a build, `npm run trial:linked:live -- --live` runs two synthetic requests with Default Codex in a disposable installation.
+Relay shows **Draft on this device** after a record edit finishes saving. If a write fails, keep the window open and choose **Retry saving draft**. Edits made in separate windows can appear as separate copies under **Unfinished**.
+
+Linked projects, their latest undo, new record drafts and recoverable questions use IndexedDB in this Mac app or browser profile. Relay still reads older browser storage copies. Clearing site data removes them. Other devices and browser profiles do not share them. After a build, `npm run trial:linked:live -- --live` runs two synthetic requests with Default Codex in a disposable installation.
 
 ## Create a personal workspace
 

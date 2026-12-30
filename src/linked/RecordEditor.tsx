@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { protectWork } from '../protectWork'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { recordDraft } from './recordDraft'
 import { FileText, Link2, X } from 'lucide-react'
-import { fieldKeys, fields, forgetEdit, saveEdit, type Edit } from './edits'
+import { fieldKeys, fields, type Edit } from './edits'
 import type { Change, Fields, Item, Project, View } from './model'
 
 type Props = {
@@ -31,8 +31,11 @@ export default function RecordEditor({
   const box = useRef<HTMLDialogElement>(null)
   const [base, setBase] = useState(draft?.base ?? item.revision)
   const [values, setValues] = useState(draft?.values ?? fields(item))
-  const [copy, setCopy] = useState(draft)
-  const [temporary, warn] = useState(false)
+  const [session] = useState(() => recordDraft(project.id, item.id, draft, update))
+  const phase = useSyncExternalStore(session.subscribe, session.current)
+  const saved = phase === 'saved'
+  const temporary = phase === 'failed'
+  const removing = phase === 'removeFailed' || phase === 'removing'
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
   const [discard, confirm] = useState(false)
@@ -45,33 +48,19 @@ export default function RecordEditor({
     el.showModal()
     return () => el.close()
   }, [])
-  useLayoutEffect(() => {
-    if (!temporary) return
-    const protect = protectWork()
-    protect(true)
-    return () => protect(false)
-  }, [temporary])
   function edit(next: Fields, revision = base) {
     setValues(next)
     setBase(revision)
     fail('')
     confirm(false)
-    try {
-      setCopy(saveEdit(project.id, item.id, revision, next, copy))
-      warn(false)
-      update()
-    } catch {
-      warn(true)
-    }
+    session.edit(next, revision)
   }
-  function clear() {
-    try {
-      if (copy) forgetEdit(copy)
-      update()
-      close()
-    } catch {
-      fail('Could not remove the local draft. Try again.')
-    }
+  async function clear() {
+    wait(true)
+    confirm(false)
+    fail('')
+    if (await session.clear()) close()
+    else wait(false)
   }
   async function commit() {
     if (busy || stale || !changed.length) return
@@ -84,13 +73,14 @@ export default function RecordEditor({
         patch: Object.fromEntries(changed.map((key) => [key, values[key]])),
         reason: 'Edited in the workspace',
       })
-      clear()
+      await clear()
     } catch (e) {
       fail(e instanceof Error ? e.message : 'Could not save this record. Your draft is still open.')
     } finally {
       wait(false)
     }
   }
+  const canLeave = !busy && (phase === 'clean' || saved)
   return (
     <dialog
       ref={box}
@@ -98,16 +88,19 @@ export default function RecordEditor({
       aria-label="Record details"
       onCancel={(e) => {
         e.preventDefault()
-        if (!busy && !temporary) close()
+        if (!busy)
+          void session.canClose().then((safe) => {
+            if (safe) close()
+          })
       }}
     >
       <div className="lk-row">
         <h2>{item.title}</h2>
-        <button className="icon-btn" disabled={temporary || busy} aria-label="Close record" onClick={close}>
+        <button className="icon-btn" disabled={!canLeave} aria-label="Close record" onClick={close}>
           <X size={16} />
         </button>
       </div>
-      {!copy && !temporary && !stale && resumeDrafts && (
+      {phase === 'clean' && !stale && resumeDrafts && (
         <div className="lk-edits">
           <span>This is the saved record. Editing here starts a separate draft.</span>
           {resumeDrafts}
@@ -122,7 +115,7 @@ export default function RecordEditor({
           <pre tabIndex={0}>{item.source.text}</pre>
         </details>
       )}
-      {stale && (
+      {stale && !removing && (
         <div className="lk-conflict">
           <strong>This record changed. Review the latest version before saving.</strong>
           {changed.map((key) => (
@@ -130,12 +123,12 @@ export default function RecordEditor({
               <b>{label[key]}</b> {item[key] || 'Empty'}
             </p>
           ))}
-          <button className="btn" onClick={() => edit(values, item.revision)}>
+          <button className="btn" disabled={busy} onClick={() => edit(values, item.revision)}>
             Keep my version for review
           </button>
         </div>
       )}
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy || removing}>
         {fieldKeys.map((key) => (
           <label key={key}>
             {label[key]}
@@ -161,7 +154,7 @@ export default function RecordEditor({
         <div className="lk-relationships">
           <h3>Linked records</h3>
           {related.map((peer) => (
-            <button key={peer.id} disabled={busy || temporary} onClick={() => reveal(peer.id)}>
+            <button key={peer.id} disabled={!canLeave} onClick={() => reveal(peer.id)}>
               <Link2 size={14} />
               {peer.title}
             </button>
@@ -170,17 +163,34 @@ export default function RecordEditor({
       )}
       {error && <p role="alert">{error}</p>}
       {!values.title.trim() && <p role="alert">Enter a title before saving.</p>}
-      {copy && !temporary && !stale && !changed.length && (
+      {saved && !stale && !changed.length && (
         <p>This draft matches the saved record. Choose Discard draft to clear it before undoing a change.</p>
       )}
       {temporary && (
         <p role="alert">
           Local storage is full or unavailable. Keep this window open until you save the record or copy your
-          changes.
+          changes.{' '}
+          <button className="btn" disabled={busy} onClick={() => edit(values)}>
+            Retry saving draft
+          </button>
         </p>
       )}
       <div className="lk-row lk-foot">
-        {discard ? (
+        {removing ? (
+          phase === 'removeFailed' ? (
+            <>
+              <span role="alert">Could not remove the local draft.</span>
+              <button className="btn" onClick={session.cancelRemoval}>
+                Keep draft
+              </button>
+              <button className="btn" onClick={clear}>
+                Retry removal
+              </button>
+            </>
+          ) : (
+            <span role="status">Removing draft…</span>
+          )
+        ) : discard ? (
           <>
             <span>Remove this draft?</span>
             <button className="btn" onClick={() => confirm(false)}>
@@ -192,15 +202,16 @@ export default function RecordEditor({
           </>
         ) : (
           <>
-            {(copy || temporary) && (
+            {(saved || temporary) && (
               <button className="btn" disabled={busy} onClick={() => confirm(true)}>
                 Discard draft
               </button>
             )}
-            {copy && !temporary && <span role="status">Draft on this device</span>}
+            {phase === 'saving' && <span role="status">Saving draft…</span>}
+            {saved && <span role="status">Draft on this device</span>}
             <button
               className="btn primary"
-              disabled={busy || stale || !changed.length || !values.title.trim()}
+              disabled={busy || phase === 'saving' || stale || !changed.length || !values.title.trim()}
               onClick={commit}
             >
               Save changes

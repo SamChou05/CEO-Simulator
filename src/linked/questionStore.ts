@@ -1,3 +1,4 @@
+import { draftTransactions } from './draftTransactions'
 import { blockedPaneText } from '../../server/pane-sharing.mjs'
 import { validPrompt } from './request'
 
@@ -14,44 +15,7 @@ function parse(value: unknown): SavedQuestion | undefined {
     return { text, at }
 }
 
-const store = 'questions'
-
-function open() {
-  return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('relay-linked-questions', 1)
-    let blocked = false
-    request.onblocked = () => {
-      blocked = true
-      reject()
-    }
-    request.onupgradeneeded = () => {
-      if (blocked) request.transaction?.abort()
-      else request.result.createObjectStore(store)
-    }
-    request.onsuccess = () => {
-      if (blocked) request.result.close()
-      else resolve(request.result)
-    }
-    request.onerror = () => reject(request.error)
-  })
-}
-
-// A successful request alone does not confirm a durable write. In particular,
-// WebKit can lose a recent localStorage change on abrupt process termination.
-async function transact(mode: IDBTransactionMode, run: (table: IDBObjectStore) => void) {
-  const db = await open()
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(store, mode, mode === 'readwrite' ? { durability: 'strict' } : undefined)
-      tx.oncomplete = () => resolve()
-      tx.onabort = () => reject(tx.error)
-      run(tx.objectStore(store))
-    })
-  } finally {
-    db.close()
-  }
-}
-
+const transact = draftTransactions('questions')
 const slot = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 export function questionStore(project: string) {

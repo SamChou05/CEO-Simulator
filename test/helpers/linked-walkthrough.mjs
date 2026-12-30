@@ -225,10 +225,11 @@ export async function walkthrough({ live = false } = {}) {
 
       await button(editor, 'Open North gallery').click()
       await editor.evaluate(() => {
-        const set = Storage.prototype.setItem
-        Storage.prototype.setItem = function (key, value) {
-          if (key.startsWith('relay:linked-edit:')) throw new DOMException('No space', 'QuotaExceededError')
-          return set.call(this, key, value)
+        const add = IDBObjectStore.prototype.add
+        IDBObjectStore.prototype.add = function (...args) {
+          if (this.transaction.db.name === 'relay-linked-edits')
+            throw new DOMException('No space', 'QuotaExceededError')
+          return add.apply(this, args)
         }
       })
       const canQuit = () =>
