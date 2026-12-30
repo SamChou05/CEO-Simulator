@@ -3,9 +3,15 @@ import { createSpace, hasSpace } from './desk-spaces.mjs'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const spacePrefix = 'custom-'
 const historyLimit = 100
+const layouts = ['columns', 'stacked', 'writing-first']
+const accents = ['default', 'teal', 'amber', 'rose', 'blue']
+const reservedSpaceNames = ['coding', 'today', 'content', 'operations']
 const actionFields = {
   create: ['action', 'space', 'routine'],
   open: ['action', 'space'],
+  inspect: ['action', 'space'],
+  revise: ['action', 'space', 'revision', 'plan'],
+  restore: ['action', 'space', 'revision', 'target'],
   save: ['action', 'space', 'entry'],
   remove: ['action', 'space', 'id'],
 }
@@ -64,6 +70,29 @@ export function validateRoutineInputs(inputs, fieldCount) {
   return inputs
 }
 
+function validateRoutinePlan(value, fieldCount) {
+  requireFields(value, ['routine', 'sources', 'layout', 'accent'])
+  const { sources, layout, accent } = value
+  const routine = validateRoutine(value.routine)
+  if (!layouts.includes(layout)) fail('Choose a supported layout for this routine.')
+  if (!accents.includes(accent)) fail('Choose a supported accent for this routine.')
+  if (!Array.isArray(sources) || sources.length !== routine.fields.length)
+    fail('Supply a field source for each proposed routine field.')
+  const used = new Set()
+  for (const source of sources) {
+    if (!Number.isSafeInteger(source) || source < -1 || source >= fieldCount)
+      fail('Each field source must be an existing field or a new field.')
+    if (source === -1) continue
+    if (used.has(source)) fail('An existing field can be used only once in a routine plan.')
+    used.add(source)
+  }
+  return { routine, sources, layout, accent }
+}
+
+function validateRevision(revision) {
+  if (!Number.isSafeInteger(revision) || revision < 1) fail('Invalid routine revision.')
+}
+
 function validateEntryId(id) {
   if (typeof id !== 'string' || !uuid.test(id)) fail('Invalid routine entry ID.')
 }
@@ -80,22 +109,35 @@ function validateEntry(value, routine) {
 
 function ensureTables(db) {
   if (initialized.has(db)) return
-  db.exec(`
+  transaction(db, () => {
+    db.exec(`
     CREATE TABLE IF NOT EXISTS desk_routines (
       space TEXT PRIMARY KEY NOT NULL REFERENCES custom_spaces(id) ON DELETE CASCADE,
       definition TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS desk_routine_versions (
+      space TEXT NOT NULL REFERENCES desk_routines(space) ON DELETE CASCADE,
+      revision INTEGER NOT NULL CHECK(revision > 1),
+      data TEXT NOT NULL, PRIMARY KEY(space, revision)
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS desk_routine_entries (
       sequence INTEGER PRIMARY KEY,
       space TEXT NOT NULL REFERENCES desk_routines(space) ON DELETE CASCADE,
       id TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1),
       UNIQUE(space, id)
     );
     CREATE TABLE IF NOT EXISTS desk_routine_entry_removals (
       space TEXT NOT NULL REFERENCES desk_routines(space) ON DELETE CASCADE,
       id TEXT NOT NULL, PRIMARY KEY(space, id)
     ) WITHOUT ROWID;
-  `)
+    `)
+    const columns = db.prepare('PRAGMA table_info(desk_routine_entries)').all()
+    if (!columns.some(({ name }) => name === 'revision'))
+      db.exec(
+        'ALTER TABLE desk_routine_entries ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1)',
+      )
+  })
   initialized.add(db)
 }
 
@@ -109,8 +151,8 @@ export function routineSpaces(db) {
   )
 }
 
-function transaction(db, change) {
-  db.exec('BEGIN IMMEDIATE')
+function transaction(db, change, begin = 'BEGIN IMMEDIATE') {
+  db.exec(begin)
   try {
     const result = change()
     db.exec('COMMIT')
@@ -123,6 +165,31 @@ function transaction(db, change) {
 
 function definition(db, space) {
   return db.prepare('SELECT definition FROM desk_routines WHERE space=?').get(space)?.definition
+}
+
+// The original definition is the immutable first revision, including for databases
+// created before routine editing was available.
+function initialVersion(data) {
+  const routine = JSON.parse(data)
+  return {
+    revision: 1,
+    routine,
+    fieldIds: routine.fields.map((_, index) => `initial-${index}`),
+    layout: 'columns',
+    accent: 'default',
+  }
+}
+
+function currentVersion(db, space, original) {
+  const latest = db
+    .prepare('SELECT data FROM desk_routine_versions WHERE space=? ORDER BY revision DESC LIMIT 1')
+    .get(space)
+  return latest ? JSON.parse(latest.data) : initialVersion(original)
+}
+
+function requireCurrent(expected, current) {
+  if (expected !== current.revision)
+    fail('This routine has changed. Open the latest version before trying again.', 409)
 }
 
 function createRoutine(db, space, value) {
@@ -145,19 +212,95 @@ function createRoutine(db, space, value) {
   })
 }
 
-function readEntry({ data, createdAt }) {
-  return { ...JSON.parse(data), createdAt }
+function readEntry({ data, createdAt, revision }, versioned) {
+  const entry = { ...JSON.parse(data), createdAt }
+  return versioned ? { ...entry, revision } : entry
 }
 
-function saveEntry(db, space, entry) {
-  const data = JSON.stringify(entry)
+function entries(db, space, versioned) {
+  return db
+    .prepare(
+      'SELECT data, created_at AS createdAt, revision FROM desk_routine_entries WHERE space=? ORDER BY sequence DESC',
+    )
+    .all(space)
+    .map((entry) => readEntry(entry, versioned))
+}
+
+function inspectRoutine(db, space, original) {
+  const versions = db
+    .prepare('SELECT data FROM desk_routine_versions WHERE space=? ORDER BY revision DESC')
+    .all(space)
+    .map(({ data }) => JSON.parse(data))
+  versions.push(initialVersion(original))
+  return { versions, entries: entries(db, space, true) }
+}
+
+function renameSpace(db, space, name) {
+  // Match the registry's canonical uniqueness and reserved workspace names.
+  const canonical = name.normalize('NFKC').toLowerCase()
+  if (reservedSpaceNames.includes(canonical)) fail('This workspace name is already in use.', 409)
+  const renamed = db
+    .prepare('UPDATE OR IGNORE custom_spaces SET name=?, canonical=? WHERE id=?')
+    .run(name, canonical, space)
+  if (renamed.changes !== 1) fail('This workspace name is already in use.', 409)
+}
+
+function plannedVersion(plan, current) {
+  const { routine, sources, layout, accent } = validateRoutinePlan(plan, current.fieldIds.length)
+  const revision = current.revision + 1
+  const fieldIds = sources.map((source, index) =>
+    source === -1 ? `revision-${revision}-${index}` : current.fieldIds[source],
+  )
+  return { revision, routine, fieldIds, layout, accent }
+}
+
+function restoredVersion(db, space, original, current, target) {
+  if (target >= current.revision) fail('Choose an older routine revision to restore.')
+  const revision = current.revision + 1
+  if (target === 1) return { ...initialVersion(original), revision }
+  const saved = db
+    .prepare('SELECT data FROM desk_routine_versions WHERE space=? AND revision=?')
+    .get(space, target)
+  if (!saved) fail('This routine revision is unavailable.')
+  return { ...JSON.parse(saved.data), revision }
+}
+
+function changeRoutine(db, space, original, body) {
+  validateRevision(body.revision)
+  if (body.action === 'restore') validateRevision(body.target)
   return transaction(db, () => {
+    const current = currentVersion(db, space, original)
+    requireCurrent(body.revision, current)
+    const next =
+      body.action === 'revise'
+        ? plannedVersion(body.plan, current)
+        : restoredVersion(db, space, original, current, body.target)
+    if (next.routine.name !== current.routine.name) renameSpace(db, space, next.routine.name)
+    const saved = db
+      .prepare('INSERT INTO desk_routine_versions (space, revision, data) VALUES (?, ?, ?)')
+      .run(space, next.revision, JSON.stringify(next))
+    if (saved.changes !== 1) throw new Error('Could not save this routine revision.')
+    return inspectRoutine(db, space, original)
+  })
+}
+
+function saveEntry(db, space, original, body) {
+  const versioned = Object.hasOwn(body, 'revision')
+  if (versioned) validateRevision(body.revision)
+  return transaction(db, () => {
+    const current = currentVersion(db, space, original)
+    requireCurrent(versioned ? body.revision : 1, current)
+    const entry = validateEntry(body.entry, current.routine)
+    const data = JSON.stringify(entry)
     const prior = db
-      .prepare('SELECT data, created_at AS createdAt FROM desk_routine_entries WHERE space=? AND id=?')
+      .prepare(
+        'SELECT data, created_at AS createdAt, revision FROM desk_routine_entries WHERE space=? AND id=?',
+      )
       .get(space, entry.id)
     if (prior) {
-      if (prior.data !== data) fail('This entry ID is already in use for a different draft.', 409)
-      return readEntry(prior)
+      if (prior.data !== data || prior.revision !== current.revision)
+        fail('This entry ID is already in use for a different draft.', 409)
+      return readEntry(prior, versioned)
     }
     const removed = db
       .prepare('SELECT 1 FROM desk_routine_entry_removals WHERE space=? AND id=?')
@@ -170,10 +313,12 @@ function saveEntry(db, space, entry) {
       fail(`This routine already has ${historyLimit} entries. Remove an entry to save another.`, 409)
     const createdAt = Date.now()
     const saved = db
-      .prepare('INSERT INTO desk_routine_entries (space, id, data, created_at) VALUES (?, ?, ?, ?)')
-      .run(space, entry.id, data, createdAt)
+      .prepare(
+        'INSERT INTO desk_routine_entries (space, id, data, created_at, revision) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(space, entry.id, data, createdAt, current.revision)
     if (saved.changes !== 1) throw new Error('Could not save this routine entry.')
-    return { ...entry, createdAt }
+    return versioned ? { ...entry, createdAt, revision: current.revision } : { ...entry, createdAt }
   })
 }
 
@@ -195,7 +340,8 @@ function removeEntry(db, space, id) {
 export function routineStore(db, body) {
   const action = body?.action
   if (typeof action !== 'string' || !Object.hasOwn(actionFields, action)) fail('Unknown routine action.')
-  requireFields(body, actionFields[action])
+  const fields = actionFields[action]
+  requireFields(body, action === 'save' && Object.hasOwn(body, 'revision') ? [...fields, 'revision'] : fields)
   const { space } = body
   if (
     typeof space !== 'string' ||
@@ -213,15 +359,18 @@ export function routineStore(db, body) {
   const data = definition(db, space)
   if (action === 'open') {
     if (!data) return null
-    const entries = db
-      .prepare(
-        'SELECT data, created_at AS createdAt FROM desk_routine_entries WHERE space=? ORDER BY sequence DESC',
-      )
-      .all(space)
-      .map(readEntry)
-    return { routine: JSON.parse(data), entries }
+    return transaction(
+      db,
+      () => ({
+        routine: currentVersion(db, space, data).routine,
+        entries: entries(db, space, false),
+      }),
+      'BEGIN',
+    )
   }
   if (!data) fail('This workspace has no routine.')
-  if (action === 'save') return saveEntry(db, space, validateEntry(body.entry, JSON.parse(data)))
+  if (action === 'inspect') return transaction(db, () => inspectRoutine(db, space, data), 'BEGIN')
+  if (action === 'revise' || action === 'restore') return changeRoutine(db, space, data, body)
+  if (action === 'save') return saveEntry(db, space, data, body)
   return removeEntry(db, space, body.id)
 }

@@ -47,6 +47,34 @@ function remove(db, space, id) {
   return routineStore(db, { action: 'remove', space, id })
 }
 
+function inspect(db, space) {
+  return routineStore(db, { action: 'inspect', space })
+}
+
+function revise(db, space, revision, plan) {
+  return routineStore(db, { action: 'revise', space, revision, plan })
+}
+
+function restore(db, space, revision, target) {
+  return routineStore(db, { action: 'restore', space, revision, target })
+}
+
+function versionedSave(db, space, revision, entry) {
+  return routineStore(db, { action: 'save', space, revision, entry })
+}
+
+function plan(overrides) {
+  return { routine, sources: [0, 1], layout: 'columns', accent: 'default', ...overrides }
+}
+
+const initialVersion = {
+  revision: 1,
+  routine,
+  fieldIds: ['initial-0', 'initial-1'],
+  layout: 'columns',
+  accent: 'default',
+}
+
 test('routine definitions, entry order, and idempotent saves survive reopening SQLite', () => {
   const dir = mkdtempSync(join(tmpdir(), 'relay-routines-'))
   const path = join(dir, 'workspace.sqlite')
@@ -252,4 +280,260 @@ test('routine and entry validation accepts boundary lengths and rejects malforme
     assert.throws(() => save(db, space, { ...maxEntry, ...invalid }), { status: 400 })
   assert.throws(() => remove(db, space, 'invalid'), { status: 400 })
   assert.deepEqual(open(db, space).entries, [saved])
+})
+
+test('revisions and restores keep the original labels, field IDs, and values for every entry', (t) => {
+  const db = database(t)
+  const space = spaceId()
+  create(db, space)
+  const firstEntry = entry({ inputs: ['Shared the draft', 'Follow up on Friday'] })
+  const first = versionedSave(db, space, 1, firstEntry)
+  assert.equal(first.revision, 1)
+  assert.deepEqual(versionedSave(db, space, 1, firstEntry), first)
+  assert.deepEqual(inspect(db, space), { versions: [initialVersion], entries: [first] })
+
+  const reorganized = {
+    name: 'Client action report',
+    instructions: 'Lead with the next action, then summarize progress and risks.',
+    fields: ['Actions', 'Risks', 'Progress', 'Budget'],
+  }
+  const editingPlan = plan({
+    routine: reorganized,
+    sources: [1, -1, 0, -1],
+    layout: 'writing-first',
+    accent: 'teal',
+  })
+  const changed = revise(db, space, 1, editingPlan)
+  const [secondVersion] = changed.versions
+  const [actions, risks, progress, budget] = secondVersion.fieldIds
+  assert.deepEqual(secondVersion, {
+    revision: 2,
+    routine: reorganized,
+    fieldIds: [actions, risks, progress, budget],
+    layout: 'writing-first',
+    accent: 'teal',
+  })
+  assert.equal(actions, 'initial-1')
+  assert.equal(progress, 'initial-0')
+  assert.ok([risks, budget].every((id) => typeof id === 'string' && id.length > 0))
+  assert.equal(new Set(secondVersion.fieldIds).size, 4)
+  assert.deepEqual(changed, { versions: [secondVersion, initialVersion], entries: [first] })
+  assert.equal(listSpaces(db)[0].name, reorganized.name)
+  const second = versionedSave(
+    db,
+    space,
+    2,
+    entry({ inputs: ['Call client', 'Schedule', 'Draft done', 'On budget'] }),
+  )
+
+  const simplified = { ...reorganized, name: 'Client summary', fields: ['Budget', 'Progress', 'Status'] }
+  const thirdState = revise(
+    db,
+    space,
+    2,
+    plan({ routine: simplified, sources: [3, 2, -1], layout: 'stacked', accent: 'rose' }),
+  )
+  const [thirdVersion] = thirdState.versions
+  assert.deepEqual(thirdVersion.fieldIds.slice(0, 2), [budget, progress])
+  assert.ok(!secondVersion.fieldIds.includes(thirdVersion.fieldIds[2]))
+  const third = versionedSave(db, space, 3, entry({ inputs: ['10 hours', 'Reviewing', 'On track'] }))
+
+  const restoredSecond = restore(db, space, 3, 2)
+  const fourthVersion = { ...secondVersion, revision: 4 }
+  assert.deepEqual(restoredSecond, {
+    versions: [fourthVersion, thirdVersion, secondVersion, initialVersion],
+    entries: [third, second, first],
+  })
+  assert.equal(listSpaces(db)[0].name, reorganized.name)
+  const fifthState = restore(db, space, 4, 1)
+  const fifthVersion = { ...initialVersion, revision: 5 }
+  assert.deepEqual(fifthState.versions, [
+    fifthVersion,
+    fourthVersion,
+    thirdVersion,
+    secondVersion,
+    initialVersion,
+  ])
+  assert.equal(listSpaces(db)[0].name, routine.name)
+  assert.deepEqual(create(db, space), { id: space, name: routine.name })
+  assert.deepEqual(routineSpaces(db), new Set([space]))
+  const savedFields = fifthState.entries.map(({ revision, inputs }) => {
+    const version = fifthState.versions.find((version) => version.revision === revision)
+    return Object.fromEntries(version.routine.fields.map((label, index) => [label, inputs[index]]))
+  })
+  assert.deepEqual(savedFields, [
+    { Budget: '10 hours', Progress: 'Reviewing', Status: 'On track' },
+    { Actions: 'Call client', Risks: 'Schedule', Progress: 'Draft done', Budget: 'On budget' },
+    { Notes: 'Shared the draft', 'Next steps': 'Follow up on Friday' },
+  ])
+  const fifth = versionedSave(db, space, 5, entry())
+  assert.deepEqual(inspect(db, space).entries, [fifth, third, second, first])
+})
+
+test('a stale revision or legacy save cannot change a revised routine or reinterpret its inputs', (t) => {
+  const db = database(t)
+  const space = spaceId()
+  create(db, space)
+  const value = entry()
+  const saved = save(db, space, value)
+  const revised = revise(db, space, 1, plan({ sources: [1, 0] }))
+  for (const change of [
+    () => save(db, space, value),
+    () => save(db, space, entry()),
+    () => versionedSave(db, space, 1, value),
+    () => versionedSave(db, space, 3, entry()),
+    () => versionedSave(db, space, 2, value),
+    () => revise(db, space, 1, plan()),
+    () => restore(db, space, 1, 1),
+  ])
+    assert.throws(change, { status: 409 })
+  assert.deepEqual(inspect(db, space), revised)
+  assert.deepEqual(open(db, space), { routine, entries: [saved] })
+})
+
+test('rename and restore use workspace name rules and commit atomically with their revision', (t) => {
+  const db = database(t)
+  const space = spaceId()
+  const ordinary = spaceId()
+  const other = spaceId()
+  create(db, space)
+  create(db, other, { ...routine, name: 'Research notes' })
+  createSpace(db, { id: ordinary, name: 'Meeting notes' })
+  assert.throws(() => inspect(db, ordinary), { status: 400 })
+  for (const name of ['Ｍｅｅｔｉｎｇ notes', 'research NOTES', ' Ｃｏｎｔｅｎｔ '])
+    assert.throws(() => revise(db, space, 1, plan({ routine: { ...routine, name } })), { status: 409 })
+  assert.deepEqual(inspect(db, space).versions, [initialVersion])
+
+  const renamed = plan({ routine: { ...routine, name: 'Weekly report' } })
+  db.exec(
+    "CREATE TRIGGER reject_version BEFORE INSERT ON desk_routine_versions BEGIN SELECT RAISE(ABORT, 'failed'); END",
+  )
+  assert.throws(() => revise(db, space, 1, renamed), /failed/)
+  assert.equal(listSpaces(db)[0].name, routine.name)
+  assert.deepEqual(inspect(db, space).versions, [initialVersion])
+  db.exec('DROP TRIGGER reject_version')
+
+  const changed = revise(db, space, 1, renamed)
+  assert.equal(listSpaces(db)[0].name, renamed.routine.name)
+  createSpace(db, { id: spaceId(), name: routine.name })
+  assert.throws(() => restore(db, space, 2, 1), { status: 409 })
+  assert.equal(listSpaces(db)[0].name, renamed.routine.name)
+  assert.deepEqual(inspect(db, space), changed)
+  assert.equal(inspect(db, other).versions[0].routine.name, 'Research notes')
+  const caseChange = revise(db, space, 2, plan({ routine: { ...routine, name: 'Weekly Report' } }))
+  assert.equal(caseChange.versions[0].revision, 3)
+  assert.equal(listSpaces(db)[0].name, 'Weekly Report')
+})
+
+test('revision requests validate exact plan shapes and permit each existing field only once', (t) => {
+  const db = database(t)
+  const space = spaceId()
+  create(db, space)
+  for (const invalid of [
+    null,
+    plan({ layout: 'grid' }),
+    plan({ accent: 'red' }),
+    plan({ sources: [0] }),
+    plan({ sources: [0, 0] }),
+    plan({ sources: [1, 1] }),
+    plan({ sources: [0, 2] }),
+    plan({ sources: [0, -2] }),
+    plan({ sources: [0, 0.5] }),
+    plan({ sources: [0, '1'] }),
+    plan({ sources: Array(2) }),
+    plan({ routine: { ...routine, fields: ['Notes', ' notes '] } }),
+    plan({ privateValues: ['private'] }),
+  ])
+    assert.throws(() => revise(db, space, 1, invalid), { status: 400 })
+  for (const invalid of [null, 0, -1, '1', undefined, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => revise(db, space, invalid, plan()), { status: 400 })
+    assert.throws(() => restore(db, space, 1, invalid), { status: 400 })
+    assert.throws(() => versionedSave(db, space, invalid, entry()), { status: 400 })
+  }
+  assert.throws(() => restore(db, space, 1, 1), { status: 400 })
+  assert.throws(() => routineStore(db, { action: 'inspect', space, routine }), { status: 400 })
+  assert.deepEqual(inspect(db, space), { versions: [initialVersion], entries: [] })
+})
+
+test('opening a pre-revision database migrates entries and keeps removals through subsequent reopen', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-routine-migration-'))
+  const path = join(dir, 'workspace.sqlite')
+  const space = spaceId()
+  const oldValue = entry()
+  const removed = entry()
+  const createdAt = 1234
+  let changed
+  try {
+    const legacy = new Store(path)
+    try {
+      const { db } = legacy
+      createSpace(db, { id: space, name: routine.name })
+      db.exec(`
+        CREATE TABLE desk_routines (
+          space TEXT PRIMARY KEY NOT NULL REFERENCES custom_spaces(id) ON DELETE CASCADE,
+          definition TEXT NOT NULL
+        );
+        CREATE TABLE desk_routine_entries (
+          sequence INTEGER PRIMARY KEY,
+          space TEXT NOT NULL REFERENCES desk_routines(space) ON DELETE CASCADE,
+          id TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL,
+          UNIQUE(space, id)
+        );
+        CREATE TABLE desk_routine_entry_removals (
+          space TEXT NOT NULL REFERENCES desk_routines(space) ON DELETE CASCADE,
+          id TEXT NOT NULL, PRIMARY KEY(space, id)
+        ) WITHOUT ROWID;
+      `)
+      db.prepare('INSERT INTO desk_routines VALUES (?, ?)').run(space, JSON.stringify(routine))
+      db.prepare('INSERT INTO desk_routine_entries (space, id, data, created_at) VALUES (?, ?, ?, ?)').run(
+        space,
+        oldValue.id,
+        JSON.stringify(oldValue),
+        createdAt,
+      )
+      db.prepare('INSERT INTO desk_routine_entry_removals VALUES (?, ?)').run(space, removed.id)
+    } finally {
+      legacy.close()
+    }
+    const migrated = new Store(path)
+    try {
+      const { db } = migrated
+      assert.deepEqual(routineSpaces(db), new Set([space]))
+      assert.deepEqual(inspect(db, space), {
+        versions: [initialVersion],
+        entries: [{ ...oldValue, createdAt, revision: 1 }],
+      })
+      assert.deepEqual(save(db, space, oldValue), { ...oldValue, createdAt })
+      assert.throws(() => save(db, space, removed), { status: 409, message: /entry was removed/ })
+      const firstChange = revise(db, space, 1, plan({ routine: { ...routine, name: 'Status report' } }))
+      const newer = versionedSave(db, space, 2, entry())
+      changed = { versions: firstChange.versions, entries: [newer, ...firstChange.entries] }
+    } finally {
+      migrated.close()
+    }
+    const reopened = new Store(path)
+    try {
+      assert.deepEqual(inspect(reopened.db, space), changed)
+      assert.equal(listSpaces(reopened.db)[0].name, 'Status report')
+    } finally {
+      reopened.close()
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('routine versions have their own complete history beyond the saved-entry cap', (t) => {
+  const db = database(t)
+  const space = spaceId()
+  create(db, space)
+  const saved = versionedSave(db, space, 1, entry())
+  for (let revision = 1; revision <= 101; revision++) revise(db, space, revision, plan())
+  const history = restore(db, space, 102, 1)
+  assert.deepEqual(
+    history.versions.map(({ revision }) => revision),
+    Array.from({ length: 103 }, (_, index) => 103 - index),
+  )
+  assert.deepEqual(history.versions.at(-1), initialVersion)
+  assert.deepEqual(history.entries, [saved])
 })
