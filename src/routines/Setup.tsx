@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { saveDesignerRequest } from '../frontends/designerBook'
+import type { WorkspaceDraft } from './workspaceDrafts'
 import { RelayChat } from './RelayChat'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { deskRequest } from '../desks/data'
@@ -69,6 +70,8 @@ const starters = [
 
 export function RoutineSetup({
   startApp,
+  visible,
+  openWorkspaceDraft,
   sidebar,
   accounts,
   select,
@@ -76,6 +79,8 @@ export function RoutineSetup({
   customSpaces,
 }: Navigation & {
   sidebar: HTMLElement | null
+  visible: boolean
+  openWorkspaceDraft: (draft: WorkspaceDraft) => void
   accounts?: Account[]
   startApp: (id: CustomId, text: string) => void
 }) {
@@ -247,6 +252,9 @@ export function RoutineSetup({
           </div>
         )}
         <RelayChat
+          visible={visible}
+          customSpaces={customSpaces}
+          openWorkspaceDraft={openWorkspaceDraft}
           setups={book.drafts}
           recentSetup={book.recent}
           openSetup={(id) => {

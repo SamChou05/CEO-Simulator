@@ -31,7 +31,9 @@ import {
 import { OpenDraft } from './DraftFilesDialog'
 import { DraftDivider } from './DraftDivider'
 import { WorkingDraft } from './WorkingDraft'
-import { ContinueWorking } from './ContinueWorking'
+import { useWorkspaceDrafts, type WorkspaceDraft } from './workspaceDrafts'
+import type { CustomSpace } from '../desks/types'
+import { ContinueWorking, type TodayDraft } from './ContinueWorking'
 import { resumeDrafts, type ResumableDraft } from './resumeDrafts'
 import { ChatSearch } from './ChatSearch'
 import './relay-chat.css'
@@ -43,6 +45,9 @@ type Props = {
   selection: ReturnType<typeof useDesignAccount>
   review: (reply: Reply) => void
   setups: SetupDraft[]
+  visible: boolean
+  customSpaces?: CustomSpace[]
+  openWorkspaceDraft: (draft: WorkspaceDraft) => void
   recentSetup?: SetupDraft
   openSetup: (id: string) => void
   shortcuts: ReactNode
@@ -119,10 +124,14 @@ export function RelayChat({
   shortcuts,
   children,
   setups,
+  visible,
+  customSpaces,
+  openWorkspaceDraft,
   recentSetup,
   openSetup,
 }: Props) {
   const book = useChatBook()
+  const workspace = useWorkspaceDrafts(customSpaces, visible)
   const { current, chats } = book
   const [deleting, confirm] = useState(false)
   const [search, find] = useState<'chats' | 'drafts'>()
@@ -182,6 +191,7 @@ export function RelayChat({
   function openSearch(mode: 'chats' | 'drafts' = 'chats') {
     lastFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     void book.refresh()
+    if (mode === 'drafts') workspace.refresh()
     find(mode)
   }
   function closeSearch() {
@@ -233,15 +243,23 @@ export function RelayChat({
       (chat.documents?.length ?? 0) +
       Number(!!chat.file) +
       Number(!job && !!(chat.draft.trim() || chat.source)),
-    setups.length,
+    setups.length + workspace.drafts.length,
   )
   const drafts =
     home || search === 'drafts'
-      ? resumeDrafts(
-          available.map(({ chat, job }) => (job ? { ...chat, draft: '', source: undefined } : chat)),
-          setups,
-        )
+      ? [
+          ...workspace.drafts,
+          ...resumeDrafts(
+            available.map(({ chat, job }) => (job ? { ...chat, draft: '', source: undefined } : chat)),
+            setups,
+          ),
+        ].sort((a, b) => b.updated - a.updated)
       : []
+  function openDraft(draft: TodayDraft) {
+    if (draft.target !== 'workspace') return openResult(draft.chatId, draft.target)
+    find(undefined)
+    openWorkspaceDraft(draft)
+  }
   function openResult(id: string, target?: ResumableDraft['target']) {
     if (target === 'app' || target === 'routine') {
       find(undefined)
@@ -254,6 +272,14 @@ export function RelayChat({
       choose(thread, target)
     }
   }
+  const unavailable = workspace.unavailable && (
+    <p className="draft-read-warning" role="status">
+      Some workspace drafts couldn’t be loaded.{' '}
+      <button className="link" type="button" onClick={workspace.refresh}>
+        Try again
+      </button>
+    </p>
+  )
   const blocked = waiting || !!current.removing
   function focusMessage() {
     pendingFocus.current = current
@@ -313,6 +339,8 @@ export function RelayChat({
             active={chat.id}
             close={closeSearch}
             open={openResult}
+            openDraft={openDraft}
+            notice={search === 'drafts' && unavailable}
           />
         )}
         {sidebar &&
@@ -644,13 +672,8 @@ export function RelayChat({
         </div>
         {active && <div ref={end} aria-hidden="true" />}
         {!active && shortcuts}
-        {home && (
-          <ContinueWorking
-            drafts={drafts}
-            browse={() => openSearch('drafts')}
-            open={({ chatId, target }) => openResult(chatId, target)}
-          />
-        )}
+        {home && <ContinueWorking drafts={drafts} browse={() => openSearch('drafts')} open={openDraft} />}
+        {search !== 'drafts' && unavailable}
         {!active && children}
       </section>
       {turn !== undefined && <DraftDivider />}

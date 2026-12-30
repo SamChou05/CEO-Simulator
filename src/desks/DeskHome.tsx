@@ -18,6 +18,7 @@ import { OperationsDesk } from './OperationsDesk'
 import { useToday } from './deskDate'
 import { Destinations, SpaceIcon, type Navigation } from './Switcher'
 import { deskNames, stageNames, type Destination, type DeskItem, type Space, type DeskData } from './types'
+import type { WorkspaceDraft } from '../routines/workspaceDrafts'
 import { RoutineSetup } from '../routines/Setup'
 import { onDemand } from '../onDemand'
 import './desks.css'
@@ -514,6 +515,9 @@ function SpaceHome({
   disconnected,
   desks,
   initialApp,
+  draft,
+  onHandled,
+  openDraft,
   startApp,
   target,
   consume,
@@ -523,6 +527,9 @@ function SpaceHome({
   name: string
   desks: ReturnType<typeof useDeskData>
   initialApp?: string
+  draft?: WorkspaceDraft
+  onHandled: () => void
+  openDraft: (draft: WorkspaceDraft) => void
   startApp: (space: Destination, prompt: string) => void
   target?: Target
   consume: () => void
@@ -541,6 +548,12 @@ function SpaceHome({
   const { data, error, refresh, save } = desks
   const hasItems = space === 'operations' || space === 'content'
   const blank = !hasItems && space !== 'today'
+  useEffect(() => {
+    if (!draft) return
+    show((current) => current ?? { text: '' })
+    expand(true)
+    stage.current?.scrollTo({ top: 0 })
+  }, [draft])
   function build(text: string) {
     if (generating) return false
     show({ text })
@@ -602,8 +615,14 @@ function SpaceHome({
           </div>
         </div>
         {prompt && (
-          <div className="desk-builder" hidden={!builder}>
-            <WorkspacePrompt onBusy={setGenerating} prompt={prompt} close={() => expand(false)} />
+          <div className="desk-builder" hidden={!builder} inert={!!draft} aria-busy={!!draft}>
+            <WorkspacePrompt
+              draft={draft}
+              onHandled={onHandled}
+              onBusy={setGenerating}
+              prompt={prompt}
+              close={() => expand(false)}
+            />
           </div>
         )}
         {visible && !builder && <DesignReview />}
@@ -670,6 +689,8 @@ function SpaceHome({
                   setup={
                     <RoutineSetup
                       sidebar={chatSidebar}
+                      visible={visible}
+                      openWorkspaceDraft={openDraft}
                       startApp={startApp}
                       accounts={accounts}
                       customSpaces={customSpaces}
@@ -715,13 +736,33 @@ export function DeskHome(props: Props) {
   const desks = useDeskData(revision)
   const [app, setApp] = useState<{ space: Destination; prompt: string }>()
   const [target, setTarget] = useState<Target>()
+  const [pending, resume] = useState<WorkspaceDraft>()
+  // A selection is one-shot. Never replay a delayed draft after leaving its destination.
+  if (pending && active !== pending.space) resume(undefined)
+  function openDraft(draft: WorkspaceDraft) {
+    resume(draft)
+    select(draft.space)
+  }
+  function onHandled() {
+    resume((current) => (current === pending ? undefined : current))
+  }
   // Keep ongoing jobs, unsaved prompts and previews with their original workspace.
   const [visited, visit] = useState<Place[]>([])
   if (active !== 'coding' && !visited.includes(active)) visit([...visited, active])
   return visited.map((space) => {
+    const draft = pending?.space === space && active === space ? pending : undefined
     const custom = customSpaces.find((d) => d.id === space)
     if (custom?.routine)
-      return <RoutineHome key={space} {...props} workspace={custom} visible={space === active} />
+      return (
+        <RoutineHome
+          key={space}
+          {...props}
+          workspace={custom}
+          draft={draft}
+          onHandled={onHandled}
+          visible={space === active}
+        />
+      )
     const name =
       space === 'content' || space === 'operations' || space === 'today' ? deskNames[space] : custom?.name
     if (!name) return null
@@ -732,6 +773,9 @@ export function DeskHome(props: Props) {
         space={space}
         name={name}
         desks={desks}
+        draft={draft}
+        onHandled={onHandled}
+        openDraft={openDraft}
         initialApp={app?.space === space ? app.prompt : undefined}
         startApp={(space, prompt) => {
           setApp({ space, prompt })

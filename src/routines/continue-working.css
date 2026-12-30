@@ -48,6 +48,15 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.continue-working .continue-workspace {
+  max-width: 28%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.continue-workspace + span {
+  min-width: 54px;
+  text-align: end;
+}
 .continue-working time,
 .continue-working span {
   white-space: nowrap;

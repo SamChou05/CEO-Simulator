@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import type { WorkspaceDraft } from '../routines/workspaceDrafts'
 import { Trash2, PanelsTopLeft, PenLine } from 'lucide-react'
 import { useDesign } from '../design/WorkspaceDesign'
 import { useDesignerBook } from './designerBook'
@@ -46,22 +47,25 @@ const editorMode = {
 }
 type Props = {
   mode: 'full' | 'tools' | 'routine'
+  draft?: WorkspaceDraft
+  onHandled?: () => void
   busy: boolean
   locked: boolean
   select: (full: boolean) => void
 }
 
-export function DesignerDrafts({ mode, busy, locked, select }: Props) {
+export function DesignerDrafts({ mode, draft, onHandled, busy, locked, select }: Props) {
   const context = useDesign()!
   const { draftScope, preview } = context.frontend
   const book = useDesignerBook(draftScope)
   const [error, fail] = useState('')
   const [confirm, ask] = useState<DesignerCopy>()
+  const shelf = useRef<HTMLElement>(null)
   useEffect(() => {
-    void book.refresh()
+    if (!draft) void book.refresh()
     window.addEventListener('focus', book.refresh)
     return () => window.removeEventListener('focus', book.refresh)
-  }, [book])
+  }, [book, draft])
   const failed = book.editors.filter((slot) => slot.failed)
   const active = book.editors.filter((s) => editorMode[s.kind] === mode)
   const stale = active.filter((s) => book.stale(s))
@@ -78,7 +82,7 @@ export function DesignerDrafts({ mode, busy, locked, select }: Props) {
       fail('Could not remove that copy. Try again.')
     }
   }
-  function render(row: DesignerCopy) {
+  function access(row: DesignerCopy) {
     const slot = book.slot(row.kind)
     const current = slot.saved?.id === row.id
     const full = editorMode[row.kind] === 'full'
@@ -91,6 +95,64 @@ export function DesignerDrafts({ mode, busy, locked, select }: Props) {
       (!current && !isDesignerRequest(row.kind) && !!slot.text) ||
       (!current && row.kind === 'design' && !!preview) ||
       (!current && row.kind === 'layout' && (!!context.preview || locked))
+    return { current, full, blocked }
+  }
+  function open(row: DesignerCopy) {
+    const { current, full, blocked } = access(row)
+    if (blocked || (!current && !book.open(row))) return false
+    ask(undefined)
+    fail('')
+    select(full)
+    return true
+  }
+  const finish = useEffectEvent((request: WorkspaceDraft, version: number) => {
+    if (request !== draft || request.kind === 'entry') return
+    onHandled?.()
+    const row = book.copies.find(
+      (item) => item.id === request.copyId && item.kind === request.kind && item.updated === request.updated,
+    )
+    if (!row || book.unavailable) {
+      fail(
+        book.unavailable
+          ? 'Couldn’t check this draft. Try opening it again.'
+          : 'This draft changed or was removed. Check the latest copies.',
+      )
+      return
+    }
+    const slot = book.slot(row.kind)
+    if (version !== slot.version || book.stale(slot) || !open(row)) {
+      expand(true)
+      fail(
+        row.kind === 'proposal' && slot.text && !book.stale(slot)
+          ? 'Set aside the open proposal before opening another.'
+          : 'Your current work is still open. Finish the edit or preview before opening this draft.',
+      )
+      return
+    }
+    // The destination can be mounted already, so autofocus may not run again.
+    if (isDesignerRequest(row.kind)) {
+      requestAnimationFrame(() => {
+        const builder = shelf.current?.closest('.desk-builder')
+        const editor = builder?.querySelector<HTMLTextAreaElement>(
+          row.kind === 'routine' ? '.change-routine textarea' : '.layout-request textarea',
+        )
+        if (editor?.getClientRects().length && !document.querySelector('dialog[open]')) editor.focus()
+      })
+    }
+  })
+  useEffect(() => {
+    if (!draft || draft.space !== draftScope || draft.kind === 'entry') return
+    const version = book.slot(draft.kind).version
+    let cancelled = false
+    void book.refresh().then(() => {
+      if (!cancelled) finish(draft, version)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [book, draft, draftScope])
+  function render(row: DesignerCopy) {
+    const { current, blocked } = access(row)
     const name = title(row)
     return (
       <div className="designer-copy" key={row.id}>
@@ -129,9 +191,7 @@ export function DesignerDrafts({ mode, busy, locked, select }: Props) {
               type="button"
               disabled={blocked}
               onClick={() => {
-                fail('')
-                if (current || book.open(row)) select(full)
-                else fail('Finish saving your current edits before opening another copy.')
+                if (!open(row)) fail('Finish saving your current edits before opening another copy.')
               }}
             >
               {isDesignerRequest(row.kind) ? 'Reopen request' : actions[row.kind]}
@@ -143,7 +203,7 @@ export function DesignerDrafts({ mode, busy, locked, select }: Props) {
   }
   if (!failed.length && !saving && !saved && !copies.length && !error && !book.unavailable) return null
   return (
-    <section aria-label="Saved designer drafts" className="designer-drafts">
+    <section ref={shelf} aria-label="Saved designer drafts" className="designer-drafts">
       {book.unavailable && (
         <div role="alert">
           Couldn’t load saved drafts.{' '}

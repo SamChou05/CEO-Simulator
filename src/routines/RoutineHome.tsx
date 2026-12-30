@@ -10,23 +10,37 @@ import Workbench from './Workbench'
 import AppRecovery from '../desks/AppRecovery'
 import type { Version } from './workbench/model'
 import { DesignerDrafts } from '../frontends/DesignerDrafts'
+import type { WorkspaceDraft } from './workspaceDrafts'
 import ChangeRoutine from './ChangeRoutine'
 
 const Editor = onDemand(() => import('../frontends/Editor'), 'Opening designer…')
 type Props = Navigation & {
   workspace: CustomSpace
+  draft?: WorkspaceDraft
+  onHandled: () => void
   visible: boolean
   accounts?: ComponentProps<typeof Workbench>['accounts']
 }
 type Snapshot = { versions: Version[]; entries: ComponentProps<typeof Workbench>['entries'] }
 
-export default function RoutineHome({ workspace, visible, accounts, ...navigation }: Props) {
+export default function RoutineHome({
+  workspace,
+  visible,
+  accounts,
+  draft,
+  onHandled,
+  ...navigation
+}: Props) {
   const [record, setRecord] = useState<Snapshot>()
   const [error, fail] = useState(false)
   const [attempt, retry] = useState(0)
   const space = workspace.id
   const design = useWorkspaceDesign(space)
-  const custom = !!design.frontend.active
+  const [viewEntry, showEntry] = useState(false)
+  const app = !!design.frontend.active
+  const custom = app && !viewEntry
+  const entry = draft?.kind === 'entry' ? draft : undefined
+  const designer = entry ? undefined : draft
   const [busy, block] = useState(false)
   const [draftList, setDraftList] = useState<HTMLUListElement | null>(null)
   const [asking, setAsking] = useState(false)
@@ -38,7 +52,22 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
   const [full, choose] = useState(custom)
   const stage = useRef<HTMLDivElement>(null)
   const current = record?.versions[0]
+  useEffect(() => {
+    if (!app) showEntry(false)
+  }, [app])
+  useEffect(() => {
+    if (!draft) return
+    if (draft.kind === 'entry') {
+      showEntry(app)
+      open(false)
+    } else {
+      showEntry(false)
+      open(true)
+    }
+    stage.current?.scrollTo({ top: 0 })
+  }, [draft])
   function customize(app: boolean) {
+    if (app) showEntry(false)
     open(true)
     choose(app)
     if (app) showEditor(true)
@@ -110,6 +139,11 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
             <SpaceIcon name={space} />
             <h1 className="desk-title">{current?.routine.name ?? workspace.name}</h1>
             <div className="desk-line desk-controls">
+              {app && viewEntry && (
+                <button type="button" className="btn" onClick={() => showEntry(false)}>
+                  Back to app
+                </button>
+              )}
               <button
                 className="btn"
                 aria-expanded={opened}
@@ -123,7 +157,7 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
           </div>
           {record && current ? (
             <>
-              <div className="desk-builder" hidden={!opened}>
+              <div className="desk-builder" hidden={!opened} inert={!!designer} aria-busy={!!designer}>
                 <div className="front-mode" role="group" aria-label="What to change">
                   <button
                     aria-pressed={!full}
@@ -137,6 +171,8 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
                   </button>
                 </div>
                 <DesignerDrafts
+                  draft={designer}
+                  onHandled={onHandled}
                   mode={full ? 'full' : 'routine'}
                   busy={working || generating || busy || asking}
                   locked={dirty}
@@ -171,13 +207,19 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
                   </div>
                 )}
               </div>
-              {custom && <FrontendSurface edit={() => customize(true)} installed={() => open(false)} />}
+              {app && (
+                <div hidden={viewEntry} style={viewEntry ? undefined : { display: 'contents' }}>
+                  <FrontendSurface edit={() => customize(true)} installed={() => open(false)} />
+                </div>
+              )}
               <div hidden={custom} inert={working}>
                 <Workbench
                   space={space}
                   routine={current.routine}
                   entries={record.entries}
                   versions={record.versions}
+                  reviewEntry={working ? undefined : entry}
+                  onReviewed={onHandled}
                   draftListRef={setDraftList}
                   onBusyChange={block}
                   accounts={accounts}

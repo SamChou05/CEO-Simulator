@@ -1,3 +1,4 @@
+import type { WorkspaceDraft } from './routines/workspaceDrafts'
 import { designerBook, useDesignerRequest } from './frontends/designerBook'
 import { LegacyPrompt } from './frontends/LegacyPrompt'
 import { DesignerDrafts } from './frontends/DesignerDrafts'
@@ -16,6 +17,8 @@ import './workspace-prompt.css'
 
 const FullEditor = lazy(() => import('./frontends/Editor'))
 type PromptProps = {
+  draft?: WorkspaceDraft
+  onHandled?: () => void
   ui?: WorkspacePrefs
   prompt?: { text: string }
   onBusy?: (busy: boolean) => void
@@ -63,6 +66,8 @@ export function WorkspacePrompt(props: PromptProps) {
       </div>
       <DesignerDrafts
         key={ctx.frontend.draftScope}
+        draft={props.draft}
+        onHandled={props.onHandled}
         mode={full ? 'full' : 'tools'}
         busy={working}
         locked={dirty}

@@ -1,19 +1,21 @@
 import { FileText, MessageSquare, Search } from 'lucide-react'
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Chat } from './chatStore'
-import { DraftIcon, draftKind } from './ContinueWorking'
+import { DraftIcon, draftKind, type TodayDraft } from './ContinueWorking'
 import type { ResumableDraft } from './resumeDrafts'
 import './chat-search.css'
 
 type Props = {
   chats: Chat[]
-  drafts?: ResumableDraft[]
+  drafts?: TodayDraft[]
+  notice?: ReactNode
+  openDraft: (draft: TodayDraft) => void
   active: string
   open: (id: string, target?: ResumableDraft['target']) => void
   close: () => void
 }
 type Result = { key: string; snippet?: ReturnType<typeof context> } & (
-  { chat: Chat; draft?: never } | { draft: ResumableDraft; chat?: never }
+  { chat: Chat; draft?: never } | { draft: TodayDraft; chat?: never }
 )
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
@@ -59,7 +61,7 @@ function context(chat: Chat, query?: RegExp) {
   }
 }
 
-export function ChatSearch({ chats, drafts, active, open, close }: Props) {
+export function ChatSearch({ chats, drafts, active, open, openDraft, close, notice }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -71,8 +73,16 @@ export function ChatSearch({ chats, drafts, active, open, close }: Props) {
     const pattern = term ? new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu') : undefined
     if (drafts) {
       const byId = new Map(chats.map((chat) => [chat.id, chat]))
-      return drafts.flatMap((draft) => {
+      return drafts.flatMap<Result>((draft) => {
         const target = draft.target
+        if (target === 'workspace') {
+          if (
+            pattern &&
+            !pattern.test(singleLine([draft.workspace, draft.title, draftKind(draft)].join(' ')))
+          )
+            return []
+          return [{ key: draft.id, draft }]
+        }
         if (target === 'routine' || target === 'app') {
           const snippet = excerpt(draft.text, 'Draft', pattern)
           return pattern && !snippet ? [] : [{ key: draft.id, draft, snippet }]
@@ -115,7 +125,7 @@ export function ChatSearch({ chats, drafts, active, open, close }: Props) {
     if (!result) return
     const { chat, draft, snippet } = result
     if (draft) {
-      open(draft.chatId, draft.target)
+      openDraft(draft)
       return
     }
     const turn = snippet && 'turn' in snippet && typeof snippet.turn === 'number' ? snippet.turn : undefined
@@ -149,7 +159,7 @@ export function ChatSearch({ chats, drafts, active, open, close }: Props) {
             aria-activedescendant={matched ? `${id}-${matched}` : undefined}
             autoComplete="off"
             spellCheck={false}
-            placeholder={drafts ? 'Search drafts by title or text' : 'Search messages and drafts'}
+            placeholder={drafts ? 'Search by title, workspace or draft text' : 'Search messages and drafts'}
             maxLength={8000}
             value={query}
             onChange={(event) => {
@@ -182,6 +192,7 @@ export function ChatSearch({ chats, drafts, active, open, close }: Props) {
             <kbd aria-hidden="true">Esc</kbd>
           </button>
         </div>
+        {notice}
         <div
           className="chat-search-results"
           ref={list}
@@ -229,6 +240,11 @@ export function ChatSearch({ chats, drafts, active, open, close }: Props) {
                       <small className="chat-search-draft">Draft</small>
                     )}
                   </span>
+                  {draft?.target === 'workspace' && (
+                    <span className="chat-search-snippet" dir="auto">
+                      {draft.workspace}
+                    </span>
+                  )}
                   {snippet && (
                     <span className="chat-search-snippet">
                       {snippet.source} ·{' '}
@@ -241,13 +257,20 @@ export function ChatSearch({ chats, drafts, active, open, close }: Props) {
                   )}
                 </span>
                 {Number.isFinite(date.getTime()) && (
-                  <time dateTime={date.toISOString()}>{dateFormat.format(date)}</time>
+                  <time dateTime={date.toISOString()} title={date.toLocaleString()}>
+                    {dateFormat.format(date)}
+                    {draft?.target === 'workspace' && (
+                      <span className="draft-time">
+                        {date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                      </span>
+                    )}
+                  </time>
                 )}
               </button>
             )
           })}
         </div>
-        {!results.length && (
+        {!results.length && !notice && (
           <p className="chat-search-empty" role="status">
             {drafts
               ? drafts.length
