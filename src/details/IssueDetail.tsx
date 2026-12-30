@@ -55,6 +55,7 @@ import { isRevision, RevisionRequest, ReviewHistory } from './ReviewHistory'
 import { PermissionActions, PermissionDetails, PermissionOrigin } from './Permission'
 import { answerIdentity, usePeerAnswerCheck, type LocalAnswer } from './usePeerAnswerCheck'
 import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
+import { ResolvedFeedback } from './ResolvedFeedback'
 import { feedbackLifetime } from './reviewRecovery'
 import { reviewContext, useReviewDraft } from './useReviewDraft'
 import './issue-project.css'
@@ -173,10 +174,11 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
   const paused = pausedMove(p, t) === i
   const agent = byId(p, i.worker)
   const proposal = i.kind === 'review' && !!(i.proposalId || t?.planOnly || t?.proposal)
-  const review = useMemo(
-    () => (i.kind === 'review' && !i.closed && !proposal ? reviewContext(p, i, snapshot) : null),
+  const context = useMemo(
+    () => (i.kind === 'review' && !proposal ? reviewContext(p, i, snapshot) : null),
     [i, p, proposal, snapshot],
   )
+  const review = !i.closed && context
   const receipt = i.kind === 'review' && i.closed === 'Accept result' && !proposal
   const revision = isRevision(i)
   const permission = i.kind === 'permission',
@@ -323,6 +325,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
             <DecisionImpact issue={i} task={t} />
           </>
         )}
+        {i.closed && context?.copy && <ResolvedFeedback key={context.copy} scope={context.copy} />}
         {revision ? (
           <RevisionRequest issue={i} />
         ) : receipt ? (
@@ -492,6 +495,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
                   key={review.key}
                   i={i}
                   scope={review.scope}
+                  copy={review.copy}
                   accepted={accepted}
                   recovered={review.recovered}
                 />
@@ -710,11 +714,12 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
 function ReviewFeedback({
   i,
   scope,
+  copy,
   accepted,
   recovered,
-}: Pick<IssueProps, 'i' | 'scope' | 'accepted'> & { recovered: boolean }) {
+}: Pick<IssueProps, 'i' | 'scope' | 'accepted'> & { recovered: boolean; copy: string }) {
   const { p, busy } = usePanel()
-  const feedback = useReviewDraft(scope, i, accepted)
+  const feedback = useReviewDraft(scope, copy, i, accepted)
   const editor = useRef<HTMLTextAreaElement>(null)
   const { status, options, problem, retry, resume } = feedback.recovery
   const team = p.tasks.some((t) => t.id === i.task && t.subagentGrant?.lead)

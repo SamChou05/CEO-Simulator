@@ -24,7 +24,7 @@ export function unsafeFeedback(text: string) {
 }
 
 type Copy = { key: string; expires: number }
-type Stored = Copy & { project: string; issue: string; identity: string; text: string }
+type Stored = Copy & { project: string; issue: string; identity: string; receipt?: string; text: string }
 type Status = 'saving' | 'saved' | 'failed' | 'uncleared'
 const transact = draftTransactions('feedback')
 const lockName = (key: string) => 'relay:review-feedback:' + key
@@ -86,15 +86,16 @@ function backup(
   existing?: Copy & { multiple: boolean },
   unlock?: () => void,
 ) {
-  const key = existing?.key ?? crypto.randomUUID()
+  let storageKey = existing?.key
   const protect = protectWork()
   let status: Status = existing ? 'saved' : 'saving'
-  let latest: { text: string; expires: number } | null = null
+  let latest: { text: string; expires: number; copy: string } | null = null
   let writing = false
   let persisted = !!existing
   let retryTimer: number | undefined
   let release = unlock
   let identity: string | undefined
+  let receipt: string | undefined
 
   // Coalesce typing but always process a newer edit or deletion after the
   // previous strict commit. Failed writes stay protected across navigation.
@@ -111,11 +112,19 @@ function backup(
         // If storage never accepted a write, clearing the editor can
         // release quit protection even when storage is still unavailable.
         if (next || persisted) {
+          // Creating a storage key can fail before IndexedDB opens. Let the
+          // editor keep the text and retry just like a failed write.
+          const key = (storageKey ??= crypto.randomUUID())
           release ??= await claim(key)
           identity ??= await digest(scope)
+          if (next) receipt ??= await digest(next.copy)
           if (latest !== next) continue
           await transact('readwrite', (table) => {
-            if (next) table.put({ ...next, key, project, issue, identity }, key)
+            if (next)
+              table.put(
+                { text: next.text, expires: next.expires, key, project, issue, identity, receipt },
+                key,
+              )
             else table.delete(key)
           })
           persisted = !!next
@@ -159,10 +168,17 @@ function backup(
   }
 }
 
-export function saveFeedback(scope: string, project: string, issue: string, text: string, expires: number) {
+export function saveFeedback(
+  scope: string,
+  project: string,
+  issue: string,
+  text: string,
+  expires: number,
+  copy: string,
+) {
   if (!scope || !text || unsafeFeedback(text)) return clearFeedback(scope)
   if (!backups.has(scope)) backups.set(scope, backup(scope, project, issue))
-  backups.get(scope)!.change({ text, expires })
+  backups.get(scope)!.change({ text, expires, copy })
 }
 
 export function clearFeedback(scope: string) {
@@ -219,8 +235,8 @@ async function scan() {
       if (!cursor) return
       const row = cursor.value
       if (valid(row) && row.key === cursor.key) {
-        const { key, expires, project, issue, identity } = row
-        rows.push({ key, expires, project, issue, identity })
+        const { key, expires, project, issue, identity, receipt } = row
+        rows.push({ key, expires, project, issue, identity, receipt })
       } else cursor.delete()
       cursor.continue()
     }
@@ -263,7 +279,7 @@ function watch(rows: Reference[]) {
   }
 }
 
-export function pruneSavedFeedback(scopeFor: (project: string, issue: string) => string) {
+export function pruneSavedFeedback(scopeFor: (project: string, issue: string) => string | { copy: string }) {
   initial ??= scan()
     .then(watch)
     .catch(() => {
@@ -274,22 +290,62 @@ export function pruneSavedFeedback(scopeFor: (project: string, issue: string) =>
       const scope = scopeFor(row.project, row.issue)
       if (!scope) retire(row)
       else
-        void digest(scope)
+        void digest(typeof scope === 'string' ? scope : scope.copy)
           .then((identity) => {
-            if (identity !== row.identity && watched.get(row.key) === row) retire(row)
+            const expected = typeof scope === 'string' ? row.identity : row.receipt
+            if (identity !== expected && watched.get(row.key) === row) retire(row)
           })
           .catch(() => {})
     }
   })
 }
 
-async function copies(scope: string) {
+async function copies(scope: string, resolved = false) {
   const identity = await digest(scope)
   const rows = await scan()
   const held = new Set((await navigator.locks.query()).held?.map((lock) => lock.name))
   const closed = rows.filter((row) => !held.has(lockName(row.key)) && !isRetired(row))
   watch(closed)
-  return closed.filter((row) => row.identity === identity).sort((a, b) => b.expires - a.expires)
+  return closed
+    .filter((row) => (resolved ? row.receipt : row.identity) === identity)
+    .sort((a, b) => b.expires - a.expires)
+}
+
+// Recheck the exact closed copy under its Web Lock before revealing or
+// dismissing it. Never adopt a resolved draft as an editor backup.
+export async function resolvedFeedback(copy: string) {
+  const rows = await copies(copy, true)
+  return rows.map((row) => {
+    async function access(remove: boolean) {
+      const release = await claim(row.key)
+      try {
+        const saved = await read(row.key)
+        if (
+          !saved ||
+          !valid(saved) ||
+          isRetired(row) ||
+          saved.key !== row.key ||
+          saved.receipt !== row.receipt ||
+          saved.identity !== row.identity ||
+          saved.expires !== row.expires
+        )
+          throw Error('Feedback no longer available.')
+        if (remove) {
+          await transact('readwrite', (table) => table.delete(row.key))
+          watched.delete(row.key)
+        }
+        return saved.text
+      } finally {
+        release()
+      }
+    }
+    return { key: row.key, expires: row.expires, read: () => access(false), dismiss: () => access(true) }
+  })
+}
+
+export function useFeedbackStorage(scope: string) {
+  const status = useSyncExternalStore(subscribe, () => backups.get(scope)?.state())
+  return { status, retry: () => backups.get(scope)?.retry() }
 }
 
 export function useFeedbackRecovery(
@@ -299,7 +355,7 @@ export function useFeedbackRecovery(
   accept: (text: string, expires: number) => void,
 ) {
   const restoring = useRef(false)
-  const status = useSyncExternalStore(subscribe, () => backups.get(scope)?.state())
+  const { status, retry: retryStorage } = useFeedbackStorage(scope)
   const [options, setOptions] = useState<Copy[]>([])
   const [problem, report] = useState('')
   const [attempt, refresh] = useState(0)
@@ -355,7 +411,7 @@ export function useFeedbackRecovery(
   }
   function retry() {
     report('')
-    if (status) void backups.get(scope)?.retry()
+    if (status) retryStorage()
     else refresh((n) => n + 1)
   }
   const current = backups.get(scope)

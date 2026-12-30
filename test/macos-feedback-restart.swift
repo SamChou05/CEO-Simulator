@@ -1,5 +1,5 @@
-// Appended only to the private restart fixture. Simulate the same pending
-// ordinary review on both launches. Never supply the feedback in the snapshot.
+// Appended only to the private restart fixture. Simulate the same ordinary
+// review before and after acceptance. Never supply the feedback in the snapshot.
 private let reviewSnapshot = """
   (() => {
     const cwd = '/fixture/Atlas', result = 'Added the chart.';
@@ -13,6 +13,11 @@ private let reviewSnapshot = """
         attempts: [{id: 'first', worker: 'QA', turn: 'turn', cwd, startedAt: 200,
           endedAt: 990, status: 'completed'}]}]
     };
+    if (\(CommandLine.arguments[3] == "resolved" ? "true" : "false")) {
+      project.issues[0].closed = 'Accept result';
+      project.issues[0].acceptance = {at: 1100, attempt: 'first', decisions: []};
+      project.tasks[0].status = 'done';
+    }
     const state = JSON.stringify({projects: [project], online: true, signedIn: true});
     window.EventSource = class {
       set onmessage(handler) { handler({data: state}); }
@@ -83,6 +88,42 @@ extension Relay {
       let pid = view.value(forKey: key) as? NSNumber, pid.intValue > 0
     else { throw PaneFailure("Could not identify the fixture WebContent process.") }
     print("Relay PID \(ProcessInfo.processInfo.processIdentifier), WebContent PID \(pid)")
+    if route == "resolved" {
+      try await page.click("Resolved")
+      try await page.wait("the Atlas review receipt", """
+        const rows = document.querySelectorAll('.decision-row');
+        if (rows.length !== 1 || !rows[0].textContent.includes('Inspect result')) return false;
+        rows[0].click();
+        return true;
+        """)
+      try await page.wait("closed review offers a private copy without prefilled feedback", """
+        const panel = document.querySelector('.rd-issue');
+        return panel?.innerText.includes('View feedback') && !panel.textContent.includes('Montréal')
+          && !panel.querySelector('textarea') && !window.restoreButtons().length;
+        """)
+      try await page.click("View feedback", in: ".rd-issue")
+      try await page.wait("exact read-only feedback without an available decision", """
+        const panel = document.querySelector('.rd-issue');
+        const buttons = Array.from(panel.querySelectorAll('button'), button => button.innerText.trim());
+        return panel.querySelector('[aria-label="Local feedback"] .rd-copy')?.textContent === text && !panel.querySelector('textarea')
+          && buttons.includes('Copy feedback')
+          && !buttons.some(name => ['Accept result', 'Send back', 'Restore feedback'].includes(name));
+        """, ["text": lastFeedback])
+      try await page.click("Dismiss feedback", in: ".rd-issue")
+      try await page.wait("dismissed feedback removed from storage", """
+        const panel = document.querySelector('.rd-issue');
+        if (!panel || panel.querySelector('[aria-label="Local feedback"]') || panel.textContent.includes('Montréal')) return false;
+        const db = await window.openFeedback();
+        const request = db.transaction('feedback').objectStore('feedback').count();
+        db.close();
+        return await new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result === 0);
+          request.onerror = () => reject(request.error);
+        });
+        """)
+      try await checkOffline()
+      return
+    }
     try await page.wait("one pending Atlas result", """
       const rows = document.querySelectorAll('.decision-row');
       if (rows.length !== 1 || !rows[0].textContent.includes('Inspect result')) return false;

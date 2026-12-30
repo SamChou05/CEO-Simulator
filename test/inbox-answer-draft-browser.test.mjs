@@ -804,6 +804,27 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     },
   )
 
+  await t.test('a missing storage key API cannot swallow the first feedback edit', async (t) => {
+    const { page, review, feedback, dialog, actions } = await reviewFixture(t)
+    await review()
+    await page.evaluate(() => {
+      Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true })
+    })
+    const text = 'DRAFT_ONLY Keep the last paragraph.'
+    await feedback.fill(text)
+    const warning = dialog.getByRole('alert').filter({ hasText: /Could not save/ })
+    await warning.waitFor()
+    assert.equal(await feedback.inputValue(), text)
+    await page.evaluate(() => delete crypto.randomUUID)
+    await warning.getByRole('button', { name: 'Retry' }).click()
+    await dialog.getByText(/Feedback saved on this device/).waitFor()
+    assert.deepEqual(
+      (await savedFeedback(page)).map((row) => row.text),
+      [text],
+    )
+    assert.deepEqual(actions, [])
+  })
+
   await t.test(
     'clearing a draft never saved to disk releases quit protection during a storage outage',
     async (t) => {
@@ -980,6 +1001,41 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
       assert.deepEqual(actions, [])
     },
   )
+
+  for (const change of ['account hold', 'different attempt', 'expiry']) {
+    await t.test('a resolved feedback copy disappears on ' + change, async (t) => {
+      const { page, review, feedback, dialog, state, issue, task, publish, button, actions } =
+        await reviewFixture(t)
+      if (change === 'expiry') await page.clock.install()
+      await review()
+      const text = 'DRAFT_ONLY Keep the original axis labels.'
+      await feedback.fill(text)
+      await dialog.getByText(/Feedback saved on this device/).waitFor()
+      issue.closed = 'Accept result'
+      issue.acceptance = { at: issue.at + 50, attempt: task.attempts[0].id, decisions: [] }
+      task.status = 'completed'
+      await publish()
+      await button('View feedback').click()
+      const copy = dialog.getByRole('region', { name: 'Local feedback' })
+      assert.ok((await copy.innerText()).includes(text))
+      if (change === 'expiry') await page.clock.fastForward(31 * 60 * 1000)
+      else {
+        if (change === 'account hold') state.accountChanged = true
+        else {
+          task.attempts.push({ ...task.attempts[0], id: 'second' })
+          issue.acceptance.attempt = 'second'
+        }
+        await publish()
+        delete state.accountChanged
+        issue.acceptance.attempt = 'first'
+        await publish()
+      }
+      await copy.waitFor({ state: 'hidden' })
+      await waitForRetirement(page)
+      assert.ok(!(await dialog.innerText()).includes(text))
+      assert.deepEqual(actions, [])
+    })
+  }
 
   await t.test('a settled snapshot can arrive before the send receipt', async (t) => {
     const { page, review, feedback, button, issue, publish, dialog } = await reviewFixture(t)

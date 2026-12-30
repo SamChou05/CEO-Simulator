@@ -1100,7 +1100,9 @@ Open a result review to see the report and feedback controls beside the downstre
 
 For ordinary result reviews, **Request changes** saves eligible unsent feedback on this device for up to 30 minutes after the last edit. Wait for **Feedback saved on this device** before closing. After restarting, reopen the same review and choose **Restore feedback**. Check the text before choosing **Send back**. Restoring never submits a decision. Each window keeps a separate copy. If you restore the wrong one, **Choose another draft** keeps that copy and returns you to the list. Clearing the field removes that draft.
 
-Resolving the review or changing the result, assignment or recipient retires the copy. Pinned and recovered reviews, recognized credentials, links and feedback over 16,384 characters stay in the open panel only. Avoid putting secrets in feedback. Clearing site data removes local drafts.
+If another window closes the review while you're writing, go to **Inbox → Resolved** and open the original review under the same account. Choose **View feedback** and **Copy feedback**, or **Dismiss feedback** to delete that copy. The original 30-minute limit still applies. The copy is read-only and stays separate from any new assignment or result. Retrying a save or removal never submits a decision.
+
+Pinned and recovered reviews, recognized credentials, links and feedback over 16,384 characters stay in the open panel only. Avoid putting secrets in feedback. Clearing site data removes local drafts.
 
 If the agent’s role or assignment changes while you answer an ordinary Inbox question, the editor clears. When the original request is still open, **Review outdated draft** lets you copy the old answer for up to five minutes in this tab. Permissions and sensitive requests are excluded.
 

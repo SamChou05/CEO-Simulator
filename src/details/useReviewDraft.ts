@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { unique } from '../records'
 import { finalCheck } from '../checks/attemptCheck'
 import { attemptAccount, profileConflict } from '../../server/accounts/routing.mjs'
@@ -12,6 +12,7 @@ import {
   sensitive,
   unsafeFeedback,
   useFeedbackRecovery,
+  useFeedbackStorage,
 } from './reviewRecovery'
 
 const fields = new Set(
@@ -25,12 +26,18 @@ const maxIdentity = 80_000
 export function reviewContext(p: Project, i: Issue, snapshot?: Snapshot) {
   const t = unique(p.tasks, i.task)
   const w = unique(p.workers, i.worker)
-  const account = attemptAccount(t?.attempts?.at(-1), w)
+  const receipt =
+    i.closed === 'Accept result'
+      ? i.acceptance
+      : !i.acceptance && typeof i.closed === 'string' && i.closed.startsWith('Changes requested · ')
+        ? i.revisionReceipt
+        : undefined
+  const attempts = t?.attempts ?? []
+  const a = i.closed ? unique(attempts, receipt?.attempt) : attempts.at(-1)
+  const account = attemptAccount(a, w)
   const accounts = snapshot?.accounts ?? []
   const profile = account && unique(accounts, account)
   const connection = account === 'default' && !accounts.length ? snapshot : profile
-  const attempts = t?.attempts ?? []
-  const a = attempts.at(-1)
   const recovered = p.issues.some(
     (source) =>
       source.kind === 'interrupted' &&
@@ -38,7 +45,7 @@ export function reviewContext(p: Project, i: Issue, snapshot?: Snapshot) {
       source.task === i.task &&
       source.worker === i.worker,
   )
-  const identity = JSON.stringify([
+  const context = [
     [p.id, !!p.demo, p.cwd, p.branch],
     [i.id, i.at, i.title, i.reason, i.turn, i.result, i.reviewChanges, recovered],
     [
@@ -69,16 +76,13 @@ export function reviewContext(p: Project, i: Issue, snapshot?: Snapshot) {
       a?.after?.revision,
       a?.recoveredAt,
     ],
-  ])
+  ] as const
+  const identity = JSON.stringify(context)
 
   // Only an ordinary, verifiable review opts in. A recovered attempt can
   // also look completed, even after the original hold has been trimmed.
   const ordinary =
-    i.kind === 'review' &&
     !i.closed &&
-    !!p.id &&
-    (!snapshot || unique(snapshot.projects, p.id) === p) &&
-    unique(p.issues, i.id) === i &&
     Object.keys(i).every((field) => fields.has(field)) &&
     (i.reviewChanges == null || (Array.isArray(i.reviewChanges) && !i.reviewChanges.length)) &&
     !p.issues.some(
@@ -92,7 +96,7 @@ export function reviewContext(p: Project, i: Issue, snapshot?: Snapshot) {
   const assignment =
     w &&
     !w.archived &&
-    !w.run &&
+    (!w.run || !!receipt) &&
     !w.threadAccountMismatch &&
     w.provider !== 'claude' &&
     !!connection &&
@@ -106,7 +110,7 @@ export function reviewContext(p: Project, i: Issue, snapshot?: Snapshot) {
     !t.subagentGrant?.lead &&
     !t.proposal &&
     t.worker === w.id &&
-    t.status === 'blocked' &&
+    (t.status === 'blocked' || !!receipt) &&
     t.assignmentVersion
   const completed =
     a &&
@@ -119,20 +123,48 @@ export function reviewContext(p: Project, i: Issue, snapshot?: Snapshot) {
     a.endedAt &&
     a.endedAt >= a.startedAt &&
     a.endedAt <= i.at
-  const eligible =
-    ordinary &&
+  const safe =
+    i.kind === 'review' &&
+    !!p.id &&
+    !i.proposalId &&
+    !recovered &&
+    (!snapshot || unique(snapshot.projects, p.id) === p) &&
+    unique(p.issues, i.id) === i &&
     assignment &&
     completed &&
     identity.length <= maxIdentity &&
     typeof i.result === 'string' &&
     i.result.trim() &&
-    t.result === i.result &&
     ![i.title, i.reason, i.result].some(sensitive)
-  return { key: eligible ? identity : 'local:' + identity, scope: eligible ? identity : '', recovered }
+  const eligible = safe && ordinary && t.result === i.result
+  // Asking for a revision changes the task version, status and latest attempt.
+  // A closed copy belongs to the recorded run and original result only.
+  const confirmed =
+    safe &&
+    receipt &&
+    Number.isSafeInteger(receipt.at) &&
+    receipt.at >= i.at &&
+    (i.acceptance
+      ? !i.revisionReceipt && (!i.acceptance.revision || i.acceptance.revision === a.after?.revision)
+      : !!i.revisionReceipt?.turn && i.revisionReceipt.turn === a.turn)
+  const copy =
+    eligible || confirmed
+      ? JSON.stringify([context[0], context[1], context[2], [i.task, t.worker, t.at], context[4]])
+      : ''
+  return { key: eligible ? identity : 'local:' + identity, scope: eligible ? identity : '', recovered, copy }
 }
 
 type Draft = { text: string }
-type Entry = { project: string; issue: string; draft: Draft; expires: number; timer: number }
+type Entry = {
+  scope: string
+  project: string
+  issue: string
+  draft: Draft
+  expires: number
+  timer: number
+  copy: string
+  closed?: boolean
+}
 const drafts = new Map<string, Entry>()
 // Block duplicate submissions for the issue, but lock edits only on the
 // submitted review. A replacement result can reuse the same issue ID.
@@ -149,11 +181,13 @@ function forget(scope: string, erase = true) {
   if (entry) clearTimeout(entry.timer)
   drafts.delete(scope)
   if (erase && entry) clearFeedback(scope)
+  if (entry?.closed) notify(scope)
 }
 
 // Keep the expiry callback independent of the component and its snapshot.
 function keep(
   scope: string,
+  copy: string,
   project: string,
   issue: string,
   draft: Draft,
@@ -161,26 +195,67 @@ function keep(
 ) {
   if (drafts.size >= maxDrafts) forget(drafts.keys().next().value!)
   const timer = window.setTimeout(() => forget(scope), Math.max(0, expires - Date.now()))
-  drafts.set(scope, { project, issue, draft, expires, timer })
+  drafts.set(scope, { scope, project, issue, draft, expires, timer, copy })
   return expires
 }
 
-// Prune even while the panel is closed, before React can batch a change and
-// a reversal. Unlike ordinary questions, no outdated copy is offered.
+// Never return a closed review's text to an editable field.
 export function pruneReviewDrafts(snapshot: Snapshot) {
   const { projects } = snapshot
   pruneSavedFeedback((project, issue) => {
     const p = unique(projects, project)
     const i = p && unique(p.issues, issue)
-    return p && i ? reviewContext(p, i, snapshot).scope : ''
+    if (!p || !i) return ''
+    const { scope, copy } = reviewContext(p, i, snapshot)
+    return i.closed && copy ? { copy } : scope
   })
   for (const [scope, entry] of drafts) {
     const p = unique(projects, entry.project)
     const i = p && unique(p.issues, entry.issue)
-    if (!p || !i || reviewContext(p, i, snapshot).scope !== scope) {
+    const context = p && i && reviewContext(p, i, snapshot)
+    if (i?.closed && context?.copy && context.copy === entry.copy && entry.expires > Date.now()) {
+      if (!entry.closed) {
+        entry.closed = true
+        notify(scope, resolved)
+      }
+    } else if (!context || entry.closed || context.scope !== scope) {
       forget(scope)
       notify(scope, i?.closed ? resolved : { text: '' })
     } else if (entry.expires <= Date.now()) forget(scope)
+  }
+}
+
+function subscribe(refresh: () => void) {
+  listeners.add(refresh)
+  return () => listeners.delete(refresh)
+}
+
+// A live editor still owns the disk copy. Wait for its specific request
+// to finish before offering a local copy or letting the user dismiss it.
+export function useLocalReviewCopy(copy: string, removing: (scope: string) => void) {
+  const entry = useSyncExternalStore(subscribe, () => {
+    for (const entry of drafts.values()) {
+      if (
+        entry.closed &&
+        entry.copy === copy &&
+        entry.expires > Date.now() &&
+        !Array.from(pending.values()).includes(entry.scope)
+      )
+        return entry
+    }
+  })
+  const storage = useFeedbackStorage(entry?.scope ?? '')
+  if (!entry) return
+  return {
+    key: 'local',
+    storage,
+    read: () => entry.draft.text,
+    expires: entry.expires,
+    dismiss: () => {
+      if (drafts.get(entry.scope) !== entry) return
+      removing(entry.scope)
+      forget(entry.scope)
+    },
   }
 }
 
@@ -202,7 +277,12 @@ function sameAcceptance(p: Project, i: Issue, receipt?: Issue) {
   )
 }
 
-export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObject<Issue | undefined>) {
+export function useReviewDraft(
+  scope: string,
+  copy: string,
+  i: Issue,
+  accepted: React.RefObject<Issue | undefined>,
+) {
   const { p, run, close, foreground, retire } = usePanel()
   const checked = finalCheck(p, i, unique(p.tasks, i.task)?.attempts?.at(-1))
   const checking = i.checkRuns?.at(-1)?.status === 'running'
@@ -210,7 +290,7 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
   const request = JSON.stringify([p.id, !!p.demo, i.id])
   const [draft, setDraft] = useState<Draft>(() => {
     const entry = drafts.get(scope)
-    return entry && entry.expires > Date.now() ? entry.draft : { text: '' }
+    return entry && !entry.closed && entry.expires > Date.now() ? entry.draft : { text: '' }
   })
   const [pendingScope, setPendingScope] = useState(() => pending.get(request))
   const current = useRef(draft)
@@ -250,7 +330,7 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
       !drafts.has(scope),
     (text, expires) => {
       const next = { text }
-      keep(scope, p.id, i.id, next, expires)
+      keep(scope, copy, p.id, i.id, next, expires)
       notify(scope, next)
     },
   )
@@ -274,7 +354,7 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
       notify(scope, { text: '' })
       return show(next)
     }
-    if (text) saveFeedback(scope, p.id, i.id, text, keep(scope, p.id, i.id, next))
+    if (text) saveFeedback(scope, p.id, i.id, text, keep(scope, copy, p.id, i.id, next), copy)
     else clearFeedback(scope)
     notify(scope, next)
   }
@@ -300,8 +380,10 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
       // (even to identical text). Retire only the submitted revision.
       const settled = current.current === resolved
       const unchanged = !edited.current
-      if (drafts.get(scope)?.draft === draft) {
-        forget(scope)
+      const entry = drafts.get(scope)
+      if (entry?.draft === draft) {
+        if (revise) forget(scope)
+        else entry.closed = true
         notify(scope, resolved)
       } else if (current.current === draft) show(resolved)
       if (visible.current && unchanged) close()
