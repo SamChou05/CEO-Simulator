@@ -10,7 +10,7 @@ Focus on desktop first. Evaluate the Mac app at a desk and on a laptop before st
 
 **Bring a real project into Relay and change it in one conversation.** Start from Today with a launch plan and meeting notes. Ask Relay to build a timeline, task board and draft client update. Then ask “What changes if we move launch back two weeks?” Open the evidence behind each answer, approve two changes, leave one untouched and undo the update after reopening Relay. An unfinished paragraph in another window must survive the entire sequence.
 
-The first four capabilities come together in that Mac walkthrough. The next three give people a reason to return. Track each against the [desktop acceptance checks](AGENT-MANAGEMENT.md#desktop-ai-workspace). These are planned outcomes. Existing trials cover parts of the experience.
+The first four capabilities come together in that Mac walkthrough. The next three give people a reason to return. Track each against the [desktop acceptance checks](AGENT-MANAGEMENT.md#desktop-ai-workspace). The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within one imported workspace. Next, verify two simultaneous native Mac windows, conflicting sources, and a software release plan. The current two-window trial runs in Chromium.
 
 | Priority | Capability | What the user can do |
 | --- | --- | --- |
@@ -229,6 +229,8 @@ When you return, the team map shows which agents are waiting on one decision.
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
 ## What has shipped
+
+**Linked launch plans on desktop.** [Local file import](test/linked-import-browser.mjs) turns CSV, Markdown and text into editable records. A [live Default Codex trial](scripts/live-linked.mjs) in Chromium used synthetic CSV and meeting notes, replaced views, checked the two-week delay against three quoted records, approved two changes, restarted and undid them with an unfinished paragraph intact. The first run interpreted “back” as earlier. The rerun passed after clarifying delay direction and displaying the calculated day difference for review. [Offline Chromium](test/linked-workspace-host.mjs) also blocks stale approvals across windows. [Native Mac WebKit](test/macos-linked.mjs) used an injected file and simulated response across process restarts. These checks cover one project and do not measure unaided use.
 
 **Find and export routine output.** [Local search](test/routine-entry-history-browser.test.mjs) matches saved titles and output. [Offline Chromium](test/routine-output-host.mjs) downloads two same-titled releases and [offscreen Mac WebKit](test/macos-resume.swift) checks the file bridge without opening a system dialog. The [live synthetic trial](scripts/live-next-entry.mjs) exported a saved Codex report byte for byte while another client’s draft stayed open. [Recovery tests](test/routine-workbench-browser.test.mjs) cover failed saves, retries and removed fields. [A dropped response](test/reshape-host.mjs) checks that only confirmed matching snapshots leave recovery.
 

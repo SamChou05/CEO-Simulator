@@ -1,0 +1,239 @@
+.linked-conversation {
+  flex: 0 1 390px;
+  width: min(390px, 100%);
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 18px 16px;
+  border-inline-start: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.linked-conversation :is(h3, h4, h5, p, ul, ol, dl, dd) {
+  margin: 0;
+}
+
+.lk-aside > .linked-conversation {
+  border-inline-start: 0;
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+}
+
+.linked-conversation h3 {
+  font-size: 16px;
+}
+
+.linked-request,
+.linked-answer,
+.linked-proposal {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.linked-request > label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.linked-request textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 8px);
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+  padding: 8px 10px;
+}
+
+.linked-request fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 8px);
+}
+
+.linked-request legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.linked-request fieldset p,
+.linked-conversation small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.linked-request-scope {
+  display: grid;
+  max-height: clamp(155px, 25vh, 280px);
+  overflow: auto;
+  padding: 0;
+  list-style: none;
+}
+
+.linked-request-scope label,
+.linked-record-proposal > label,
+.linked-view-proposal > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.linked-conversation input[type='checkbox'] {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+
+.linked-request-scope label {
+  padding: 4px 1px;
+}
+
+.linked-request-scope small,
+.linked-citations small,
+.linked-view-list :is(small, span),
+.linked-field-changes :is(small, span) {
+  display: block;
+}
+
+.linked-conversation-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.linked-answer {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.linked-question,
+.linked-answer-text,
+.linked-field-changes span {
+  white-space: pre-wrap;
+}
+
+.linked-question {
+  padding: 8px 10px;
+  background: var(--bg);
+  border-radius: var(--radius, 8px);
+}
+
+.linked-citations {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.linked-citations button {
+  display: grid;
+  width: 100%;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 8px);
+  text-align: start;
+}
+
+.linked-citations svg {
+  vertical-align: text-bottom;
+}
+
+.linked-citations q {
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.linked-record-proposal,
+.linked-view-proposal {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 8px);
+}
+
+.linked-record-proposal > p {
+  color: var(--muted);
+}
+
+.linked-field-changes {
+  display: grid;
+  gap: 8px;
+}
+
+.linked-field-changes dt {
+  font-weight: 600;
+}
+
+.linked-field-changes dd,
+.linked-view-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.linked-field-changes dd > div,
+.linked-view-list {
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius, 8px);
+  background: var(--bg);
+}
+
+.linked-view-list ol {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  padding: 4px 0 0;
+}
+
+.linked-conversation [role='alert'] {
+  color: var(--danger, var(--ink));
+}
+
+.linked-proposal > .btn {
+  justify-self: end;
+}
+
+.linked-preview {
+  min-width: 0;
+  font-size: 12px;
+}
+.linked-preview summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.linked-preview pre {
+  overflow: auto;
+  max-height: 230px;
+  padding: 8px;
+  white-space: pre-wrap;
+}
+.linked-answer {
+  scroll-margin-top: 18px;
+}
+.linked-field-changes span {
+  white-space: pre-wrap;
+}

@@ -188,6 +188,17 @@ For an optional live check after building, `node scripts/live-relay-chat.mjs --l
 
 To try a long selection, `node scripts/live-chat-source.mjs --live` uses two Default Codex turns with a synthetic shift roster. It checks the answer and the proposed workspace. Add `--build` to generate an app in the disposable workspace with up to three additional turns and test session recovery.
 
+## Work with a linked plan
+
+On **Today**, choose **Import a plan**. Choose **Try a sample plan** or drop in CSV, Markdown and plain text files together. Review the mapping and source lines, then choose **Create workspace**. Cancel leaves no project. Import works offline, copies up to 100 records and 100,000 characters of UTF-8 text, and leaves the originals alone.
+
+- Use a CSV with a title column. Optional fields include `kind` (plan, task or update), `body`, `date` (YYYY-MM-DD), `owner`, `status`, `id` and `dependencies`. A dependency names another row’s ID. In notes, headings mark plans, checklist items become tasks and a heading like `# Update: Client email` starts an update. Put `Dependencies: launch` directly under that heading to link it to a CSV record with ID `launch`.
+- Open a record to edit it or check its original source. All views share the same saved records. Close an edited record to set it aside. Choose its name under **Unfinished** to resume. Use **Linked workspaces** on Today to reopen a project on this device.
+- Try “Give me a launch timeline, a task board with Date renamed Due, and a list of updates.” Review the suggested views before replacing the old ones. To ask about the project, select the records to include, then try “What changes if we move launch back two weeks? Propose new dates and revise the client update.” **Preview data for Codex** shows the question, selected saved fields including notes, links between selected items and current views. Original source snapshots and unfinished record edits stay local. Each request has its own scope. Earlier answers are not automatically sent.
+- Check the quotes and date shifts. Tick only the changes you want and choose **Apply selected**. This edits the local project. Relay never sends a client message from this review. **Undo last change** covers one batch, including after a restart. A later save replaces that undo. If an affected record has unfinished edits, review those first.
+
+Linked projects and their latest undo live in IndexedDB. Unfinished records live in local storage in this Mac app or browser profile. Clearing site data removes them. Other devices and browser profiles do not share them. After a build, `npm run trial:linked:live -- --live` runs two synthetic requests with Default Codex in a disposable installation.
+
 ## Create a personal workspace
 
 Open **Today** from the workspace switcher. If you have no projects, **Personal workspaces** in the Coding sidebar also takes you there. Choose **New chat** for a fresh start. Once you have a routine, choose **New routine** to make another.

@@ -1,0 +1,237 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowLeft, Columns3, CalendarDays, LayoutList, Undo2 } from 'lucide-react'
+import type { Account } from '../types'
+import { applyChanges, loadProject, undoInfo, undoLast } from './store'
+import { editPrefix, readEdits, type Edit } from './edits'
+import { kinds, type Change, type Project, type View } from './model'
+import Conversation from './Conversation'
+import Records from './Records'
+import RecordEditor from './RecordEditor'
+
+const icons = { list: LayoutList, timeline: CalendarDays, board: Columns3 }
+const all: View = { name: 'All records', kinds: [...kinds], layout: 'list' }
+type Props = { initial: Project; accounts?: Account[]; close: () => void }
+type Undo = Awaited<ReturnType<typeof undoInfo>>
+
+export default function Workspace({ initial, accounts, close }: Props) {
+  const box = useRef<HTMLDialogElement>(null)
+  const [project, setProject] = useState(initial)
+  const [tab, select] = useState('')
+  const [opened, open] = useState<{ id: string; draft?: Edit }>()
+  const [edits, setEdits] = useState<Edit[]>([])
+  const [unavailable, warn] = useState(false)
+  const [notice, report] = useState('')
+  const [error, fail] = useState('')
+  const [undo, setUndo] = useState<Undo>()
+  const [review, reviewUndo] = useState<Project>()
+  const [busy, wait] = useState(false)
+  const notify = useRef<BroadcastChannel | null>(null)
+  const id = project.id
+  const names = new Set(project.views.map((v) => v.name.trim().toLowerCase()))
+  let fallback = all.name
+  for (let n = 2; names.has(fallback.toLowerCase()); n++) fallback = all.name + ' ' + n
+  const views = project.views.some((v) => v.kinds.length === kinds.length)
+    ? project.views
+    : [{ ...all, name: fallback }, ...project.views]
+  const active = views.find((v) => v.name === tab) ?? views[0]
+  const item = project.items.find((i) => i.id === opened?.id)
+  const dirtyIds = Array.from(new Set(edits.map((edit) => edit.item)))
+  function readDrafts() {
+    try {
+      setEdits(readEdits(id))
+      warn(false)
+    } catch {
+      warn(true)
+    }
+  }
+  function refresh() {
+    readDrafts()
+    void loadProject(id).then(
+      (next) => setProject((old) => (old.revision < next.revision ? next : old)),
+      () => fail('Could not refresh the saved workspace.'),
+    )
+  }
+  useLayoutEffect(() => {
+    const el = box.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  useEffect(() => {
+    refresh()
+    function changed(event: StorageEvent) {
+      if (!event.key || event.key.startsWith(editPrefix + id + ':')) readDrafts()
+    }
+    const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('relay:linked') : null
+    notify.current = channel
+    channel?.postMessage(id)
+    channel?.addEventListener('message', refresh)
+    window.addEventListener('storage', changed)
+    window.addEventListener('focus', refresh)
+    return () => {
+      channel?.close()
+      notify.current = null
+      window.removeEventListener('storage', changed)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [id])
+  useEffect(() => {
+    let ignore = false
+    setUndo(undefined)
+    reviewUndo(undefined)
+    void undoInfo(project).then(
+      (result) => {
+        if (!ignore) setUndo(result)
+      },
+      () => {
+        if (!ignore) fail('Could not check available undo.')
+      },
+    )
+    return () => {
+      ignore = true
+    }
+  }, [project])
+  function latestDirty() {
+    try {
+      return Array.from(new Set(readEdits(id).map((e) => e.item)))
+    } catch {
+      throw Error('Cannot check for unfinished work. Restore local storage before applying changes.')
+    }
+  }
+  async function change(operation: () => Promise<Project>, message: string) {
+    if (busy) throw Error('Wait for the current save to finish.')
+    wait(true)
+    fail('')
+    report('')
+    try {
+      const next = await operation()
+      setProject((prev) => (prev.revision > next.revision ? prev : next))
+      notify.current?.postMessage(id)
+      report(message)
+    } catch (e) {
+      refresh()
+      throw e
+    } finally {
+      wait(false)
+    }
+  }
+  async function approve(base: Project, changes: Change[], nextViews?: View[]) {
+    const pending = latestDirty()
+    if (changes.some((c) => pending.includes(c.id)))
+      throw Error('An affected record has an unfinished edit. Review it first.')
+    await change(() => applyChanges(base, changes, nextViews), 'Selected changes applied.')
+    if (nextViews?.length) select(nextViews[0].name)
+  }
+  function reveal(id: string) {
+    open({ id })
+  }
+  return createPortal(
+    <dialog
+      className="linked-workspace"
+      ref={box}
+      aria-label={project.name}
+      onKeyDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!busy && !opened) close()
+      }}
+    >
+      <div className="lk-top">
+        <button className="btn" disabled={busy} onClick={close}>
+          <ArrowLeft size={15} />
+          Today
+        </button>
+        <h1>{project.name}</h1>
+        <span>{project.items.length} records</span>
+        <button className="btn" disabled={!undo || busy} onClick={() => reviewUndo(project)}>
+          <Undo2 size={15} /> Undo last change
+        </button>
+      </div>
+      <div className="lk-body">
+        <section className="lk-canvas" aria-label="Workspace records">
+          <nav aria-label="Views">
+            {views.map((v) => {
+              const Icon = icons[v.layout]
+              return (
+                <button key={v.name} aria-pressed={v === active} onClick={() => select(v.name)}>
+                  <Icon size={16} />
+                  {v.name}
+                </button>
+              )
+            })}
+          </nav>
+          {unavailable && (
+            <p role="alert">Local drafts are unavailable. Copy any unfinished text before closing.</p>
+          )}
+          {error && <p role="alert">{error}</p>}
+          {notice && <p role="status">{notice}</p>}
+          {review === project && undo && (
+            <div className="lk-undo">
+              <strong>Undo these changes?</strong>
+              <p>
+                {[
+                  ...project.items.filter((r) => undo.ids.includes(r.id)).map((r) => r.title),
+                  ...(undo.views ? ['Workspace views'] : []),
+                ].join(' · ')}
+              </p>
+              <div className="lk-row">
+                <button className="btn" disabled={busy} onClick={() => reviewUndo(undefined)}>
+                  Cancel
+                </button>
+                <button
+                  className="btn primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void change(() => undoLast(review, latestDirty()), 'Last change undone.').catch((e) =>
+                      fail(e.message),
+                    )
+                  }
+                >
+                  Confirm undo
+                </button>
+              </div>
+            </div>
+          )}
+          {edits.length > 0 && (
+            <div className="lk-edits">
+              <strong>Unfinished</strong>
+              {edits.map((e) => (
+                <button key={e.key} onClick={() => open({ id: e.item, draft: e })}>
+                  {e.values.title || 'Untitled'}{' '}
+                  <time>
+                    {new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                  </time>
+                </button>
+              ))}
+            </div>
+          )}
+          <Records items={project.items} view={active} open={reveal} dirtyIds={dirtyIds} />
+        </section>
+        <div className="lk-aside">
+          <Conversation
+            project={project}
+            accounts={accounts}
+            dirtyIds={dirtyIds}
+            reveal={reveal}
+            approve={approve}
+          />
+        </div>
+      </div>
+      {item && (
+        <RecordEditor
+          key={item.id}
+          project={project}
+          item={item}
+          draft={opened?.draft}
+          view={active}
+          update={readDrafts}
+          reveal={reveal}
+          close={() => open(undefined)}
+          save={(patch) => change(() => applyChanges(project, [patch]), 'Record saved.')}
+        />
+      )}
+    </dialog>,
+    document.body,
+  )
+}

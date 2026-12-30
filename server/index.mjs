@@ -3,6 +3,7 @@ import { listSpaces, createSpace } from './desk-spaces.mjs'
 import { deskRecovery } from './component-api-store.mjs'
 import { routineSpaces, routineStore } from './routine-store.mjs'
 import { routineAssistant } from './routine-assistant.mjs'
+import { linkedAssistant } from './linked-assistant.mjs'
 import { deskAssistant } from './desk-assistant.mjs'
 import { readDesks, writeDesk, deskRevision } from './desk-store.mjs'
 import { componentApi, testComponentApi } from './component-api.mjs'
@@ -125,6 +126,7 @@ async function api(req, res, path) {
     path === '/api/desks/recovery' ||
     path === '/api/desks/routines' ||
     path === '/api/desks/routine-assist' ||
+    path === '/api/desks/linked-assist' ||
     path === '/api/desks/assist'
   const designing = path === '/api/workspace-design'
   const generated = path === '/api/component-api' || path === '/api/component-api/test'
@@ -205,6 +207,11 @@ async function api(req, res, path) {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
       return json(res, 200, { result: await askRoutine(body, controller.signal) })
+    }
+    if (path === '/api/desks/linked-assist') {
+      const controller = new AbortController()
+      res.once('close', () => controller.abort())
+      return json(res, 200, { result: await askLinked(body, controller.signal) })
     }
     if (path === '/api/desks/assist') {
       const controller = new AbortController()
@@ -315,6 +322,7 @@ const subscriptions = providerConnections({
 })
 const askDesk = deskAssistant(workspace)
 const askRoutine = routineAssistant(workspace)
+const askLinked = linkedAssistant(workspace)
 const generateDesign = workspaceDesigner(workspace)
 const terminals = mountTerminals(
   server,

@@ -4,14 +4,15 @@ Build [workspaces for everyone](ROADMAP.md#next-release-priorities). Verify the 
 
 ## Desktop AI workspace
 
-Use the [launch delay walkthrough](ROADMAP.md#first-desktop-milestone) for integration. Develop the four P0 capabilities in parallel against the same sample project. Agree on workspace and record IDs, source locations and revisions before joining the views. One integrator owns the Mac walkthrough and records evidence here. Keep the existing [personal workspace checks](#personal-workspaces) passing.
+Use the [launch delay walkthrough](ROADMAP.md#first-desktop-milestone) for integration. The four pieces share [record IDs, revisions and source locations](src/linked/model.ts). The [two-window trial](test/helpers/linked-walkthrough.mjs) runs in Chromium. Repeat it with two native Mac windows and a software release plan. Keep the existing [personal workspace checks](#personal-workspaces) passing.
 
 ### P0 · From source files to an approved change
 
-- [ ] **Import into an editable workspace.** Extend the [text and Markdown flow](scripts/live-relay-chat.mjs) with CSV. Preview field matches, malformed rows and any content shared with a provider. Correct a match, cancel without writing, then import and reopen without the original file. Leave the source untouched.
-- [ ] **Generate connected views by conversation.** Build on the [source-to-app trial](scripts/live-chat-source.mjs) and [designer trial](scripts/live-designer.mjs). Create a timeline and board over the same records. Add a view and rename a field by request. Verify edits appear in both views, with drafts recoverable after failed changes, reload and a second window.
-- [ ] **Answer from selected sources.** Ask which commitments depend on the launch date. Open each cited passage or record. Include conflicting dates, a removed source and a second client with a similar name. Verify the answer flags uncertainty and excludes unselected material from provider requests.
-- [ ] **Approve and undo related edits.** Preview an update to the plan, tasks and client draft. Apply a subset and verify rejected items stay unchanged. Change a target in another window and require a fresh review. Test failed writes and undo after restart without overwriting later edits or sending the draft.
+- [x] **Import into an editable workspace.** [Offline parser](test/linked-import.test.mjs) and [browser](test/linked-import-browser.mjs) cover local CSV, text and Markdown, column corrections, malformed rows, cancellation and failed creation. [Production Chromium](test/linked-workspace-host.mjs) checks the Codex data preview and reopening without the files. [Native WebKit](test/macos-linked.mjs) checks CSV with an injected picker selection.
+- [ ] **Generate connected views by conversation.** [Live Default Codex](scripts/live-linked.mjs) replaced views, renamed Date to Due and kept one task in sync on the timeline and board. The [offline store](test/linked-store.test.mjs) rolls failed writes back. Still verify a follow-up adding one view while preserving the others and recovering an open draft after a failed redesign.
+- [ ] **Answer from selected sources.** [Live Default Codex](scripts/live-linked.mjs) cited the plan, artwork deadline and client draft. [Offline checks](test/linked-assistant.test.mjs) reject stale, unquoted and out-of-scope proposals. Still check conflicting dates, removed sources and similarly named clients, with explicit uncertainty. Selection currently covers saved records in one imported project.
+- [x] **Approve and undo related edits within one project.** [Production Chromium](test/linked-workspace-host.mjs) verifies selective approval, stale reviews, rejection, unsaved work, restart and undo. [Atomic writes](test/linked-store.test.mjs) protect later edits, failed transactions and concurrent requests. [Native WebKit](test/macos-linked.mjs) verifies restart with a simulated response. [Live Default Codex](scripts/live-linked.mjs) used synthetic data. No external delivery occurs.
+- [ ] **Review across projects.** Extend the same preview and undo guarantees to explicitly selected projects and separately scoped chat sources.
 
 ### P1 · The return visit
 

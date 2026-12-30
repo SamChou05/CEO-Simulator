@@ -20,6 +20,7 @@ import { Destinations, SpaceIcon, type Navigation } from './Switcher'
 import { deskNames, stageNames, type Destination, type DeskItem, type Space, type DeskData } from './types'
 import type { WorkspaceDraft } from '../routines/workspaceDrafts'
 import { RoutineSetup } from '../routines/Setup'
+import LinkedLauncher from '../linked/LinkedLauncher'
 import { onDemand } from '../onDemand'
 import './desks.css'
 
@@ -596,6 +597,7 @@ function SpaceHome({
           )}
           <div className="desk-line desk-controls">
             {controls}
+            {space === 'today' && visible && <LinkedLauncher accounts={accounts} />}
             <button
               type="button"
               className="btn"

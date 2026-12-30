@@ -1,0 +1,415 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUpRight, SendHorizontal } from 'lucide-react'
+import { deskRequest, useSession } from '../desks/data'
+import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
+import type { Account } from '../types'
+import type { Change, Item, Project, Proposal, View } from './model'
+import {
+  currentProposal,
+  fieldLabels,
+  promptLimit,
+  readProposal,
+  sameViews,
+  scopedItems,
+  scopeLimit,
+  validPrompt,
+} from './request'
+import './conversation.css'
+
+type Props = {
+  project: Project
+  dirtyIds: string[]
+  accounts?: Account[]
+  reveal: (id: string) => void
+  approve: (base: Project, changes: Change[], views?: View[]) => Promise<void>
+}
+
+type Review = {
+  question: string
+  base: Project
+  items: ReturnType<typeof scopedItems>
+  proposal: Proposal
+  applied?: boolean
+}
+
+const kindNames = { plan: 'Plan', task: 'Task', update: 'Update' }
+const layoutNames = { list: 'List', timeline: 'Timeline', board: 'Board' }
+const fieldKeys = Object.keys(fieldLabels) as (keyof typeof fieldLabels)[]
+
+function toggle(ids: ReadonlySet<string>, id: string, include: boolean) {
+  const next = new Set(ids)
+  if (include) next.add(id)
+  else next.delete(id)
+  return next
+}
+
+function dateShift(before: string, after: string) {
+  if (!before || !after || before === after) return ''
+  const days = (Date.parse(after) - Date.parse(before)) / 86_400_000
+  return (
+    ' · ' + Math.abs(days) + (Math.abs(days) === 1 ? ' day' : ' days') + (days > 0 ? ' later' : ' earlier')
+  )
+}
+
+function FieldChanges({ item, change }: { item: Item; change: Change }) {
+  return (
+    <dl className="linked-field-changes">
+      {fieldKeys.map((field) => {
+        const after = change.patch[field]
+        if (after === undefined) return null
+        return (
+          <div key={field}>
+            <dt>
+              {fieldLabels[field]}
+              {field === 'date' && dateShift(item.date, after)}
+            </dt>
+            <dd>
+              <div>
+                <small>Before</small>
+                <span>{item[field] || 'Empty'}</span>
+              </div>
+              <div>
+                <small>After</small>
+                <span>{after || 'Empty'}</span>
+              </div>
+            </dd>
+          </div>
+        )
+      })}
+    </dl>
+  )
+}
+
+function ViewList({ title, views, compared }: { title: string; views: View[]; compared: View[] }) {
+  return (
+    <div className="linked-view-list">
+      <h5>{title}</h5>
+      {views.length ? (
+        <ol>
+          {views.map(({ name, kinds, layout, labels }) => {
+            const other = compared.find((view) => view.name === name)
+            return (
+              <li key={name}>
+                <strong>{name}</strong>
+                <small>{[layoutNames[layout], ...kinds.map((kind) => kindNames[kind])].join(' · ')}</small>
+                {fieldKeys.map((field) => {
+                  if (!labels?.[field] && !other?.labels?.[field]) return null
+                  return (
+                    <span key={field}>
+                      {fieldLabels[field]} label · {labels?.[field] ?? fieldLabels[field]}
+                    </span>
+                  )
+                })}
+              </li>
+            )
+          })}
+        </ol>
+      ) : (
+        <p>No views</p>
+      )}
+    </div>
+  )
+}
+
+function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: Props) {
+  const [prompt, writePrompt, temporary] = useSession('relay:linked-prompt:v1:' + project.id, '', validPrompt)
+  const account = useDesignAccount(project.id, accounts)
+  const [scope, setScope] = useState<ReadonlySet<string>>(() => new Set())
+  const response = useRef<HTMLElement>(null)
+  const [review, setReview] = useState<Review>()
+  useEffect(() => {
+    if (review && !review.applied) response.current?.scrollIntoView({ block: 'start' })
+  }, [review])
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
+  const [selectViews, setSelectViews] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [applying, setApplying] = useState(false)
+  const [error, setError] = useState('')
+  const job = useRef<AbortController | null>(null)
+  const committing = useRef(false)
+  useEffect(() => () => job.current?.abort(), [])
+
+  const { items, tooLarge } = useMemo(() => {
+    const items = scopedItems(project.items, scope)
+    return { items, tooLarge: JSON.stringify(items).length > scopeLimit }
+  }, [project.items, scope])
+  const canAsk =
+    !asking && !applying && !tooLarge && !account.problem && validPrompt(prompt) && !!prompt.trim()
+
+  const proposal = review?.proposal
+  const viewChanges =
+    proposal?.views && review && !sameViews(proposal.views, review.base.views) ? proposal.views : undefined
+  const changes = proposal?.changes.filter(({ id }) => selected.has(id)) ?? []
+  const dirty = new Set(dirtyIds)
+  const selectedDirty = changes.some(({ id }) => dirty.has(id))
+  const stale = !!review && !currentProposal(review.base, project, review.items)
+  const canApply =
+    !asking &&
+    !applying &&
+    !!review &&
+    !review.applied &&
+    !stale &&
+    !selectedDirty &&
+    (changes.length > 0 || (selectViews && !!viewChanges))
+
+  function stop() {
+    job.current?.abort()
+    job.current = null
+    setAsking(false)
+  }
+
+  async function ask() {
+    if (!canAsk || job.current || committing.current) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const question = prompt.trim()
+    const base = structuredClone(project)
+    job.current = controller
+    setAsking(true)
+    setError('')
+    try {
+      const response = await deskRequest(
+        '/linked-assist',
+        {
+          ...(account.account ? { account: account.account } : {}),
+          prompt: question,
+          items,
+          views: base.views,
+        },
+        signal,
+      )
+      if (signal.aborted) return
+      const proposal = readProposal(response?.result, items)
+      if (!proposal)
+        throw Error('Relay returned a proposal that could not be verified against the selected records.')
+      setReview({ question, base, items, proposal })
+      setSelected(new Set())
+      setSelectViews(false)
+      writePrompt('')
+    } catch (cause) {
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not ask Relay.')
+    } finally {
+      if (job.current === controller) {
+        job.current = null
+        setAsking(false)
+      }
+    }
+  }
+
+  async function apply() {
+    if (!review || !canApply || committing.current || job.current) return
+    committing.current = true
+    setApplying(true)
+    setError('')
+    try {
+      if (selectViews && viewChanges) await approve(review.base, changes, viewChanges)
+      else await approve(review.base, changes)
+      setReview({ ...review, applied: true })
+      setSelected(new Set())
+      setSelectViews(false)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not apply the selected changes.')
+    } finally {
+      committing.current = false
+      setApplying(false)
+    }
+  }
+
+  return (
+    <section className="linked-conversation" aria-label="Workspace conversation">
+      <h3>Workspace conversation</h3>
+      <form
+        className="linked-request"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void ask()
+        }}
+      >
+        <label>
+          Ask about this workspace
+          <textarea
+            rows={3}
+            value={prompt}
+            maxLength={promptLimit}
+            placeholder="Ask about launch risks or propose changes…"
+            readOnly={asking || applying}
+            onChange={(event) => writePrompt(event.target.value)}
+            onKeyDown={(event) => {
+              if (
+                event.key === 'Enter' &&
+                (event.metaKey || event.ctrlKey) &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault()
+                void ask()
+              }
+            }}
+          />
+        </label>
+        <fieldset disabled={asking || applying}>
+          <legend>Records to send</legend>
+          <p>
+            Codex receives your question, current views and selected saved records, including notes.
+            Unfinished edits stay on this device.
+          </p>
+          {project.items.length ? (
+            <ul className="linked-request-scope">
+              {project.items.map((item) => (
+                <li key={item.id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      aria-label={'Include ' + item.title}
+                      checked={scope.has(item.id)}
+                      onChange={(event) => setScope(toggle(scope, item.id, event.target.checked))}
+                    />
+                    <span>
+                      {item.title}
+                      <small>
+                        {kindNames[item.kind]}
+                        {dirty.has(item.id) && ' · Saved version only'}
+                      </small>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No saved records in this workspace.</p>
+          )}
+          <p className="linked-request-summary">
+            {items.length} of {project.items.length} records selected
+          </p>
+          {!!project.views.length && (
+            <p className="linked-request-summary">
+              Current views · {project.views.map(({ name }) => name).join(', ')}
+            </p>
+          )}
+          <details className="linked-preview">
+            <summary>Preview data for Codex</summary>
+            <pre tabIndex={0}>
+              {JSON.stringify({ prompt: prompt.trim(), items, views: project.views }, null, 2)}
+            </pre>
+          </details>
+        </fieldset>
+        {tooLarge && (
+          <p role="alert">
+            Select fewer records. The request can include up to 48,000 characters of record data.
+          </p>
+        )}
+        {account.problem && <p role="alert">{account.problem}</p>}
+        {temporary && <p role="status">Browser storage couldn’t keep this prompt for reload.</p>}
+        <div className="linked-conversation-actions">
+          <DesignAccount selection={account} disabled={asking || applying} />
+          {asking ? (
+            <button type="button" className="btn" onClick={stop}>
+              Stop
+            </button>
+          ) : (
+            <button type="submit" className="btn primary" disabled={!canAsk}>
+              <SendHorizontal size={15} aria-hidden="true" /> Ask Relay
+            </button>
+          )}
+        </div>
+      </form>
+      {asking && <p role="status">Waiting for Relay…</p>}
+      {error && (
+        <p className="linked-conversation-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {review && (
+        <section className="linked-answer" aria-label="Relay response" key={review.question} ref={response}>
+          <p className="linked-question">{review.question}</p>
+          <p className="linked-answer-text">{review.proposal.answer}</p>
+          {!!review.proposal.citations.length && (
+            <ul className="linked-citations" aria-label="Citations">
+              {review.proposal.citations.map(({ id, revision, quote }, index) => {
+                const item = review.items.find((record) => record.id === id)!
+                const changed = project.items.find((record) => record.id === id)?.revision !== revision
+                return (
+                  <li key={`${id}:${index}`}>
+                    <button type="button" className="link" disabled={changed} onClick={() => reveal(id)}>
+                      <span>
+                        {item.title} <ArrowUpRight size={13} aria-hidden="true" />
+                      </span>
+                      <q>{quote}</q>
+                    </button>
+                    {changed && <small>This record has changed.</small>}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {review.applied ? (
+            <p role="status">Selected changes applied.</p>
+          ) : (
+            (review.proposal.changes.length > 0 || viewChanges) && (
+              <section className="linked-proposal" aria-label="Review proposed changes">
+                <h4>Review proposed changes</h4>
+                {stale && (
+                  <p role="alert">
+                    This workspace changed since the request. Ask again to review the latest records and
+                    views.
+                  </p>
+                )}
+                {review.proposal.changes.map((change) => {
+                  const item = review.base.items.find(({ id }) => id === change.id)!
+                  const checked = selected.has(item.id)
+                  const draft = dirty.has(item.id)
+                  return (
+                    <div key={change.id} className="linked-record-proposal">
+                      <label>
+                        <input
+                          type="checkbox"
+                          aria-label={'Apply changes to ' + item.title}
+                          checked={checked}
+                          disabled={asking || applying || stale || (draft && !checked)}
+                          onChange={(event) => setSelected(toggle(selected, item.id, event.target.checked))}
+                        />
+                        <strong>{item.title}</strong>
+                      </label>
+                      {draft && <p>Save or discard this record’s edits before applying changes to it.</p>}
+                      <p>{change.reason}</p>
+                      <FieldChanges item={item} change={change} />
+                    </div>
+                  )
+                })}
+                {viewChanges && (
+                  <div className="linked-view-proposal">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={selectViews}
+                        disabled={asking || applying || stale}
+                        onChange={(event) => setSelectViews(event.target.checked)}
+                      />
+                      <strong>Replace current views</strong>
+                    </label>
+                    <div className="linked-view-comparison">
+                      <ViewList title="Current views" views={review.base.views} compared={viewChanges} />
+                      <ViewList title="Proposed views" views={viewChanges} compared={review.base.views} />
+                    </div>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={!canApply}
+                  onClick={() => void apply()}
+                >
+                  {applying ? 'Applying…' : 'Apply selected'}
+                </button>
+              </section>
+            )
+          )}
+        </section>
+      )}
+    </section>
+  )
+}
+
+export default function Conversation(props: Props) {
+  return <ProjectConversation key={props.project.id} {...props} />
+}

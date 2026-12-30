@@ -132,7 +132,7 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     let panel = NSOpenPanel()
     panel.canChooseFiles = true
     panel.canChooseDirectories = false
-    panel.allowsMultipleSelection = false
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection
     panel.resolvesAliases = false
     filePanel = panel
     let generation = navigationGeneration
@@ -143,15 +143,19 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
       }
       filePanel = nil
       guard response == .OK, let webView, generation == navigationGeneration,
-        trustsFileFrame(frame, in: webView), panel.urls.count == 1, let url = panel.url,
-        url.isFileURL,
-        let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-        values.isRegularFile == true, values.isSymbolicLink == false
+        trustsFileFrame(frame, in: webView), !panel.urls.isEmpty,
+        parameters.allowsMultipleSelection || panel.urls.count == 1,
+        panel.urls.allSatisfy({ url in
+          guard url.isFileURL,
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+          else { return false }
+          return values.isRegularFile == true && values.isSymbolicLink == false
+        })
       else {
         completionHandler(nil)
         return
       }
-      completionHandler([url])
+      completionHandler(panel.urls)
     }
   }
 

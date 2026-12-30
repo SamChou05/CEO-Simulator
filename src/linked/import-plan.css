@@ -1,0 +1,212 @@
+.linked-import {
+  width: min(640px, calc(100% - 28px));
+  max-height: min(790px, calc(100dvh - 32px));
+  padding: 0;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--popup);
+  overflow: hidden;
+}
+.linked-import[open] {
+  display: flex;
+  flex-direction: column;
+}
+.linked-import::backdrop {
+  background: #14152552;
+}
+.linked-import > header,
+.linked-import footer {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  height: auto;
+  min-height: 0;
+  padding: 14px 18px;
+}
+.linked-import > header {
+  border-bottom: 1px solid var(--line);
+}
+.linked-import > header svg {
+  color: var(--active);
+}
+.linked-import > form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.linked-import-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 16px 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.linked-import-content > * {
+  flex-shrink: 0;
+}
+.linked-import footer {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+}
+.linked-import-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  background: var(--subtle);
+  border: 1px dashed var(--control);
+  border-radius: 10px;
+}
+.linked-import-picker[data-dragging] {
+  background: var(--hover);
+  border-color: var(--active);
+}
+.linked-import-picker p {
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.linked-import-picker > .link {
+  margin-left: 0;
+}
+.linked-import-name {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.linked-import-name input {
+  min-width: 0;
+  font-weight: 450;
+}
+.linked-import [role='alert'] {
+  color: light-dark(#a93832, #ffb8b6);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.linked-import-mappings,
+.linked-import-preview,
+.linked-import-file,
+.linked-import-records {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.linked-import-file,
+.linked-import-mapping {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.linked-import-mapping {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.linked-import-mapping legend {
+  max-width: 100%;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 610;
+}
+.linked-import-mapping label {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 12px;
+}
+.linked-import-mapping select {
+  width: 100%;
+  min-width: 0;
+}
+.linked-import-mapping-nav {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-top: 4px;
+}
+.linked-import-mapping-nav span {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.linked-import-file-heading,
+.linked-import-record-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 9px;
+}
+.linked-import-file-heading h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 610;
+}
+.linked-import-file-heading span,
+.linked-import-record-title span,
+.linked-import details,
+.linked-import dt {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.linked-import-records {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.linked-import-records li {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.linked-import-records details {
+  margin-top: 6px;
+}
+.linked-import summary {
+  cursor: pointer;
+}
+.linked-import summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.linked-import-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 6px 0 0;
+}
+.linked-import dl > div {
+  min-width: 0;
+}
+.linked-import dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+.linked-import :is(pre, .linked-import-body-text) {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  color: var(--text);
+  background: var(--subtle);
+  border-radius: 7px;
+  max-height: 180px;
+  overflow: auto;
+  font: inherit;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
