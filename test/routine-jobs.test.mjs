@@ -505,7 +505,7 @@ test('completion storage failures retry the same receipt and persistent failures
   assert.equal(failed.runs[0].output, '')
 })
 
-test('an existing jobs table gains generations without losing approvals', (t) => {
+test('an existing jobs table gains generations and review IDs without losing approvals', (t) => {
   const store = new Store(':memory:')
   t.after(() => store.close())
   const space = spaceId()
@@ -515,9 +515,11 @@ test('an existing jobs table gains generations without losing approvals', (t) =>
   first.act(space, requested)
   first.stop()
   store.db.exec('ALTER TABLE desk_routine_jobs DROP COLUMN generation')
+  store.db.exec('DROP INDEX desk_routine_review; ALTER TABLE desk_routine_jobs DROP COLUMN review_id')
 
   const next = routineJobs(store.db, () => assert.fail('A migrated approval ran unexpectedly'))
   const migrated = jobFor(next, space, requested.id)
+  assert.equal(migrated.reviewId, undefined)
   assert.equal(migrated.generation, 1)
   assert.equal(migrated.status, 'scheduled')
   assert.deepEqual(migrated.plan, requested.plan)

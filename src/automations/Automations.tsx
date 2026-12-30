@@ -26,6 +26,7 @@ type SupplyDraft = { generation: number; inputs: string[] }
 type CorrectionDraft = { title: string; revision: number; expected: string; text: string }
 type ReviewDraft = {
   at: number
+  reviewId: string
   form: Form
   corrections: Record<string, CorrectionDraft>
   supplies: Record<string, SupplyDraft>
@@ -35,6 +36,7 @@ type Recovery = { key: string; raw: string; revision: number; draft: ReviewDraft
 
 const instructionLimit = 2000
 const correctionLimit = 300
+const reviewIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const pollInterval = 2000
 const requestTimeout = 15000
 
@@ -140,6 +142,9 @@ function recoveryCopies(prefix: string): Recovery[] {
       try {
         const draft: ReviewDraft = JSON.parse(raw)
         const form = draft?.form
+        // Before reviews carried an ID, every backup already had a UUID.
+        // Reopening that same backup in competing windows must agree on it.
+        const reviewId = draft?.reviewId ?? key.slice(key.lastIndexOf(':') + 1)
         const inputValues = (value: unknown) =>
           Array.isArray(value) &&
           value.length >= 1 &&
@@ -147,6 +152,8 @@ function recoveryCopies(prefix: string): Recovery[] {
           value.every((input) => typeof input === 'string' && input.length <= inputLimit)
         if (
           form &&
+          typeof reviewId === 'string' &&
+          reviewIdPattern.test(reviewId) &&
           Number.isSafeInteger(draft.at) &&
           draft.at > 0 &&
           draft.at < 8.64e15 &&
@@ -190,7 +197,7 @@ function recoveryCopies(prefix: string): Recovery[] {
                 draft.approval.id,
               )))
         )
-          copies.push({ key, raw, revision, draft })
+          copies.push({ key, raw, revision, draft: { ...draft, reviewId } })
       } catch {
         // Leave malformed copies alone.
       }
@@ -490,6 +497,8 @@ export default function Automations({ space, version, accounts, close, useDraft 
   const discard = useRef<HTMLButtonElement>(null)
   const [prefix] = useState(() => 'relay:automation-review:v1:' + space + ':')
   const [reviewKey] = useState(() => prefix + version.revision + ':' + crypto.randomUUID())
+  // Each window owns its backup. Copies of one review share a single approval.
+  const [reviewId, setReviewId] = useState<string>(() => crypto.randomUUID())
   const [recoveries, setRecoveries] = useState(() => recoveryCopies(prefix))
   const [backedUp, setBackedUp] = useState(false)
 
@@ -545,21 +554,26 @@ export default function Automations({ space, version, accounts, close, useDraft 
     ? observed
     : observed.filter(({ id }, index) => index < 3 || !!corrections[id])
   const jobs = snapshot?.jobs ?? []
+  const approvedReview = jobs.find((job) => job.reviewId === reviewId)
   // A lost acknowledgment may be followed by a successful local inspection.
   // Recognize the exact approval once, without replaying it or erasing later edits.
   useLayoutEffect(() => {
     const submitted = outstanding.current
-    if (!submitted || pending || !snapshot?.jobs.some((job) => job.id === submitted.id)) return
+    if (!submitted || pending) return
+    const receipt = approvedReview ?? snapshot?.jobs.find((job) => !job.reviewId && job.id === submitted.id)
+    if (!receipt) return
     outstanding.current = undefined
-    setRecent(submitted.id)
+    setRecent(receipt.id)
     setError('')
-    if (form !== submitted.form) return
+    if (receipt.id !== submitted.id || form !== submitted.form) return
     approval.current = undefined
+    setReviewId(crypto.randomUUID())
     const next = { ...form, inputs: fresh(fields), due: submitted.action === 'schedule' ? '' : form.due }
     setForm(next)
     setClean({ ...next, due: '' })
-  }, [snapshot, pending, form, fields])
+  }, [approvedReview, snapshot, pending, form, fields])
   const currentJob =
+    approvedReview ??
     jobs.find((job) => job.id === recent) ??
     jobs.find((job) => job.status === 'failed' || job.status === 'needs-input') ??
     jobs[0]
@@ -584,6 +598,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
           reviewKey,
           JSON.stringify({
             at: Date.now(),
+            reviewId,
             form,
             corrections,
             supplies,
@@ -600,14 +615,14 @@ export default function Automations({ space, version, accounts, close, useDraft 
   }
   useLayoutEffect(() => {
     saveReview()
-  }, [dirty, form, corrections, supplies, reviewKey])
+  }, [dirty, form, corrections, supplies, reviewKey, reviewId])
   useEffect(() => {
     function keepOpenCopy(event: StorageEvent) {
       if (dirty && event.key === reviewKey && event.newValue === null) saveReview()
     }
     window.addEventListener('storage', keepOpenCopy)
     return () => window.removeEventListener('storage', keepOpenCopy)
-  }, [dirty, form, corrections, supplies, reviewKey])
+  }, [dirty, form, corrections, supplies, reviewKey, reviewId])
   useLayoutEffect(() => {
     if (!(dirty && !backedUp) && !pending) return
     const protect = protectWork()
@@ -634,19 +649,22 @@ export default function Automations({ space, version, accounts, close, useDraft 
       const plan = planFor(draft.form)
       const due = new Date(draft.form.due).getTime()
       const approvedKey = draft.approval?.key
-      const alreadyApproved =
-        draft.approval &&
-        snapshot?.jobs.some(({ id }) => id === draft.approval?.id) &&
-        (approvedKey === approvalKey('once', version.revision, plan, null) ||
-          (Number.isFinite(due) && approvedKey === approvalKey('schedule', version.revision, plan, due)))
-      const next = alreadyApproved
-        ? { ...draft, form: { ...draft.form, inputs: fresh(fields), due: '' }, approval: undefined }
-        : draft
-      localStorage.setItem(reviewKey, JSON.stringify(next))
+      const action =
+        approvedKey === approvalKey('once', version.revision, plan, null)
+          ? 'once'
+          : Number.isFinite(due) && approvedKey === approvalKey('schedule', version.revision, plan, due)
+            ? 'schedule'
+            : undefined
+      localStorage.setItem(reviewKey, JSON.stringify(draft))
       if (localStorage.getItem(copy.key) === copy.raw) localStorage.removeItem(copy.key)
-      approval.current = next.approval
-      setForm(next.form)
-      setCorrections(next.corrections)
+      setReviewId(draft.reviewId)
+      approval.current = draft.approval
+      // Reconcile the original window's receipt even if the first inspection
+      // raced the request. A different window's approval cannot clear our form.
+      outstanding.current =
+        action && draft.approval ? { id: draft.approval.id, action, form: draft.form } : undefined
+      setForm(draft.form)
+      setCorrections(draft.corrections)
       requestAnimationFrame(() => {
         const field =
           dialog.current?.querySelector<HTMLTextAreaElement>('[data-correction-draft]') ??
@@ -654,7 +672,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
         field?.focus()
         field?.scrollIntoView({ block: 'center' })
       })
-      setSupplies(next.supplies)
+      setSupplies(draft.supplies)
       setRecoveries((previous) => previous.filter(({ key }) => key !== copy.key))
       setError('')
     } catch {
@@ -767,6 +785,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
   const problem = accountIssue(form.account)
   const ready =
     !stale &&
+    !approvedReview &&
     !pending &&
     !problem &&
     !overLimit &&
@@ -783,7 +802,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
     if (approval.current?.key !== key) approval.current = { key, id: crypto.randomUUID() }
     outstanding.current = { id: approval.current.id, action, form }
     saveReview()
-    void submit({ action, id: approval.current.id, revision: version.revision, plan, dueAt })
+    void submit({ action, id: approval.current.id, reviewId, revision: version.revision, plan, dueAt })
   }
 
   return createPortal(
@@ -891,6 +910,25 @@ export default function Automations({ space, version, accounts, close, useDraft 
           <p className="automation-feedback" role="alert">
             The routine changed. Reopen Automations to approve the new version.
           </p>
+        )}
+        {approvedReview && !pending && !stale && (
+          <div className="automation-feedback" role="alert">
+            This review was already approved. Your edits are still here. Check run history before approving
+            another run.{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                outstanding.current = undefined
+                approval.current = undefined
+                setReviewId(crypto.randomUUID())
+                setError('')
+                instructions.current?.focus()
+              }}
+            >
+              Start a separate review
+            </button>
+          </div>
         )}
         {dirty && !backedUp && (
           <p className="automation-feedback" role="alert">

@@ -25,6 +25,7 @@ export type Run = {
 }
 export type Job = {
   id: string
+  reviewId?: string
   generation: number
   revision: number
   plan: Plan
@@ -39,6 +40,13 @@ export type Action =
   | { action: 'forget'; id: string }
   | { action: 'correct'; id: string; correction: string; expected: string }
   | { action: 'dismiss'; id: string }
-  | { action: 'once' | 'schedule'; id: string; revision: number; plan: Plan; dueAt: number | null }
+  | {
+      action: 'once' | 'schedule'
+      id: string
+      reviewId: string
+      revision: number
+      plan: Plan
+      dueAt: number | null
+    }
   | { action: 'pause' | 'disable' | 'cancel' | 'retry' | 'resume'; id: string; generation: number }
   | { action: 'supply'; id: string; generation: number; inputs: string[] }

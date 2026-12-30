@@ -154,6 +154,7 @@ async function fixture(
         if (!job)
           state.jobs.push({
             id: body.id,
+            reviewId: body.reviewId,
             generation: 1,
             revision: body.revision,
             plan: { ...body.plan, inputs: body.action === 'once' ? [] : body.plan.inputs },
@@ -708,6 +709,42 @@ test('a supplied plan in another window never enables retry over a conflicting d
   assert.deepEqual(writes(), [])
 })
 
+test('reopening before an approval receipt arrives reconciles the original request without a replay', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, dialog, state, launch } = app
+  const figures = field(dialog, 'Fresh Figures')
+  await figures.fill('Original inputs.')
+  await field(dialog, 'Fresh Blockers').fill('No blockers.')
+  const attempts = []
+  await page.route('**/api/desks/automations', (route) => {
+    const action = route.request().postDataJSON()
+    if (action.action !== 'once') return route.fallback()
+    attempts.push(action)
+    return route.fulfill({ status: 503, json: { error: 'Receipt delayed.' } })
+  })
+  await button(dialog, 'Run once').click()
+  await dialog.getByText('Receipt delayed.').waitFor()
+  await launch()
+  await dialog.getByRole('button', { name: /^Reopen review/ }).click()
+  assert.equal(await figures.inputValue(), 'Original inputs.')
+  const submitted = attempts[0]
+  state.jobs.push({
+    id: submitted.id,
+    reviewId: submitted.reviewId,
+    generation: 3,
+    revision: 1,
+    plan: { ...submitted.plan, inputs: [] },
+    dueAt: null,
+    status: 'complete',
+    runs: [finished],
+  })
+  await dialog.getByText('Draft ready to review.').waitFor()
+  assert.equal(await figures.inputValue(), '')
+  assert.equal(await button(dialog, 'Start a separate review').count(), 0)
+  assert.equal(attempts.length, 1)
+})
+
 test('a stalled approval unlocks the dialog and a later receipt never replays it or clears newer edits', async (t) => {
   const app = await fixture(t)
   if (!app) return
@@ -734,6 +771,7 @@ test('a stalled approval unlocks the dialog and a later receipt never replays it
   await field(dialog, 'Fresh Figures').fill('Next report.')
   state.jobs.push({
     id: attempts[0].id,
+    reviewId: attempts[0].reviewId,
     generation: 3,
     revision: 1,
     plan: { ...attempts[0].plan, inputs: [] },
@@ -744,5 +782,8 @@ test('a stalled approval unlocks the dialog and a later receipt never replays it
   await page.clock.fastForward(3000)
   await dialog.getByText('Draft ready to review.').waitFor()
   assert.equal(await field(dialog, 'Fresh Figures').inputValue(), 'Next report.')
+  assert.ok(await button(dialog, 'Run once').isDisabled())
+  await button(dialog, 'Start a separate review').click()
+  assert.ok(await button(dialog, 'Run once').isEnabled())
   assert.equal(attempts.length, 1)
 })

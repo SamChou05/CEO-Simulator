@@ -120,6 +120,7 @@ function initialize(db) {
     CREATE TABLE IF NOT EXISTS desk_routine_jobs (
       id TEXT PRIMARY KEY NOT NULL,
       space TEXT NOT NULL REFERENCES desk_routines(space) ON DELETE CASCADE,
+      review_id TEXT,
       revision INTEGER NOT NULL,
       generation INTEGER NOT NULL DEFAULT 1 CHECK(generation >= 1),
       mode TEXT NOT NULL CHECK(mode IN ('once','schedule')),
@@ -150,6 +151,11 @@ function initialize(db) {
     db.exec(
       'ALTER TABLE desk_routine_jobs ADD COLUMN generation INTEGER NOT NULL DEFAULT 1 CHECK(generation >= 1)',
     )
+  // Each reopened copy shares a review ID, but only the approving window
+  // owns the job ID for replaying its receipt. Legacy jobs have no review ID.
+  if (!columns.some(({ name }) => name === 'review_id'))
+    db.exec('ALTER TABLE desk_routine_jobs ADD COLUMN review_id TEXT')
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS desk_routine_review ON desk_routine_jobs(space,review_id)')
 }
 
 export function routineJobs(db, askRoutine) {
@@ -245,6 +251,7 @@ export function routineJobs(db, askRoutine) {
     requireSpace(space)
     return rowsForSpace.all(space).map((row) => ({
       id: row.id,
+      ...(row.review_id && { reviewId: row.review_id }),
       revision: row.revision,
       generation: row.generation,
       plan: JSON.parse(row.plan),
@@ -264,6 +271,7 @@ export function routineJobs(db, askRoutine) {
     if (prior) {
       const approved = JSON.parse(prior.plan)
       if (
+        prior.review_id !== (body.reviewId ?? null) ||
         prior.mode !== action ||
         prior.revision !== revision ||
         prior.anchor_at !== dueAt ||
@@ -277,12 +285,27 @@ export function routineJobs(db, askRoutine) {
       return
     }
     if (dueAt !== null && dueAt < Date.now()) fail('Choose a next run time in the future.')
-    db.prepare(
-      `
-      INSERT INTO desk_routine_jobs(id,space,revision,mode,anchor_at,due_at,status,plan,owner)
-      VALUES(?,?,?,?,?,?,'scheduled',?,?)
+    const created = db
+      .prepare(
+        `
+      INSERT INTO desk_routine_jobs(id,space,review_id,revision,mode,anchor_at,due_at,status,plan,owner)
+      VALUES(?,?,?,?,?,?,?,'scheduled',?,?)
+      ON CONFLICT(space,review_id) DO NOTHING
     `,
-    ).run(id, space, revision, action, dueAt, dueAt, JSON.stringify(plan), processOwner)
+      )
+      .run(
+        id,
+        space,
+        body.reviewId ?? null,
+        revision,
+        action,
+        dueAt,
+        dueAt,
+        JSON.stringify(plan),
+        processOwner,
+      )
+    if (!created.changes)
+      fail('This review was already approved. Check run history before starting a separate review.', 409)
   }
 
   function stopRun(row, status) {
@@ -299,9 +322,11 @@ export function routineJobs(db, askRoutine) {
     requireSpace(space)
     const action = body?.action
     const creating = action === 'once' || action === 'schedule'
+    const reviewed = creating && Object.hasOwn(body, 'reviewId')
     if (
       !Object.hasOwn(commands, action) ||
-      !exact(body, commands[action]) ||
+      !exact(body, reviewed ? [...commands[action], 'reviewId'] : commands[action]) ||
+      (reviewed && (typeof body.reviewId !== 'string' || !uuid.test(body.reviewId))) ||
       typeof body.id !== 'string' ||
       !uuid.test(body.id) ||
       (!creating && (!Number.isSafeInteger(body.generation) || body.generation < 1))

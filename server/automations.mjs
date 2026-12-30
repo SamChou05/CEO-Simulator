@@ -63,10 +63,11 @@ export function automations(db, askRoutine) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) fail('Choose a routine automation.')
     const { space, ...change } = body
     const { action } = change
+    const reviewed = (action === 'once' || action === 'schedule') && Object.hasOwn(change, 'reviewId')
     if (
       typeof action !== 'string' ||
       !Object.hasOwn(fields, action) ||
-      Object.keys(change).length !== fields[action].length + 1 ||
+      Object.keys(change).length !== fields[action].length + 1 + Number(reviewed) ||
       !fields[action].every((key) => Object.hasOwn(change, key))
     )
       fail('Check the automation request.')
