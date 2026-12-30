@@ -1,5 +1,7 @@
 import { inspectDeskCopies } from './desk-portability.mjs'
 import { listSpaces, createSpace } from './desk-spaces.mjs'
+import { routineSpaces, routineStore } from './routine-store.mjs'
+import { routineAssistant } from './routine-assistant.mjs'
 import { deskAssistant } from './desk-assistant.mjs'
 import { readDesks, writeDesk, deskRevision } from './desk-store.mjs'
 import { componentApi, testComponentApi } from './component-api.mjs'
@@ -84,11 +86,16 @@ const cursor = snapshotCursor()
 const leadDefaults = process.env.RELAY_DB ? [] : automaticLeadModels()
 // Desktop clients receive workspace names and a revision for refreshing
 // their separate desk data. Neither document bodies nor notes enter this snapshot.
+function workspaceList() {
+  const spaces = listSpaces(store.db)
+  const routines = routineSpaces(store.db)
+  return spaces.map((space) => (routines.has(space.id) ? { ...space, routine: true } : space))
+}
 const desktopSnapshot = () => ({
   ...workspace.snapshot(),
   ...(leadDefaults.length && { automaticLeadModels: leadDefaults }),
   deskRevision: deskRevision(store.db),
-  customSpaces: listSpaces(store.db),
+  customSpaces: workspaceList(),
 })
 const events = createEventStream(desktopSnapshot, cursor)
 
@@ -114,6 +121,8 @@ async function api(req, res, path) {
     path === '/api/desks' ||
     path === '/api/desks/spaces' ||
     path === '/api/desks/portability' ||
+    path === '/api/desks/routines' ||
+    path === '/api/desks/routine-assist' ||
     path === '/api/desks/assist'
   const designing = path === '/api/workspace-design'
   const generated = path === '/api/component-api' || path === '/api/component-api/test'
@@ -169,6 +178,22 @@ async function api(req, res, path) {
           return json(res, error.status, { error: error.message })
         return json(res, 500, { error: 'Workspace storage unavailable. Retry your save.' })
       }
+    }
+    if (path === '/api/desks/routines') {
+      try {
+        const result = routineStore(store.db, body)
+        if (body.action === 'create') events.publish()
+        return json(res, 200, { result })
+      } catch (error) {
+        if (error.status === 409 || error.status === 400)
+          return json(res, error.status, { error: error.message })
+        return json(res, 500, { error: 'Routine storage unavailable. Try again.' })
+      }
+    }
+    if (path === '/api/desks/routine-assist') {
+      const controller = new AbortController()
+      res.once('close', () => controller.abort())
+      return json(res, 200, { result: await askRoutine(body, controller.signal) })
     }
     if (path === '/api/desks/assist') {
       const controller = new AbortController()
@@ -278,6 +303,7 @@ const subscriptions = providerConnections({
   reserved: otherHomes,
 })
 const askDesk = deskAssistant(workspace)
+const askRoutine = routineAssistant(workspace)
 const generateDesign = workspaceDesigner(workspace)
 const terminals = mountTerminals(
   server,

@@ -144,19 +144,21 @@ export function Destinations({
             </span>{' '}
             New workspace
           </button>
-          <button
-            type="button"
-            ref={trigger}
-            className="space-tools-trigger"
-            title="Workspace tools"
-            aria-label="Workspace tools"
-            aria-haspopup="dialog"
-            onClick={() => manage(true)}
-          >
-            <span>
-              <Settings2 size={16} />
-            </span>
-          </button>
+          {!customSpaces.some((s) => s.id === active && s.routine) && (
+            <button
+              type="button"
+              ref={trigger}
+              className="space-tools-trigger"
+              title="Workspace tools"
+              aria-label="Workspace tools"
+              aria-haspopup="dialog"
+              onClick={() => manage(true)}
+            >
+              <span>
+                <Settings2 size={16} />
+              </span>
+            </button>
+          )}
         </div>
       )}
       {tools && (

@@ -18,7 +18,11 @@ import { OperationsDesk } from './OperationsDesk'
 import { useToday } from './deskDate'
 import { Destinations, SpaceIcon, type Navigation } from './Switcher'
 import { deskNames, stageNames, type Destination, type DeskItem, type Space, type DeskData } from './types'
+import { RoutineSetup } from '../routines/Setup'
+import { onDemand } from '../onDemand'
 import './desks.css'
+
+const RoutineHome = onDemand(() => import('../routines/RoutineHome'), 'Opening workspace…')
 
 type Props = Navigation & {
   accounts?: Account[]
@@ -64,12 +68,13 @@ function createItem(space: Space, defaults?: Partial<DeskItem>): DeskItem {
 }
 
 function Today({
+  setup,
   data,
   projects,
   decision,
   open,
   disconnected,
-}: { data: DeskData; open: (target: Target) => void } & Pick<
+}: { setup: ReactNode; data: DeskData; open: (target: Target) => void } & Pick<
   Props,
   'projects' | 'decision' | 'disconnected'
 >) {
@@ -129,14 +134,8 @@ function Today({
             <ArrowRight size={16} />
           </button>
         ))}
-        {!issues.length && !items.length && (
-          <div className="desk-quiet">
-            <CalendarDays size={24} />
-            <h2>Nothing due today</h2>
-            <p>No open coding decisions, blocked tasks or overdue work.</p>
-          </div>
-        )}
       </div>
+      {setup}
     </section>
   )
 }
@@ -664,6 +663,14 @@ function SpaceHome({
               )}
               {!design.frontend.active && data && space === 'today' && (
                 <Today
+                  setup={
+                    <RoutineSetup
+                      accounts={accounts}
+                      customSpaces={customSpaces}
+                      refreshSnapshot={refreshSnapshot}
+                      select={select}
+                    />
+                  }
                   data={data}
                   projects={projects}
                   decision={decision}
@@ -705,10 +712,11 @@ export function DeskHome(props: Props) {
   const [visited, visit] = useState<Place[]>([])
   if (active !== 'coding' && !visited.includes(active)) visit([...visited, active])
   return visited.map((space) => {
+    const custom = customSpaces.find((d) => d.id === space)
+    if (custom?.routine)
+      return <RoutineHome key={space} {...props} workspace={custom} visible={space === active} />
     const name =
-      space === 'content' || space === 'operations' || space === 'today'
-        ? deskNames[space]
-        : customSpaces.find((d) => d.id === space)?.name
+      space === 'content' || space === 'operations' || space === 'today' ? deskNames[space] : custom?.name
     if (!name) return null
     return (
       <SpaceHome

@@ -1,10 +1,23 @@
 # Relay roadmap
 
-**Can one developer deliver more independently verified work with Relay than with Codex directly?**
+**Can someone turn a recurring task into a personal workspace and choose to use it again next week?**
+
+## Next release priorities
+
+| Order | Outcome | Next proof |
+| --- | --- | --- |
+| 1 · P0 | **A useful workspace before any technical setup.** Start in [Today](README.md#create-a-personal-workspace), choose an example or describe a task, review the fields, and keep a first result. | The [offline browser trial](test/routines-host.mjs) and [live Codex trial](scripts/live-routines.mjs) cover the flow. Observe first use on a clean install with people outside software development. |
+| 2 · P0 | **Repeated use with real deliverables.** Keep separate workspaces and history across sessions. | Run the [repeat-use trial](PRODUCT.md#repeat-use-trial). Measure return, time, quality and disclosure expectations. |
+| 3 · P1 | **Adapt a routine without losing history.** Revise instructions and fields after creation. | Confirm old entries still show their original labels, preserve ongoing drafts and handle concurrent edits. |
+| 4 · P1 | **Reduce repeated copying.** Choose a file or app connection based on observed work. | Demonstrate explicit source selection, a preview of what leaves the device and recovery when the source is unavailable. |
+
+## Coding maintenance and existing trials
+
+The following priorities are local to Coding. Preserve access to agents and supported model connections. New coding-only expansion is secondary to the personal workspace milestones above.
 
 A developer should be able to give one goal, leave the team working, then return to one decision backed by a diff, the test result for the exact revision and the remaining risks. Keep Office and Map useful for tracing a handoff or finding a blocker. A one-off job should take no team setup.
 
-## Next release priorities
+### Coding evaluation order
 
 | Order | Outcome | Next proof |
 | --- | --- | --- |
@@ -193,6 +206,8 @@ When you return, the team map shows which agents are waiting on one decision.
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
 ## What has shipped
+
+**Personal routines.** [Setup and saved entries](README.md#create-a-personal-workspace) work without a repository. [Offline Chromium](test/routines-host.mjs) exercised separate histories, conflict recovery and restart. [Two live Default Codex turns](scripts/live-routines.mjs) proposed a volunteer bulletin setup and drafted from synthetic notes. The reviewed output retained the event code after restart. This checks behavior, not user adoption.
 
 | Area | Current capabilities |
 | --- | --- |

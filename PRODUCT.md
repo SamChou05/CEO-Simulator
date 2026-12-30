@@ -1,10 +1,25 @@
 # Relay product brief
 
-**A solo developer should be able to leave several threads working, come back, and make one informed decision that moves the project forward.**
+**Describe work you repeat. Relay builds a personal workspace you can use again with fresh inputs.**
+
+Start with people who prepare recurring deliverables across clients, projects or teams. A consultant should be able to turn Friday notes into a client update, review it, keep it and come back next Friday without rebuilding a prompt. The same flow should work for someone organizing a volunteer group. A repository, an agent hierarchy and a model connection should all be optional for getting started.
+
+## What gets priority
+
+1. Make the first useful result easy. Offer a working example, a blank setup and a reviewed AI proposal. Keep the user's writing editable throughout.
+2. Make the second use better. Preserve field labels, instructions and past results. Let people improve the setup without rewriting old entries. Never send other clients' records along with a request.
+3. Expand based on observed repetition. Watch what people copy in and out before choosing the next connection or scheduled action. Keep data sharing and external writes explicit.
+4. Keep coding available as a specialist workspace. Maintain existing models, approval boundaries and recovery. Give new investment to capabilities that also help people doing everyday work.
+
+### Repeat-use trial
+
+Recruit five people with recurring work, including at least two roles. Have each bring two redacted examples of the same task. Watch the first setup without coaching. Measure time to an acceptable first result, corrections, and what they expect to be sent to a provider. At the next real occurrence, record whether they reopen the workspace unprompted and finish a second deliverable. Compare active time with their usual method and check for omitted facts. A proposed early signal is three independent returns out of five, with no disclosure surprises. No participant results yet.
+
+## Coding workspace background
 
 Relay takes inspiration from T3 Code’s [project settings](https://github.com/pingdotgg/t3code/blob/main/docs/user/project-settings.md), [thread sidebar](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md) and [keyboard shortcuts](https://github.com/pingdotgg/t3code/blob/main/docs/user/keybindings.md), and from the visual workers in [Pixel Agents](https://github.com/pixel-agents-hq/pixel-agents). The office shows who owns the work. The team map shows how workers depend on each other, what they exchanged and who can see the same files. The list, quick search and inbox help a developer act across projects without reading every conversation.
 
-## What gets priority
+### Coding evaluation
 
 Start with one goal in an empty checkout. Can a developer choose solo work, an independent review or a plan, then see exactly which revision passed which test before accepting the result? Measure [active developer time per correct change](#ten-task-live-comparison), including the cost of setting up and supervising teammates.
 

@@ -1,6 +1,18 @@
 # Relay agent management checklist
 
-Give the developer one reviewed result per goal. Prioritize the [next release](ROADMAP.md#next-release-priorities) and the [payment repair trial](#end-to-end-trial). Keep the account recovery work in items 1 and 2 running alongside these trials. Link evidence for each pass condition and distinguish simulations, scripted CLI runs and live provider use.
+Prioritize [personal workspaces](ROADMAP.md#next-release-priorities). Keep the existing coding integrations usable. The coding checklist below tracks that work separately.
+
+## Personal workspaces
+
+- [x] **Review a reusable setup.** [Scripted provider tests](test/routine-assistant.test.mjs) cover selected-account routing, validation and cancellation. The [offline browser trial](test/routines-host.mjs) retains the request after an unavailable connection and creates an edited starter with no repository.
+- [x] **Keep results by workspace.** [SQLite tests](test/routine-store.test.mjs) cover writes, removal, limits and retries. [Offline Chromium](test/routines-host.mjs) checks isolation, switching and restart.
+- [x] **Exercise planning and drafting with a real provider.** The [live trial](scripts/live-routines.mjs) used one Default Codex account and synthetic garden notes. Reviewed creation and draft acceptance stayed separate. The reopened bulletin contained the supplied event code.
+- [ ] **Validate repeat use.** Run the [participant trial](PRODUCT.md#repeat-use-trial), including first use without a developer. Check whether setup makes sense and whether people return independently.
+- [ ] **Support changes to saved setups.** Retain historical field meanings and avoid overwriting drafts in another window. Use participant evidence to prioritize additional connections.
+
+## Coding maintenance
+
+Preserve account recovery and the [payment repair trial](#end-to-end-trial). Link evidence for each pass condition and distinguish simulations, scripted CLI runs and live provider use.
 
 ## P0 · From a prompt to a tested change
 

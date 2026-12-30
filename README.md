@@ -1,12 +1,12 @@
 # Relay
 
-Relay is a local desktop app for coding, content planning and operations. [Switch workspaces](#switch-workspaces) to move between repositories, an editorial calendar and a task list. Today brings decisions, deadlines and blockers together.
+Relay is a local desktop app for recurring work. Turn your weekly client update, meeting follow-up or research brief into a workspace with its own questions, writing instructions and saved entries. [Try a routine](#create-a-personal-workspace) with or without AI. [Switch workspaces](#switch-workspaces) for coding, content planning and operations.
 
 [Start from one prompt](#work-in-a-repository) · [Verify a final revision](#verify-a-final-revision) · [Deliver a pull request](#deliver-a-pull-request) · [Pair a phone](#pair-a-phone) · [Try a simulated handoff](#try-the-demo) · [Connect agents](#connect-agents-on-the-map) · [Draw a workflow](#draw-a-workflow) · [Route future results](#route-future-results) · [Watch conversations](#follow-an-exchange) · [Customize the Map](#customize-the-map) · [Save a layout](#save-a-layout) · [Roadmap](ROADMAP.md)
 
 ## Start
 
-Use Node 22.13 or newer, Git, and a signed-in Codex CLI on your path.
+Use Node 22.13 or newer and Git. AI suggestions and drafting also need a signed-in Codex CLI on your path. Skip the login check for manual routines.
 
 ```sh
 npm ci
@@ -14,7 +14,7 @@ codex login status
 npm run dev
 ```
 
-Open [Relay on port 4321](http://127.0.0.1:4321). To serve the production build, run `npm run build` and then `npm start`. Both modes use the same database. Run one server at a time. Node 22 may warn about experimental SQLite.
+Open [Personal workspaces](http://127.0.0.1:4321/#personal) or [resume Relay](http://127.0.0.1:4321). To serve the production build, run `npm run build` and then `npm start`. Both modes use the same database. Run one server at a time. Node 22 may warn about experimental SQLite.
 
 ### Open a macOS window
 
@@ -149,6 +149,21 @@ A paired phone can see project names and counts, inspect eligible reports and pa
 ### Return to work
 
 Open **Overview** to jump to the decision with the most waiting tasks. Expand **Active agents** to visit a thread, **Tested results** to open acceptance and delivery receipts, or **Reported tokens** for per-project totals. Unknown and partial readings stay visible. The latest remote state requires a GitHub refresh.
+
+## Create a personal workspace
+
+Open **Today** from the workspace switcher. If you have no projects, **Personal workspaces** in the Coding sidebar also takes you there. Once you have a routine, choose **New routine** on Today to make another.
+
+1. Choose **Client update**, **Meeting follow-up**, **Research brief** or **Start from scratch**. For a custom suggestion, describe the task and choose **Suggest a setup**. For example, “Every Monday I turn garden notes into a short volunteer bulletin. Keep event codes intact.”
+2. Edit the name, one to six fields and draft instructions. Choose **Create workspace**. Pick a different name to keep separate histories for two clients. Fields and instructions are fixed after creation in this version.
+3. Fill in the fields. Write a title and output yourself or choose **Draft with Codex**. Review the suggestion and choose **Use draft** to bring it into the editor. You can edit it before saving.
+4. **Save entry** adds a snapshot to history. Use **Copy output** for another app and **Clear for next** to start again. Reopen an entry to reuse it. Saving an edited result adds a new entry. At 100 entries, remove an old one to make room.
+
+Names appear across this Relay installation. Definitions and history live in its SQLite database. In-progress edits use tab storage when available. Removing a history entry does not erase a copy in the editor. Reload to see another window’s history changes. The existing Content and Operations transfers do not include routine history.
+
+Setup sends only the description to the selected Codex account when requested. Drafting sends the routine definition and current field values. Each request uses a separate read-only conversation without tools or a repository. History stays out of those requests. Relay never sends the finished message to recipients.
+
+After a build, run `node --test test/routines-host.mjs` for the offline walkthrough. The optional `node scripts/live-routines.mjs --live` uses two real Default Codex turns in a temporary installation with synthetic garden notes.
 
 ## Switch workspaces
 

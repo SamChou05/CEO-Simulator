@@ -1380,6 +1380,12 @@ function App() {
                 <PanelLeft size={17} />
               </button>
             </div>
+            {!real.length && (
+              <button className="btn" onClick={() => selectDesk('today')}>
+                <Blocks size={16} />
+                Personal workspaces
+              </button>
+            )}
             <button className="open-search" onClick={() => setSearching(true)}>
               <Search size={16} />
               Quick search{shortcut(prefs, 'palette') && <kbd>{displayKey(shortcut(prefs, 'palette'))}</kbd>}

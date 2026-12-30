@@ -3,6 +3,7 @@ import type { Destination, Space, DeskData, DeskItem } from './types'
 
 export function initialDestination(): Destination {
   try {
+    if (window.location.hash === '#personal') return 'today'
     const saved = sessionStorage.getItem('relay:desk') ?? localStorage.getItem('relay:desk')
     if (saved?.startsWith('custom-')) return saved as Destination
     if (saved === 'today' || saved === 'operations' || saved === 'content') return saved
@@ -12,6 +13,8 @@ export function initialDestination(): Destination {
 
 export function rememberDesk(dest: Destination) {
   try {
+    if (window.location.hash === '#personal')
+      history.replaceState(history.state, '', location.pathname + location.search)
     sessionStorage.setItem('relay:desk', dest)
     localStorage.setItem('relay:desk', dest)
   } catch {}
