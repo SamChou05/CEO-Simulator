@@ -68,6 +68,23 @@ function validCopyTime(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
+function persistSession(key: string, draft: SessionDraft, requireWrite = false) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(draft))
+    return true
+  } catch {
+    // A quota failure leaves the old client in sessionStorage. Once the new
+    // edit is backed up, reload must use Draft recovery instead of reviving
+    // that obsolete snapshot. A staged switch can still roll back.
+    if (!requireWrite && draft.pendingRecovery === undefined) {
+      try {
+        sessionStorage.removeItem(key)
+      } catch {}
+    }
+    return false
+  }
+}
+
 function readSession(key: string): SessionDraft {
   try {
     const stored = JSON.parse(sessionStorage.getItem(key) ?? 'null') as SessionDraft | null
@@ -297,11 +314,7 @@ function retryBackup(space: string) {
   const mounted = editors.get(space)
   if (mounted) mounted(next)
   else {
-    try {
-      sessionStorage.setItem(sessionPrefix + space, JSON.stringify(next))
-    } catch {
-      // The new copy is durable and can be opened through Draft recovery.
-    }
+    persistSession(sessionPrefix + space, next)
     trackBackup(space, next)
   }
   if (prior) {
@@ -343,13 +356,9 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
   }, [prefix])
 
   function writeSession(next: SessionDraft, durable = false) {
-    try {
-      sessionStorage.setItem(sessionKey, JSON.stringify(next))
-      warn(false)
-    } catch {
-      if (durable) return false
-      warn(true)
-    }
+    const written = persistSession(sessionKey, next, durable)
+    if (durable && !written) return false
+    warn(!written)
     latest.current = next
     trackBackup(space, next)
     setStored(next)
