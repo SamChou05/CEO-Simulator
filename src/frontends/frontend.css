@@ -1,6 +1,7 @@
 .front-mode,
 .front-bar,
-.front-actions {
+.front-actions,
+.front-storage-actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -79,4 +80,56 @@
 }
 .front-editor [role='alert'] {
   color: light-dark(#a52e27, #fdaba3);
+}
+.front-conversation {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.front-conversation summary {
+  color: var(--secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.front-turn {
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 10px;
+  margin-block: 6px;
+}
+.front-turn p {
+  margin-block: 3px;
+  max-height: 6em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.front-turn strong {
+  color: var(--ink);
+  margin-inline-end: 4px;
+}
+.front-preview-note {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.front-preview-note p {
+  margin: 0;
+}
+.front-storage-review {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  color: var(--ink);
+}
+.front-storage-review p {
+  margin-block: 4px;
+}
+.front-storage-review label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
 }

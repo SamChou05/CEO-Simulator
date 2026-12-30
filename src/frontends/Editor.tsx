@@ -5,6 +5,7 @@ import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { apiScope } from '../design/componentActions'
 import { validFrontend } from '../../server/frontend-spec.mjs'
 import type { Frontend } from './protocol'
+import type { FrontendTurn } from './useFrontend'
 import { preflight } from './runtime'
 import './frontend.css'
 
@@ -14,8 +15,18 @@ export type EditorProps = {
   close: () => void
   busy: (b: boolean) => void
 }
-export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProps) {
+export default function Editor(props: EditorProps) {
   const context = useDesign()!
+  return <WorkspaceEditor key={context.space ?? 'coding'} context={context} {...props} />
+}
+
+function WorkspaceEditor({
+  context,
+  prompt,
+  close,
+  busy,
+  dirtyChanged,
+}: EditorProps & { context: NonNullable<ReturnType<typeof useDesign>> }) {
   const { frontend: f, space, accounts } = context
   const selection = useDesignAccount(space ?? 'coding', accounts)
   const [text, write, unsaved] = useSession(
@@ -30,20 +41,46 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
   const [showCode, inspect] = useState(false)
   const candidate = f.preview?.app ?? f.current
   const job = useRef<AbortController | null>(null)
+  const draft = useRef({ text, revision: 0 })
   const dirty = source !== undefined || handlers !== undefined
   useLayoutEffect(() => dirtyChanged(dirty), [dirty, dirtyChanged])
   const working = !!phase
-  const baseline = useRef(f.raw)
-  const changed = dirty && baseline.current !== f.raw
+  const base = { raw: f.raw, preview: f.preview?.key }
+  const baseline = useRef(base)
+  const changed = dirty && (baseline.current.raw !== base.raw || baseline.current.preview !== base.preview)
   useLayoutEffect(() => {
-    if (!dirty) baseline.current = f.raw
-  }, [f.raw, dirty])
+    if (!dirty) baseline.current = base
+  }, [base.raw, base.preview, dirty])
+  function writePrompt(value: string) {
+    draft.current = { text: value, revision: draft.current.revision + 1 }
+    write(value)
+  }
   useLayoutEffect(() => {
-    if (prompt?.text && !job.current) write(prompt.text.replace(/^full(?:\s+|$)/i, ''))
+    const seed = prompt?.text
+      .replace(/^full(?:\s+|$)/i, '')
+      .trim()
+      .slice(0, 2400)
+    if (seed && !draft.current.text && !job.current && !dirty) writePrompt(seed)
   }, [prompt])
-  useLayoutEffect(() => () => job.current?.abort(), [])
-  async function run(manual?: Frontend) {
-    if (job.current || f.stale || changed) return
+  useLayoutEffect(
+    () => () => {
+      if (!job.current) return
+      job.current.abort()
+      job.current = null
+      busy(false)
+    },
+    [],
+  )
+  function stop() {
+    job.current?.abort()
+    job.current = null
+    label('')
+    busy(false)
+  }
+  async function run(manual?: Frontend, restoredConversation?: FrontendTurn[]) {
+    const submitted = draft.current
+    const request = submitted.text.trim()
+    if (job.current || f.stale || changed || (!manual && (dirty || !request || request.length > 2400))) return
     const controller = new AbortController()
     const { signal } = controller
     job.current = controller
@@ -56,12 +93,7 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
         label(attempt ? 'Repairing frontend…' : 'Building frontend…')
         let app = manual
         if (!app) {
-          const request =
-            (issue
-              ? 'Repair this specific failure while keeping the requested behavior. ' +
-                issue +
-                ' Original request: '
-              : '') + text.trim()
+          const repair = issue ? `Repair this validation failure: ${issue} Original request: ` : ''
           const response = await fetch('/api/workspace-design', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -70,13 +102,13 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
               space,
               frontend: true,
               account: selection.account,
-              request: request.slice(0, 2400),
+              request: repair.length + request.length <= 2400 ? repair + request : request,
               previous,
             }),
           })
           const reply = await response.json()
           if (response.status === 422 && attempt < 2) {
-            issue = reply.error
+            issue = typeof reply.error === 'string' ? reply.error.slice(0, 280) : 'Invalid frontend.'
             continue
           }
           if (!response.ok) throw Error(reply.error || 'Generation failed.')
@@ -97,19 +129,24 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
           continue
         }
         signal.throwIfAborted()
-        f.propose(app)
+        const turns = manual
+          ? restoredConversation
+          : [...f.conversation, { request, change: app.summary || app.name }]
+        f.propose(app, turns)
         edit(undefined)
         apis(undefined)
         inspect(false)
-        if (!manual) write('')
+        if (!manual && draft.current.revision === submitted.revision) writePrompt('')
         return
       }
     } catch (e) {
       if (!signal.aborted) fail(e instanceof Error ? e.message : 'Could not build the frontend.')
     } finally {
-      job.current = null
-      label('')
-      busy(false)
+      if (job.current === controller) {
+        job.current = null
+        label('')
+        busy(false)
+      }
     }
   }
   function preview() {
@@ -128,6 +165,7 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
   return (
     <section className="workspace-prompt front-editor" aria-label="Build a full workspace">
       {unsaved && <p role="status">This prompt is only available until you reload.</p>}
+      <Conversation turns={f.conversation} />
       <div className="layout-request">
         <textarea
           aria-label="Describe your workspace"
@@ -135,9 +173,11 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
           rows={3}
           maxLength={2400}
           value={text}
-          onChange={(e) => write(e.target.value)}
+          onChange={(e) => writePrompt(e.target.value)}
           readOnly={working}
-          placeholder="Describe your entire workspace, its tools and how they should work…"
+          placeholder={
+            candidate ? 'Describe what you want to change…' : 'Describe the workspace you want to build…'
+          }
           onKeyDown={(e) => {
             if (
               (e.metaKey || e.ctrlKey) &&
@@ -158,22 +198,14 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
             <span>Default Codex</span>
           )}
           {working ? (
-            <button
-              className="btn"
-              type="button"
-              onClick={() => {
-                job.current?.abort()
-                label('')
-                busy(false)
-              }}
-            >
+            <button className="btn" type="button" onClick={stop}>
               Stop
             </button>
           ) : (
             <button
               type="button"
               className="btn primary"
-              disabled={!text.trim() || dirty || f.stale}
+              disabled={!text.trim() || text.trim().length > 2400 || dirty || f.stale}
               onClick={() => void run()}
             >
               Build frontend
@@ -183,11 +215,16 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
       </div>
       <p role="status">
         {phase ||
-          'Codex receives your prompt and frontend source, including API definitions. Up to three turns with repairs.'}
+          'Codex receives this request, the latest source and API definitions. Saved API records stay in Relay.'}
       </p>
+      <p>Unsaved inputs and interactive state reset when the frontend changes or reloads.</p>
+      {f.storageChanges.needsConsent && <p>Review the storage changes in the preview before keeping it.</p>}
       {candidate && (
         <p>
-          <strong>{candidate.name}</strong> · {candidate.summary}
+          <strong>{candidate.name}</strong>
+          {candidate.summary &&
+            candidate.summary !== f.conversation.at(-1)?.change &&
+            ` · ${candidate.summary}`}
         </p>
       )}
       {candidate?.apis.map((api) => (
@@ -274,8 +311,8 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
           <summary>Frontend history ({f.versions.length - 1})</summary>
           <p>Restoring code leaves saved API records unchanged.</p>
           <ol>
-            {f.versions.slice(1).map(({ stamp, app }) => (
-              <li key={stamp}>
+            {f.versions.slice(1).map(({ stamp, app, conversation }, index) => (
+              <li key={stamp + ':' + index}>
                 <span>
                   {app.name} · {new Date(stamp).toLocaleString()}
                 </span>
@@ -283,7 +320,7 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
                   type="button"
                   className="btn"
                   disabled={working || dirty || !!f.preview}
-                  onClick={() => void run(app)}
+                  onClick={() => void run(app, conversation ?? [])}
                 >
                   Preview version
                 </button>
@@ -293,5 +330,37 @@ export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProp
         </details>
       )}
     </section>
+  )
+}
+
+function Conversation({ turns }: { turns: FrontendTurn[] }) {
+  const latest = turns.at(-1)
+  if (!latest) return null
+  const earlier = turns.slice(0, -1)
+  return (
+    <section className="front-conversation" aria-label="Workspace conversation">
+      {!!earlier.length && (
+        <details>
+          <summary>Earlier requests ({earlier.length})</summary>
+          {earlier.map((turn, index) => (
+            <ConversationTurn key={index} turn={turn} />
+          ))}
+        </details>
+      )}
+      <ConversationTurn turn={latest} />
+    </section>
+  )
+}
+
+function ConversationTurn({ turn }: { turn: FrontendTurn }) {
+  return (
+    <div className="front-turn">
+      <p>
+        <strong>You</strong> {turn.request}
+      </p>
+      <p>
+        <strong>Codex</strong> {turn.change}
+      </p>
+    </div>
   )
 }
