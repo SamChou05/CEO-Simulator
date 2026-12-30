@@ -1,5 +1,6 @@
 import { validFrontend } from './frontend-spec.mjs'
 import { frontendInstructions } from './frontend-prompt.mjs'
+import { routineSpaces } from './routine-store.mjs'
 import { hasSpace } from './desk-spaces.mjs'
 import { apiResources, apiAllowedIn } from './component-api-spec.mjs'
 import { readOnlyTurn } from './read-only-turn.mjs'
@@ -27,10 +28,11 @@ const object = (properties) => ({
 const list = (items) => ({ type: 'array', items })
 const choice = (options) => ({ type: 'string', enum: options })
 const string = { type: 'string' }
-function schemaFor(space, frontend) {
+function schemaFor(space, frontend, routine) {
   const operations = space ? ['api'] : operationKinds
-  const resources = apiResources.filter((resource) =>
-    apiAllowedIn({ resources: [resource], files: [] }, space),
+  const resources = apiResources.filter(
+    (resource) =>
+      (resource !== 'routineEntries' || routine) && apiAllowedIn({ resources: [resource], files: [] }, space),
   )
   const apis = list(
     object({
@@ -77,6 +79,20 @@ function schemaFor(space, frontend) {
   })
 }
 const reviewSchema = object({ approved: { type: 'boolean' }, feedback: string })
+
+const entryInstructions = `This routine also supports one read-only resource, routineEntries. Use it only when the user requests saved entry summaries. Call "load-entries" from a button after installation. Use this API definition for a recent list:
+${JSON.stringify({
+  id: 'load-entries',
+  description: 'Read recent saved entry titles and dates',
+  inputs: [],
+  resources: ['routineEntries'],
+  files: [],
+  source:
+    'function handle({records,truncated}) { return {data:{entries:records.slice(0,10),partial:truncated||records.length>10}} }',
+  tests: [{ input: '{}', expect: '{"entries":[],"partial":false}' }],
+})}
+The resource name is case sensitive. API IDs must be lowercase with hyphens. The handler receives up to 100 newest records, each with title, createdAt (Unix milliseconds) and revision (setup version). No inputs, output or drafts. Indicate partial results. Tests receive records:[], truncated:false. Keep results under 8 KiB.
+`
 
 // Accept only small inline PNGs from the measured layout renderer. No network
 // or user-controlled local file paths enter the Codex image attachment API.
@@ -252,6 +268,7 @@ export function workspaceDesigner(workspace) {
       (body.previous != null && !(frontend ? validFrontend : validDesign)(body.previous, space))
     )
       throw new Error('Check the design prompt and try again.')
+    const routine = frontend && space?.startsWith('custom-') && routineSpaces(workspace.store.db).has(space)
     const review = body.review === true
     if (review && !body.previous) throw new Error('Choose a design to review.')
     const attachments = [body.layout, body.candidate].filter((image) => image != null).map(attachment)
@@ -274,11 +291,12 @@ export function workspaceDesigner(workspace) {
           (frontend ? frontendInstructions(space) : instructions(space)) +
           '\n' +
           recordInstructions(space) +
+          (routine ? entryInstructions : '') +
           (body.layout ? 'The first image shows the current workspace. ' : '') +
           (body.candidate ? 'The last image shows a synthetic component render. ' : '') +
           guidance +
           comparison,
-        outputSchema: review ? reviewSchema : schemaFor(space, frontend),
+        outputSchema: review ? reviewSchema : schemaFor(space, frontend, routine),
         payload: { request: body.request.trim(), previous: body.previous ?? null },
         attachments,
       })

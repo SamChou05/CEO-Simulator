@@ -23,7 +23,7 @@ export function validFrontend(value, space) {
         validApi(api) &&
         apiAllowedIn(api, space) &&
         api.resources.every((r) =>
-          ['fileIndex', 'gitHistory', 'store', 'records', 'createRecord'].includes(r),
+          ['fileIndex', 'gitHistory', 'store', 'routineEntries', 'records', 'createRecord'].includes(r),
         ),
     ) &&
     new Set(value.apis.map((api) => api.id)).size === value.apis.length &&

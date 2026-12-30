@@ -1,0 +1,122 @@
+.change-routine,
+.change-routine form,
+.change-review {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.change-routine {
+  padding-top: 8px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.change-routine textarea {
+  width: 100%;
+  resize: vertical;
+  line-height: 1.5;
+  min-width: 0;
+}
+.change-routine ol {
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+.change-routine li {
+  justify-self: end;
+  max-width: 90%;
+  border-radius: 14px 14px 4px 14px;
+  padding: 8px 14px;
+  background: var(--tint);
+  white-space: pre-wrap;
+}
+.change-routine small,
+.change-note {
+  display: block;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.change-note {
+  margin: 8px 0;
+}
+.change-review {
+  padding: 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.change-review p {
+  white-space: pre-wrap;
+}
+.change-actions,
+.change-versions > div,
+.change-versions summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.change-actions {
+  justify-content: flex-end;
+}
+.change-actions small {
+  flex: 1 1 240px;
+}
+.change-actions select {
+  max-width: 100%;
+}
+.change-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.routine-stage .change-source select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.change-versions summary {
+  padding: 8px 0;
+  cursor: pointer;
+  color: var(--secondary);
+}
+.change-versions > div {
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+  padding: 8px 0;
+}
+.change-versions span {
+  flex: 1 1 160px;
+}
+.routine-stage [hidden] {
+  display: none;
+}
+.routine-stage .desk-builder {
+  flex-shrink: 0;
+}
+.routine-stage .desk-top {
+  flex-shrink: 0;
+}
+.routine-stage .desk-title {
+  max-width: 100%;
+}
+.routine-stage .front-mode {
+  flex-wrap: wrap;
+}
+.routine-stage .desk-top .desk-title {
+  font-size: 17px;
+}
+@media (max-width: 670px) {
+  .change-review {
+    padding: 12px;
+  }
+  .change-actions .btn {
+    max-width: 100%;
+    white-space: normal;
+  }
+}

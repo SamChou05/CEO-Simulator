@@ -7,6 +7,7 @@ import {
   validApiId,
   validApiInput,
 } from './component-api-spec.mjs'
+import { routineStore } from './routine-store.mjs'
 import { hasSpace } from './desk-spaces.mjs'
 import { createDeskRecord, lookupDeskRecordCreate, readDeskRecordSummaries } from './desk-store.mjs'
 import { validOperation } from './component-contract.mjs'
@@ -31,7 +32,7 @@ function sample(api, store = {}) {
   if (api.resources.includes('createRecord')) return {}
   return {
     store,
-    ...(api.resources.includes('records') && { records: [] }),
+    ...((api.resources.includes('records') || api.resources.includes('routineEntries')) && { records: [] }),
     files: Object.fromEntries(api.files.map((f) => [f, 'Example\n'])),
     paths: api.resources.includes('fileIndex') ? samplePaths : [],
     history: api.resources.includes('gitHistory') ? sampleHistory : [],
@@ -208,6 +209,14 @@ function deskTarget({ db }, space, signal) {
     inputs(api) {
       const payload = emptyInputs()
       if (api.resources.includes('records')) Object.assign(payload, readDeskRecordSummaries(db, space))
+      if (api.resources.includes('routineEntries')) {
+        const { entries } = routineStore(db, { action: 'inspect', space })
+        const records = entries
+          .slice(0, 100)
+          .filter(({ title }) => !privateText(title))
+          .map(({ title, createdAt, revision }) => ({ title, createdAt, revision }))
+        Object.assign(payload, { records, truncated: entries.length > records.length })
+      }
       return payload
     },
   }

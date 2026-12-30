@@ -25,6 +25,8 @@ export const operationLabels = {
 const resourceLabels = {
   fileIndex: 'Read project file names',
   gitHistory: 'Read Git history',
+  routineEntries:
+    'Read up to 100 saved entry titles, dates and setup versions in this workspace. Excludes notes, output and drafts.',
   records:
     'Read up to 100 active records including titles, dates, stages, IDs and owner or channel labels. Excludes drafts and notes.',
   createRecord: 'Create one record in this workspace',

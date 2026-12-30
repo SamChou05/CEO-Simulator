@@ -8,7 +8,9 @@ Prioritize [personal workspaces](ROADMAP.md#next-release-priorities). Keep the e
 - [x] **Keep results by workspace.** [SQLite tests](test/routine-store.test.mjs) cover writes, removal, limits and retries. [Offline Chromium](test/routines-host.mjs) checks isolation, switching and restart.
 - [x] **Exercise planning and drafting with a real provider.** The [live trial](scripts/live-routines.mjs) used one Default Codex account and synthetic garden notes. Reviewed creation and draft acceptance stayed separate. The reopened bulletin contained the supplied event code.
 - [ ] **Validate repeat use.** Run the [participant trial](PRODUCT.md#repeat-use-trial), including first use without a developer. Check whether setup makes sense and whether people return independently.
-- [ ] **Support changes to saved setups.** Retain historical field meanings and avoid overwriting drafts in another window. Use participant evidence to prioritize additional connections.
+- [x] **Support changes to saved setups.** [Versioned storage](test/routine-store.test.mjs) and [offline Chromium](test/reshape-host.mjs) preserve original labels and separate drafts across a stale save, reload and restore. [Two live Codex turns](scripts/live-reshape.mjs) revised and refined a routine with synthetic data.
+- [x] **Review app changes and recover saved data.** A [live dashboard](scripts/live-reshape.mjs) displayed a saved title after approval. The [summary handler test](test/workspace-design.test.mjs) checks isolation and private text filtering. [Scripted conversations](test/frontend-conversation.test.mjs) cover storage warnings. [Offline Chromium](test/reshape-host.mjs) and [SQLite tests](test/desk-recovery.test.mjs) cover returning to a live form and restoring earlier data independently of the design.
+- [ ] **Observe unaided recovery.** Ask a participant to restore a previous setup and separately undo an app data change. Use participant evidence to prioritize additional connections.
 
 ## Coding maintenance
 

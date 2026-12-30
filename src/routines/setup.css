@@ -146,3 +146,10 @@
 .routine-library {
   margin: 28px 0;
 }
+.routine-start .setup-choices {
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+.routine-start .setup-title {
+  margin-top: 18px;
+}

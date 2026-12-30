@@ -1,0 +1,51 @@
+.app-recovery {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.app-recovery > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 10px;
+  padding: 12px 0;
+}
+.app-recovery p {
+  margin: 0;
+  color: var(--secondary);
+}
+.app-recovery .btn {
+  margin-block: 3px;
+}
+.app-compare {
+  display: grid;
+  width: 100%;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+}
+.app-compare dl > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+}
+.app-compare dd {
+  margin: 0;
+  font-weight: 600;
+  white-space: pre-wrap;
+  max-height: 8em;
+  overflow: auto;
+}
+.app-compare summary {
+  cursor: pointer;
+  color: var(--active);
+}
+.app-compare pre {
+  border: 1px solid var(--line);
+  padding: 10px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  max-height: 28vh;
+  overflow: auto;
+}

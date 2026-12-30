@@ -3,10 +3,17 @@ import { safePath } from './files/path.mjs'
 
 /**
  * @typedef {{id:string, description:string, inputs:{name:string,type:'string'|'boolean'|'number'}[],
- * resources:('fileIndex'|'gitHistory'|'store'|'records'|'createRecord')[], files:string[], source:string,
+ * resources:('fileIndex'|'gitHistory'|'store'|'routineEntries'|'records'|'createRecord')[], files:string[], source:string,
  * tests:{input:string,expect:string}[]}} ApiDefinition
  */
-export const apiResources = Object.freeze(['fileIndex', 'gitHistory', 'store', 'records', 'createRecord'])
+export const apiResources = Object.freeze([
+  'fileIndex',
+  'gitHistory',
+  'store',
+  'routineEntries',
+  'records',
+  'createRecord',
+])
 export const apiSourceLimit = 12000
 export const createRecordFields = Object.freeze(
   /** @type {const} */ (['title', 'body', 'label', 'date', 'stage']),
@@ -94,11 +101,17 @@ export function validCreateRecordInput(input, space) {
  */
 export function apiAllowedIn(api, space) {
   if (space === undefined)
-    return !api.resources.includes('records') && !api.resources.includes('createRecord')
+    return (
+      !api.resources.includes('routineEntries') &&
+      !api.resources.includes('records') &&
+      !api.resources.includes('createRecord')
+    )
   if (typeof space !== 'string' || !space || api.files.length) return false
   return api.resources.every(
     (r) =>
-      r === 'store' || ((r === 'records' || r === 'createRecord') && Object.hasOwn(deskRecordStages, space)),
+      r === 'store' ||
+      (r === 'routineEntries' && space.startsWith('custom-')) ||
+      ((r === 'records' || r === 'createRecord') && Object.hasOwn(deskRecordStages, space)),
   )
 }
 
@@ -127,7 +140,9 @@ export function validApi(value) {
       files.length > 4 ||
       files.some((f) => !safePath(f) || !plain(f, 512) || f !== f.trim()) ||
       new Set(files).size !== files.length ||
-      (resources.some((r) => r === 'store' || r === 'records' || r === 'createRecord') &&
+      (resources.some(
+        (r) => r === 'store' || r === 'routineEntries' || r === 'records' || r === 'createRecord',
+      ) &&
         (resources.length !== 1 || files.length)) ||
       (resources.includes('createRecord') &&
         (inputs.length !== createRecordFields.length ||

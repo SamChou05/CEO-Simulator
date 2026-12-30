@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 1 · P0 | **A useful workspace before any technical setup.** Start in [Today](README.md#create-a-personal-workspace), choose an example or describe a task, review the fields, and keep a first result. | The [offline browser trial](test/routines-host.mjs) and [live Codex trial](scripts/live-routines.mjs) cover the flow. Observe first use on a clean install with people outside software development. |
 | 2 · P0 | **Repeated use with real deliverables.** Keep separate workspaces and history across sessions. | Run the [repeat-use trial](PRODUCT.md#repeat-use-trial). Measure return, time, quality and disclosure expectations. |
-| 3 · P1 | **Adapt a routine without losing history.** Revise instructions and fields after creation. | Confirm old entries still show their original labels, preserve ongoing drafts and handle concurrent edits. |
+| 3 · P1 | **Make recovery understandable.** People can revise routines, preview complete apps and restore saved app data. | Observe someone changing a real workspace, correcting a field match and recovering a previous value without help. Check whether they can distinguish setup history from data history. |
 | 4 · P1 | **Reduce repeated copying.** Choose a file or app connection based on observed work. | Demonstrate explicit source selection, a preview of what leaves the device and recovery when the source is unavailable. |
 
 ## Coding maintenance and existing trials
@@ -207,6 +207,8 @@ When you return, the team map shows which agents are waiting on one decision.
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
 ## What has shipped
+
+**Conversational workspace changes.** A [live Codex trial](scripts/live-reshape.mjs) built a dashboard, loaded a synthetic report title with approval and returned to the draft. Two follow-up turns revised the routine. Restoring the earlier setup after restart recovered the removed draft values. [Offline Chromium](test/reshape-host.mjs) exercised historical labels, a stale tab, a dashboard with approved summary access, discarded previews and data recovery. [Scripted full workspace revisions](test/frontend-conversation.test.mjs) check consent when storage changes. [SQLite recovery tests](test/desk-recovery.test.mjs) cover backup limits, conflicts and restoring a displaced value.
 
 **Personal routines.** [Setup and saved entries](README.md#create-a-personal-workspace) work without a repository. [Offline Chromium](test/routines-host.mjs) exercised separate histories, conflict recovery and restart. [Two live Default Codex turns](scripts/live-routines.mjs) proposed a volunteer bulletin setup and drafted from synthetic notes. The reviewed output retained the event code after restart. This checks behavior, not user adoption.
 

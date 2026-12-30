@@ -8,7 +8,7 @@ import type { Account } from '../types'
 import './setup.css'
 
 type Routine = { name: string; fields: string[]; instructions: string }
-type Setup = { prompt: string; routine?: Routine; space?: CustomId }
+type Setup = { prompt: string; appName?: string; routine?: Routine; space?: CustomId }
 const starters = [
   {
     icon: BriefcaseBusiness,
@@ -47,6 +47,7 @@ function isSetup(raw: unknown) {
   const r = s?.routine
   return (
     typeof s?.prompt === 'string' &&
+    (s.appName === undefined || typeof s.appName === 'string') &&
     (!s.space || (typeof s.space === 'string' && s.space.startsWith('custom-'))) &&
     (!r ||
       (typeof r.name === 'string' &&
@@ -59,20 +60,24 @@ function isSetup(raw: unknown) {
 }
 
 export function RoutineSetup({
+  startApp,
   accounts,
   select,
   refreshSnapshot,
   customSpaces,
-}: Navigation & { accounts?: Account[] }) {
+}: Navigation & { accounts?: Account[]; startApp: (id: CustomId, text: string) => void }) {
   const selection = useDesignAccount('today', accounts)
   const [setup, write, temporary] = useSession<Setup>('relay:routine-setup', { prompt: '' }, isSetup)
-  const { prompt, routine } = setup
+  const { prompt, routine, appName } = setup
+  const app = appName !== undefined
   const [error, fail] = useState('')
   const [busy, wait] = useState<'plan' | 'create'>()
   const job = useRef<AbortController | null>(null)
   const first = useRef<HTMLInputElement>(null)
   const editing = !!routine
-  const [collapsed, collapse] = useState(!editing && !prompt && !!customSpaces?.some((s) => s.routine))
+  const [collapsed, collapse] = useState(
+    !app && !editing && !prompt && !!customSpaces?.some((s) => s.routine),
+  )
   useEffect(() => {
     if (editing) first.current?.focus()
   }, [editing])
@@ -85,12 +90,23 @@ export function RoutineSetup({
     if (routine) update({ prompt, routine: { ...routine, ...patch } })
   }
   async function submit() {
-    if (job.current) return
+    if (job.current || (app && (!appName.trim() || !prompt.trim() || prompt.length > 2400))) return
     const controller = new AbortController()
     job.current = controller
     fail('')
-    wait(routine ? 'create' : 'plan')
+    wait(routine || app ? 'create' : 'plan')
     try {
+      if (app) {
+        const id: CustomId = setup.space ?? `custom-${crypto.randomUUID()}`
+        write({ ...setup, space: id })
+        const { result } = await deskRequest('/spaces', { id, name: appName.trim() }, controller.signal)
+        if (result?.id !== id || !(await refreshSnapshot()))
+          throw Error('Could not confirm the workspace. Retry to check.')
+        if (controller.signal.aborted) return
+        write({ prompt: '' })
+        startApp(id, prompt)
+        return
+      }
       if (!routine) {
         const { result } = await deskRequest(
           '/routine-assist',
@@ -130,6 +146,16 @@ export function RoutineSetup({
       <section className="routine-library" aria-label="Saved routines">
         <div className="desk-line desk-heading">
           <h2>My routines</h2>
+          <button
+            className="btn"
+            type="button"
+            onClick={() => {
+              update({ prompt: '', appName: '' })
+              collapse(false)
+            }}
+          >
+            New custom app
+          </button>
           <button className="btn" type="button" onClick={() => collapse(false)}>
             <Plus size={16} />
             New routine
@@ -157,7 +183,7 @@ export function RoutineSetup({
           void submit()
         }}
       >
-        <h2>{routine ? 'Make it yours' : 'What work do you repeat?'}</h2>
+        <h2>{routine ? 'Make it yours' : 'What should Relay build for you?'}</h2>
         {routine ? (
           <>
             <p>
@@ -234,32 +260,87 @@ export function RoutineSetup({
           </>
         ) : (
           <>
-            <p>
-              Describe a task once. Get a reusable workspace with your own fields, writing instructions and
-              history.
-            </p>
+            <div className="front-mode setup-choices" role="group" aria-label="Workspace type">
+              <button type="button" disabled={!!busy} aria-pressed={!app} onClick={() => update({ prompt })}>
+                Writing routine
+              </button>
+              <button
+                type="button"
+                disabled={!!busy}
+                aria-pressed={app}
+                onClick={() => update({ prompt, appName: appName ?? '' })}
+              >
+                Custom app
+              </button>
+            </div>
+            {app ? (
+              <>
+                <p>
+                  Describe a dashboard, tracker or tool. Review your request in the new workspace before
+                  sending it to Codex.
+                </p>
+                <label className="setup-title">
+                  App name
+                  <input
+                    maxLength={48}
+                    required
+                    readOnly={!!busy}
+                    placeholder="Event planner"
+                    value={appName}
+                    onChange={(e) => update({ appName: e.target.value, prompt })}
+                  />
+                </label>
+              </>
+            ) : (
+              <p>
+                Describe a task once. Get a reusable workspace with your own fields, writing instructions and
+                history.
+              </p>
+            )}
             <div className="routine-prompt">
               <textarea
-                aria-label="Describe your routine"
+                aria-label={app ? 'Describe your app' : 'Describe your routine'}
                 value={prompt}
                 readOnly={!!busy}
-                maxLength={4000}
+                maxLength={app ? 2400 : 4000}
                 rows={3}
-                placeholder="I manage several clients. Every Friday I turn notes and deadlines into a short update for each one."
-                onChange={(e) => update({ prompt: e.target.value })}
+                placeholder={
+                  app
+                    ? 'Build an event planner with a guest list, an RSVP chart and a button to save changes.'
+                    : 'I manage several clients. Every Friday I turn notes and deadlines into a short update for each one.'
+                }
+                onChange={(e) => update({ prompt: e.target.value, appName })}
               />
               <div className="routine-bar">
-                <small>Only this description goes to Codex.</small>
-                <DesignAccount selection={selection} disabled={!!busy} />
-                {busy ? (
-                  <button type="button" className="btn" onClick={() => job.current?.abort()}>
-                    Cancel
-                  </button>
+                {app ? (
+                  <>
+                    <small>
+                      {prompt.length > 2400
+                        ? 'Shorten your request to 2,400 characters.'
+                        : 'Creates a workspace and opens your request for review.'}
+                    </small>
+                    <button
+                      className="btn primary"
+                      disabled={!!busy || !appName.trim() || !prompt.trim() || prompt.length > 2400}
+                    >
+                      Continue to designer <ArrowRight size={16} />
+                    </button>
+                  </>
                 ) : (
-                  <button className="btn primary" disabled={!prompt.trim()}>
-                    <Sparkles size={16} />
-                    Suggest a setup
-                  </button>
+                  <>
+                    <small>Only this description goes to Codex.</small>
+                    <DesignAccount selection={selection} disabled={!!busy} />
+                    {busy ? (
+                      <button type="button" className="btn" onClick={() => job.current?.abort()}>
+                        Cancel
+                      </button>
+                    ) : (
+                      <button className="btn primary" disabled={!prompt.trim()}>
+                        <Sparkles size={16} />
+                        Suggest a setup
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -269,40 +350,44 @@ export function RoutineSetup({
                 {error}
               </div>
             )}
-            <div className="routine-local">
-              <strong>Start without AI</strong>
-              <button
-                type="button"
-                className="link"
-                disabled={!!busy}
-                onClick={() =>
-                  update({
-                    prompt,
-                    routine: {
-                      name: '',
-                      fields: ['Notes'],
-                      instructions: prompt.length <= 2000 ? prompt : '',
-                    },
-                  })
-                }
-              >
-                Start from scratch
-              </button>
-            </div>
-            <div className="routine-starters">
-              {starters.map(({ icon: Icon, note, plan }) => (
-                <button
-                  type="button"
-                  key={plan.name}
-                  disabled={!!busy}
-                  onClick={() => update({ prompt, routine: plan })}
-                >
-                  <Icon size={19} />
-                  <strong>{plan.name}</strong>
-                  <span>{note}</span>
-                </button>
-              ))}
-            </div>
+            {!app && (
+              <>
+                <div className="routine-local">
+                  <strong>Start without AI</strong>
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={!!busy}
+                    onClick={() =>
+                      update({
+                        prompt,
+                        routine: {
+                          name: '',
+                          fields: ['Notes'],
+                          instructions: prompt.length <= 2000 ? prompt : '',
+                        },
+                      })
+                    }
+                  >
+                    Start from scratch
+                  </button>
+                </div>
+                <div className="routine-starters">
+                  {starters.map(({ icon: Icon, note, plan }) => (
+                    <button
+                      type="button"
+                      key={plan.name}
+                      disabled={!!busy}
+                      onClick={() => update({ prompt, routine: plan })}
+                    >
+                      <Icon size={19} />
+                      <strong>{plan.name}</strong>
+                      <span>{note}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </>
         )}
         {error && routine && (

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import test from 'node:test'
 import { validDesign } from '../server/design-spec.mjs'
 import { workspaceDesigner } from '../server/workspace-design.mjs'
+import { componentApi, testComponentApi } from '../server/component-api.mjs'
+import { apiAllowedIn, validApi } from '../server/component-api-spec.mjs'
+import { Store } from '../server/store.mjs'
+import { routineStore } from '../server/routine-store.mjs'
 
 const design = {
   name: 'Ocean',
@@ -75,6 +80,63 @@ function fixture(onTurn, overrides = {}) {
   const workspace = { client, transport: () => client, connected: () => true, connectionFor: () => 1 }
   return { client, calls, workspace, generate: workspaceDesigner(workspace) }
 }
+test('routine dashboard example runs on summaries alone and never sends entries to the designer', async (t) => {
+  const { workspace, calls, generate } = fixture((send) => {
+    const app = {
+      name: 'Board',
+      summary: 'A dashboard',
+      source: 'function Workspace(){return <div/>}',
+      apis: [],
+    }
+    send('item/completed', { turnId: 'a', item: { type: 'agentMessage', text: JSON.stringify(app) } })
+    send('turn/completed', { turn: { id: 'a', status: 'completed' } })
+  })
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  workspace.store = store
+  const space = 'custom-' + randomUUID()
+  const other = 'custom-' + randomUUID()
+  for (const id of [space, other]) {
+    routineStore(store.db, {
+      action: 'create',
+      space: id,
+      routine: { name: id, fields: ['Private notes'], instructions: 'Private instructions' },
+    })
+  }
+  const save = (title) =>
+    routineStore(store.db, {
+      action: 'save',
+      space,
+      entry: { id: randomUUID(), title, inputs: ['Private input'], output: 'Private output' },
+    })
+  const { createdAt } = save('Saved report')
+  save('token="synthetic-example"')
+  await generate({ space, frontend: true, request: 'Show my reports' })
+  assert.doesNotMatch(
+    JSON.stringify(calls),
+    /Saved report|Private notes|Private instructions|Private input|Private output|synthetic-example/,
+  )
+  const instructions = calls[0].params.baseInstructions
+  const api = JSON.parse(instructions.split('\n').find((line) => line.startsWith('{"id":"load-entries"')))
+  assert.deepEqual(await testComponentApi({ api }), { data: { entries: [], partial: false } })
+  for (const target of [undefined, 'operations', 'content', 'today'])
+    assert.equal(apiAllowedIn(api, target), false)
+  assert.equal(validApi({ ...api, resources: ['routineEntries', 'store'] }), false)
+  const read = (space) =>
+    componentApi(workspace, {
+      space,
+      component: 'dashboard',
+      api,
+      key: randomUUID(),
+      operation: { kind: 'api', id: api.id, input: {} },
+    })
+  assert.deepEqual(await read(other), { entries: [], partial: false })
+  assert.deepEqual(await read(space), {
+    entries: [{ title: 'Saved report', createdAt, revision: 1 }],
+    partial: true,
+  })
+})
+
 test('handles events before turn/start resolves and cleans up the ephemeral thread and cwd', async () => {
   const { generate, calls, client } = fixture((send) => {
     send('turn/completed', { turn: { id: 'other', status: 'failed' } })

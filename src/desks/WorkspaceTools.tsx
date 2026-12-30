@@ -7,6 +7,7 @@ import { onDemand } from '../onDemand'
 import type { Destination } from './types'
 import './workspace-tools.css'
 
+const AppRecovery = onDemand(() => import('./AppRecovery'))
 const FrontendTemplate = onDemand(() => import('./FrontendTemplate'))
 const ToolTemplates = onDemand(() => import('../design/templates/ToolTemplates'), 'Opening templates…')
 const WorkspaceDataTools = onDemand(() => import('./portability/WorkspaceDataTools'), 'Opening backups…')
@@ -21,7 +22,7 @@ export default function WorkspaceTools({
   close: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [tab, choose] = useState<'tools' | 'frontend' | 'backup'>('tools')
+  const [tab, choose] = useState<'tools' | 'frontend' | 'backup' | 'app'>('tools')
   const context = useDesign()
   const records = space === 'content' || space === 'operations'
   useLayoutEffect(() => {
@@ -67,6 +68,16 @@ export default function WorkspaceTools({
         >
           Full workspace
         </button>
+        {space !== 'coding' && (
+          <button
+            type="button"
+            aria-pressed={tab === 'app'}
+            className={tab === 'app' ? 'chosen' : ''}
+            onClick={() => choose('app')}
+          >
+            App data
+          </button>
+        )}
         {records && (
           <button
             type="button"
@@ -81,6 +92,8 @@ export default function WorkspaceTools({
       <PanelBoundary close={close}>
         {!context || (context.space ?? 'coding') !== space ? (
           <p role="alert">Reopen the tools for the active workspace.</p>
+        ) : tab === 'app' && space !== 'coding' ? (
+          <AppRecovery key={space} space={space} expanded />
         ) : tab === 'frontend' ? (
           <FrontendTemplate close={close} />
         ) : tab === 'backup' && records ? (

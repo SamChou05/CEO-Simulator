@@ -521,6 +521,8 @@ function SpaceHome({
   decision,
   disconnected,
   desks,
+  initialApp,
+  startApp,
   target,
   consume,
   open,
@@ -528,6 +530,8 @@ function SpaceHome({
   space: Place
   name: string
   desks: ReturnType<typeof useDeskData>
+  initialApp?: string
+  startApp: (space: Destination, prompt: string) => void
   target?: Target
   consume: () => void
   open: (t: Target) => void
@@ -535,7 +539,9 @@ function SpaceHome({
   const visible = space === active
   const design = useWorkspaceDesign(space)
   const empty = space.startsWith('custom-') && !design.design && !design.frontend.active
-  const [prompt, show] = useState<{ text: string } | undefined>(empty ? { text: '' } : undefined)
+  const [prompt, show] = useState<{ text: string } | undefined>(
+    empty ? { text: initialApp ? 'full ' + initialApp : '' } : undefined,
+  )
   const [builder, expand] = useState(empty)
   const [generating, setGenerating] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
@@ -588,7 +594,13 @@ function SpaceHome({
               onClick={() => (builder ? expand(false) : prompt ? expand(true) : build(''))}
             >
               {builder ? <X size={14} /> : <Hammer size={14} />}
-              {generating ? 'Building…' : builder ? 'Close builder' : 'Build with Codex'}
+              {generating
+                ? 'Building…'
+                : builder
+                  ? 'Close builder'
+                  : blank
+                    ? 'Talk to Relay'
+                    : 'Build with Codex'}
             </button>
           </div>
         </div>
@@ -597,16 +609,10 @@ function SpaceHome({
             <WorkspacePrompt onBusy={setGenerating} prompt={prompt} close={() => expand(false)} />
           </div>
         )}
-        {visible && (
-          <>
-            {!builder && <DesignReview />}
-            {design.frontend.active ? (
-              <FrontendSurface edit={() => build('full')} />
-            ) : (
-              <DesignSlot location="workspace" />
-            )}
-          </>
-        )}
+        {visible && !builder && <DesignReview />}
+        {design.frontend.active
+          ? (visible || blank) && <FrontendSurface edit={() => build('full')} />
+          : visible && <DesignSlot location="workspace" />}
       </>
     )
   }
@@ -665,6 +671,7 @@ function SpaceHome({
                 <Today
                   setup={
                     <RoutineSetup
+                      startApp={startApp}
                       accounts={accounts}
                       customSpaces={customSpaces}
                       refreshSnapshot={refreshSnapshot}
@@ -707,6 +714,7 @@ function SpaceHome({
 export function DeskHome(props: Props) {
   const { active, select, revision, customSpaces = [] } = props
   const desks = useDeskData(revision)
+  const [app, setApp] = useState<{ space: Destination; prompt: string }>()
   const [target, setTarget] = useState<Target>()
   // Keep ongoing jobs, unsaved prompts and previews with their original workspace.
   const [visited, visit] = useState<Place[]>([])
@@ -725,6 +733,11 @@ export function DeskHome(props: Props) {
         space={space}
         name={name}
         desks={desks}
+        initialApp={app?.space === space ? app.prompt : undefined}
+        startApp={(space, prompt) => {
+          setApp({ space, prompt })
+          select(space)
+        }}
         target={target}
         consume={() => setTarget(undefined)}
         open={(t) => {

@@ -1,5 +1,6 @@
 import { inspectDeskCopies } from './desk-portability.mjs'
 import { listSpaces, createSpace } from './desk-spaces.mjs'
+import { deskRecovery } from './component-api-store.mjs'
 import { routineSpaces, routineStore } from './routine-store.mjs'
 import { routineAssistant } from './routine-assistant.mjs'
 import { deskAssistant } from './desk-assistant.mjs'
@@ -121,6 +122,7 @@ async function api(req, res, path) {
     path === '/api/desks' ||
     path === '/api/desks/spaces' ||
     path === '/api/desks/portability' ||
+    path === '/api/desks/recovery' ||
     path === '/api/desks/routines' ||
     path === '/api/desks/routine-assist' ||
     path === '/api/desks/assist'
@@ -179,10 +181,19 @@ async function api(req, res, path) {
         return json(res, 500, { error: 'Workspace storage unavailable. Retry your save.' })
       }
     }
+    if (path === '/api/desks/recovery') {
+      try {
+        return json(res, 200, { result: deskRecovery(store.db, body) })
+      } catch (error) {
+        if (error.status === 409 || error.status === 400)
+          return json(res, error.status, { error: error.message })
+        return json(res, 500, { error: 'App data unavailable. Try again.' })
+      }
+    }
     if (path === '/api/desks/routines') {
       try {
         const result = routineStore(store.db, body)
-        if (body.action === 'create') events.publish()
+        if (['create', 'revise', 'restore'].includes(body.action)) events.publish()
         return json(res, 200, { result })
       } catch (error) {
         if (error.status === 409 || error.status === 400)

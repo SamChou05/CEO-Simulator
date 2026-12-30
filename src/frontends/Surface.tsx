@@ -22,26 +22,46 @@ class Boundary extends Component<{ children: ReactNode; fail: () => void }> {
 
 export function FrontendSurface({ edit, installed }: { edit: () => void; installed?: () => void }) {
   const ctx = useDesign()
-  const app = ctx?.frontend.active
-  if (!app || !ctx) return null
+  const [edited, markEdited] = useState<Frontend>()
+  if (!ctx?.frontend.active) return null
+  const { current, enabled, preview, active } = ctx.frontend
+  const personal = ctx.space?.startsWith('custom-')
+  // Keep the installed app mounted behind a personal workspace preview. Discarding
+  // a proposed replacement should bring the user back to the same live form.
+  const keepMounted = personal && enabled && current
+  const base = keepMounted ? current : !preview ? active : undefined
+  const props = { context: ctx, edit, installed }
   return (
-    <FrontendView
-      key={JSON.stringify([ctx.space, ctx.project?.id, ctx.frontend.preview?.key ?? app])}
-      app={app}
-      context={ctx}
-      edit={edit}
-      installed={installed}
-    />
+    <>
+      {base && (
+        <FrontendView
+          key={JSON.stringify([ctx.space, ctx.project?.id, base])}
+          {...props}
+          app={base}
+          hidden={!!preview}
+          onEdit={personal ? () => markEdited(base) : undefined}
+        />
+      )}
+      {preview && (
+        <FrontendView key={preview.key} {...props} app={active} hasInputs={!!base && edited === base} />
+      )}
+    </>
   )
 }
 
 function FrontendView({
   app,
   context: ctx,
+  hidden,
+  onEdit,
+  hasInputs,
   edit,
   installed,
 }: {
   app: Frontend
+  hidden?: boolean
+  onEdit?: () => void
+  hasInputs?: boolean
   context: NonNullable<ReturnType<typeof useDesign>>
   edit: () => void
   installed?: () => void
@@ -49,25 +69,33 @@ function FrontendView({
   const [ready, setReady] = useState<Frontend>()
   const [confirmed, confirm] = useState(false)
   const f = ctx.frontend
+  const personal = ctx.space?.startsWith('custom-')
+  const [acceptReset, acknowledge] = useState(false)
   const { disconnected, changed, needsConsent } = f.storageChanges
   const keep = (
     <button
       className="btn primary"
-      disabled={ready !== app || f.stale || (needsConsent && !confirmed)}
+      disabled={ready !== app || (hasInputs && !acceptReset) || f.stale || (needsConsent && !confirmed)}
       onClick={() => {
         if (f.keep(confirmed ? f.preview : undefined)) installed?.()
       }}
     >
-      Keep frontend
+      {personal ? 'Use this app' : 'Keep frontend'}
     </button>
   )
   return (
-    <section className="front-surface" aria-label="Workspace frontend">
+    <section
+      className="front-surface"
+      aria-label="Workspace frontend"
+      hidden={hidden}
+      style={hidden ? { display: 'none' } : undefined}
+      onInput={onEdit}
+    >
       <div className="front-bar">
         <strong>{app.name}</strong>
         {f.preview && <span>Preview</span>}
         <button className="btn" onClick={edit}>
-          Edit frontend
+          {personal ? 'Edit app' : 'Edit frontend'}
         </button>
         {f.preview ? (
           <>
@@ -88,7 +116,24 @@ function FrontendView({
       )}
       {f.preview && (
         <aside className="front-preview-note" aria-label="Preview information">
-          <p>Unsaved preview inputs and interactions reset when you keep this frontend.</p>
+          <p>
+            {personal
+              ? 'This is a preview. Test inputs reset when you install the app.'
+              : 'Unsaved preview inputs and interactions reset when you keep this frontend.'}
+          </p>
+          {hasInputs && (
+            <div className="front-storage-review">
+              <p>You edited the current app. Discard this preview to go back and save your work.</p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={acceptReset}
+                  onChange={(event) => acknowledge(event.target.checked)}
+                />{' '}
+                I’m ready to reset unsaved inputs
+              </label>
+            </div>
+          )}
           {needsConsent && !f.stale && (
             <div className="front-storage-review">
               <div role="alert">

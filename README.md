@@ -1,6 +1,6 @@
 # Relay
 
-Relay is a local desktop app for recurring work. Turn your weekly client update, meeting follow-up or research brief into a workspace with its own questions, writing instructions and saved entries. [Try a routine](#create-a-personal-workspace) with or without AI. [Switch workspaces](#switch-workspaces) for coding, content planning and operations.
+Describe a workspace to Relay, try it, then ask for changes as your work evolves. [Start with a routine or a custom app](#create-a-personal-workspace) for a client update, meeting follow-up or dashboard. [Switch workspaces](#switch-workspaces) for coding, content planning and operations.
 
 [Start from one prompt](#work-in-a-repository) · [Verify a final revision](#verify-a-final-revision) · [Deliver a pull request](#deliver-a-pull-request) · [Pair a phone](#pair-a-phone) · [Try a simulated handoff](#try-the-demo) · [Connect agents](#connect-agents-on-the-map) · [Draw a workflow](#draw-a-workflow) · [Route future results](#route-future-results) · [Watch conversations](#follow-an-exchange) · [Customize the Map](#customize-the-map) · [Save a layout](#save-a-layout) · [Roadmap](ROADMAP.md)
 
@@ -168,7 +168,7 @@ Open **Overview** to jump to the decision with the most waiting tasks. Expand **
 Open **Today** from the workspace switcher. If you have no projects, **Personal workspaces** in the Coding sidebar also takes you there. Once you have a routine, choose **New routine** on Today to make another.
 
 1. Choose **Client update**, **Meeting follow-up**, **Research brief** or **Start from scratch**. For a custom suggestion, describe the task and choose **Suggest a setup**. For example, “Every Monday I turn garden notes into a short volunteer bulletin. Keep event codes intact.”
-2. Edit the name, one to six fields and draft instructions. Choose **Create workspace**. Pick a different name to keep separate histories for two clients. Fields and instructions are fixed after creation in this version.
+2. Edit the name, one to six fields and draft instructions. Choose **Create workspace**. Pick a different name to keep separate histories for two clients.
 3. Fill in the fields. Write a title and output yourself or choose **Draft with Codex**. Review the suggestion and choose **Use draft** to bring it into the editor. You can edit it before saving.
 4. **Save entry** adds a snapshot to history. Use **Copy output** for another app and **Clear for next** to start again. Reopen an entry to reuse it. Saving an edited result adds a new entry. At 100 entries, remove an old one to make room.
 
@@ -176,7 +176,19 @@ Names appear across this Relay installation. Definitions and history live in its
 
 Setup sends only the description to the selected Codex account when requested. Drafting sends the routine definition and current field values. Each request uses a separate read-only conversation without tools or a repository. History stays out of those requests. Relay never sends the finished message to recipients.
 
-After a build, run `node --test test/routines-host.mjs` for the offline walkthrough. The optional `node scripts/live-routines.mjs --live` uses two real Default Codex turns in a temporary installation with synthetic garden notes.
+### Change a workspace by talking to Relay
+
+In a routine choose **Talk to Relay**. Try “Put progress first, rename it Highlights, add a budget field and stack the sections.” Review the field matches, correct a source or ask a follow-up. **Apply changes** saves a new setup. Relay sends the setup, your request and the pending proposal to Codex. Draft values and entries stay local.
+
+Saved entries retain their original labels. Values removed from the current draft appear under **Retired inputs**. Open **Setup history**, review an earlier version and choose **Restore setup** to bring the original fields back. Restoring a setup adds a version and leaves entries alone. If another tab changed the setup, reload to see the latest version. Save important work before closing a tab.
+
+For a custom app, choose **Today → Custom app** or **New custom app**. You can also choose **Talk to Relay → Full workspace** inside a routine. Describe a dashboard or interactive tool, then choose **Build preview**. Ask for refinements, try the preview and choose **Use this app**. A dashboard can request permission to read up to 100 saved titles, dates and setup versions from this routine. That permission excludes inputs, drafts and output. **Use built-in view** returns to the routine.
+
+Save work inside your custom app before replacing it or reloading. Discarding a preview returns to the current app. Installing one resets temporary interactions. **Edit app → App history** can restore up to five previous designs in this browser. If a change affects how the app stores data, review the warning before installing it.
+
+To undo a saved data change, use **Recover app data** in the routine’s full workspace designer or **Workspace tools → App data** in a standalone app. Compare the current and earlier data, then restore the version you want. Relay keeps up to ten previous values per tool and storage API in local SQLite, including the value displaced by a restore. This history cannot recover a deleted database or unsaved app inputs.
+
+After building, run `node --test test/routines-host.mjs test/reshape-host.mjs` for offline walkthroughs. The optional `node scripts/live-routines.mjs --live` and `node scripts/live-reshape.mjs --live` each use two real Default Codex turns in a temporary installation with synthetic data. Add `--dashboard` to the second command to generate a dashboard with up to three additional requests.
 
 ## Switch workspaces
 

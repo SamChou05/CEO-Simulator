@@ -28,6 +28,7 @@ function WorkspaceEditor({
   dirtyChanged,
 }: EditorProps & { context: NonNullable<ReturnType<typeof useDesign>> }) {
   const { frontend: f, space, accounts } = context
+  const personal = space?.startsWith('custom-')
   const selection = useDesignAccount(space ?? 'coding', accounts)
   const [text, write, unsaved] = useSession(
     'relay:frontend-prompt:' + (space ?? 'coding'),
@@ -208,16 +209,22 @@ function WorkspaceEditor({
               disabled={!text.trim() || text.trim().length > 2400 || dirty || f.stale}
               onClick={() => void run()}
             >
-              Build frontend
+              {personal ? (candidate ? 'Update preview' : 'Build preview') : 'Build frontend'}
             </button>
           )}
         </div>
       </div>
       <p role="status">
         {phase ||
-          'Codex receives this request, the latest source and API definitions. Saved API records stay in Relay.'}
+          (personal
+            ? 'Codex receives your request and the app code. Saved records stay in Relay.'
+            : 'Codex receives this request, the latest source and API definitions. Saved API records stay in Relay.')}
       </p>
-      <p>Unsaved inputs and interactive state reset when the frontend changes or reloads.</p>
+      <p>
+        {personal
+          ? 'Save any work in your app before replacing it or reloading.'
+          : 'Unsaved inputs and interactive state reset when the frontend changes or reloads.'}
+      </p>
       {f.storageChanges.needsConsent && <p>Review the storage changes in the preview before keeping it.</p>}
       {candidate && (
         <p>
@@ -254,12 +261,12 @@ function WorkspaceEditor({
         ) : (
           f.current && (
             <button type="button" className="btn" disabled={working || dirty} onClick={f.toggle}>
-              {f.enabled ? 'Use built-in view' : 'Use saved frontend'}
+              {f.enabled ? 'Use built-in view' : personal ? 'Use saved app' : 'Use saved frontend'}
             </button>
           )
         )}
         <button type="button" className="btn" aria-expanded={showCode} onClick={() => inspect(!showCode)}>
-          Frontend code
+          {personal ? 'Edit code' : 'Frontend code'}
         </button>
       </div>
       {showCode && (
@@ -308,8 +315,10 @@ function WorkspaceEditor({
       )}
       {f.versions.length > 1 && (
         <details className="design-history">
-          <summary>Frontend history ({f.versions.length - 1})</summary>
-          <p>Restoring code leaves saved API records unchanged.</p>
+          <summary>
+            {personal ? 'App history' : 'Frontend history'} ({f.versions.length - 1})
+          </summary>
+          <p>Restoring a design leaves saved records unchanged.</p>
           <ol>
             {f.versions.slice(1).map(({ stamp, app, conversation }, index) => (
               <li key={stamp + ':' + index}>
