@@ -64,6 +64,34 @@ export function useRequestDraft(space: string, project: string, blocked: (value:
     }
   }, [guard, initial])
 
+  // A Web Lock protects against cooperating editors, but storage can still
+  // be cleared. Recheck the live key so a late event can't undo a retry.
+  const backedUp = !!prompt && !failure && !blocked(prompt)
+  useLayoutEffect(() => {
+    if (!backedUp) return
+    function checkBackup(event: Event) {
+      try {
+        if (localStorage.getItem(key.current) !== null) return
+      } catch {
+        // Keep the text protected until the user can save a copy again.
+      }
+      fail(true)
+      guard(true)
+      event.preventDefault()
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key === null || event.key === key.current) checkBackup(event)
+    }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('focus', checkBackup)
+    window.addEventListener('relay:can-quit', checkBackup)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('focus', checkBackup)
+      window.removeEventListener('relay:can-quit', checkBackup)
+    }
+  }, [backedUp, guard])
+
   function write(text: string) {
     revision.current++
     set(text)

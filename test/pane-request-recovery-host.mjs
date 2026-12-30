@@ -250,3 +250,37 @@ test('discarding an unsaved revision preserves the prior pane request on disk', 
   await a.box.getByText(firstText, { exact: true }).waitFor()
   assert.equal(await a.box.getByText(secondText, { exact: true }).count(), 0)
 })
+
+test('a missing pane request backup blocks close and quit until it is saved again', async (t) => {
+  const open = await requestWindows(t)
+  const a = await open(true)
+  await a.input.fill(firstText)
+  const b = await open()
+  const canQuit = () =>
+    a.page.evaluate(() => window.dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
+  assert.equal(await canQuit(), true)
+  const removeBackup = (page) =>
+    page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.startsWith('relay:pane-request:'))
+      localStorage.removeItem(key)
+    })
+  // Simulate loss of the saved copy while the editor is still open.
+  await removeBackup(b.page)
+  const retry = button(a.box, 'Retry save')
+  await retry.waitFor()
+  assert.equal(await canQuit(), false)
+  await a.close()
+  await button(a.box, 'Keep editing').click()
+  assert.equal(await a.input.inputValue(), firstText)
+  await retry.click()
+  assert.equal(await canQuit(), true)
+  // A same-window deletion emits no storage event. Check again at quit.
+  await removeBackup(a.page)
+  assert.equal(await canQuit(), false)
+  await retry.click()
+  assert.equal(await canQuit(), true)
+  await a.page.reload()
+  await a.ask()
+  await a.box.getByText('Unfinished requests (1)').click()
+  await a.box.getByText(firstText, { exact: true }).waitFor()
+})

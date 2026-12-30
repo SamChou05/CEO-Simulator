@@ -551,6 +551,101 @@ test('pane frame controls work with the layout reducer in offline Chromium', asy
     }
   })
 
+  await t.test(
+    'keyboard Open tab accepts the first keystroke in the new draft on a crowded laptop',
+    async (t) => {
+      const page = await fixture(t, browser, assets)
+      await page.setViewportSize({ width: 840, height: 560 })
+      const left = pane(page, 1)
+      await page.evaluate(() => {
+        const pane = window.activeLayout().focus
+        for (let i = 1; i <= 24; i++) {
+          window.dispatch({
+            type: 'add',
+            pane,
+            kind: 'document',
+            title: 'Launch forecast by territory — ' + i,
+          })
+        }
+      })
+      const draft = left.getByRole('textbox', { name: 'Document text' })
+      await draft.fill('Original forecast')
+      await button(left, 'Split right').press('Enter')
+      const message = pane(page, 2).getByRole('textbox', { name: 'Message' })
+      await message.fill('Unsent')
+      for (const [kind, field, text] of [
+        ['Document', 'Document text', 'Revised'],
+        ['Chat', 'Message', 'Compare'],
+      ]) {
+        await button(left, 'Open tab').press('Enter')
+        await button(left, kind).press('Enter')
+        await tab(left, kind).and(page.locator('[aria-selected="true"]')).waitFor()
+        await page.keyboard.type(text)
+        assert.equal(await left.getByRole('textbox', { name: field }).inputValue(), text)
+      }
+      await tab(left, 'Chat').press('ArrowLeft')
+      assert.equal(await draft.inputValue(), 'Revised')
+      await page.keyboard.press('ArrowLeft')
+      assert.equal(await draft.inputValue(), 'Original forecast')
+      assert.equal(await message.inputValue(), 'Unsent')
+      await page.evaluate(() => {
+        window.delaySave = true
+      })
+      await button(left, 'Open tab').press('Enter')
+      await button(left, 'Chat').press('Space')
+      await message.focus()
+      await page.evaluate(() => window.finishSave())
+      await left.getByRole('textbox', { name: 'Message' }).waitFor()
+      assert.ok(await message.evaluate((el) => el === document.activeElement))
+    },
+  )
+
+  await t.test(
+    'keyboard users can read the distinguishing end of long sidebar names before opening a tab',
+    async (t) => {
+      const page = await fixture(t, browser, assets)
+      await page.setViewportSize({ width: 840, height: 560 })
+      const titles = ['Cedar', 'Maple'].map(
+        (client) => 'LaunchForecastBySalesTerritoryForNextQuarter_' + client,
+      )
+      await page.evaluate((titles) => {
+        const pane = window.activeLayout().focus
+        for (const title of titles) window.dispatch({ type: 'add', pane, kind: 'document', title })
+      }, titles)
+      const open = page.getByRole('navigation', { name: 'Open tabs' })
+      await button(open, 'Workspace').press('Tab')
+      const hint = page.locator('.pane-focus-title')
+      const readable = async (title) => {
+        await hint.waitFor()
+        assert.equal(await hint.innerText(), title)
+        assert.ok(
+          await hint.evaluate((el) => {
+            const rect = el.getBoundingClientRect()
+            return el.scrollWidth <= el.clientWidth && rect.right <= innerWidth && rect.bottom <= innerHeight
+          }),
+        )
+      }
+      await readable(titles[0])
+      await click(open, titles[1])
+      assert.ok(await button(open, titles[1]).evaluate((el) => el === document.activeElement))
+      await button(open, titles[1]).press('Shift+Tab')
+      await page.keyboard.press('Tab')
+      await readable(titles[1])
+      await button(page, 'Close ' + titles[1]).press('Enter')
+      await readable(titles[0])
+      const revised = titles[0] + '_Revision'
+      await page.evaluate((title) => {
+        window.dispatch({ type: 'rename', tab: window.activeLayout().panes[0].active, title })
+      }, revised)
+      await tab(page, revised).waitFor()
+      await readable(revised)
+      await page.keyboard.press('Escape')
+      assert.equal(await hint.count(), 0)
+      await button(open, revised).press('Tab')
+      await readable('Restore ' + titles[1])
+    },
+  )
+
   await t.test('keeps nested split controls and selected tabs reachable on a small laptop', async (t) => {
     const page = await fixture(t, browser, assets)
     await page.setViewportSize({ width: 1024, height: 640 })

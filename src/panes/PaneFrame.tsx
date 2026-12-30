@@ -49,7 +49,7 @@ type FrameDispatch = (command: Command, keyboard?: boolean) => void
 type FocusRequest = {
   project: string
   saved?: Layout
-} & ({ action: 'split' } | { action: 'move' | 'close' | 'restore'; pane: string; tab: string })
+} & ({ action: 'split' | 'add' } | { action: 'move' | 'close' | 'restore'; pane: string; tab: string })
 const tabKinds = [
   ['chat', 'Chat', MessageSquare],
   ['document', 'Document', FileText],
@@ -287,6 +287,46 @@ function projectLabels(projects: Project[]) {
   )
 }
 
+// Native title hints need a pointer. Keep the full name available on keyboard
+// focus without changing row heights under a subsequent pointer click.
+function FocusTitle({ anchor }: { anchor: HTMLElement }) {
+  const hint = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const box = hint.current!
+    // Read after commit in case another window just renamed the focused tab.
+    box.textContent = anchor.title
+    function place() {
+      const label = anchor.querySelector('span')
+      box.hidden = !anchor.matches(':focus-visible') || !label || label.scrollWidth <= label.clientWidth
+      if (box.hidden) return
+      const { left, top, bottom, right } = anchor.getBoundingClientRect()
+      const container = anchor.closest('.pane-sidebar, .pane-frame-tabs')!
+      const area = container.getBoundingClientRect()
+      if (bottom <= area.top || top >= area.bottom || right <= area.left || left >= area.right) {
+        box.hidden = true
+        return
+      }
+      const sidebar = container.matches('.pane-sidebar')
+      const x = sidebar ? right + 8 : left
+      const y = sidebar
+        ? top
+        : bottom + box.offsetHeight + 12 <= innerHeight
+          ? bottom + 4
+          : top - box.offsetHeight - 4
+      box.style.left = Math.max(8, Math.min(x, innerWidth - box.offsetWidth - 8)) + 'px'
+      box.style.top = Math.max(8, Math.min(y, innerHeight - box.offsetHeight - 8)) + 'px'
+    }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  })
+  return <div className="pane-focus-title" ref={hint} aria-hidden="true" />
+}
+
 function Sidebar({
   layout,
   labels,
@@ -362,6 +402,7 @@ function Sidebar({
               key={tab.id}
               type="button"
               aria-label={'Restore ' + tab.title}
+              title={'Restore ' + tab.title}
               onClick={(event) => dispatch({ type: 'restore', tab: tab.id }, event.detail === 0)}
             >
               <span>{tab.title}</span>
@@ -454,7 +495,7 @@ function TabPane({ pane, project, panes, dispatch, render, popout, rename }: Tre
   const name = 'Pane ' + (panes.indexOf(pane) + 1)
   const add = tabKinds.map(([kind, label]) => ({
     label,
-    run: () => dispatch({ type: 'add', pane: pane.id, kind }),
+    run: (keyboard: boolean) => dispatch({ type: 'add', pane: pane.id, kind }, keyboard),
   }))
   const move = active
     ? panes.flatMap((target, index) =>
@@ -751,6 +792,7 @@ export default function PaneFrame({
 }: Props) {
   const project = layout.projects.find(({ id }) => id === layout.current)
   const [naming, setNaming] = useState<NameRequest>()
+  const [titleAnchor, setTitleAnchor] = useState<HTMLElement>()
   const work = useRef<HTMLDivElement>(null)
   const resume = useRef<HTMLElement | null>(null)
   const pendingFocus = useRef<FocusRequest | undefined>(undefined)
@@ -762,12 +804,13 @@ export default function PaneFrame({
       (command.type !== 'move' &&
         command.type !== 'close' &&
         command.type !== 'restore' &&
+        command.type !== 'add' &&
         command.type !== 'split')
     )
       return dispatch(command)
     const request: FocusRequest =
-      command.type === 'split'
-        ? { action: 'split', project: project.id }
+      command.type === 'split' || command.type === 'add'
+        ? { action: command.type, project: project.id }
         : {
             action: command.type,
             project: project.id,
@@ -821,7 +864,7 @@ export default function PaneFrame({
     const selected = region.querySelector<HTMLElement>(`[id="pane-tab-${pane.active}"][aria-selected="true"]`)
     const tab = pane.tabs.find((item) => item.id === pane.active)
     if (
-      (request.action === 'restore' || request.action === 'split') &&
+      (request.action === 'restore' || request.action === 'split' || request.action === 'add') &&
       (tab?.kind === 'document' || tab?.kind === 'chat')
     ) {
       // The portal mounts in a second layout pass. Let React finish that
@@ -928,8 +971,19 @@ export default function PaneFrame({
       data-sidebar-collapsed={layout.collapsed || undefined}
       onFocusCapture={(event) => {
         if (resume.current !== event.target) focus(event.target)
+        if (
+          event.target.matches(
+            '.pane-sidebar nav > button:focus-visible, .pane-frame-tab [role="tab"]:focus-visible',
+          )
+        )
+          setTitleAnchor(event.target)
+      }}
+      onBlurCapture={() => setTitleAnchor(undefined)}
+      onKeyDownCapture={(event) => {
+        if (event.key === 'Escape') setTitleAnchor(undefined)
       }}
       onPointerDown={(event) => {
+        setTitleAnchor(undefined)
         if (!(event.target as Element).closest('button, input, textarea, select, a')) focus(event.target)
       }}
     >
@@ -970,6 +1024,7 @@ export default function PaneFrame({
         dispatch={perform}
         create={() => setNaming({ type: 'project' })}
       />
+      {titleAnchor && <FocusTitle anchor={titleAnchor} />}
       <div className="pane-frame-work" key={project.id} ref={work}>
         <PaneTree
           node={project.root}
