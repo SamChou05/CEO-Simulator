@@ -218,3 +218,204 @@ test('omits checkpoints that exceed their UTF-16 or frame limit while still rend
   assert.equal('checkpoint' in frame, false)
   assert.equal(frame.tree[0].children[0].length, 460000)
 })
+
+const recordApp = `
+  const Row = React.memo(function Row({id}) {
+    const [count, add] = React.useRecordState(id, 'count', 0)
+    const [note, setNote] = React.useRecordState(id, 'note', '')
+    return <section>
+      <button onClick={() => { add(n => n + 1); add(n => n + 1) }}>{id}:{count}</button>
+      <input value={note} onChange={e => setNote(e.target.value)} />
+    </section>
+  })
+  function Workspace({ call, result }) {
+    const [ids, arrange] = React.useState(['a', 'b'])
+    const [hidden, hide] = React.useState(false)
+    return <main>
+      <button onClick={() => arrange([...ids].reverse())}>Reverse</button>
+      <button onClick={() => hide(!hidden)}>Filter</button>
+      <button onClick={() => arrange(ids.includes('a') ? ids.filter(id => id !== 'a') : [...ids, 'a'])}>Toggle A</button>
+      <button onClick={() => call('save')}>Save</button>
+      {ids.filter(id => !hidden || id !== 'a').map(id => <Row key={id} id={id} />)}
+      <p>{result?.data}</p>
+    </main>
+  }
+`
+const click = (send, button) => send({ type: 'onClick', id: button.id })
+const contents = (frame) => JSON.parse(frame.checkpoint)
+
+test('record edits follow exact pairs through memoized reorders, filters, removals and resume', async (t) => {
+  const send = await open(t, recordApp)
+  const initial = send(null)
+  const [reverse, filter, toggle, save, a, b] = initial.tree[0].children
+  assert.deepEqual(contents(initial), [['a', 'b'], false])
+  const counted = click(send, a.children[0])
+  assert.deepEqual(counted.tree[0].children[4].children[0].children, ['a', ':', '2'])
+  const edited = send({ type: 'onChange', id: a.children[1].id, value: 'Note A' })
+  assert.equal(edited.tree[0].children[4].children[1].props.value, 'Note A')
+  click(send, b.children[0])
+  click(send, a.children[0])
+  const reordered = click(send, reverse)
+  assert.deepEqual(
+    reordered.tree[0].children.slice(4, 6).map((row) => row.id),
+    [b.id, a.id],
+  )
+  const records = [
+    ['a', 'count', 4],
+    ['a', 'note', 'Note A'],
+    ['b', 'count', 2],
+  ]
+  assert.deepEqual(contents(reordered), { version: 1, root: [['b', 'a'], false], records })
+  const filtered = click(send, filter)
+  assert.equal(filtered.tree[0].children.length, 6)
+  assert.deepEqual(contents(filtered).records, records)
+  click(send, filter)
+  const removed = click(send, toggle)
+  assert.deepEqual(contents(removed), { version: 1, root: [['b'], false], records })
+  const request = click(send, save)
+  assert.deepEqual(request.request, { kind: 'api', id: 'save', input: {} })
+  const withResult = send({ type: 'result', value: { data: 'Private result' } })
+  assert.equal(withResult.checkpoint, removed.checkpoint)
+
+  const fresh = await open(t, recordApp)
+  const reopened = fresh({ type: 'resume', checkpoint: removed.checkpoint })
+  assert.equal(reopened.request, null)
+  assert.equal(reopened.checkpoint, removed.checkpoint)
+  assert.deepEqual(reopened.tree[0].children.at(-1).children, [])
+  const remounted = click(fresh, reopened.tree[0].children[2])
+  const restored = remounted.tree[0].children[5]
+  assert.deepEqual(restored.children[0].children, ['a', ':', '4'])
+  assert.equal(restored.children[1].props.value, 'Note A')
+  assert.deepEqual(contents(remounted).records, records)
+})
+
+test('record pairs cannot collide and getters and updaters cannot mutate the stored value by reference', async (t) => {
+  const send = await open(
+    t,
+    `
+    function Workspace() {
+      const [left, setLeft] = React.useRecordState('a:b', 'c', {count: 0})
+      const [right, setRight] = React.useRecordState('a', 'b:c', {count: 0})
+      const [special, setSpecial] = React.useRecordState('__proto__', 'constructor', false)
+      return <main>
+        <button onClick={() => {
+          left.count = 90
+          const next = {count: 1}
+          setLeft(next)
+          next.count = 80
+          setLeft(before => { before.count++; return before })
+          setLeft(before => ({count: before.count + 1}))
+        }}>{left.count}</button>
+        <button onClick={() => setRight({count: 5})}>{right.count}</button>
+        <button onClick={() => setSpecial(true)}>{String(special)}</button>
+        <button onClick={() => { left.count = 70 }}>Mutate detached copy</button>
+      </main>
+    }
+  `,
+  )
+  const initial = send(null)
+  assert.equal('checkpoint' in initial, false)
+  const [left, right, special, mutate] = initial.tree[0].children
+  click(send, left)
+  click(send, right)
+  const changed = click(send, special)
+  assert.deepEqual(contents(changed), {
+    version: 1,
+    root: [],
+    records: [
+      ['a:b', 'c', { count: 3 }],
+      ['a', 'b:c', { count: 5 }],
+      ['__proto__', 'constructor', true],
+    ],
+  })
+  const afterMutation = click(send, mutate)
+  assert.equal(afterMutation.checkpoint, changed.checkpoint)
+  assert.deepEqual(
+    afterMutation.tree[0].children.slice(0, 3).map((button) => button.children[0]),
+    ['3', '5', 'true'],
+  )
+})
+
+test('only input and button handlers can edit record state, with valid identifiers and JSON values', async (t) => {
+  const source = `
+    function Workspace() {
+      const [value, edit] = React.useRecordState(RECORD, FIELD, INITIAL)
+      EVENT
+      return <button onClick={() => edit(UPDATED)}>{String(value)}</button>
+    }
+  `
+  const app = ({
+    record = "'record'",
+    field = "'field'",
+    initial = 'null',
+    event = '',
+    updated = 'true',
+  } = {}) =>
+    source
+      .replace('RECORD', record)
+      .replace('FIELD', field)
+      .replace('INITIAL', initial)
+      .replace('EVENT', event)
+      .replace('UPDATED', updated)
+  for (const invalid of [
+    { record: "''" },
+    { record: "' id'" },
+    { field: "'field '" },
+    { field: '0' },
+    { field: "'x'.repeat(129)" },
+    { initial: 'undefined' },
+    { initial: '{ get value() { return 1 } }' },
+    { event: 'edit(123)' },
+  ]) {
+    const send = await open(t, app(invalid))
+    assert.throws(() => send(null), failure)
+  }
+  const bounded = await open(t, app({ record: "'é'.repeat(128)", updated: 'undefined' }))
+  const initial = bounded(null)
+  assert.throws(() => click(bounded, initial.tree[0]), failure)
+})
+
+test('rejects invalid record envelopes and refuses partial snapshots around unsupported state or size', async (t) => {
+  const valid = { version: 1, root: [], records: [['a', 'note', 'kept']] }
+  const source = `function Workspace() {
+    const [note, set] = React.useRecordState('a', 'note', '')
+    return <button onClick={() => set(note ? '' : 'x'.repeat(131073))}>{note.length}</button>
+  }`
+  for (const invalid of [
+    { ...valid, version: 0 },
+    { ...valid, extra: true },
+    { ...valid, root: {} },
+    { ...valid, root: [0] },
+    { ...valid, records: [] },
+    { ...valid, records: [['a', 'note']] },
+    { ...valid, records: [['a', 'note', null, 'extra']] },
+    { ...valid, records: [['a', ' note', 'kept']] },
+    { ...valid, records: [...valid.records, ['a', 'note', 'duplicate']] },
+    { ...valid, records: [['a', 'note', JSON.parse('{"__proto__":5}')]] },
+  ]) {
+    const send = await open(t, source)
+    assert.throws(() => send({ type: 'resume', checkpoint: JSON.stringify(invalid) }), failure)
+  }
+  const validResume = await open(t, source)
+  assert.equal(
+    validResume({ type: 'resume', checkpoint: JSON.stringify(valid) }).checkpoint,
+    JSON.stringify(valid),
+  )
+  const oversized = await open(t, source)
+  const initial = oversized(null)
+  const large = click(oversized, initial.tree[0])
+  assert.equal('checkpoint' in large, false)
+  assert.deepEqual(large.tree[0].children, ['131073'])
+  assert.deepEqual(contents(click(oversized, initial.tree[0])).records, [['a', 'note', '']])
+
+  const unsupported =
+    source
+      .replace('function Workspace()', 'function Child()')
+      .replace('const [note, set]', "React.useState('untracked'); const [note, set]") +
+    'function Workspace() { return <Child /> }'
+  const send = await open(t, unsupported)
+  const unsaved = click(send, send(null).tree[0])
+  assert.equal('checkpoint' in unsaved, false)
+  const resume = await open(t, unsupported)
+  assert.throws(() => resume({ type: 'resume', checkpoint: JSON.stringify(valid) }), failure)
+})

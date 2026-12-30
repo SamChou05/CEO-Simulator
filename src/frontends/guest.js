@@ -108,18 +108,17 @@ const unsupportedCheckpoint = new Error('Unsupported workspace checkpoint.')
 
 // Encode only data properties and bound the work even when state never reaches
 // the visible tree. JSON.stringify alone can omit, coerce or execute values.
-function encodeCheckpoint(values) {
-  if (!values?.length) return
+function encodeData(value, limit = checkpointLimit) {
   const seen = new Set()
   const parts = []
   let size = 0
   function append(part) {
     size += part.length
-    if (size > checkpointLimit) throw unsupportedCheckpoint
+    if (size > limit) throw unsupportedCheckpoint
     parts.push(part)
   }
   function quoted(text) {
-    if (text.length > checkpointLimit - size) throw unsupportedCheckpoint
+    if (text.length > limit - size) throw unsupportedCheckpoint
     append(JSON.stringify(text))
   }
   function property(object, key, depth) {
@@ -140,7 +139,7 @@ function encodeCheckpoint(values) {
       const length = value.length
       if (
         proto !== Array.prototype ||
-        length > (checkpointLimit - size) / 2 ||
+        length > (limit - size) / 2 ||
         Reflect.ownKeys(value).length !== length + 1
       )
         throw unsupportedCheckpoint
@@ -165,18 +164,71 @@ function encodeCheckpoint(values) {
     append('}')
   }
   try {
-    write(values, 0)
+    write(value, 0)
     return parts.join('')
   } catch {
     return undefined
   }
 }
 
+function recordKey(recordId, field) {
+  for (const id of [recordId, field]) {
+    if (typeof id !== 'string' || !id.length || id.length > 128 || id !== id.trim())
+      throw Error('Use stable record and field identifiers between 1 and 128 characters.')
+  }
+  return JSON.stringify([recordId, field])
+}
+
+function encodeCheckpoint(root, entries) {
+  if (!root) return
+  if (!entries.size) return root.length ? encodeData(root) : undefined
+  const records = []
+  let size = 0
+  for (const { recordId, field, data } of entries.values()) {
+    size += recordId.length + field.length + data.length
+    if (size > checkpointLimit) return
+    records.push([recordId, field, JSON.parse(data)])
+  }
+  return encodeData({ version: 1, root, records })
+}
+
 function decodeCheckpoint(raw) {
   if (typeof raw !== 'string' || raw.length > checkpointLimit) throw unsupportedCheckpoint
-  const values = JSON.parse(raw)
-  if (!Array.isArray(values) || !encodeCheckpoint(values)) throw unsupportedCheckpoint
-  return values
+  const value = JSON.parse(raw)
+  if (Array.isArray(value)) {
+    if (!value.length || !encodeData(value)) throw unsupportedCheckpoint
+    return { root: value, entries: new Map() }
+  }
+  if (
+    !value ||
+    value.version !== 1 ||
+    Object.keys(value).length !== 3 ||
+    !Object.hasOwn(value, 'version') ||
+    !Object.hasOwn(value, 'root') ||
+    !Object.hasOwn(value, 'records') ||
+    !Array.isArray(value.root) ||
+    !Array.isArray(value.records) ||
+    !value.records.length ||
+    !encodeData(value)
+  )
+    throw unsupportedCheckpoint
+  const entries = new Map()
+  for (const row of value.records) {
+    if (!Array.isArray(row) || row.length !== 3) throw unsupportedCheckpoint
+    const [recordId, field, data] = row
+    const key = recordKey(recordId, field)
+    if (entries.has(key)) throw unsupportedCheckpoint
+    entries.set(key, { recordId, field, data: encodeData(data) })
+  }
+  return { root: value.root, entries }
+}
+
+const recordContext = React.createContext(null)
+function recordData(value) {
+  // An oversized edit can stay in the live session even if it can't be saved.
+  const data = encodeData(value, Infinity)
+  if (data === undefined) throw Error('Record state must be plain JSON data.')
+  return data
 }
 
 let tracking
@@ -204,6 +256,13 @@ const workspaceReact = {
   },
   useReducer(reducer, initial, init) {
     return stateHook(React.useReducer, [reducer, initial, init], (saved) => [reducer, saved])
+  },
+  useRecordState(recordId, field, initial) {
+    const access = React.useContext(recordContext)
+    if (!access) throw Error('Use record state in a Workspace component.')
+    const key = recordKey(recordId, field)
+    const data = access.read(key) ?? recordData(initial)
+    return [JSON.parse(data), (update) => access.write(key, recordId, field, data, update)]
   },
 }
 // These hooks can keep separate mutable state or run callbacks during a
@@ -233,9 +292,25 @@ export { workspaceReact as React }
 export function start(Workspace) {
   let request = null,
     clicking = false,
+    editing = false,
     result = null,
     started = false,
-    unsupported = false
+    unsupported = false,
+    entries = new Map()
+  const read = (key) => entries.get(key)?.data
+  function write(key, recordId, field, initial, update) {
+    if (!editing) throw Error('Edit record state from an onClick or onChange handler.')
+    const current = read(key)
+    // Updaters receive a private copy of the latest value, even if the setter
+    // was captured by an earlier render or used twice in one handler.
+    const value = typeof update === 'function' ? update(JSON.parse(current ?? initial)) : update
+    const data = recordData(value)
+    if (data === current) return
+    entries.set(key, { recordId, field, data })
+    // Changing context identity also refreshes consumers behind React.memo.
+    access = { read, write }
+  }
+  let access = { read, write }
   function CheckpointWorkspace(props) {
     tracking.values = []
     tracking.renderingRoot = true
@@ -263,7 +338,9 @@ export function start(Workspace) {
       (!initial || !canTrack || Object.keys(event).length !== 2 || !Object.hasOwn(event, 'checkpoint'))
     )
       throw unsupportedCheckpoint
-    const frameState = { resume: resuming ? decodeCheckpoint(event.checkpoint) : undefined }
+    const saved = resuming ? decodeCheckpoint(event.checkpoint) : undefined
+    if (saved) entries = saved.entries
+    const frameState = { resume: saved?.root }
     tracking = frameState
     try {
       renderer.flushSyncFromReconciler(() => {
@@ -273,14 +350,20 @@ export function start(Workspace) {
           if (!handler) throw Error('Control changed.')
           const target = { value: event.value, checked: event.checked }
           clicking = event.type === 'onClick'
+          editing = clicking || event.type === 'onChange'
           try {
             handler({ target, currentTarget: target })
           } finally {
             clicking = false
+            editing = false
           }
         }
         renderer.updateContainerSync(
-          React.createElement(canTrack ? CheckpointWorkspace : Workspace, { call, result }),
+          React.createElement(
+            recordContext.Provider,
+            { value: access },
+            React.createElement(canTrack ? CheckpointWorkspace : Workspace, { call, result }),
+          ),
           container,
           null,
           null,
@@ -301,7 +384,7 @@ export function start(Workspace) {
     handlers.clear()
     const frame = JSON.stringify({ tree: root.children.filter((c) => !c.hidden).map(serialize), request })
     if (unsupported || frame.length >= frameLimit) return frame
-    const checkpoint = encodeCheckpoint(frameState.values)
+    const checkpoint = encodeCheckpoint(frameState.values, entries)
     if (!checkpoint) return frame
     const extra = ',"checkpoint":' + JSON.stringify(checkpoint)
     return frame.length + extra.length <= frameLimit ? frame.slice(0, -1) + extra + '}' : frame
