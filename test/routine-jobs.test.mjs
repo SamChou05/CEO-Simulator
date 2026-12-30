@@ -182,6 +182,81 @@ test('weekly jobs require new approved inputs for each occurrence and disabling 
   assert.throws(() => command(jobs, space, 'resume', requested.id), { status: 409 })
 })
 
+test('a clock rollback during a weekly run cannot consume next week’s inputs in the same slot', async (t) => {
+  const setTime = clock(t)
+  const pending = Promise.withResolvers()
+  const { jobs, calls, space } = setup(t, (_body, _signal, count) => (count === 1 ? pending.promise : result))
+  const requested = approval({ action: 'schedule', dueAt: time + 60_000 })
+  jobs.act(space, requested)
+  setTime(requested.dueAt)
+  const running = jobs.tick()
+  assert.equal(calls.length, 1)
+  setTime(time)
+  pending.resolve(result)
+  await running
+  const completed = jobFor(jobs, space, requested.id)
+  command(jobs, space, 'supply', requested.id, { inputs: replacement })
+  setTime(requested.dueAt)
+  await Promise.all([jobs.tick(), jobs.tick()])
+  assert.equal(calls.length, 1)
+  const next = new Date(requested.dueAt)
+  next.setDate(next.getDate() + 7)
+  assert.equal(completed.dueAt, next.getTime())
+  setTime(next.getTime())
+  await Promise.all([jobs.tick(), jobs.tick()])
+  assert.deepEqual(
+    calls.map(({ body }) => body.inputs),
+    [fresh, replacement],
+  )
+})
+
+test('a clock rollback between weekly claims defers the second job until its due time', async (t) => {
+  const setTime = clock(t)
+  const { jobs, calls, space } = setup(t, (_body, _signal, count) => {
+    if (count === 1) setTime(time)
+    return result
+  })
+  const dueAt = time + 60_000
+  const first = approval({ action: 'schedule', dueAt })
+  const second = approval({ action: 'schedule', dueAt, plan: plan({ inputs: replacement }) })
+  jobs.act(space, first)
+  jobs.act(space, second)
+  setTime(dueAt)
+  await jobs.tick()
+  assert.equal(calls.length, 1)
+  assert.equal(jobFor(jobs, space, second.id).status, 'scheduled')
+  setTime(dueAt)
+  await jobs.tick()
+  assert.deepEqual(
+    calls.map(({ body }) => body.inputs),
+    [fresh, replacement],
+  )
+})
+
+test('a clock rollback in a batch keeps an upcoming slot available for missing inputs', async (t) => {
+  const setTime = clock(t)
+  const next = new Date(time)
+  next.setDate(next.getDate() + 7)
+  const dueAt = next.getTime()
+  const { jobs, calls, space } = setup(t, (_body, _signal, count) => {
+    if (count === 2) setTime(dueAt - 60_000)
+    return result
+  })
+  const waiting = approval({ action: 'schedule', dueAt: time })
+  jobs.act(space, approval({ action: 'schedule', dueAt }))
+  jobs.act(space, waiting)
+  await jobs.tick()
+  assert.equal(jobFor(jobs, space, waiting.id).status, 'needs-input')
+  setTime(dueAt)
+  await jobs.tick()
+  assert.equal(jobFor(jobs, space, waiting.id).dueAt, dueAt)
+  command(jobs, space, 'supply', waiting.id, { inputs: replacement })
+  setTime(dueAt)
+  await jobs.tick()
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls.at(-1).body.inputs, replacement)
+})
+
 test('competing windows and delayed supply replays cannot replace or recycle approved inputs', async (t) => {
   const setTime = clock(t)
   const { jobs, calls, space } = setup(t)
@@ -341,6 +416,7 @@ test('an actual process restart requires new inputs even for future and paused s
   const missed = approval({ action: 'schedule', dueAt: time + 1000 })
   const future = approval({ action: 'schedule', dueAt: time + 30_000 })
   const paused = approval({ action: 'schedule', dueAt: time + 35_000 })
+  const retry = approval({ action: 'schedule', dueAt: time, plan: plan({ inputs: previousInputs }) })
   const module = (name) => JSON.stringify(new URL('../server/' + name + '.mjs', import.meta.url).href)
   const child = spawnSync(
     process.execPath,
@@ -356,11 +432,21 @@ test('an actual process restart requires new inputs even for future and paused s
     const space = ${JSON.stringify(space)};
     routineStore(store.db, { action:'create', space, routine: ${JSON.stringify(routine)} });
     let started = 0;
-    const jobs = routineJobs(store.db, () => { started++; return new Promise(() => {}); });
+    const jobs = routineJobs(store.db, () => {
+      if (++started === 1) throw new Error('Simulated failure');
+      return new Promise(() => {});
+    });
+    const retry = ${JSON.stringify(retry)};
+    jobs.act(space, retry);
+    await jobs.tick();
+    for (const action of ['retry', 'pause']) {
+      jobs.act(space, { action, id:retry.id, generation:jobs.list(space)[0].generation });
+      await jobs.tick();
+    }
     for (const approval of ${JSON.stringify([active, missed, future, paused])}) jobs.act(space, approval);
     jobs.act(space, { action:'pause', id:${JSON.stringify(paused.id)}, generation:1 });
     void jobs.tick();
-    process.exit(started === 1 ? 0 : 1);
+    process.exit(started === 2 ? 0 : 1);
   `,
     ],
     { encoding: 'utf8' },
@@ -392,6 +478,13 @@ test('an actual process restart requires new inputs even for future and paused s
   assert.deepEqual(rows.get(missed.id).plan.inputs, [])
   assert.deepEqual(rows.get(future.id).plan.inputs, [])
   assert.deepEqual(rows.get(paused.id).plan.inputs, [])
+  assert.equal(rows.get(retry.id).status, 'paused')
+  assert.deepEqual(rows.get(retry.id).plan.inputs, [])
+  command(jobs, space, 'resume', retry.id)
+  const waiting = jobFor(jobs, space, retry.id)
+  assert.equal(waiting.status, 'needs-input')
+  assert.ok(waiting.dueAt > paused.dueAt)
+  command(jobs, space, 'supply', retry.id, { inputs: fresh })
   await jobs.tick()
   assert.equal(calls.length, 0)
   jobs.act(space, future)
@@ -411,6 +504,12 @@ test('an actual process restart requires new inputs even for future and paused s
   setTime(paused.dueAt)
   await jobs.tick()
   assert.equal(calls.length, 1)
+  setTime(waiting.dueAt)
+  await jobs.tick()
+  assert.deepEqual(
+    calls.map(({ inputs }) => inputs),
+    [replacement, fresh],
+  )
 })
 
 test('a login hold blocks model dispatch and cannot complete a held run with a late response', async (t) => {

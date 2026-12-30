@@ -251,7 +251,12 @@ export function routineJobs(db, askRoutine, connected) {
       if (row.status === 'running') recordFailure(row, interrupted, startup)
       else if (row.status === 'scheduled' && (row.mode === 'once' || row.retry_now || row.due_at <= startup))
         recordFailure(row, missed, startup)
-      else update(row, row.status === 'scheduled' ? 'needs-input' : row.status, { plan: cleared(row) })
+      else
+        update(row, row.status === 'scheduled' ? 'needs-input' : row.status, {
+          plan: cleared(row),
+          // A retry approved before restart cannot use next week’s inputs.
+          retryNow: false,
+        })
     }
   })
 
@@ -472,9 +477,12 @@ export function routineJobs(db, askRoutine, connected) {
         recordFailure(latest, changed, now)
         return
       }
-      if (latest.mode === 'schedule' && !latest.retry_now && now - latest.due_at >= grace) {
-        recordFailure(latest, missed, now)
-        return
+      if (latest.mode === 'schedule' && !latest.retry_now) {
+        if (now < latest.due_at) return
+        if (now - latest.due_at >= grace) {
+          recordFailure(latest, missed, now)
+          return
+        }
       }
       const plan = JSON.parse(latest.plan)
       if (loginHold.get(plan.account || 'default')) {
@@ -489,7 +497,14 @@ export function routineJobs(db, askRoutine, connected) {
       }
       const run = randomUUID()
       insertRun.run(run, row.id, now, 'running', '')
-      update(latest, 'running', { plan: cleared(latest), retryNow: false, activeRun: run })
+      // Consume the slot with its inputs. A clock adjustment while drafting
+      // must not reopen this occurrence on completion, cancellation or restart.
+      update(latest, 'running', {
+        dueAt: nextDue(latest, now),
+        plan: cleared(latest),
+        retryNow: false,
+        activeRun: run,
+      })
       return { run, plan }
     })
   }
@@ -564,13 +579,12 @@ export function routineJobs(db, askRoutine, connected) {
 
   async function tick() {
     if (stopped) return
-    const now = Date.now()
     for (const [run, result] of completions) persistCompletion(run, result, true)
     const orphaned = db
       .prepare("SELECT * FROM desk_routine_jobs WHERE status='running' AND owner=?")
       .all(processOwner)
     for (const row of orphaned)
-      if (!active.has(row.active_run)) transaction(db, () => recordFailure(row, lostResult, now))
+      if (!active.has(row.active_run)) transaction(db, () => recordFailure(row, lostResult, Date.now()))
     const waiting = db
       .prepare(
         `
@@ -584,6 +598,9 @@ export function routineJobs(db, askRoutine, connected) {
         if (stopped) break
         const row = rowForId.get(candidate.id)
         if (!row || !['scheduled', 'needs-input'].includes(row.status)) continue
+        // An earlier dispatch may have taken time or crossed a clock change.
+        // Don't retire a slot still awaiting its inputs based on the batch start.
+        const now = Date.now()
         const ready = row.mode === 'once' || row.retry_now || (row.due_at !== null && row.due_at <= now)
         if (savedRevision.get(row.space)?.revision !== row.revision) {
           transaction(db, () => recordFailure(row, changed, now))
