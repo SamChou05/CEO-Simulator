@@ -303,7 +303,9 @@ function Review({
     if (unsaved) return confirm(true)
     // A reply can still be under review when the app quits or the user
     // follows a citation. Only retire the question on an explicit decision.
-    if (proposal && !stale) finish()
+    // While a pane save is unresolved we cannot tell if the proposal is
+    // still current. Closing to recover a conflict must keep the question.
+    if (proposal && contents && !stale) finish()
     close()
   }
   // A save in an excluded pane also pauses the snapshot. Only reconfirm
