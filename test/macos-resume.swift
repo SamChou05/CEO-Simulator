@@ -9,6 +9,8 @@ private let edited = "  # Handoff\n\n- Share the checklist\n- Confirm café hour
 private let appName = "Event handoff board"
 private let appDescription = "  # Event handoff\n\nTrack café bookings and owners.\n"
 private let designerRequest = "  # Operations handoff\n\nTrack blocked reviews and café bookings by owner.\n"
+private let routineName = "Client update"
+private let routineRequest = "Add a Budget field and move Highlights to the top."
 private let composer = "textarea[aria-label='Message Relay']"
 private let editor = "textarea[aria-label='Draft text']"
 private let card = ".continue-working > button"
@@ -19,6 +21,9 @@ private let workspaces = "[aria-label='Workspaces'] button"
 private let operations = "[data-design-space='operations']:not([hidden])"
 private let customization = operations + " [aria-label='Customization scope'] button"
 private let designerField = operations + " [aria-label='Build a full workspace'] textarea[aria-label='Describe your workspace']"
+private let routine = ".desk-home:not([hidden]) .routine-stage"
+private let designerDrafts = " [aria-label='Saved designer drafts']"
+private let budgetSource = routine + " select[aria-label='Source for Budget']"
 
 private struct CheckFailed: LocalizedError {
   let errorDescription: String?
@@ -37,16 +42,31 @@ private struct ResumePage {
     config.userContentController.addUserScript(WKUserScript(source: """
       window.resumeStartedWithoutSelection = sessionStorage.getItem('relay:chat:active') === null;
       window.resumeRequests = 0;
+      let createdRoutine = false;
       const realFetch = window.fetch.bind(window);
       window.fetch = (input, options) => {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
         const method = options?.method ?? (input instanceof Request ? input.method : 'GET');
         const draftRoutes = ['/api/desks/routine-assist', '/api/desks/spaces', '/api/desks/routines', '/api/workspace-design'];
         if (method.toUpperCase() !== 'POST' || !draftRoutes.includes(url.pathname)) return realFetch(input, options);
+        const body = JSON.parse(options?.body ?? '{}');
+        if (url.pathname === '/api/desks/routines') {
+          if (body.action === 'inspect') return realFetch(input, options);
+          if (\(writing) && !createdRoutine && body.action === 'create' && body.routine?.name === '\(routineName)') {
+            createdRoutine = true;
+            return realFetch(input, options);
+          }
+        }
         window.resumeRequests++;
-        if (\(writing) && window.resumeRequests === 1 && url.pathname === '/api/desks/routine-assist') {
-          const body = JSON.parse(options?.body ?? '{}');
-          if (body.mode === 'chat' && body.prompt === '\(prompt)') {
+        if (\(writing) && url.pathname === '/api/desks/routine-assist') {
+          if (window.resumeRequests === 1 && body.mode === 'revise' && body.prompt === '\(routineRequest)' && body.base?.name === '\(routineName)') {
+            const result = {
+              routine: { name: 'Friday notes', instructions: 'Write a short project summary.', fields: ['Highlights', 'Customer', 'Budget'] },
+              layout: 'stacked', accent: 'teal', sources: [1, 0, -1],
+            };
+            return Promise.resolve(Response.json({ result }));
+          }
+          if (window.resumeRequests === 2 && body.mode === 'chat' && body.prompt === '\(prompt)') {
             const result = { text: '\(reply)', kind: 'answer', name: '', fields: [], instructions: '' };
             return Promise.resolve(Response.json({ result }));
           }
@@ -102,6 +122,35 @@ private struct ResumePage {
     try await click(operations + " .desk-controls button", "the Operations builder", named: "Build with Codex")
   }
 
+  func writeRoutineProposal() async throws {
+    try await click(".relay-actions button", "routine setup", named: "Writing routine")
+    try await wait("opening the Client update routine template", """
+      const label = Array.from(document.querySelectorAll(selector)).find(
+        title => title.textContent.trim() === name
+      );
+      const button = label?.closest('button');
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+      """, ["name": routineName, "selector": setup + " .routine-starters button strong"])
+    try await click(setup + " button", "the new routine", named: "Create workspace")
+    try await click(routine + " .desk-controls button", "the routine designer", named: "Talk to Relay")
+    try await fill(routine + " textarea[aria-label='Tell Relay what to change']", routineRequest, "the routine request can be edited")
+    try await click(routine + " button", "a scripted routine proposal", named: "Suggest changes")
+    try await wait("mapping Budget to the Decisions needed source", """
+      const source = document.querySelector(selector);
+      if (!source || source.disabled || source.value !== '-1') return false;
+      source.value = '2';
+      source.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+      """, ["selector": budgetSource])
+    try await wait("the manual source mapping was saved locally without applying", """
+      return document.querySelector(selector)?.value === '2' &&
+        document.querySelector(statusSelector)?.textContent.trim() === 'Saved on this device' &&
+        window.resumeRequests === 1;
+      """, ["selector": budgetSource, "statusSelector": routine + designerDrafts + " [role='status']"])
+  }
+
   func write() async throws {
     try await openOperationsBuilder()
     try await click(customization, "the Full workspace editor", named: "Full workspace")
@@ -113,6 +162,8 @@ private struct ResumePage {
         window.resumeRequests === 0;
       """, ["selector": designerField, "text": designerRequest, "statusSelector": operations + " .desk-builder [role='status']"])
     try await click(workspaces, "Today after editing the designer request", named: "Today")
+    try await writeRoutineProposal()
+    try await click(workspaces, "Today after saving the routine proposal", named: "Today")
 
     try await fill(composer, message, "an unsent message can be edited")
     try await wait("the exact unsent message was saved", """
@@ -127,7 +178,7 @@ private struct ResumePage {
     try await wait("the exact reply edit was saved", """
       return document.querySelector(selector)?.value === text &&
         document.querySelector('.working-draft footer')?.textContent.includes('Saved in this chat') &&
-        sessionStorage.getItem('relay:chat:active')?.endsWith(':0') && window.resumeRequests === 1;
+        sessionStorage.getItem('relay:chat:active')?.endsWith(':0') && window.resumeRequests === 2;
       """, ["selector": editor, "text": edited])
     try await click(".relay-history button[aria-label='New chat']", "Today before setup")
     try await click(".relay-actions button", "a Custom app setup", named: "Custom app")
@@ -136,7 +187,7 @@ private struct ResumePage {
     try await wait("the exact app setup was saved locally and remains open at exit", """
       return document.querySelector(nameField)?.value === name &&
         document.querySelector(descriptionField)?.value === description &&
-        document.querySelector(setup)?.textContent.includes('Saved on this device') && window.resumeRequests === 1;
+        document.querySelector(setup)?.textContent.includes('Saved on this device') && window.resumeRequests === 2;
       """, ["nameField": appNameField, "name": appName, "descriptionField": appDescriptionField,
              "description": appDescription, "setup": setup])
   }
@@ -172,7 +223,7 @@ private struct ResumePage {
       """, ["selector": composer, "text": message])
 
     try await openOperationsBuilder()
-    try await click(operations + " [aria-label='Saved designer drafts'] button", "the saved designer request", named: "Reopen request")
+    try await click(operations + designerDrafts + " button", "the saved designer request", named: "Reopen request")
     try await wait("the designer request reopened in Full workspace with exact text and no send", """
       const full = Array.from(document.querySelectorAll(customization)).find(
         button => button.textContent.trim() === 'Full workspace'
@@ -180,6 +231,20 @@ private struct ResumePage {
       return full?.getAttribute('aria-pressed') === 'true' &&
         document.querySelector(selector)?.value === text && window.resumeRequests === 0;
       """, ["customization": customization, "selector": designerField, "text": designerRequest])
+
+    try await click(workspaces, "the saved routine", named: routineName)
+    try await click(routine + " .desk-controls button", "the saved routine designer", named: "Talk to Relay")
+    try await wait("the saved proposal remains closed until requested", """
+      const buttons = Array.from(document.querySelectorAll(reopenSelector));
+      return buttons.some(button => button.textContent.trim() === 'Open proposal' && !button.disabled) &&
+        !document.querySelector(selector) && window.resumeRequests === 0;
+      """, ["reopenSelector": routine + designerDrafts + " button", "selector": budgetSource])
+    try await click(routine + designerDrafts + " button", "the saved routine proposal", named: "Open proposal")
+    try await wait("the exact source mapping reopened without rerunning or applying the proposal", """
+      const source = document.querySelector(selector);
+      return source?.value === '2' && source.selectedOptions[0]?.textContent.trim() === 'Decisions needed' &&
+        document.querySelector(titleSelector)?.textContent.trim() === name && window.resumeRequests === 0;
+      """, ["selector": budgetSource, "titleSelector": routine + " .desk-title", "name": routineName])
   }
 }
 
