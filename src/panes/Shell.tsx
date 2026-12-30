@@ -191,7 +191,7 @@ export default function Shell({
     channel.current?.postMessage(next.revision)
   }
   const dispatch = useCallback(
-    (command: Command) => {
+    (command: Command, onSaved?: (result: Layout) => void) => {
       if (applying.current || detached) return
       const owner = current.current?.current
       const protect = protectWork()
@@ -208,6 +208,7 @@ export default function Shell({
             return
           }
           const result = await saveLayout(base, next)
+          onSaved?.(result)
           accept(result)
           channel.current?.postMessage(result.revision)
         })

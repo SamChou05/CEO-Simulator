@@ -44,14 +44,20 @@ async function bundle() {
           const current = layout.projects.find(project => project.id === layout.current)
           return { ...current, panes: panes(current.root), collapsed: layout.collapsed }
         }
-        window.dispatch = command => {
+        window.dispatch = (command, onSaved) => {
           window.paneCommands.push(command)
           if (window.beforeRename && command.type === 'rename') {
             layout = applyCommand(layout, window.beforeRename)
             delete window.beforeRename
           }
-          layout = applyCommand(layout, command)
-          draw()
+          const commit = (local = true) => {
+            const next = applyCommand(layout, command)
+            if (local && next !== layout) onSaved?.(next)
+            layout = next
+            draw()
+          }
+          if (onSaved && window.delaySave) window.finishSave = commit
+          else commit()
         }
         function render(tab, visible) {
           if (tab.kind === 'workspace') return <div data-workspace-slot="" data-content-visible={visible} />
@@ -354,6 +360,95 @@ test('pane frame controls work with the layout reducer in offline Chromium', asy
         .getAttribute('data-content-visible'),
       'true',
     )
+  })
+
+  for (const kind of ['chat', 'document']) {
+    await t.test(`keyboard move, close and restore keep focus with the intended ${kind} draft`, async (t) => {
+      const page = await fixture(t, browser, assets)
+      await page.setViewportSize({ width: 840, height: 560 })
+      const from = pane(page, 2)
+      const to = pane(page, 1)
+      const editor = (root) =>
+        root.getByRole('textbox', { name: kind === 'chat' ? 'Message' : 'Document text' })
+      const focused = async (target) => {
+        await target.and(page.locator(':focus-visible')).waitFor()
+        assert.equal(
+          await target.evaluate((el) => el.closest('[data-frame-pane]').hasAttribute('data-focused')),
+          true,
+        )
+      }
+      await page.evaluate((kind) => {
+        window.dispatch({ type: 'split', pane: window.activeLayout().focus, axis: 'row', kind })
+      }, kind)
+      await editor(from).fill('Maple')
+      await page.evaluate((kind) => {
+        window.dispatch({ type: 'add', pane: window.activeLayout().focus, kind })
+      }, kind)
+      const moved = (await active(page)).panes[1].active
+      await editor(from).fill('Cedar')
+      const key = (key) => page.keyboard.press(key)
+      await key('Shift+Tab')
+      await focused(button(from, 'Tab actions'))
+      await key('Enter')
+      await key('Tab')
+      await key('Tab')
+      await focused(button(from, 'Move to pane 1 · Workspace'))
+      await key('Enter')
+      await focused(button(to, 'Tab actions'))
+      assert.equal((await active(page)).panes[0].active, moved)
+      await key('Tab')
+      await focused(editor(to))
+      await key('x')
+      assert.equal(await editor(to).inputValue(), 'Cedarx')
+      assert.equal(await editor(from).inputValue(), 'Maple')
+      const title = kind === 'chat' ? 'Chat' : 'Document'
+      await button(to, 'Close ' + title).press('Enter')
+      await focused(tab(to, 'Workspace'))
+      await button(page, 'Restore ' + title).press('Enter')
+      await focused(editor(to))
+      await key('y')
+      assert.equal(await editor(to).inputValue(), 'Cedarxy')
+      assert.equal(await editor(from).inputValue(), 'Maple')
+      assert.equal((await active(page)).panes[0].active, moved)
+    })
+  }
+
+  await t.test('keyboard focus follows a move or close that removes its source pane', async (t) => {
+    const page = await fixture(t, browser, assets)
+    const left = pane(page, 1)
+    const right = pane(page, 2)
+    await click(left, 'Split right')
+    await button(right, 'Tab actions').press('Enter')
+    await button(right, 'Move to pane 1 · Workspace').press('Enter')
+    await button(left, 'Tab actions').and(page.locator(':focus-visible')).waitFor()
+    assert.equal(await right.count(), 0)
+    await page.keyboard.press('Tab')
+    await left.getByRole('textbox', { name: 'Message' }).and(page.locator(':focus-visible')).waitFor()
+    await click(left, 'Split right')
+    await button(right, 'Close Chat').press('Enter')
+    await tab(left, 'Chat').and(page.locator(':focus-visible')).waitFor()
+    assert.equal(await right.count(), 0)
+  })
+
+  await t.test('pending keyboard moves do not take focus after navigation or a remote save', async (t) => {
+    for (const local of [true, false]) {
+      const page = await fixture(t, browser, assets)
+      await click(pane(page, 1), 'Split right')
+      await page.evaluate(() => {
+        window.dispatch({ type: 'add', pane: window.activeLayout().focus, kind: 'document' })
+        window.delaySave = true
+      })
+      const source = pane(page, 2)
+      await button(source, 'Tab actions').press('Enter')
+      await button(source, 'Move to pane 1 · Workspace').press('Enter')
+      const trigger = button(source, 'Tab actions')
+      assert.equal(await trigger.evaluate((el) => el === document.activeElement), true)
+      const later = button(page, 'Return to workspace')
+      if (local) await later.focus()
+      await page.evaluate((local) => window.finishSave(local), local)
+      await tab(pane(page, 1), 'Document').waitFor()
+      assert.equal(await (local ? later : trigger).evaluate((el) => el === document.activeElement), true)
+    }
   })
 
   await t.test('keeps nested split controls and selected tabs reachable on a small laptop', async (t) => {

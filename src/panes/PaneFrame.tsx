@@ -35,7 +35,7 @@ import './frame.css'
 
 type Props = {
   layout: Layout
-  dispatch: (command: Command) => void
+  dispatch: (command: Command, onSaved?: (result: Layout) => void) => void
   render: (tab: Tab, active: boolean) => ReactNode
   popout: (tab: Tab) => void
   exit: () => void
@@ -44,7 +44,15 @@ type Props = {
   utilities?: ReactNode
 }
 type NameRequest = { type: 'project' } | { type: 'rename'; tab: Tab; project: string }
-type PaneAction = { label: string; run: () => void }
+type PaneAction = { label: string; run: (keyboard: boolean) => void }
+type FrameDispatch = (command: Command, keyboard?: boolean) => void
+type FocusRequest = {
+  action: 'move' | 'close' | 'restore'
+  project: string
+  pane: string
+  tab: string
+  saved?: Layout
+}
 const tabKinds = [
   ['chat', 'Chat', MessageSquare],
   ['document', 'Document', FileText],
@@ -182,7 +190,17 @@ function NameDialog({
   )
 }
 
-function ActionMenu({ label, icon, actions }: { label: string; icon: ReactNode; actions: PaneAction[] }) {
+function ActionMenu({
+  label,
+  icon,
+  actions,
+  tab,
+}: {
+  label: string
+  icon: ReactNode
+  actions: PaneAction[]
+  tab?: string
+}) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -221,6 +239,7 @@ function ActionMenu({ label, icon, actions }: { label: string; icon: ReactNode; 
     >
       <button
         ref={trigger}
+        data-tab-actions={tab}
         type="button"
         aria-label={label}
         title={label}
@@ -235,9 +254,9 @@ function ActionMenu({ label, icon, actions }: { label: string; icon: ReactNode; 
             <button
               key={label}
               type="button"
-              onClick={() => {
+              onClick={(event) => {
                 close()
-                run()
+                run(event.detail === 0)
               }}
             >
               {label}
@@ -276,7 +295,7 @@ function Sidebar({
   labels: Map<string, string>
   project: Project
   panes: Pane[]
-  dispatch: Props['dispatch']
+  dispatch: FrameDispatch
   create: () => void
 }) {
   return (
@@ -339,7 +358,7 @@ function Sidebar({
               key={tab.id}
               type="button"
               aria-label={'Restore ' + tab.title}
-              onClick={() => dispatch({ type: 'restore', tab: tab.id })}
+              onClick={(event) => dispatch({ type: 'restore', tab: tab.id }, event.detail === 0)}
             >
               <span>{tab.title}</span>
               <ArrowRight size={14} aria-hidden="true" />
@@ -351,7 +370,8 @@ function Sidebar({
   )
 }
 
-type TreeProps = Pick<Props, 'dispatch' | 'render' | 'popout'> & {
+type TreeProps = Pick<Props, 'render' | 'popout'> & {
+  dispatch: FrameDispatch
   project: Project
   panes: Pane[]
   rename: (tab: Tab) => void
@@ -439,7 +459,8 @@ function TabPane({ pane, project, panes, dispatch, render, popout, rename }: Tre
           : [
               {
                 label: `Move to pane ${index + 1} · ${target.tabs.find((tab) => tab.id === target.active)?.title ?? 'Empty pane'}`,
-                run: () => dispatch({ type: 'move', tab: active.id, pane: target.id }),
+                run: (keyboard: boolean) =>
+                  dispatch({ type: 'move', tab: active.id, pane: target.id }, keyboard),
               },
             ],
       )
@@ -512,7 +533,7 @@ function TabPane({ pane, project, panes, dispatch, render, popout, rename }: Tre
                     tabIndex={selected ? 0 : -1}
                     aria-label={'Close ' + tab.title}
                     title={'Close ' + tab.title}
-                    onClick={() => dispatch({ type: 'close', tab: tab.id })}
+                    onClick={(event) => dispatch({ type: 'close', tab: tab.id }, event.detail === 0)}
                   >
                     <X size={13} aria-hidden="true" />
                   </button>
@@ -566,6 +587,7 @@ function TabPane({ pane, project, panes, dispatch, render, popout, rename }: Tre
           {!!actions.length && (
             <ActionMenu
               label="Tab actions"
+              tab={active?.id}
               icon={<MoreHorizontal size={17} aria-hidden="true" />}
               actions={actions}
             />
@@ -723,8 +745,68 @@ export default function PaneFrame({
   const [naming, setNaming] = useState<NameRequest>()
   const work = useRef<HTMLDivElement>(null)
   const resume = useRef<HTMLElement | null>(null)
+  const pendingFocus = useRef<FocusRequest | undefined>(undefined)
+  const perform: FrameDispatch = (command, keyboard) => {
+    if (
+      !keyboard ||
+      !project ||
+      (command.type !== 'move' && command.type !== 'close' && command.type !== 'restore')
+    )
+      return dispatch(command)
+    const request: FocusRequest = {
+      action: command.type,
+      project: project.id,
+      pane: command.type === 'move' ? command.pane : project.focus,
+      tab: command.tab,
+    }
+    pendingFocus.current = request
+    dispatch(command, (saved) => {
+      request.saved = saved
+    })
+  }
+
+  // A matching tab in a broadcast or a later restore isn't acknowledgement of
+  // this window's command. Only follow its exact committed layout.
   useLayoutEffect(() => {
+    const request = pendingFocus.current
+    if (!request) return
+    if (request.saved !== layout || request.project !== project?.id) {
+      pendingFocus.current = undefined
+      return
+    }
+    const pane = allPanes(project.root).find((item) => item.id === project.focus)
+    if (!pane || (request.action !== 'close' && (pane.id !== request.pane || pane.active !== request.tab)))
+      return
+    const region = work.current?.querySelector<HTMLElement>(`[data-frame-pane="${pane.id}"]`)
+    if (!region || region.hidden) return
+    const selected = region.querySelector<HTMLElement>(`[id="pane-tab-${pane.active}"][aria-selected="true"]`)
+    const tab = pane.tabs.find((item) => item.id === pane.active)
+    if (request.action === 'restore' && (tab?.kind === 'document' || tab?.kind === 'chat')) {
+      // A restored tool mounts in its portal after the new pane slot attaches.
+      const frame = requestAnimationFrame(() => {
+        if (pendingFocus.current !== request) return
+        pendingFocus.current = undefined
+        const editor = region.querySelector<HTMLTextAreaElement>(`[data-tool-slot="${request.tab}"] textarea`)
+        if (!editor) return selected?.focus()
+        editor.setSelectionRange(editor.value.length, editor.value.length)
+        editor.focus()
+      })
+      return () => cancelAnimationFrame(frame)
+    }
+    pendingFocus.current = undefined
+    // Follow the moved menu so Tab reaches the same draft in its new pane.
+    const menu =
+      request.action === 'move' && region.querySelector<HTMLElement>(`[data-tab-actions="${request.tab}"]`)
+    const target = menu || selected || region.querySelector<HTMLElement>('.pane-frame-tools button')
+    target?.focus()
+  }, [layout, project])
+
+  useLayoutEffect(() => {
+    function cancelFocus() {
+      pendingFocus.current = undefined
+    }
     function remember(event: FocusEvent) {
+      cancelFocus()
       const target = event.target
       resume.current =
         target instanceof HTMLElement &&
@@ -734,7 +816,15 @@ export default function PaneFrame({
           : null
     }
     document.addEventListener('focusin', remember)
-    return () => document.removeEventListener('focusin', remember)
+    document.addEventListener('keydown', cancelFocus, true)
+    document.addEventListener('pointerdown', cancelFocus, true)
+    window.addEventListener('blur', cancelFocus)
+    return () => {
+      document.removeEventListener('focusin', remember)
+      document.removeEventListener('keydown', cancelFocus, true)
+      document.removeEventListener('pointerdown', cancelFocus, true)
+      window.removeEventListener('blur', cancelFocus)
+    }
   }, [])
   function paneAt(target: EventTarget | null) {
     if (!(target instanceof Element)) return
@@ -834,7 +924,7 @@ export default function PaneFrame({
         labels={labels}
         project={project}
         panes={panes}
-        dispatch={dispatch}
+        dispatch={perform}
         create={() => setNaming({ type: 'project' })}
       />
       <div className="pane-frame-work" key={project.id} ref={work}>
@@ -842,7 +932,7 @@ export default function PaneFrame({
           node={project.root}
           project={project}
           panes={panes}
-          dispatch={dispatch}
+          dispatch={perform}
           render={render}
           popout={popout}
           rename={(tab) => setNaming({ type: 'rename', tab, project: project.id })}
