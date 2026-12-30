@@ -209,3 +209,53 @@ test('learning uses only opted-in reports, rejects stale writes and remembers ea
   assert.deepEqual((await inspect()).learning, { enabled: true, observations: [] })
   assert.equal((await post('routines', { action: 'inspect' })).result.entries.length, 6)
 })
+
+test('a shared project cannot restore cross-client suggestions after forgetting and restarting', async (t) => {
+  const relay = relayServer('learning-ids')
+  t.after(() => relay.cleanup())
+  const url = await relay.start()
+  const space = 'custom-' + randomUUID()
+  async function post(body, path = 'automations') {
+    const response = await fetch(url + '/api/desks/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: url },
+      body: JSON.stringify({ space, ...body }),
+    })
+    assert.equal(response.status, 200)
+    return (await response.json()).result
+  }
+  const save = async (client, n) => {
+    const id = randomUUID()
+    const entry = {
+      id,
+      title: 'Renewals',
+      inputs: ['Contracts', client, String(n)],
+      output: n + ' signed agreements.',
+    }
+    await post({ action: 'save', revision: 1, entry }, 'routines')
+    await post({ action: 'correct', id, expected: '', correction: 'Use plain language.' })
+    return id
+  }
+  const routine = {
+    name: 'Renewal log',
+    fields: ['Project', 'Customer ID', 'Signed'],
+    instructions: 'Summarize this week.',
+  }
+  await post({ action: 'create', routine }, 'routines')
+  await post({ action: 'learning', enabled: true })
+  const a = await save('G-317', 8)
+  const b = await save('G-318', 12)
+  const inspect = () => post({ action: 'inspect' })
+  assert.equal((await inspect()).suggestion, null)
+  const next = await save('G-317', 10)
+  const { suggestion } = await inspect()
+  assert.deepEqual(suggestion.exampleIds, [next, a])
+  assert.equal(suggestion.preference, 'Use plain language.')
+  await post({ action: 'forget', id: a })
+  await relay.stop()
+  assert.equal(await relay.start(), url)
+  assert.equal((await inspect()).suggestion, null)
+  const last = await save('G-318', 16)
+  assert.deepEqual((await inspect()).suggestion.exampleIds, [last, b])
+  assert.equal((await post({ action: 'inspect' }, 'routines')).entries.length, 4)
+})

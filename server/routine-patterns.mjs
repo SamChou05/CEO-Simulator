@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const identity = /^(?:(?:client|customer|sponsor|project)(?: name)?|(?:business|project) sponsor(?: name)?)$/u
+const identifier =
+  /^(?:(?:client|customer|project|sponsor)(?: account)?|account|(?:business|project) sponsor) ?(?:id|identifier|number|no\.?|code|#|email(?: address)?)$/u
 const unknown =
   /^(?:n\/?a|none|unknown|not provided|not applicable|tbd|client|customer|sponsor|project|same(?: as before)?)$/u
 const compare = /\b(?:(?:previous|prior|last) (?:week|period)|week over week)\b/u
@@ -23,13 +25,20 @@ function identifiesClient(label) {
     .every((part) => identity.test(part))
 }
 
-function clientGroup(inputs, positions) {
+function clientGroup(inputs, positions, idPositions) {
   const names = positions.map((index) => normalize(inputs[index]))
   if (names.some((name) => name.length > 160 || /[\p{Cc}\p{Bidi_Control}]/u.test(name))) return
-  if (!names.some((name) => /[\p{L}\p{N}]/u.test(name) && !unknown.test(name))) return
-  // Preserve component boundaries and punctuation. Similar spellings, or a known
-  // project paired with a missing one, do not establish the same client group.
-  return JSON.stringify(names)
+  if (!names.every((name) => /[\p{L}\p{N}]/u.test(name) && !unknown.test(name))) return
+  const legacy = JSON.stringify(names)
+  if (!idPositions.length) return { group: legacy }
+
+  // IDs can be case sensitive. Only trim incidental outer whitespace.
+  const codes = idPositions.map((index) => inputs[index].trim())
+  for (const code of codes) {
+    if (code.length > 160 || /[\p{Cc}\p{Bidi_Control}]/u.test(code)) return
+    if (!/[\p{L}\p{N}]/u.test(code) || unknown.test(normalize(code))) return
+  }
+  return { group: JSON.stringify([names, codes]), legacy }
 }
 
 function correctionPreference(correction) {
@@ -81,6 +90,11 @@ export function suggestRoutine(version, entries, learning, isDismissed = () => f
   const positions = routine.fields.flatMap((field, index) => (identifiesClient(field) ? [index] : []))
   if (!positions.length) return null
 
+  // An explicit ID narrows a named client/project. Never treat a change
+  // of client as new facts, or infer a routine from an ID alone.
+  const idPositions = routine.fields.flatMap((field, index) =>
+    identifier.test(normalize(field.replace(/[():_-]/gu, ' '))) ? [index] : [],
+  )
   const saved = new Map(
     entries.filter((entry) => entry?.revision === revision).map((entry) => [entry.id, entry]),
   )
@@ -107,12 +121,14 @@ export function suggestRoutine(version, entries, learning, isDismissed = () => f
       continue
     seen.add(entry.id)
 
-    const group = clientGroup(entry.inputs, positions)
-    if (!group) continue
-    const fresh = entry.inputs.filter((_, index) => !positions.includes(index)).map(meaningful)
+    const client = clientGroup(entry.inputs, positions, idPositions)
+    if (!client) continue
+    const fresh = entry.inputs
+      .filter((_, index) => !positions.includes(index) && !idPositions.includes(index))
+      .map(meaningful)
     const output = meaningful(entry.output)
     if (!fresh.some(Boolean) || !output) continue
-    examples.push({ observation, group, fresh: JSON.stringify(fresh), output })
+    examples.push({ observation, ...client, fresh: JSON.stringify(fresh), output })
   }
 
   examples.sort((a, b) => b.observation.createdAt - a.observation.createdAt)
@@ -132,20 +148,23 @@ export function suggestRoutine(version, entries, learning, isDismissed = () => f
       repeated && repeated === correctionPreference(older.observation.correction) ? repeated : ''
     // The caller keeps dismissal keys per routine space. Report and observation
     // IDs do not participate, so newer matching reports do not reset a dismissal.
-    const id = createHash('sha256')
-      .update(
-        JSON.stringify([
-          'routine-pattern:v1',
-          revision,
-          routine.name,
-          routine.instructions,
-          routine.fields,
-          version.fieldIds,
-          newer.group,
-        ]),
-      )
-      .digest('hex')
-    if (isDismissed(id)) continue
+    const key = (group) =>
+      createHash('sha256')
+        .update(
+          JSON.stringify([
+            'routine-pattern:v1',
+            revision,
+            routine.name,
+            routine.instructions,
+            routine.fields,
+            version.fieldIds,
+            group,
+          ]),
+        )
+        .digest('hex')
+    // Preserve project-wide dismissals made before the ID field was recognized.
+    const id = key(newer.group)
+    if (isDismissed(id) || (newer.legacy && isDismissed(key(newer.legacy)))) continue
     return {
       id,
       revision,

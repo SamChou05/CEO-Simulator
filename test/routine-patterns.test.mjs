@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
+import { changeLearning, learningState } from '../server/routine-learning.mjs'
 import { suggestRoutine } from '../server/routine-patterns.mjs'
 import { routineStore } from '../server/routine-store.mjs'
 import { Store } from '../server/store.mjs'
@@ -238,4 +239,99 @@ test('joins the real SQLite inspection shape and ignores duplicate or removed sa
   assert.deepEqual(suggestion(observed).exampleIds, [next.id, saved.id])
   routineStore(store.db, { action: 'remove', space, id: saved.id })
   assert.equal(suggestion(observed), null)
+})
+
+test('matching project names cannot combine saved reports from different client IDs', (t) => {
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  const { db } = store
+  const space = 'custom-' + randomUUID()
+  routineStore(db, {
+    action: 'create',
+    space,
+    routine: {
+      name: 'Monthly report',
+      instructions: 'Provide an update.',
+      fields: ['Project', 'Client ID', 'Visits'],
+    },
+  })
+  const suggest = (dismissed) => {
+    const { versions, entries } = routineStore(db, { action: 'inspect', space })
+    return suggestRoutine(versions[0], entries, learningState(db, space), dismissed)
+  }
+  const save = (client, count) => {
+    const id = randomUUID()
+    routineStore(db, {
+      action: 'save',
+      space,
+      revision: 1,
+      entry: {
+        id,
+        title: 'Monthly review',
+        inputs: ['Annual renewal', client, String(count)],
+        output: client + ' completed ' + count + ' visits.',
+      },
+    })
+    changeLearning(db, space, { action: 'correct', id, expected: '', correction: 'Use plain language.' })
+    return id
+  }
+  changeLearning(db, space, { action: 'learning', enabled: true })
+  const west = save('WEST-17', 12)
+  const east = save('EAST-19', 12)
+  assert.equal(suggest(), null, 'A different client ID is not a new set of figures')
+  const westNext = save('WEST-17', 16)
+  const westPattern = suggest()
+  assert.deepEqual(westPattern.exampleIds, [westNext, west])
+  assert.equal(westPattern.preference, 'Use plain language.')
+  assert.doesNotMatch(JSON.stringify(westPattern), /WEST-17|EAST-19|annual renewal/i)
+  // This exact routine's project-only dismissal key before IDs constrained the match.
+  const legacy = '7e638a7d011a112820576e2da4c327c79aa71e19a0dee344cf2e161f0961dd1d'
+  assert.equal(
+    suggest((id) => id === legacy),
+    null,
+  )
+  const eastNext = save('EAST-19', 20)
+  const eastPattern = suggest()
+  assert.deepEqual(eastPattern.exampleIds, [eastNext, east])
+  assert.notEqual(eastPattern.id, westPattern.id)
+  assert.deepEqual(
+    suggest((id) => id === eastPattern.id),
+    westPattern,
+  )
+  changeLearning(db, space, { action: 'forget', id: west })
+  assert.equal(
+    suggest((id) => id === eastPattern.id),
+    null,
+  )
+  changeLearning(db, space, { action: 'forget', id: east })
+  assert.equal(suggest(), null)
+  assert.equal(routineStore(db, { action: 'inspect', space }).entries.length, 4)
+})
+
+test('identifier values stay exact and missing IDs cannot corroborate a shared name', () => {
+  for (const field of [
+    'Customer number',
+    'Client ID',
+    'clientId',
+    'Client #',
+    'Customer email',
+    'Sponsor code',
+    'Account_ID',
+    'Project ID',
+    'Project (ID)',
+  ]) {
+    const named = { ...version, routine: { ...routine, fields: ['Client', field, 'Visits'] } }
+    const check = (a, b) =>
+      suggestRoutine(
+        named,
+        [
+          { ...first, inputs: ['Studio', a, '12'] },
+          { ...second, inputs: ['Studio', b, '18'] },
+        ],
+        learn(observation(first), observation(second)),
+      )
+    assert.equal(check('A-07', 'a-07'), null, field)
+    assert.equal(check('N/A', 'N/A'), null, field)
+    assert.deepEqual(check('A-07', 'A-07').exampleIds, [second.id, first.id])
+  }
 })
