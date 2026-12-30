@@ -11,7 +11,7 @@ import { correction, fresh, offlineOutput } from './helpers/weekly-report.mjs'
 
 const run = promisify(execFile)
 test(
-  'native WebKit approves a weekly report and finds the review and disabled schedule after restart',
+  'two native WebKit windows competing for one review produce one weekly report that survives restart',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const { root, requests } = await isolated(t, () =>
@@ -67,10 +67,45 @@ test(
         const state = await relay.state()
         return state.signedIn && state.online
       }, 'loopback client')
-      const { stdout } = await run(binary, [origin, space, phase, JSON.stringify(fresh)], { timeout: 70000 })
-      t.diagnostic(stdout.trim())
+      const { stdout } = await run(binary, [origin, space, phase, JSON.stringify(fresh), offlineOutput], {
+        timeout: 70000,
+      }).catch((error) => {
+        if (error.stdout) t.diagnostic(error.stdout.trim())
+        throw error
+      })
+      const lines = stdout.trim().split('\n')
+      const prefix = 'Approvals '
+      t.diagnostic(lines.filter((line) => !line.startsWith(prefix)).join('\n'))
+      return lines
+        .filter((line) => line.startsWith(prefix))
+        .map((line) => JSON.parse(line.slice(prefix.length)))
     }
-    await check('schedule')
+    const approvals = await check('schedule')
+    assert.deepEqual(
+      approvals.map((window) => window.length),
+      [1, 1],
+    )
+    const [[loser], [winner]] = approvals
+    assert.deepEqual([loser.status, winner.status], [409, 200])
+    assert.notEqual(loser.id, winner.id)
+    assert.ok(winner.reviewId)
+    assert.ok(Number.isSafeInteger(winner.dueAt))
+    assert.equal(winner.action, 'schedule')
+    assert.equal(winner.revision, 1)
+    assert.deepEqual(loser, { ...winner, status: 409, id: loser.id })
+    const before = await post('automations', { action: 'inspect' })
+    assert.equal(before.jobs.length, 1)
+    const [job] = before.jobs
+    assert.equal(job.id, winner.id)
+    assert.equal(job.reviewId, winner.reviewId)
+    assert.equal(job.revision, winner.revision)
+    assert.equal(job.status, 'disabled')
+    assert.deepEqual(job.plan.inputs, [])
+    assert.equal(job.runs.length, 1)
+    assert.equal(job.runs[0].status, 'complete')
+    assert.ok(job.runs[0].at >= winner.dueAt)
+    assert.equal(job.runs[0].output, offlineOutput)
+    assert.doesNotMatch(JSON.stringify(before), /EXCLUDED/)
     await relay.stop()
     assert.equal(await relay.start(), origin)
     await check('read')
@@ -80,8 +115,6 @@ test(
     assert.ok(body.routine.instructions.endsWith(correction))
     assert.doesNotMatch(JSON.stringify(requests), /EXCLUDED/)
     const { jobs } = await post('automations', { action: 'inspect' })
-    assert.equal(jobs[0].status, 'disabled')
-    assert.equal(jobs[0].runs.length, 1)
-    assert.equal(jobs[0].runs[0].output, offlineOutput)
+    assert.deepEqual(jobs, before.jobs)
   },
 )
