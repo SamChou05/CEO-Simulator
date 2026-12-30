@@ -1,11 +1,12 @@
 import { useMemo, useSyncExternalStore } from 'react'
+import { holdBackup, retireBackup } from '../backupLock'
 import { protectWork } from '../protectWork'
 import { loadContents, saveContent } from './contents'
 import type { Content } from './model'
 
 type Patch = Partial<Pick<Content, 'text' | 'url' | 'messages'>>
 type Copy = { key: string; content: Content }
-type Pending = Copy & { backupKey?: string; failure: string }
+type Pending = Copy & { backupKey?: string; release?: () => void; failure: string }
 type Snapshot = {
   contents: Record<string, Content>
   ready: boolean
@@ -148,6 +149,8 @@ function createSession(space: string) {
       if (draft.backupKey !== event.key) continue
       // Another window can discard its recovery item while this one still
       // has the draft open. Keep protecting the live editor's current text.
+      draft.release?.()
+      draft.release = undefined
       draft.backupKey = undefined
       draft.key = prefix + crypto.randomUUID()
       backup(draft)
@@ -174,11 +177,15 @@ function createSession(space: string) {
     // A recovery key is immutable. Even a stale discard from another window
     // can only remove the exact draft that window saw.
     if (draft.key === draft.backupKey) return
+    const release = holdBackup(draft.key)
     try {
       localStorage.setItem(draft.key, JSON.stringify(draft.content))
       if (draft.backupKey) remove(draft.backupKey)
+      draft.release?.()
       draft.backupKey = draft.key
+      draft.release = release
     } catch {
+      release?.()
       // Keep the last durable version until its replacement is safe.
     }
   }
@@ -208,6 +215,7 @@ function createSession(space: string) {
         const latest = pending.get(tab)!
         if (latest === submitted) {
           if (latest.backupKey) remove(latest.backupKey)
+          latest.release?.()
           pending.delete(tab)
         } else {
           // Only our own successful write advances a queued edit's base.
@@ -235,7 +243,13 @@ function createSession(space: string) {
       url: patch.url ?? base.url,
       messages: patch.messages ? structuredClone(patch.messages) : base.messages,
     }
-    const draft = { key: prefix + crypto.randomUUID(), content, backupKey: prior?.backupKey, failure: '' }
+    const draft = {
+      key: prefix + crypto.randomUUID(),
+      content,
+      backupKey: prior?.backupKey,
+      release: prior?.release,
+      failure: '',
+    }
     backup(draft)
     pending.set(tab, draft)
     publish()
@@ -254,15 +268,28 @@ function createSession(space: string) {
     void refresh()
   }
 
-  function discard(key: string) {
+  async function discard(key: string) {
     const copy = snapshot.copies.find((item) => item.key === key)
     if (!copy) return
     const tab = copy.content.tab
     const local = pending.get(tab)
     if (local?.key === key) {
-      if (writing.has(tab)) return
-      if (!local.backupKey || remove(local.backupKey)) pending.delete(tab)
-    } else if (remove(key)) {
+      if (writing.has(tab)) return 'The editor is saving this draft. Wait for it to finish.'
+      if (local.backupKey && !remove(local.backupKey)) return recoveryFailure
+      local.release?.()
+      pending.delete(tab)
+    } else {
+      try {
+        const result = await retireBackup({ key, raw: JSON.stringify(copy.content) })
+        if (result === 'open')
+          return 'This draft is open in another window. Discard it there or keep it for recovery.'
+        if (result === 'changed') {
+          void refresh()
+          return 'The local copy changed. Check the latest text before discarding.'
+        }
+      } catch {
+        return 'Could not discard this copy. Try again.'
+      }
       recovery = recovery.filter((item) => item.key !== key)
     }
     publish()

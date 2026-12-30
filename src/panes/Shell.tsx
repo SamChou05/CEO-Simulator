@@ -77,10 +77,18 @@ function Recovery({
   close,
 }: {
   copies: (ReturnType<typeof usePaneContents>['copies'][number] & { title: string })[]
-  discard: (key: string) => void
+  discard: ReturnType<typeof usePaneContents>['discard']
   close: () => void
 }) {
   const box = useRef<HTMLDialogElement>(null)
+  const [problem, report] = useState<{ key: string; message: string }>()
+  const done = useRef<HTMLButtonElement>(null)
+  async function remove(key: string, button: HTMLButtonElement) {
+    const message = await discard(key)
+    report(message ? { key, message } : undefined)
+    if (!message && (document.activeElement === button || document.activeElement === document.body))
+      done.current?.focus()
+  }
   useLayoutEffect(() => {
     const dialog = box.current!
     dialog.showModal()
@@ -101,12 +109,13 @@ function Recovery({
               .filter(Boolean)
               .join('\n\n')}
           />
-          <button className="btn" onClick={() => discard(key)}>
+          {problem?.key === key && <p role="alert">{problem.message}</p>}
+          <button className="btn" onClick={(event) => void remove(key, event.currentTarget)}>
             Discard local copy
           </button>
         </section>
       ))}
-      <button className="btn primary" onClick={close}>
+      <button className="btn primary" ref={done} onClick={close}>
         Done
       </button>
     </dialog>

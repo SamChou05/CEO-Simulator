@@ -10,7 +10,7 @@ import type { ChatConnection } from '../routines/ChatConnection'
 import type { Account, Snapshot } from '../types'
 import { accountProblem } from '../work/loginChange.mjs'
 import type { Action, Job, Plan, ReportDecision, Run, State } from './model'
-import { holdReview, retireReview } from './reviewBackup'
+import { holdBackup, retireBackup } from '../backupLock'
 import './automations.css'
 
 type Props = {
@@ -719,7 +719,7 @@ export default function Automations({
   const [reviewId, setReviewId] = useState<string>(() => crypto.randomUUID())
   const [recoveries, setRecoveries] = useState(() => recoveryCopies(prefix))
   const [backedUp, setBackedUp] = useState(false)
-  useLayoutEffect(() => holdReview(reviewKey), [reviewKey])
+  useLayoutEffect(() => holdBackup(reviewKey), [reviewKey])
 
   useLayoutEffect(() => {
     const box = dialog.current!
@@ -914,7 +914,7 @@ export default function Automations({
       localStorage.setItem(reviewKey, JSON.stringify(draft))
       // Commit the new backup before retiring an inactive source. If cleanup
       // fails, leave both copies available rather than risk losing an edit.
-      void retireReview(copy).catch(() => {})
+      void retireBackup(copy).catch(() => {})
       setReviewId(draft.reviewId)
       approval.current = draft.approval
       // Reconcile the original window's receipt even if the first inspection
@@ -934,7 +934,7 @@ export default function Automations({
 
   async function discardRecovery(copy: Recovery) {
     try {
-      const result = await retireReview(copy)
+      const result = await retireBackup(copy)
       if (result === 'open') {
         setError('This review is open in another window. Close it there before discarding it.')
         return

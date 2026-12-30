@@ -117,11 +117,14 @@ async function fixture(
     assert.deepEqual(requests, [selected])
     assert.equal(await doc(other, 2).inputValue(), revised)
   }
-  async function restart(expected = revised) {
+  async function reopen() {
     await context.close()
     await relay.stop()
     await relay.start()
-    const next = await launch()
+    return launch()
+  }
+  async function restart(expected = revised) {
+    const next = await reopen()
     assert.equal(await doc(next, 2).inputValue(), expected)
     await button(next, 'Ask across panes').click()
     const reopened = review(next)
@@ -148,6 +151,7 @@ async function fixture(
     release: gate.resolve,
     missedEdit,
     expectStale,
+    reopen,
     restart,
   }
 }
@@ -462,4 +466,44 @@ test('a one-sided insertion aligns the other pane with the gap instead of a late
         return first.top >= bounds.top && first.bottom <= bounds.bottom
       }),
   )
+})
+
+test('undo and a missed storage notification cannot strand a competing pane edit after restart', async (t) => {
+  const { page, other, dialog, ask, apply, requests, reopen } = await fixture(t)
+  const pending = '  Unsent revision for Thursday.\nConfirm the venue ☕️  '
+  await other.addInitScript(() => {
+    window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true)
+  })
+  await other.reload()
+  assert.equal(await doc(other, 2).inputValue(), original)
+  await ask.click()
+  await dialog.getByRole('checkbox', { name: /Update Pane 2/ }).check()
+  await apply.click()
+  await dialog.waitFor({ state: 'hidden' })
+  await poll(async () => (await doc(other, 2).inputValue()) === 'Friday launch confirmed.', 'peer update')
+  await missNotifications(page)
+  await button(page, 'Undo changes').click()
+  await poll(async () => (await doc(page, 2).inputValue()) === original, 'undo')
+  await doc(other, 2).fill(pending)
+  await other.getByRole('alert').filter({ hasText: 'Another window changed' }).waitFor()
+  const recovery = (window) => window.getByRole('dialog', { name: 'Pane recovery' })
+  const local = (window) => recovery(window).getByLabel('Local copy')
+  await button(page, 'Recovery (1)').click()
+  assert.equal(await local(page).inputValue(), pending)
+  await button(recovery(page), 'Discard local copy').press('Enter')
+  await recovery(page).getByRole('alert').filter({ hasText: 'open in another window' }).waitFor()
+  assert.equal(await local(page).inputValue(), pending)
+  assert.equal(await doc(other, 2).inputValue(), pending)
+  const next = await reopen()
+  assert.equal(await doc(next, 2).inputValue(), original)
+  assert.equal(await doc(next, 1).inputValue(), 'EXCLUDED other client')
+  await button(next, 'Recovery (1)').click()
+  assert.equal(await local(next).inputValue(), pending)
+  await button(recovery(next), 'Discard local copy').press('Enter')
+  await local(next).waitFor({ state: 'hidden' })
+  assert.ok(await button(recovery(next), 'Done').evaluate((el) => el === document.activeElement))
+  await next.keyboard.press('Enter')
+  await recovery(next).waitFor({ state: 'hidden' })
+  assert.equal(await doc(next, 2).inputValue(), original)
+  assert.equal(requests.length, 1)
 })

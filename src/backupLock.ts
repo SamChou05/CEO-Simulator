@@ -1,6 +1,6 @@
-// A review has one backup per window. Reopening it shares the approval ID,
-// but must never move a live editor's only durable copy out from under it.
-export function holdReview(key: string) {
+// Ask for a shared lock before publishing a draft. Another window can
+// retire an unchanged backup only after the editor has let it go.
+export function holdBackup(key: string) {
   if (!navigator.locks) return
   let release!: () => void
   const lifetime = new Promise<void>((resolve) => {
@@ -10,7 +10,7 @@ export function holdReview(key: string) {
   return release
 }
 
-export async function retireReview({ key, raw }: { key: string; raw: string }) {
+export async function retireBackup({ key, raw }: { key: string; raw: string }) {
   function remove() {
     if (localStorage.getItem(key) !== raw) return 'changed' as const
     localStorage.removeItem(key)

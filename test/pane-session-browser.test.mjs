@@ -359,6 +359,12 @@ test('pane content sessions in offline Chromium', async (t) => {
       await mount(loser, 'coding')
       await otherWindow.evaluate(() => window.session.refresh())
       await otherWindow.waitForFunction((key) => window.session.copies.some((c) => c.key === key), latest.key)
+      const problem = await otherWindow.evaluate((key) => window.session.discard(key), latest.key)
+      assert.match(problem, /open in another window/)
+      assert.ok(await loser.evaluate((key) => localStorage.getItem(key), latest.key))
+      // Also exercise a peer without Web Locks. The storage event fallback
+      // must re-key the draft when the older client removes it.
+      await otherWindow.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
       await otherWindow.evaluate((key) => window.session.discard(key), latest.key)
       await loser.waitForFunction(
         (key) => localStorage.length === 1 && !localStorage.getItem(key),
