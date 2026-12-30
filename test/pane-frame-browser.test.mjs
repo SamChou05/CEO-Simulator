@@ -413,6 +413,57 @@ test('pane frame controls work with the layout reducer in offline Chromium', asy
     })
   }
 
+  for (const interaction of ['keyboard', 'pointer']) {
+    await t.test(
+      `a remote close cannot retarget a pending ${interaction} action to another chat draft`,
+      async (t) => {
+        const page = await fixture(t, browser, assets)
+        await page.setViewportSize({ width: 840, height: 560 })
+        const source = pane(page, 2)
+        await click(pane(page, 1), 'Split right')
+        const message = source.getByRole('textbox', { name: 'Message' })
+        await message.fill('Private agenda')
+        const first = (await active(page)).panes[1].active
+        await click(source, 'Open tab')
+        await click(source.getByRole('group', { name: 'Open tab', exact: true }), 'Chat')
+        await tab(source, 'Chat').nth(1).waitFor()
+        await message.fill('Release notes')
+        const second = (await active(page)).panes[1].active
+        const trigger = button(source, 'Tab actions')
+        const move = button(source, 'Move to pane 1 · Workspace')
+        if (interaction === 'keyboard') {
+          await trigger.press('Enter')
+          await move.focus()
+        } else {
+          await trigger.click()
+          await move.hover()
+          await page.mouse.down()
+        }
+        // A second window closes the selected chat. Its replacement has the
+        // same title and appears in the same pane with the same move options.
+        await page.evaluate((tab) => window.dispatch({ type: 'close', tab }), second)
+        await page.waitForFunction((id) => window.activeLayout().panes[1].active === id, first)
+        await page.waitForFunction(() => document.querySelector('textarea')?.value === 'Private agenda')
+        if (interaction === 'keyboard') await page.keyboard.press('Enter')
+        else await page.mouse.up()
+        assert.deepEqual(
+          (await commands(page)).filter((command) => command.type === 'move'),
+          [],
+        )
+        assert.equal((await active(page)).panes[1].active, first)
+        assert.equal(await message.inputValue(), 'Private agenda')
+        if (interaction === 'keyboard') {
+          assert.ok(await trigger.evaluate((el) => el === document.activeElement))
+          await page.keyboard.press('Escape')
+        }
+        await button(page, 'Restore Chat').press('Enter')
+        await message.and(page.locator(':focus-visible')).waitFor()
+        assert.equal(await message.inputValue(), 'Release notes')
+        assert.equal((await active(page)).panes[1].active, second)
+      },
+    )
+  }
+
   await t.test('keyboard splits focus the new chat and keep its draft through a nested move', async (t) => {
     const page = await fixture(t, browser, assets)
     await page.setViewportSize({ width: 840, height: 560 })
@@ -487,6 +538,7 @@ test('pane frame controls work with the layout reducer in offline Chromium', asy
         window.delaySave = true
       })
       const source = pane(page, 2)
+      await tab(source, 'Document').and(page.locator('[aria-selected="true"]')).waitFor()
       await button(source, 'Tab actions').press('Enter')
       await button(source, 'Move to pane 1 · Workspace').press('Enter')
       const trigger = button(source, 'Tab actions')

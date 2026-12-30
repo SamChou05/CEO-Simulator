@@ -198,13 +198,20 @@ function ActionMenu({
   actions: PaneAction[]
   tab?: string
 }) {
-  const [open, setOpen] = useState(false)
+  const [opened, setOpened] = useState<{ tab?: string }>()
   const trigger = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (!open) return
+    if (!opened) return
     const menu = list.current!
     const anchor = trigger.current!
+    // Another window may close or switch tabs while a move is focused or
+    // pressed. Never carry that action over to the replacement tab.
+    if (opened.tab !== tab) {
+      setOpened(undefined)
+      if (menu.contains(document.activeElement)) anchor.focus({ preventScroll: true })
+      return
+    }
     function place() {
       const { right, bottom, top } = anchor.getBoundingClientRect()
       const above = top - menu.offsetHeight - 4
@@ -216,19 +223,19 @@ function ActionMenu({
     place()
     window.addEventListener('resize', place)
     return () => window.removeEventListener('resize', place)
-  }, [open, actions])
+  }, [opened, tab, actions])
   function close() {
-    setOpen(false)
+    setOpened(undefined)
     trigger.current?.focus()
   }
   return (
     <div
       className="pane-action-menu"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpened(undefined)
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && open) {
+        if (event.key === 'Escape' && opened) {
           event.stopPropagation()
           close()
         }
@@ -240,12 +247,12 @@ function ActionMenu({
         type="button"
         aria-label={label}
         title={label}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        aria-expanded={!!opened}
+        onClick={() => setOpened(opened ? undefined : { tab })}
       >
         {icon}
       </button>
-      {open && (
+      {opened && (
         <div ref={list} className="pane-action-list" role="group" aria-label={label}>
           {actions.map(({ label, run }) => (
             <button
