@@ -20,7 +20,7 @@ function csv(name, deadline, columns = headers) {
   return { name, mimeType: 'text/csv', buffer: Buffer.from([columns.join(','), ...lines].join('\r\n')) }
 }
 
-async function fixture(t) {
+async function fixture(t, viewport = { width: 1152, height: 720 }) {
   const relay = relayServer('linked-remap', { built: true })
   let context
   const errors = []
@@ -31,7 +31,7 @@ async function fixture(t) {
   const url = await relay.start()
   async function launch() {
     context = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
-      viewport: { width: 1152, height: 720 },
+      viewport,
       env: relay.env,
     })
     context.setDefaultTimeout(6000)
@@ -130,4 +130,75 @@ test('a different filename with identical headers starts with fresh matches', as
   const { retry, create } = await fixture(t)
   assert.deepEqual(await retry(csv('École.csv', '2028-03-15')), ['title', '', 'date', '', 'body'])
   assert.ok(await create.isEnabled())
+})
+
+test('cancelling the CSV chooser keeps the retry open after a malformed file or a rejected save', async (t) => {
+  const { page, create, preview, restart } = await fixture(t, { width: 840, height: 560 })
+  const panel = page.getByRole('dialog', { name: 'Import a plan' })
+  const focused = (target) => target.evaluate((el) => el === document.activeElement)
+  async function tabTo(target) {
+    for (let i = 0; i < 20; i++) {
+      if (await focused(target)) return
+      await page.keyboard.press('Tab')
+    }
+    assert.fail('Keyboard could not reach ' + target)
+  }
+  // Intercept the native file dialog in headless Chromium. Dismissal fires
+  // a bubbling cancel on the file input, not an Escape on the import dialog.
+  page.on('filechooser', () => {})
+  async function choose(file) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')])
+    if (file) return chooser.setFiles(file)
+    await chooser.element().dispatchEvent('cancel', { bubbles: true, cancelable: false })
+  }
+  await tabTo(button(panel, 'Choose different files'))
+  await choose({
+    name: filename,
+    mimeType: 'text/csv',
+    buffer: Buffer.from('Name,Deliverable\nNina,"Broken'),
+  })
+  const error = panel.getByRole('alert')
+  await error.filter({ hasText: /Close the quoted CSV field/ }).waitFor()
+  await choose()
+  assert.ok(await focused(button(panel, 'Choose plan files')))
+  assert.match(await error.innerText(), /Close the quoted CSV field/)
+  assert.ok(await create.isDisabled())
+  await choose(csv(filename, '2028-03-15'))
+  await preview.waitFor()
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add
+    IDBObjectStore.prototype.add = function (...args) {
+      if (this.transaction.db.name === 'relay-linked' && this.name === 'projects') {
+        IDBObjectStore.prototype.add = add
+        throw new DOMException('Full', 'QuotaExceededError')
+      }
+      return add.apply(this, args)
+    }
+  })
+  await tabTo(create)
+  await page.keyboard.press('Enter')
+  await error.filter({ hasText: /Your preview is still here/ }).waitFor()
+  assert.ok(await focused(create))
+  const rows = await preview.locator('li').allInnerTexts()
+  await tabTo(button(panel, 'Choose different files'))
+  await choose()
+  assert.ok(await focused(button(panel, 'Choose different files')))
+  assert.match(await error.innerText(), /Your preview is still here/)
+  assert.deepEqual(await preview.locator('li').allInnerTexts(), rows)
+  await choose(csv(filename, '2028-03-16'))
+  await preview.getByText('2028-03-16', { exact: true }).waitFor()
+  await tabTo(create)
+  await page.keyboard.press('Enter')
+  await button(page, 'Open Valider entrée').waitFor()
+  const reopened = await restart()
+  const projects = reopened.getByRole('combobox', { name: 'Open linked workspace' })
+  await projects.waitFor()
+  assert.deepEqual(await projects.locator('option:enabled').allInnerTexts(), ['Printemps'])
+  await projects.selectOption({ label: 'Printemps' })
+  await button(reopened, 'Open Valider entrée').waitFor()
+  assert.deepEqual(await reopened.locator('.lk-item time').allInnerTexts(), [
+    '2028-02-29',
+    '2028-03-16',
+    'No date',
+  ])
 })

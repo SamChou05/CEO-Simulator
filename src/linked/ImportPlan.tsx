@@ -413,6 +413,8 @@ export default function ImportPlan({ close, create }: Props) {
       }}
       onClick={(event) => event.stopPropagation()}
       onCancel={(event) => {
+        // Dismissing the file picker also bubbles a cancel event through this dialog.
+        if (event.target !== event.currentTarget) return
         event.preventDefault()
         cancel()
       }}
