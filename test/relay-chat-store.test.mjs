@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+
+const { outputFiles } = await build({
+  entryPoints: [fileURLToPath(new URL('../src/routines/chatStore.ts', import.meta.url))],
+  bundle: true,
+  format: 'iife',
+  globalName: 'chatStore',
+  write: false,
+})
+
+async function launch(t, start) {
+  try {
+    return await start()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    t.skip('Install Playwright Chromium for Relay chat storage checks')
+  }
+}
+
+async function prepare(context) {
+  await context.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
+  await context.addInitScript({ content: outputFiles[0].text + '\nglobalThis.chatStore = chatStore' })
+  return context
+}
+
+async function browserContext(t) {
+  const browser = await launch(t, () => chromium.launch())
+  if (!browser) return
+  t.after(() => browser.close())
+  return prepare(await browser.newContext({ offline: true }))
+}
+
+async function chatPage(context) {
+  const page = await context.newPage()
+  await page.goto('https://relay.invalid/')
+  return page
+}
+
+const answer = { text: 'A local reply', kind: 'answer', name: '', fields: [], instructions: '' }
+const exchange = { prompt: 'Keep this exchange', reply: answer }
+const chat = (extra = {}) => ({ id: randomUUID(), updated: 1, draft: '', turns: [exchange], ...extra })
+const write = (page, next, expected) =>
+  page.evaluate(({ next, expected }) => chatStore.writeChat(next, expected), { next, expected })
+const remove = (page, expected) => page.evaluate((chat) => chatStore.deleteChat(chat), expected)
+const list = (page) => page.evaluate(() => chatStore.listChats())
+
+test('keeps complete conversations and exact draft text across a browser restart', async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), 'relay-chat-store-'))
+  t.after(() => rm(profile, { recursive: true, force: true }))
+  const open = () => chromium.launchPersistentContext(profile, { offline: true })
+  let context = await launch(t, open)
+  if (!context) return
+  const ending = ' \t\n🧪e\u0301 '
+  const atLimit = (length) => 'x'.repeat(length - ending.length) + ending
+  const turns = Array.from({ length: 24 }, (_, index) => ({ ...exchange, prompt: `Prior message ${index}` }))
+  turns.push(
+    { prompt: atLimit(4000), reply: { ...answer, text: atLimit(8000) } },
+    {
+      prompt: 'Create a routine',
+      reply: {
+        ...answer,
+        kind: 'routine',
+        name: 'R'.repeat(48),
+        fields: ['L'.repeat(60), 'Goal', 'Audience', 'Sources', 'Tone', 'Deadline'],
+        instructions: atLimit(2000),
+      },
+    },
+    {
+      prompt: 'Build an app',
+      reply: { ...answer, kind: 'app', name: 'A'.repeat(48), instructions: atLimit(2400) },
+    },
+    { prompt: 'Work on my repository', reply: { ...answer, kind: 'coding' } },
+  )
+  const prior = Array.from({ length: 12 }, (_, index) => chat({ updated: index, turns: [] }))
+  const latest = chat({ updated: 20, draft: atLimit(4000), turns })
+  try {
+    await prepare(context)
+    const page = await chatPage(context)
+    assert.deepEqual(
+      await Promise.all([...prior, latest].map((item) => write(page, item))),
+      Array(13).fill(true),
+    )
+    await context.close()
+    context = await open()
+    await prepare(context)
+    const reopened = await chatPage(context)
+    assert.deepEqual(await list(reopened), [latest, ...prior.toReversed()])
+  } finally {
+    await context.close()
+  }
+})
+
+test('compares the complete chat revision and resolves competing edits or deletes across tabs', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const [first, second] = await Promise.all([chatPage(context), chatPage(context)])
+  const initial = chat()
+  const other = chat()
+  const a = { ...initial, updated: 2, draft: 'First tab' }
+  const b = { ...initial, updated: 2, draft: 'Second tab' }
+  assert.deepEqual(await Promise.all([write(first, initial), write(second, other)]), [true, true])
+  assert.equal(await write(second, a), false)
+  assert.equal(await write(second, { ...a, id: other.id }, initial), false)
+  assert.equal(await write(second, initial, initial), false)
+  assert.equal(await write(second, { ...initial, updated: 0 }, initial), false)
+  assert.equal(await write(second, a, { ...initial, turns: [] }), false)
+  assert.equal(await remove(first, { ...initial, draft: 'Different draft' }), false)
+
+  // Object property order can differ when a caller rebuilds the same revision.
+  const same = { turns: initial.turns, draft: initial.draft, updated: initial.updated, id: initial.id }
+  const winners = await Promise.all([write(first, a, initial), write(second, b, same)])
+  assert.equal(winners.filter(Boolean).length, 1)
+  const [winner, loser] = winners[0] ? [a, b] : [b, a]
+  assert.deepEqual(await list(second), [winner, other])
+  assert.equal(await remove(second, loser), false)
+  assert.equal(await remove(second, initial), false)
+  const nestedMismatch = { ...winner, turns: [{ ...exchange, reply: { ...answer, text: 'Changed reply' } }] }
+  assert.equal(await remove(second, nestedMismatch), false)
+
+  const newest = { ...winner, updated: 3, draft: 'New edit' }
+  const race = await Promise.all([write(first, newest, winner), remove(second, winner)])
+  assert.equal(race.filter(Boolean).length, 1)
+  if (race[0]) {
+    assert.deepEqual(await list(second), [newest, other])
+    assert.equal(await remove(second, newest), true)
+  }
+  assert.deepEqual(await list(first), [other])
+  assert.equal(await write(second, newest, winner), false)
+  assert.equal(await remove(second, winner), false)
+})
+
+test('rejects malformed chats and reports storage failures without changing prior data', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await chatPage(context)
+  const base = chat()
+  const replyWith = (partial) => ({ ...base, turns: [{ ...exchange, reply: { ...answer, ...partial } }] })
+  const routine = { kind: 'routine', name: 'Routine', fields: ['One', 'Two'], instructions: 'Write a memo.' }
+  for (const malformed of [
+    { ...base, id: '11111111-1111-1111-8111-111111111111' },
+    { ...base, updated: Number.MAX_SAFE_INTEGER + 1 },
+    { ...base, extra: true },
+    { ...base, draft: 'x'.repeat(4001) },
+    { ...base, draft: '\ud800' },
+    { ...base, turns: Array(1) },
+    { ...base, turns: [{ ...exchange, prompt: ' ' }] },
+    { ...base, turns: [{ ...exchange, prompt: 'x'.repeat(4001) }] },
+    replyWith({ text: '' }),
+    replyWith({ text: 'x'.repeat(8001) }),
+    replyWith({ instructions: 'Unexpected instruction' }),
+    replyWith({ kind: 'coding', name: 'Unexpected name' }),
+    replyWith({ kind: 'app', name: 'App', fields: ['Unexpected field'], instructions: 'Build a tool.' }),
+    replyWith({ kind: 'app', name: 'App', instructions: 'x'.repeat(2401) }),
+    replyWith({ ...routine, instructions: 'x'.repeat(2001) }),
+    replyWith({ ...routine, name: 'x'.repeat(49) }),
+    replyWith({ ...routine, name: 'New\nLine' }),
+    replyWith({ ...routine, fields: [] }),
+    replyWith({ ...routine, fields: ['x'.repeat(61)] }),
+    replyWith({ ...routine, fields: ['One', ' ONE '] }),
+    replyWith({ ...routine, fields: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] }),
+  ])
+    await assert.rejects(write(page, malformed), /Invalid Relay chat/)
+  assert.deepEqual(await list(page), [])
+  assert.equal(await write(page, base), true)
+  await assert.rejects(write(page, { ...base, updated: 2 }, { ...base, draft: '\0' }), /Invalid Relay chat/)
+  await assert.rejects(remove(page, { ...base, draft: '\0' }), /Invalid Relay chat/)
+
+  await assert.rejects(
+    page.evaluate(async (value) => {
+      const original = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (...args) {
+        const request = original.apply(this, args)
+        request.addEventListener('success', () => this.transaction.abort())
+        return request
+      }
+      try {
+        await chatStore.writeChat({ ...value, updated: 2 }, value)
+      } finally {
+        IDBObjectStore.prototype.put = original
+      }
+    }, base),
+    /Relay chat storage was interrupted|AbortError/,
+  )
+  assert.deepEqual(await list(page), [base])
+
+  const corrupt = chat()
+  await page.evaluate(
+    (row) =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open('relay-chat', 1)
+        request.onerror = () => reject(request.error)
+        request.onsuccess = () => {
+          const db = request.result
+          const tx = db.transaction('chats', 'readwrite')
+          tx.onabort = () => {
+            db.close()
+            reject(tx.error)
+          }
+          tx.oncomplete = () => {
+            db.close()
+            resolve()
+          }
+          tx.objectStore('chats').put({ ...row, draft: false })
+        }
+      }),
+    corrupt,
+  )
+  await assert.rejects(list(page), /saved Relay chat could not be read/)
+  await assert.rejects(write(page, corrupt), /saved Relay chat could not be read/)
+  await assert.rejects(remove(page, corrupt), /saved Relay chat could not be read/)
+  await page.evaluate(() =>
+    Object.defineProperty(window, 'indexedDB', {
+      get: () => {
+        throw new DOMException('Storage denied', 'SecurityError')
+      },
+    }),
+  )
+  await assert.rejects(list(page), /Storage denied/)
+  await assert.rejects(write(page, chat()), /Storage denied/)
+  await assert.rejects(remove(page, base), /Storage denied/)
+})
