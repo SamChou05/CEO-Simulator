@@ -16,6 +16,7 @@ import type { Frontend, Node, Control } from './protocol'
 import FieldDrafts, { type Fill } from './FieldDrafts'
 import AppSessions, { type Recovered } from './AppSessions'
 import { sessionRecorder } from './sessionHistory'
+import { SessionReview, type ReviewFrame } from './SessionReview'
 import { fieldRecorder } from './fieldHistory'
 import { acceptsDraftField, draftControls } from './draftFields'
 
@@ -136,6 +137,7 @@ export default function Canvas(props: Props) {
             app={copy.prior?.app ?? app}
             earlier={copy.prior?.stamp ?? earlier}
             checkpoint={copy.session.checkpoint}
+            reviewed={copy.session.reviewed}
           />
         </div>
       )}
@@ -149,14 +151,16 @@ function LiveCanvas({
   ready,
   earlier,
   checkpoint,
+  reviewed,
   hidden,
-}: Props & { checkpoint?: string; hidden: boolean }) {
+}: Props & { checkpoint?: string; reviewed?: boolean; hidden: boolean }) {
   const mount = useRef<HTMLDivElement>(null)
   const [root, attach] = useState<ShadowRoot>()
   const [tree, show] = useState<Node[]>([])
   const [drafts, setDrafts] = useState<Drafts>({})
   const [notice, inform] = useState('')
   const [limitation, explain] = useState('')
+  const [manual, offer] = useState<ReviewFrame>()
   const [failure, fail] = useState('')
   const [review, ask] = useState<PermissionReview>()
   const [waiting, wait] = useState(false)
@@ -190,10 +194,14 @@ function LiveCanvas({
     fail('')
     ready(undefined)
     explain('')
+    offer(undefined)
     const session = startSession(initial, checkpoint)
     const capture = sessionRecorder(space, initial, checkpoint)
-    let receivedData = false
-    const recorder = fieldRecorder(space, initial.name)
+    // Manual copies stay private after recovery. An approved action may
+    // affect any later state, even when the next click invokes no API.
+    let receivedData = !!reviewed
+    let revision = 0
+    const recorder = fieldRecorder(space, initial.name, receivedData)
     let latestTree: Node[] = []
     const job = new AbortController()
     const signal = job.signal
@@ -202,6 +210,7 @@ function LiveCanvas({
       stopped = false
     async function dispatch(event: Control | null, trigger?: HTMLButtonElement) {
       if (signal.aborted || stopped) return
+      const ticket = ++revision
       let frame = await session.send(event)
       if (signal.aborted) return
       if (!event && checkpoint !== undefined && frame.checkpoint !== checkpoint)
@@ -255,9 +264,7 @@ function LiveCanvas({
             // Later handlers can copy transformed result data into state. Even
             // after an error, stop recording this worker before delivering it.
             receivedData = true
-            explain(
-              'Session saving paused to keep action results private. Copy new work before leaving. Field drafts still work.',
-            )
+            recorder.pause()
             result = await perform(target, signal)
           } else result = denied('Permission denied.')
           pending = false
@@ -268,6 +275,28 @@ function LiveCanvas({
         frame = await session.send({ type: 'result', value: { id: op.id, ...result } })
       }
       if (!signal.aborted) {
+        if (receivedData) {
+          if (frame.checkpoint) {
+            explain('')
+            offer({
+              checkpoint: frame.checkpoint,
+              current: () =>
+                ticket === revision &&
+                !stopped &&
+                !pending &&
+                !queued &&
+                !signal.aborted &&
+                !document.hidden &&
+                host.isConnected &&
+                host.getClientRects().length > 0,
+            })
+          } else {
+            offer(undefined)
+            explain(
+              'Session saving paused. This app cannot provide a complete copy. Copy important work before leaving.',
+            )
+          }
+        }
         latestTree = frame.tree
         show(frame.tree)
         ready(currentApp.current)
@@ -276,12 +305,13 @@ function LiveCanvas({
     function stop(e: unknown) {
       if (signal.aborted) return
       stopped = true
+      offer(undefined)
       session.close()
       ready(undefined)
       fail(e instanceof Error ? e.message : 'Could not render the workspace.')
     }
     let chain = dispatch(null).catch(stop)
-    restore.current = async (items) => {
+    restore.current = async (items, privateDraft) => {
       if (
         pending ||
         stopped ||
@@ -308,6 +338,10 @@ function LiveCanvas({
             !acceptsDraftField(field, fresh)
           )
             continue
+          if (privateDraft && !receivedData) {
+            receivedData = true
+            recorder.pause()
+          }
           await dispatch({ type: 'onChange', id: target.id, value: field.value, checked: field.checked })
           const result = draftControls(latestTree).find((c) => c.id === target.id && c.key === target.key)
           if (
@@ -371,7 +405,7 @@ function LiveCanvas({
       job.abort()
       session.close()
     }
-  }, [initial, ready, space, checkpoint])
+  }, [initial, ready, space, checkpoint, reviewed])
   return (
     <>
       {(tree.length > 0 || failure) && (
@@ -379,6 +413,14 @@ function LiveCanvas({
           space={space}
           controls={controls}
           fill={earlier || waiting || failure ? undefined : restore.current}
+        />
+      )}
+      {manual && !hidden && !waiting && (
+        <SessionReview
+          frame={manual}
+          space={space}
+          app={initial}
+          workspace={context.spaceName ?? context.project?.name ?? space}
         />
       )}
       {limitation && <small className="session-limit">{limitation}</small>}

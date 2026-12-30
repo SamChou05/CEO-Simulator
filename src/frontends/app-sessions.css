@@ -40,3 +40,55 @@
   display: block;
   margin-top: 6px;
 }
+.session-manual {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--secondary);
+  border-bottom: 1px solid var(--line);
+}
+.front-surface .session-manual span[role] {
+  padding: 0;
+}
+.session-review h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.session-review h3 {
+  font-size: 14px;
+  margin: 16px 0 6px;
+}
+.session-manual summary,
+.session-review summary {
+  cursor: pointer;
+  color: var(--active);
+}
+.session-manual code,
+.session-review code {
+  display: block;
+  font-size: 12px;
+  white-space: pre-wrap;
+  max-height: 20dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.session-review p[role='alert'] {
+  color: light-dark(#a52e27, #fdaba3);
+}
+
+.session-review p {
+  margin: 8px 0;
+}
+.session-review footer {
+  justify-content: flex-end;
+}
+@media (max-width: 480px) {
+  .session-review footer small {
+    flex-basis: 100%;
+  }
+}

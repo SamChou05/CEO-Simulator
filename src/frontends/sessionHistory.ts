@@ -23,7 +23,12 @@ function refresh(space: string, item?: AppSession) {
 
 export function sameSession(a: AppSession, b: AppSession) {
   return (
-    a.id === b.id && a.updated === b.updated && a.signature === b.signature && a.checkpoint === b.checkpoint
+    a.id === b.id &&
+    a.updated === b.updated &&
+    a.signature === b.signature &&
+    a.checkpoint === b.checkpoint &&
+    a.reviewed === b.reviewed &&
+    a.app === b.app
   )
 }
 
@@ -108,6 +113,31 @@ function warn(event: BeforeUnloadEvent) {
 function updateWarning() {
   if (pending || [...temporary.values()].some((v) => v.size)) window.addEventListener('beforeunload', warn)
   else window.removeEventListener('beforeunload', warn)
+}
+
+// A reviewed copy is a one-time consent for this data only. Never reuse
+// the automatic recorder's ID, retry silently, or report a memory copy as saved.
+export async function saveReviewedSession(space: string, app: Frontend, checkpoint: string) {
+  pending++
+  updateWarning()
+  try {
+    const item: AppSession = {
+      id: crypto.randomUUID(),
+      signature: JSON.stringify(app),
+      app: app.name,
+      reviewed: true,
+      checkpoint,
+      updated: Date.now(),
+    }
+    if (!(await putSession(space, item))) return false
+    refresh(space, item)
+    return true
+  } catch {
+    return false
+  } finally {
+    pending--
+    updateWarning()
+  }
 }
 
 export function sessionRecorder(space: string, app: Frontend, seed?: string) {

@@ -6,6 +6,7 @@ export type AppDraft = {
   preview: boolean
   updated: number
   fields: DraftField[]
+  reviewed?: true
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -45,6 +46,7 @@ function validatedDraft(input: unknown): AppDraft | undefined {
     typeof preview !== 'boolean' ||
     preview !== (stamp === 0) ||
     !timestamp(updated) ||
+    (Object.hasOwn(input, 'reviewed') && input.reviewed !== true) ||
     !Array.isArray(fields)
   )
     return
@@ -63,7 +65,15 @@ function validatedDraft(input: unknown): AppDraft | undefined {
       return
     savedFields.push({ key, label, kind, value, ...(checked === undefined ? {} : { checked }) })
   }
-  return { id, app, stamp, preview, updated, fields: savedFields }
+  return {
+    id,
+    app,
+    stamp,
+    preview,
+    updated,
+    fields: savedFields,
+    ...(input.reviewed === true ? { reviewed: true as const } : {}),
+  }
 }
 
 function readDraft(raw: string | null) {
@@ -75,13 +85,24 @@ function readDraft(raw: string | null) {
   }
 }
 
+// Older builds only read prefix + uuid. They must never treat a reviewed
+// entry as an ordinary field draft that can enable automatic session saving.
+function storageKey(prefix: string, draft: AppDraft) {
+  return prefix + (draft.reviewed ? 'reviewed:' : '') + draft.id
+}
+
 export function writeDraft(space: string, draft: AppDraft): boolean {
   const prefix = draftPrefix(space)
   if (!prefix) return false
   try {
     const saved = validatedDraft(draft)
     if (!saved) return false
-    localStorage.setItem(prefix + saved.id, JSON.stringify(saved))
+    if (
+      localStorage.getItem(prefix + 'reviewed:' + saved.id) !== null ||
+      (saved.reviewed && localStorage.getItem(prefix + saved.id) !== null)
+    )
+      return false
+    localStorage.setItem(storageKey(prefix, saved), JSON.stringify(saved))
     return true
   } catch {
     // A failed setItem leaves the prior value at this key intact.
@@ -93,8 +114,10 @@ export function getDraft(space: string, id: string): AppDraft | undefined {
   const prefix = draftPrefix(space)
   if (!prefix || typeof id !== 'string' || !uuid.test(id)) return
   try {
-    const saved = readDraft(localStorage.getItem(prefix + id))
-    if (saved?.id === id) return saved
+    for (const key of [prefix + id, prefix + 'reviewed:' + id]) {
+      const saved = readDraft(localStorage.getItem(key))
+      if (saved && saved.id === id && storageKey(prefix, saved) === key) return saved
+    }
   } catch {
     // Storage can be unavailable even when reading a single draft.
   }
@@ -111,7 +134,7 @@ export function listDrafts(space: string): AppDraft[] {
       const key = storage.key(i)
       if (!key?.startsWith(prefix)) continue
       const saved = readDraft(storage.getItem(key))
-      if (saved && key === prefix + saved.id) drafts.set(saved.id, saved)
+      if (saved && key === storageKey(prefix, saved)) drafts.set(saved.id, saved)
     }
   } catch {
     // Browser storage can be unavailable. Keep any drafts already read.
@@ -125,7 +148,7 @@ export function deleteDraft(space: string, draft: AppDraft): boolean {
   try {
     const expected = validatedDraft(draft)
     if (!expected) return false
-    const key = prefix + expected.id
+    const key = storageKey(prefix, expected)
     const revision = JSON.stringify(expected)
     const storage = localStorage
     const raw = storage.getItem(key)

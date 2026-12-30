@@ -318,3 +318,118 @@ test('Coding shares the installed app but isolates sessions between two projects
   assert.deepEqual(calls, [])
   assert.deepEqual(errors, [])
 })
+
+test('typing into an action-filled input never autosaves the result through field drafts, even after a reviewed transfer', async (t) => {
+  const { page, click, canvas, preview, calls, errors } = await setup(t)
+  await click('Switch workspace')
+  await click('Operations')
+  await click('Build with Codex')
+  await click('Full workspace')
+  await click('Frontend code')
+  await page.getByLabel('API definitions').fill(JSON.stringify([api]))
+  await preview(`function Workspace({call,result}){
+    const [note,write]=React.useState('')
+    return <main>
+      <label>Memo<input value={note} onChange={e=>write(e.target.value)}/></label>
+      <button onClick={()=>call('count')}>Count</button>
+      {result?.ok && <button onClick={()=>write('Internal ticket '+(50+result.data.n))}>Fill memo</button>}
+      <button onClick={()=>write(note+'!')}>Append</button>
+      <p>{note}</p>
+    </main>
+  }`)
+  await click('Keep frontend')
+  await click('Count', canvas)
+  await click('Allow once')
+  await click('Fill memo', canvas)
+  await canvas.getByText('Internal ticket 51', { exact: true }).waitFor()
+  const memo = canvas.getByLabel('Memo')
+  await memo.press('End')
+  await memo.pressSequentially('x')
+  await canvas.getByText('Internal ticket 51x', { exact: true }).waitFor()
+  const stored = () =>
+    page.evaluate(() => Object.values(localStorage).filter((value) => value.includes('Internal ticket 51')))
+  assert.deepEqual(await stored(), [])
+  const drafts = page.getByRole('button', { name: /Field drafts/ })
+  await drafts.click()
+  const box = page.getByRole('dialog', { name: 'Field drafts' })
+  await box.getByText('Internal ticket 51x', { exact: true }).waitFor()
+  await box.getByText('Review and save all fields').click()
+  assert.deepEqual(await stored(), [])
+  await click('Save field copy', box)
+  await box.getByText(/Field copy saved/).waitFor()
+  const kept = await stored()
+  assert.equal(kept.length, 1)
+  assert.equal(JSON.parse(kept[0]).reviewed, true)
+  await click('Close field drafts', box)
+  await memo.fill('Internal ticket 51 confidential')
+  await canvas.getByText('Internal ticket 51 confidential').waitFor()
+  assert.deepEqual(await stored(), kept)
+  await page.reload()
+  await memo.waitFor()
+  await drafts.click()
+  await click('Restore fields', box)
+  await box.waitFor({ state: 'hidden' })
+  await canvas.getByText('Internal ticket 51x', { exact: true }).waitFor()
+  await click('Append', canvas)
+  await canvas.getByText('Internal ticket 51x!', { exact: true }).waitFor()
+  await memo.press('End')
+  await memo.pressSequentially('z')
+  await canvas.getByText('Internal ticket 51x!z', { exact: true }).waitFor()
+  await click('Review session')
+  const review = page.getByRole('dialog', { name: 'Review session' })
+  assert.deepEqual(JSON.parse(await review.locator('pre').innerText()), ['Internal ticket 51x!z'])
+  await click('Cancel', review)
+  assert.deepEqual(await stored(), kept)
+  assert.equal(await page.getByRole('button', { name: /App sessions/ }).count(), 0)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(errors, [])
+})
+
+test('a pending action cannot expose a session for review and switching the design closes the review without saving', async (t) => {
+  const { page, click, canvas, calls, errors } = await board(t)
+  const other = await page.context().newPage()
+  await other.goto(page.url())
+  const useBuiltIn = other.getByRole('button', { name: 'Use built-in view' })
+  await useBuiltIn.waitFor()
+  await page.bringToFront()
+  let complete
+  const pending = new Promise((resolve) => {
+    complete = resolve
+  })
+  await page.route('**/api/component-api', async (route) => {
+    await pending
+    return route.continue()
+  })
+  await click('Count', canvas)
+  const started = page.waitForRequest('**/api/component-api')
+  await click('Allow once')
+  await started
+  try {
+    assert.equal(await page.getByRole('button', { name: 'Review session', exact: true }).count(), 0)
+  } finally {
+    complete()
+  }
+  await click('Use answer', canvas)
+  await canvas.getByText('Derived 41').waitFor()
+  await click('Review session')
+  const review = page.getByRole('dialog', { name: 'Review session' })
+  await review.waitFor()
+  assert.ok(
+    await review.getByRole('button', { name: 'Cancel' }).evaluate((b) => document.activeElement === b),
+  )
+  await review.getByRole('button', { name: 'Save local copy' }).evaluate((b) => b.click())
+  assert.ok(await review.isVisible())
+  await useBuiltIn.click()
+  await review.waitFor({ state: 'hidden' })
+  await canvas.waitFor({ state: 'detached' })
+  const otherSessions = other.getByRole('button', { name: /App sessions/ })
+  await click('Build with Codex', other)
+  await click('Full workspace', other)
+  await click('Use saved frontend', other)
+  await otherSessions.click()
+  const history = other.getByRole('dialog', { name: 'App sessions' })
+  assert.equal(await history.locator('option').count(), 1)
+  assert.equal(await history.locator('pre').innerText(), '• Task 1')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(errors, [])
+})

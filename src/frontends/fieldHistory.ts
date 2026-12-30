@@ -18,7 +18,17 @@ export function onlyInMemory(space: string, id: string) {
   return !!temporary.get(space)?.has(id)
 }
 
+function warnBeforeLeaving(event: BeforeUnloadEvent) {
+  event.preventDefault()
+  event.returnValue = true
+}
+
 function refresh(space: string, draft?: AppDraft) {
+  // Tab-only field drafts outlive their renderer, including while working
+  // in another project. Keep the warning until every such copy is resolved.
+  if ([...temporary.values()].some((drafts) => drafts.size))
+    window.addEventListener('beforeunload', warnBeforeLeaving)
+  else window.removeEventListener('beforeunload', warnBeforeLeaving)
   changes.dispatchEvent(new CustomEvent(space, { detail: draft }))
 }
 
@@ -59,9 +69,21 @@ export function removeDraft(space: string, draft: AppDraft) {
   return true
 }
 
+// A reviewed field can contain data derived from a prior approved action.
+// Write a new immutable copy. The next edit remains in memory in a new draft.
+export function keepReviewedFields(space: string, draft: AppDraft) {
+  const memory = temporary.get(space)
+  if (!draft.reviewed || memory?.get(draft.id) !== draft) return
+  const copy = { ...draft, id: crypto.randomUUID(), updated: Math.max(Date.now(), draft.updated) }
+  if (!writeDraft(space, copy)) return
+  memory.delete(draft.id)
+  refresh(space)
+  return copy
+}
+
 // A new canvas (including another window) starts a separate draft. After a
 // button action, a reused input can represent a different record entirely.
-export function fieldRecorder(space: string, app: string) {
+export function fieldRecorder(space: string, app: string, privateMode = false) {
   let current: AppDraft | undefined
   let lastUpdate = 0
   let pending: AppDraft[] = []
@@ -105,6 +127,7 @@ export function fieldRecorder(space: string, app: string) {
       stamp,
       preview,
       fields,
+      ...(privateMode ? { reviewed: true as const } : {}),
     }
     persist(draft)
     if (!prior) return
@@ -137,12 +160,16 @@ export function fieldRecorder(space: string, app: string) {
   function persist(draft: AppDraft) {
     lastUpdate = draft.updated
     current = draft
-    if (writeDraft(space, draft)) temporary.get(space)?.delete(draft.id)
+    if (!privateMode && writeDraft(space, draft)) temporary.get(space)?.delete(draft.id)
     else {
       if (!temporary.has(space)) temporary.set(space, new Map())
       temporary.get(space)!.set(draft.id, draft)
     }
     refresh(space, draft)
   }
-  return { record, separate }
+  function pause() {
+    separate()
+    privateMode = true
+  }
+  return { record, separate, pause }
 }

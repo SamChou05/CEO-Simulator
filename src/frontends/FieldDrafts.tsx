@@ -1,16 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Clipboard, History, X } from 'lucide-react'
 import { acceptsDraftField, matchDraftField, type DraftControl } from './draftFields'
-import { localHistory, onlyInMemory, removeDraft, useFieldHistory } from './fieldHistory'
+import { keepReviewedFields, localHistory, onlyInMemory, removeDraft, useFieldHistory } from './fieldHistory'
 import type { AppDraft, DraftField } from './draftStore'
+import { visibleJSON } from './reviewValues'
 import './field-drafts.css'
 
 export type Transfer = { field: DraftField; target: DraftControl }
-export type Fill = (items: Transfer[]) => Promise<number>
+export type Fill = (items: Transfer[], reviewed?: boolean) => Promise<number>
 
 const describe = (f: DraftField) => (f.kind === 'checkbox' ? (f.checked ? 'Checked' : 'Unchecked') : f.value)
 const same = (a: AppDraft, b: AppDraft) =>
-  a.id === b.id && a.updated === b.updated && JSON.stringify(a.fields) === JSON.stringify(b.fields)
+  a.id === b.id &&
+  a.reviewed === b.reviewed &&
+  a.updated === b.updated &&
+  JSON.stringify(a.fields) === JSON.stringify(b.fields)
 
 export default function FieldDrafts({
   space,
@@ -25,15 +29,6 @@ export default function FieldDrafts({
   const [open, setOpen] = useState(false)
   const [message, inform] = useState('')
   const temporary = history.some((d) => onlyInMemory(space, d.id))
-  useEffect(() => {
-    if (!temporary) return
-    function warn(event: BeforeUnloadEvent) {
-      event.preventDefault()
-      event.returnValue = true
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [temporary])
   if (!history.length && !message && !open) return null
   return (
     <div className="field-history">
@@ -43,7 +38,7 @@ export default function FieldDrafts({
         </button>
       )}
       {temporary ? (
-        <span role="alert">Some edits are only in this tab. Copy them before closing or reloading.</span>
+        <span role="alert">Some edits are only in this tab. Review them before leaving.</span>
       ) : (
         <span role="status">{message || 'Your edits are kept in this browser.'}</span>
       )}
@@ -139,7 +134,8 @@ function Recovery({
               )}
               {drafts.map((d, i) => (
                 <option key={d.id} value={d.id}>
-                  {i + 1} · {d.app}
+                  {i + 1} · {d.reviewed && (onlyInMemory(space, d.id) ? 'This tab · ' : 'Reviewed · ')}
+                  {d.app}
                   {d.preview ? ' (preview)' : ''} · {new Date(d.updated).toLocaleString()} ·{' '}
                   {d.fields[0]?.label}
                 </option>
@@ -161,6 +157,36 @@ function Recovery({
             wait={wait}
             inform={inform}
           />
+          {draft.reviewed && !deleting && onlyInMemory(space, draft.id) && (
+            <div className="session-manual">
+              <small>
+                These edits may contain private action results. Only this tab has them. Saving keeps all
+                fields in this browser profile.
+              </small>
+              <details key={draft.id + ':' + draft.updated}>
+                <summary>Review and save all fields</summary>
+                <code dir="ltr">{visibleJSON(JSON.stringify(draft.fields))}</code>
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={busy || stale}
+                  onClick={(e) => {
+                    if (!e.isTrusted) return
+                    const copy = keepReviewedFields(space, draft)
+                    if (copy) {
+                      change(copy)
+                      inform('Field copy saved. Future edits stay in this tab.')
+                    } else
+                      inform(
+                        'Could not save this field copy. Review the current values and copy them before leaving.',
+                      )
+                  }}
+                >
+                  Save field copy
+                </button>
+              </details>
+            </div>
+          )}
           {deleting ? (
             <footer>
               <strong>Delete this copy of the draft?</strong>
@@ -227,7 +253,7 @@ function Review({
     }
     wait(true)
     try {
-      const count = await fill(transfers)
+      const count = await fill(transfers, draft.reviewed)
       if (count === transfers.length)
         close(count === 1 ? 'Restored one field.' : 'Restored ' + count + ' fields.')
       else
@@ -307,7 +333,11 @@ function Review({
         <>
           {duplicate && <p role="alert">Choose each destination only once.</p>}
           <footer>
-            <small>Only selected values go to this app. No buttons or saved actions will run.</small>
+            <small>
+              {draft.reviewed
+                ? 'This may include action results. Restoring pauses automatic saving in the receiving session.'
+                : 'Only selected values go to this app. No buttons or saved actions will run.'}
+            </small>
             <button
               className="btn primary"
               disabled={busy || duplicate || !transfers.length}

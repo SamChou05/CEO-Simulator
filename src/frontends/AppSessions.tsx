@@ -157,12 +157,19 @@ function Review({
           )}
           {copies.map((s, i) => (
             <option value={s.id} key={s.id}>
-              {i + 1} · {s.app} · {new Date(s.updated).toLocaleString()}
+              {i + 1} · {s.reviewed && 'Reviewed copy · '}
+              {s.app} · {new Date(s.updated).toLocaleString()}
             </option>
           ))}
         </select>
       </label>
       <small className="session-time">Last edit · {new Date(item.updated).toLocaleString()}</small>
+      {item.reviewed && (
+        <p>
+          <strong>Reviewed copy.</strong> This can include private action results. Session saving will stay
+          paused when you open it.
+        </p>
+      )}
       {stale && (
         <p role="alert">This session changed in another window. Select a current copy to continue.</p>
       )}
@@ -211,7 +218,9 @@ function Review({
                 : !openCopy
                   ? 'Open the matching app to resume this work.'
                   : same
-                    ? 'Your next edit starts a separate copy.'
+                    ? item.reviewed
+                      ? 'Review any further changes before saving a new copy.'
+                      : 'Your next edit starts a separate copy.'
                     : prior
                       ? 'This uses an earlier design. It can open separately with external actions off.'
                       : 'This session belongs to another design. Copy the data or reopen its original design.'}

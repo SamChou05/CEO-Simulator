@@ -232,3 +232,46 @@ test('local drafts reject stale removal, tolerate malformed entries and preserve
   assert.deepEqual(result.remaining, [result.neighbor])
   assert.deepEqual(result.denied, [false, false, [], undefined])
 })
+
+test('reviewed fields are separate, immutable and cannot be read as older automatic drafts', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const first = await workspacePage(context)
+  const second = await workspacePage(context)
+  const copy = await first.evaluate(() => {
+    const draft = {
+      id: crypto.randomUUID(),
+      app: 'Reports',
+      stamp: 11,
+      preview: false,
+      updated: 12,
+      fields: [{ key: 'summary', label: 'Summary', kind: 'text', value: 'Reviewed' }],
+      reviewed: true,
+    }
+    const normal = { ...draft, id: crypto.randomUUID() }
+    delete normal.reviewed
+    const saved = draftStore.writeDraft('operations', draft)
+    const attempts = [
+      draftStore.writeDraft('operations', { ...draft, updated: 15 }),
+      draftStore.writeDraft('operations', { ...normal, id: draft.id }),
+      draftStore.writeDraft('operations', { ...normal, reviewed: false }),
+      draftStore.deleteDraft('operations', { ...normal, id: draft.id }),
+    ]
+    return {
+      saved,
+      attempts,
+      draft,
+      legacy: localStorage.getItem('relay:frontend-draft:1:operations:' + draft.id),
+    }
+  })
+  assert.ok(copy.saved)
+  assert.equal(copy.legacy, null)
+  assert.deepEqual(copy.attempts, [false, false, false, false])
+  assert.deepEqual(
+    await second.evaluate((id) => draftStore.getDraft('operations', id), copy.draft.id),
+    copy.draft,
+  )
+  assert.deepEqual(await second.evaluate(() => draftStore.listDrafts('operations')), [copy.draft])
+  assert.equal(await second.evaluate((d) => draftStore.deleteDraft('operations', d), copy.draft), true)
+  assert.deepEqual(await first.evaluate(() => draftStore.listDrafts('operations')), [])
+})
