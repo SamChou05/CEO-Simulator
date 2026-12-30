@@ -67,6 +67,19 @@ test('desk HTTP writes survive restart, reject stale editors and keep item bodie
     body: JSON.stringify(create),
   })
   assert.equal(outside.status, 403)
+  for (const extra of [
+    { document: { title: 'private', body: 'notes' } },
+    { previous: 'private' },
+    { project: 'demo' },
+  ]) {
+    const denied = await fetch(endpoint + '/assist', {
+      method: 'POST',
+      headers: { Origin: url, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'view', space: 'operations', prompt: 'Make a board', ...extra }),
+    })
+    assert.equal(denied.status, 400)
+    assert.match((await denied.json()).error, /Check the request/)
+  }
   const offline = await fetch(endpoint + '/assist', {
     method: 'POST',
     headers: { Origin: url, 'Content-Type': 'application/json' },
@@ -209,6 +222,19 @@ test(
     assert.equal(await field('Channel').inputValue(), 'Newsletter')
     assert.equal(await field('Stage').inputValue(), 'scheduled')
     assert.equal(await field('Publish date').inputValue(), date)
+    const ask = field('Ask Codex in Content')
+    assert.equal(await ask.inputValue(), 'Suggest a title for release day')
+    const submitted = page.waitForRequest((req) => req.url() === url + '/api/desks/assist')
+    await click('Send to Codex')
+    assert.deepEqual((await submitted).postDataJSON(), {
+      mode: 'draft',
+      space: 'content',
+      document: { title: post, body: 'Behind the scenes at Orchard.' },
+      prompt: 'Suggest a title for release day',
+    })
+    await page.getByText(/Connect the Default Codex account/).waitFor()
+    assert.equal(await ask.inputValue(), 'Suggest a title for release day')
+    assert.equal((await read(url)).revision, 2)
     await click('Cancel')
     await switchTo('Operations')
     await click('Mark ' + task + ' done')
@@ -306,3 +332,61 @@ test(
     assert.deepEqual(errors, [])
   },
 )
+
+test('create a blank workspace from Coding, keep its identity and isolate builder prompts', async (t) => {
+  const { relay, url, errors, context } = await launch(t)
+  const page = await context.newPage()
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
+  await page.goto(url)
+  await click('Switch workspace')
+  await click('New workspace')
+  const name = page.getByRole('textbox', { name: 'Workspace name' })
+  await name.fill('content')
+  await click('Create')
+  await page.getByText('This workspace name is already in use.').waitFor()
+  await name.fill('Client research')
+  await click('Create')
+  await page.getByRole('button', { name: 'Client research', exact: true }).waitFor()
+  const [{ id }] = (await relay.state()).customSpaces
+  assert.match(id, /^custom-/)
+  const root = page.locator('.desk-home:not([hidden])')
+  assert.equal(await root.getAttribute('data-design-space'), id)
+  const prompt = page.getByRole('textbox', { name: 'Describe your workspace' })
+  await prompt.fill('/ui Build a reference tracker')
+  assert.equal(await prompt.inputValue(), 'Build a reference tracker')
+  const generation = page.waitForRequest(url + '/api/workspace-design')
+  await click('Generate with Codex')
+  const body = (await generation).postDataJSON()
+  assert.equal(body.space, id)
+  assert.equal(body.request, 'Build a reference tracker')
+  assert.ok(!JSON.stringify(body).includes('Client research'))
+  await root.getByText('Connect the Default Codex account to continue.').waitFor()
+  await click('Today')
+  await root.getByRole('heading', { name: 'Today', exact: true }).waitFor()
+  await click('Build with Codex')
+  assert.equal(await prompt.inputValue(), '')
+  await click('Client research')
+  assert.equal(await prompt.inputValue(), 'Build a reference tracker')
+  await relay.restart(page)
+  await page.getByRole('button', { name: 'Client research', exact: true }).waitFor()
+  assert.equal(await root.getAttribute('data-design-space'), id)
+  const invalid = await fetch(url + '/api/workspace-design', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: url },
+    body: JSON.stringify({ space: 'custom-' + randomUUID(), request: 'Create a chart' }),
+  })
+  assert.equal(invalid.status, 400)
+  assert.match((await invalid.json()).error, /Unknown workspace/)
+  const second = await context.newPage()
+  await second.goto(url)
+  await second.getByRole('button', { name: 'Client research', exact: true }).waitFor()
+  await click('New workspace')
+  await name.fill('Interviews')
+  await click('Create')
+  await second.getByRole('button', { name: 'Interviews', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Interviews', exact: true }).waitFor()
+  assert.equal((await relay.state()).customSpaces.length, 2)
+  assert.equal(await second.locator('.desk-home:not([hidden])').getAttribute('data-design-space'), id)
+  assert.deepEqual(await read(url), { content: [], operations: [], revision: 0 })
+  assert.deepEqual(errors, [])
+})

@@ -1,4 +1,4 @@
-import { validApi } from './component-api-spec.mjs'
+import { validApi, apiAllowedIn } from './component-api-spec.mjs'
 import { operationKinds } from './component-contract.mjs'
 // The model selects surfaces, never selectors. Keep approval dialogs, the
 // preview controls and Settings outside every generated selector.
@@ -35,6 +35,24 @@ export const surfaces = {
   chatInput: '> .panel-thread .rd-composer .rd-command-host',
   chatText: '> .panel-thread .rd-composer textarea',
 }
+export const deskSurfaces = {
+  sidebar: '> .desk-side',
+  brand: '> .desk-side .brand',
+  navigation: '> .desk-side .space-links',
+  navItem: '> .desk-side .space-links button',
+  activeNav: '> .desk-side .space-links button[aria-current]',
+  header: '> .desk-stage .desk-top',
+  workspace: '> .desk-stage',
+  title: '> .desk-stage .desk-heading h1',
+  views: '> .desk-stage .desk-heading .seg',
+  primaryAction: '> .desk-stage .desk-heading .btn.primary',
+  card: '> .desk-stage :is(.ops-task,.cd-post,.desk-agenda > button)',
+  editor: '> .desk-stage .desk-editor',
+  composer: '> .desk-stage .desk-compose',
+  composerInput: '> .desk-stage .desk-compose textarea',
+  send: '> .desk-stage .desk-compose .primary',
+}
+export const deskValues = ['heading', 'text', 'clock']
 export const locations = ['workspace', 'sidebar', 'chat', 'abovePrompt']
 export const designLimits = {
   total: 80000,
@@ -210,7 +228,7 @@ function text(value, size) {
 // Source is opaque data here. Only the isolated client runtime compiles it.
 // Keep IDs unambiguous across revisions. Never accept saved state as part of
 // the model's design, including when a prior design is submitted for a change.
-function validComponents(components) {
+function validComponents(components, space) {
   if (!Array.isArray(components) || components.length > designLimits.components) return false
   const ids = new Set()
   for (const component of components) {
@@ -224,7 +242,7 @@ function validComponents(components) {
       if (
         !Array.isArray(permissions) ||
         permissions.length > operationKinds.length ||
-        permissions.some((kind) => !operationKinds.includes(kind)) ||
+        permissions.some((kind) => !operationKinds.includes(kind) || (space && kind !== 'api')) ||
         new Set(permissions).size !== permissions.length
       )
         return false
@@ -235,7 +253,7 @@ function validComponents(components) {
       if (
         !Array.isArray(apis) ||
         apis.length > 3 ||
-        apis.some((api) => !validApi(api)) ||
+        apis.some((api) => !validApi(api) || !apiAllowedIn(api, space)) ||
         new Set(apis.map((a) => a.id)).size !== apis.length
       )
         return false
@@ -281,7 +299,8 @@ function validComponents(components) {
 
 // Check both model output and local storage. Reject the whole design on an
 // unknown component so a partial layout cannot be kept as the original.
-export function validDesign(data) {
+/** @param {string} [space] */
+export function validDesign(data, space) {
   try {
     if (!data) return false
     const keys = ['name', 'summary', 'rules', 'panels']
@@ -298,7 +317,7 @@ export function validDesign(data) {
       data.rules.length > 40 ||
       !Array.isArray(data.panels) ||
       data.panels.length > 6 ||
-      !validComponents(components) ||
+      !validComponents(components, space) ||
       (!data.rules.length && !data.panels.length && !components.length) ||
       JSON.stringify(data).length > designLimits.total
     )
@@ -307,7 +326,7 @@ export function validDesign(data) {
       if (
         !fields(rule, ['target', 'css']) ||
         typeof rule.target !== 'string' ||
-        !Object.hasOwn(surfaces, rule.target) ||
+        !Object.hasOwn(space ? deskSurfaces : surfaces, rule.target) ||
         !declarations(rule.css).length
       )
         return false
@@ -326,7 +345,9 @@ export function validDesign(data) {
         if (
           !fields(item, ['kind', 'label', 'css']) ||
           !text(item.label, 100) ||
-          !(values.includes(item.kind) || shortcuts.includes(item.kind))
+          !(space
+            ? deskValues.includes(item.kind)
+            : values.includes(item.kind) || shortcuts.includes(item.kind))
         )
           return false
         if (['text', 'heading'].includes(item.kind) && !item.label.trim()) return false

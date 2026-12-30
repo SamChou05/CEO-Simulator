@@ -39,7 +39,7 @@ export function viewStyle(css) {
 }
 
 /** @returns {view is import('./ComponentView').ViewNode} */
-export function validView(view) {
+export function validView(view, allowCommands = true) {
   const controls = new Set()
   let count = 0
   let visible = false
@@ -102,7 +102,7 @@ export function validView(view) {
           node.values.every(Number.isFinite)
         )
       case 'link':
-        return label(node.text) && shortcuts.includes(node.command)
+        return allowCommands && label(node.text) && shortcuts.includes(node.command)
       default:
         return false
     }

@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { ComponentView } from './ComponentView'
-import { ComponentCheckError, type ComponentSource } from './componentData'
+import { ComponentCheckError, componentHost, type ComponentSource } from './componentData'
 
 type Location = ComponentSource['location']
 
@@ -79,10 +79,19 @@ const chrome = [
   .map((s) => ':scope ' + s)
   .join(',')
 
-export function captureWorkspace() {
-  const app = document.querySelector('#root > .app')
+// Resolve each capture from its exact host, including when another workspace
+// has been retained in a hidden tree. Never send a desk's record/card geometry.
+function deskRoot(space: string) {
+  return document.querySelector('.desk-home[data-design-space="' + CSS.escape(space) + '"]')
+}
+export function captureWorkspace(space?: string) {
+  const app = space === undefined ? document.querySelector('#root > .app') : deskRoot(space)
   if (!app) return
-  const boxes = Array.from(app.querySelectorAll(chrome)).filter(
+  const selectors =
+    space === undefined
+      ? chrome
+      : '.desk-side, .desk-side > .brand, .desk-side .space-links > button, .desk-stage, .desk-top, .desk-controls, .desk-compose'
+  const boxes = Array.from(app.querySelectorAll(selectors)).filter(
     (box) => !box.closest('.design-slot, .panel-settings'),
   )
   return layoutImage(app, boxes)
@@ -104,9 +113,19 @@ const slots = {
   abovePrompt: ['.app > main .first-composer', 640, 260],
 } as const
 
-function sizes(location: Location) {
+const deskSlots = {
+  workspace: '.desk-body',
+  sidebar: '.desk-side .space-links',
+  chat: '.desk-assist',
+  abovePrompt: '.desk-compose',
+}
+function sizes(location: Location, space?: string) {
   const [selector, fallback, narrow] = slots[location]
-  const actual = Array.from(document.querySelectorAll(selector), (el) => el.clientWidth).find((w) => w >= 100)
+  const targets =
+    space === undefined
+      ? document.querySelectorAll(selector)
+      : deskRoot(space)?.querySelectorAll(deskSlots[location])
+  const actual = targets && Array.from(targets, (el) => el.clientWidth).find((w) => w >= 100)
   return new Set([actual ?? fallback, narrow])
 }
 
@@ -177,7 +196,13 @@ function measure(view: unknown, width: number, location: Location, image = false
 // Never send a rendering of the real view. Even drawing its shape could
 // expose private state via code-dependent geometry. A repair gets a second
 // layout rendered from synthetic data, an empty state and no user event.
-async function diagnostic(source: string, width: number, location: Location, signal: AbortSignal) {
+async function diagnostic(
+  source: string,
+  width: number,
+  location: Location,
+  signal: AbortSignal,
+  space?: string,
+) {
   const [{ createComponentRuntime }, { evaluate }] = await Promise.all([
     import('./runtime'),
     import('./evaluate'),
@@ -190,15 +215,17 @@ async function diagnostic(source: string, width: number, location: Location, sig
     const { view } = await evaluate(
       runtime,
       source,
-      {
-        name: 'Example',
-        branch: 'main',
-        agents: [],
-        tasks: [],
-        openIssues: 0,
-        stale: false,
-        truncated: false,
-      },
+      space === undefined
+        ? {
+            name: 'Example',
+            branch: 'main',
+            agents: [],
+            tasks: [],
+            openIssues: 0,
+            stale: false,
+            truncated: false,
+          }
+        : componentHost(undefined, space).data,
       '{}',
       null,
     )
@@ -210,20 +237,31 @@ async function diagnostic(source: string, width: number, location: Location, sig
   }
 }
 
-export async function captureCandidate(source: string, location: Location, signal: AbortSignal) {
-  const [width] = sizes(location)
-  const image = await diagnostic(source, width, location, signal).catch(() => undefined)
+export async function captureCandidate(
+  source: string,
+  location: Location,
+  signal: AbortSignal,
+  space?: string,
+) {
+  const [width] = sizes(location, space)
+  const image = await diagnostic(source, width, location, signal, space).catch(() => undefined)
   signal.throwIfAborted()
   return image
 }
 
-export async function checkVisual(view: unknown, location: Location, signal: AbortSignal, source?: string) {
+export async function checkVisual(
+  view: unknown,
+  location: Location,
+  signal: AbortSignal,
+  source?: string,
+  space?: string,
+) {
   signal.throwIfAborted()
-  for (const width of sizes(location)) {
+  for (const width of sizes(location, space)) {
     const { issue } = measure(view, width, location)
     if (!issue) continue
     const image = source
-      ? await diagnostic(source, width, location, signal).catch(() => undefined)
+      ? await diagnostic(source, width, location, signal, space).catch(() => undefined)
       : undefined
     signal.throwIfAborted()
     throw new VisualCheckError('Layout check failed in ' + location + ' at ' + width + 'px. ' + issue, image)

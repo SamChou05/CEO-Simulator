@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { button, poll } from '../test/helpers/loopback-host.mjs'
 import { relayServer } from '../test/helpers/relay-server.mjs'
@@ -33,6 +34,7 @@ try {
   await page.goto(url)
   const click = (name, root = page) => button(root, name).click()
   const switchTo = (name) => click(name, page.locator('.desk-side'))
+  let retried = false
   async function prompt(space, request, action) {
     const region = page.getByRole('region', { name: space + ' assistant' })
     await region.getByRole('textbox').fill(request)
@@ -40,7 +42,19 @@ try {
     const failure = region.getByRole('alert')
     const proposal = button(region, action)
     await failure.or(proposal).waitFor({ timeout: 305000 })
-    if (await failure.isVisible()) throw new Error(await failure.innerText())
+    if (await failure.isVisible()) {
+      const message = await failure.innerText()
+      assert.equal(await region.getByRole('textbox').inputValue(), request)
+      if (retried || !message.includes('request limit')) throw new Error(message)
+      // One bounded retry in the opt-in trial only. The app never resubmits automatically.
+      retried = true
+      console.log('Provider rate limit. Prompt retained. Waiting 65 seconds before a single retry.')
+      const rejected = turns.pop()
+      await delay(65000)
+      await prompt(space, request, action)
+      assert.deepEqual(turns.at(-1), rejected)
+      return
+    }
     await proposal.click()
   }
   await click('Switch workspace')
@@ -51,8 +65,8 @@ try {
     'Review new post',
   )
   assert.equal((await records()).revision, 0)
-  const post = await page.getByLabel('Title', { exact: true }).inputValue()
-  const body = await page.getByLabel('Draft', { exact: true }).inputValue()
+  const post = await page.getByRole('textbox', { name: 'Title', exact: true }).inputValue()
+  const body = await page.getByRole('textbox', { name: 'Draft', exact: true }).inputValue()
   assert.match(body, /editorial calendar/i)
   await click('Save post')
   await page.getByText(post, { exact: true }).waitFor()
@@ -64,8 +78,8 @@ try {
     'Review new task',
   )
   assert.equal((await records()).revision, 1)
-  assert.match(await page.getByLabel('Notes', { exact: true }).inputValue(), /rollback/i)
-  await page.getByLabel('Stage', { exact: true }).selectOption('blocked')
+  assert.match(await page.getByRole('textbox', { name: 'Notes', exact: true }).inputValue(), /rollback/i)
+  await page.getByRole('combobox', { name: 'Stage', exact: true }).selectOption('blocked')
   await click('Save task')
   await page.locator('.ops-desk').waitFor()
   console.log('Operations checklist generated, reviewed and committed')
@@ -76,9 +90,9 @@ try {
     'Review view',
   )
   const form = page.locator('form.desk-box')
-  assert.equal(await form.getByLabel('Layout').inputValue(), 'board')
-  assert.equal(await form.getByLabel('Stage').inputValue(), 'blocked')
-  const view = await form.getByLabel('View name').inputValue()
+  assert.equal(await form.getByRole('combobox', { name: 'Layout', exact: true }).inputValue(), 'board')
+  assert.equal(await form.getByRole('combobox', { name: 'Stage', exact: true }).inputValue(), 'blocked')
+  const view = await form.getByRole('textbox', { name: 'View name', exact: true }).inputValue()
   await click('Save view', form)
   await page.getByRole('heading', { name: view, exact: true }).waitFor()
   assert.deepEqual(

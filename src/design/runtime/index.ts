@@ -1,5 +1,4 @@
-export type ComponentInput = {
-  project: unknown
+export type ComponentInput = ({ project: unknown } | { space: string }) & {
   state: unknown
   event: null | { id: string; value: string | boolean }
   now: number

@@ -4,6 +4,7 @@ import type { Destination, Space, DeskData, DeskItem } from './types'
 export function initialDestination(): Destination {
   try {
     const saved = sessionStorage.getItem('relay:desk') ?? localStorage.getItem('relay:desk')
+    if (saved?.startsWith('custom-')) return saved as Destination
     if (saved === 'today' || saved === 'operations' || saved === 'content') return saved
   } catch {}
   return 'coding'

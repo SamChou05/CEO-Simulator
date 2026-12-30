@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { validApi, validApiId, validApiInput } from './component-api-spec.mjs'
+import { apiAllowedIn, validApi, validApiId, validApiInput } from './component-api-spec.mjs'
+import { hasSpace } from './desk-spaces.mjs'
+import { readDeskRecordSummaries } from './desk-store.mjs'
 import { validOperation } from './component-contract.mjs'
 import { privateText } from './files/private.mjs'
 import { safePath } from './files/path.mjs'
@@ -22,6 +24,7 @@ const sampleHistory = [
 function sample(api, store = {}) {
   return {
     store,
+    ...(api.resources.includes('records') && { records: [] }),
     files: Object.fromEntries(api.files.map((f) => [f, 'Example\n'])),
     paths: api.resources.includes('fileIndex') ? samplePaths : [],
     history: api.resources.includes('gitHistory') ? sampleHistory : [],
@@ -116,8 +119,12 @@ async function history(cwd) {
   return { history: commits, truncated }
 }
 
-async function inputs(api, p, current, action) {
-  const payload = { paths: [], history: [], files: Object.create(null), store: {}, truncated: false }
+function emptyInputs() {
+  return { paths: [], history: [], files: Object.create(null), store: {}, truncated: false }
+}
+
+async function projectInputs(api, p, current, action) {
+  const payload = emptyInputs()
   let checkoutId
   if (api.resources.includes('gitHistory')) {
     if (p.demo) throw new Error()
@@ -150,24 +157,7 @@ async function inputs(api, p, current, action) {
   return payload
 }
 
-// The host posts the exact reviewed definition and typed call. No executable
-// handler is registered in the router or granted ambient server authority.
-export async function componentApi(workspace, body, signal) {
-  if (!exact(body, 'project', 'component', 'api', 'operation', 'key')) throw invalid()
-  const { project, component, api, operation: op, key } = body
-  if (
-    typeof project !== 'string' ||
-    !project ||
-    !validApiId(component) ||
-    !validApi(api) ||
-    !validOperation(op) ||
-    op.kind !== 'api' ||
-    op.id !== api.id ||
-    !validApiInput(api, op.input) ||
-    typeof key !== 'string' ||
-    !/^[-\w]{1,128}$/.test(key)
-  )
-    throw invalid()
+function projectTarget(workspace, project, key, signal) {
   const matches = workspace.projects.filter((p) => p.id === project)
   if (matches.length !== 1) throw invalid()
   const [p] = matches
@@ -184,8 +174,62 @@ export async function componentApi(workspace, body, signal) {
     )
       throw new Error('The project changed or is unavailable. Review the request again.')
   }
+  const action = async (fields) => {
+    current()
+    const result = await workspace.action({ ...fields, project, key })
+    current()
+    return result
+  }
+  return {
+    current,
+    async inputs(api) {
+      return projectInputs(api, p, current, action).catch(() => {
+        throw new Error(
+          'Could not read the approved project data. Check the checkout, file size and private paths.',
+        )
+      })
+    },
+  }
+}
+
+function deskTarget({ db }, space, signal) {
+  return {
+    current() {
+      signal?.throwIfAborted()
+      if (!hasSpace(db, space)) throw new Error('This workspace is unavailable.')
+    },
+    inputs(api) {
+      const payload = emptyInputs()
+      if (api.resources.includes('records')) Object.assign(payload, readDeskRecordSummaries(db, space))
+      return payload
+    },
+  }
+}
+
+// The host posts the exact reviewed definition and typed call. No executable
+// handler is registered in the router or granted ambient server authority.
+export async function componentApi(workspace, body, signal) {
+  const desk = exact(body, 'space', 'component', 'api', 'operation', 'key')
+  if (!desk && !exact(body, 'project', 'component', 'api', 'operation', 'key')) throw invalid()
+  const { project, space, component, api, operation: op, key } = body
+  if (
+    (desk ? typeof space !== 'string' || !space : typeof project !== 'string' || !project) ||
+    !validApiId(component) ||
+    !validApi(api) ||
+    !apiAllowedIn(api, space) ||
+    !validOperation(op) ||
+    op.kind !== 'api' ||
+    op.id !== api.id ||
+    !validApiInput(api, op.input) ||
+    typeof key !== 'string' ||
+    !/^[-\w]{1,128}$/.test(key)
+  )
+    throw invalid()
+  const { current, inputs } = desk
+    ? deskTarget(workspace.store, space, signal)
+    : projectTarget(workspace, project, key, signal)
   current()
-  const args = [workspace.store, project, component, api.id]
+  const args = [workspace.store, desk ? { space } : project, component, api.id]
   const receipt = {
     key,
     digest: createHash('sha256')
@@ -198,17 +242,7 @@ export async function componentApi(workspace, body, signal) {
     if (prior !== undefined) return prior
     saved = readApiStore(...args)
   }
-  const action = async (fields) => {
-    current()
-    const result = await workspace.action({ ...fields, project, key })
-    current()
-    return result
-  }
-  const payload = await inputs(api, p, current, action).catch(() => {
-    throw new Error(
-      'Could not read the approved project data. Check the checkout, file size and private paths.',
-    )
-  })
+  const payload = await inputs(api)
   current()
   if (saved) payload.store = saved.store
   const result = await execute(api, op.input, payload, signal)

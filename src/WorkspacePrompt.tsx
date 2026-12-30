@@ -1,7 +1,8 @@
+import { useDesignAccount, DesignAccount } from './design/DesignAccount'
 import { generateDesign, type Failure, type GenerationPhase } from './design/generate'
 import { DesignCode, ComponentAccess } from './design/DesignCode'
 import { useLocalText } from './localDrafts'
-import { DesignReview, useDesign, type Design } from './design/WorkspaceDesign'
+import { DesignHistory, DesignReview, useDesign, type Design } from './design/WorkspaceDesign'
 import { useRef, useLayoutEffect, useState } from 'react'
 import { Sparkles, ArrowRight, RotateCcw } from 'lucide-react'
 import type { WorkspacePrefs, Prefs } from './preferences'
@@ -12,18 +13,21 @@ import './workspace-prompt.css'
 export function WorkspacePrompt({
   ui,
   prompt,
+  onBusy,
   close,
 }: {
-  ui: WorkspacePrefs
+  ui?: WorkspacePrefs
   prompt?: { text: string }
+  onBusy?: (busy: boolean) => void
   close: () => void
 }) {
-  const { prefs } = ui
   const ctx = useDesign()
+  const selection = useDesignAccount(ctx?.space ?? 'coding', ctx?.accounts)
   const [phase, setPhase] = useState<GenerationPhase>()
-  const reviewSetting = useLocalText('relay:review-components:v1')
+  const reviewSetting = useLocalText('relay:review-components:v1' + (ctx?.space ? ':' + ctx.space : ''))
   const auto = reviewSetting.text !== 'off'
   const busy = !!phase
+  useLayoutEffect(() => onBusy?.(busy), [busy, onBusy])
   const [dirtyCode, setDirtyCode] = useState(false)
   const [rejected, reject] = useState<Failure>()
   const job = useRef<AbortController | null>(null)
@@ -64,6 +68,7 @@ export function WorkspacePrompt({
         phase: setPhase,
         reject,
         auto,
+        account: selection.account,
         edited,
         repair: repair ? rejected : undefined,
       })
@@ -109,11 +114,13 @@ export function WorkspacePrompt({
     setError('')
     setDirtyCode(false)
   }, [version, !!ctx?.preview])
-  const { patch, rows, skipped } = workspacePrompt(request.length > 2400 ? '' : request, prefs)
+  const { patch, rows, skipped } = ui
+    ? workspacePrompt(request.length > 2400 ? '' : request, ui.prefs)
+    : { patch: {}, rows: [], skipped: [] }
   const changed = rows.filter((r) => r.before !== r.after)
   const canApply = changed.length > 0
   function apply() {
-    if (!canApply) return
+    if (!ui || !canApply) return
     ui.applyAppearance(patch)
     setNotice('Applied ' + changed.map((r) => r.title.toLowerCase()).join(', ') + '.')
     write(skipped.join(', '))
@@ -131,10 +138,16 @@ export function WorkspacePrompt({
           placeholder={
             ctx?.design
               ? 'Describe the next change…'
-              : 'Build a focus timer with pause, reset and a chart of my sessions…'
+              : ctx?.space === 'content'
+                ? 'Build a chart of posts in review by channel…'
+                : ctx?.space === 'operations'
+                  ? 'Build a report of blocked tasks by owner…'
+                  : ctx?.space?.startsWith('custom-')
+                    ? 'Describe the tools you want in this workspace…'
+                    : 'Build a focus timer with pause, reset and a chart of my sessions…'
           }
           onChange={(e) => {
-            write(e.target.value)
+            write(e.target.value.replace(/^\s*\/ui(?:\s+|$)/i, ''))
             reject(undefined)
             setNotice('')
             setError('')
@@ -148,7 +161,11 @@ export function WorkspacePrompt({
           }}
         />
         <div>
-          <span>Default Codex</span>
+          {selection.multiple ? (
+            <DesignAccount selection={selection} disabled={busy} />
+          ) : (
+            <span>Default Codex</span>
+          )}
           {busy ? (
             <button className="btn" type="button" onClick={cancel}>
               Cancel
@@ -167,6 +184,7 @@ export function WorkspacePrompt({
           )}
         </div>
       </div>
+      {selection.multiple && selection.problem && <p role="status">{selection.problem}</p>}
       <label className="design-options">
         <input
           type="checkbox"
@@ -228,6 +246,7 @@ export function WorkspacePrompt({
           </div>
         )
       )}
+      {ctx && !ctx.preview && <DesignHistory busy={busy || dirtyCode} />}
       {dirtyCode && <p role="status">Preview code to test your edits before keeping them.</p>}
       {ctx?.design?.components?.length ? (
         <DesignCode
@@ -269,7 +288,7 @@ export function WorkspacePrompt({
         </div>
       )}
       {notice && <p role="status">{notice}</p>}
-      {ui.undoAppearance && (
+      {ui?.undoAppearance && (
         <button
           type="button"
           className="link"

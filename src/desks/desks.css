@@ -45,12 +45,8 @@
   min-height: var(--head, 67px);
   border-bottom: 1px solid var(--line);
   font-weight: 570;
-  padding: 0 var(--gut);
-}
-.desk-top span[role='alert'] {
-  font-size: 12px;
-  color: var(--secondary);
-  margin-left: auto;
+  padding: 8px var(--gut);
+  flex-wrap: wrap;
 }
 .desk-area {
   display: flex;
@@ -94,12 +90,12 @@
 }
 .desk-controls .btn {
   font-size: 12px;
-  min-height: 31px;
+  min-height: 34px;
   padding: 0 10px;
   color: var(--secondary);
 }
 .desk-controls .desk-saved {
-  max-width: min(230px, 100%);
+  max-width: min(48vw, 230px);
   font-size: 12px;
   padding-block: 6px;
 }
@@ -335,13 +331,7 @@
     padding-block: 9px;
     flex-wrap: wrap;
   }
-  .desk-top:not(:has(.desk-controls)) {
-    display: none;
-  }
-  .desk-top:has([role='alert']) {
-    display: flex;
-    min-height: 42px;
-  }
+
   .desk-body {
     padding-top: 20px;
   }
@@ -405,20 +395,6 @@
     white-space: normal;
   }
 }
-
-.desk-top {
-  padding-block: 8px;
-  flex-wrap: wrap;
-}
-.desk-controls {
-  margin: 0 0 0 auto;
-}
-.desk-controls .desk-saved {
-  max-width: min(48vw, 230px);
-}
-.desk-top .desk-controls .btn {
-  min-height: 34px;
-}
 @media (max-width: 670px) {
   .desk-top .desk-controls .btn {
     max-width: 100%;
@@ -428,4 +404,65 @@
     gap: 6px;
     justify-content: flex-end;
   }
+}
+.desk-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.desk-top .desk-controls {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.desk-builder {
+  padding-top: 16px;
+}
+.desk-stage .design-slot[data-location='workspace'] {
+  margin-top: 16px;
+}
+.desk-builder,
+.desk-stage .design-review {
+  width: min(820px, calc(100% - var(--gut) * 2));
+  margin: 0 auto 16px;
+}
+.desk-builder[hidden] {
+  display: none;
+}
+.desk-stage .design-slot {
+  margin: 0 var(--gut) 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.desk-builder .layout-request > div {
+  flex-wrap: wrap;
+}
+.desk-builder select,
+.desk-compose select {
+  max-width: min(240px, 100%);
+  text-overflow: ellipsis;
+}
+@media (max-width: 920px) {
+  .desk-side {
+    max-height: 32dvh;
+    flex-wrap: wrap;
+  }
+  .desk-side .design-slot {
+    width: 100%;
+  }
+}
+@media (max-width: 670px) {
+  .desk-side .space-links .space-new {
+    flex-direction: row;
+    grid-column: 1/-1;
+    justify-content: center;
+  }
+  .desk-side .space-create button {
+    padding: 6px 12px;
+  }
+}
+
+.desk-top .desk-controls > :last-child:not(:first-child) {
+  margin-left: 0;
 }

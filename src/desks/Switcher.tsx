@@ -1,21 +1,70 @@
-import { CalendarCheck2, Check, ChevronsUpDown, Clapperboard, CodeXml, ListChecks } from 'lucide-react'
+import {
+  Plus,
+  PanelsTopLeft,
+  CalendarCheck2,
+  Check,
+  ChevronsUpDown,
+  Clapperboard,
+  CodeXml,
+  ListChecks,
+} from 'lucide-react'
 import { useRef, useState, useEffect } from 'react'
-import { deskNames, type Destination } from './types'
+import { deskRequest } from './data'
+import { deskNames, type Destination, type CustomSpace } from './types'
 import './switcher.css'
 
 const icons = { coding: CodeXml, content: Clapperboard, operations: ListChecks, today: CalendarCheck2 }
 export function SpaceIcon({ name }: { name: Destination }) {
-  const Icon = icons[name]
+  const Icon = Object.hasOwn(icons, name) ? icons[name as keyof typeof icons] : PanelsTopLeft
   return (
-    <span className={'space-icon space-' + name}>
+    <span className={'space-icon space-' + (Icon === PanelsTopLeft ? 'custom' : name)}>
       <Icon size={16} />
     </span>
   )
 }
-export function Destinations({ active, select }: { active: Destination; select: (d: Destination) => void }) {
+export type Navigation = {
+  select: (d: Destination) => void
+  customSpaces?: CustomSpace[]
+  refreshSnapshot: () => Promise<boolean>
+}
+export function Destinations({
+  active,
+  select,
+  customSpaces = [],
+  refreshSnapshot,
+}: Navigation & { active: Destination }) {
+  const [adding, add] = useState(false)
+  const [name, edit] = useState('')
+  const [error, fail] = useState('')
+  const [pending, wait] = useState(false)
+  const id = useRef('')
+  async function create() {
+    if (pending || !name.trim()) return
+    wait(true)
+    fail('')
+    try {
+      id.current ||= 'custom-' + crypto.randomUUID()
+      const { result } = await deskRequest('/spaces', { name: name.trim(), id: id.current })
+      if (result?.id !== id.current || !(await refreshSnapshot()))
+        throw new Error('Could not confirm the workspace. Retry to check.')
+      id.current = ''
+      edit('')
+      add(false)
+      select(result.id)
+    } catch (e) {
+      fail(e instanceof Error ? e.message : 'Unable to create workspace.')
+    } finally {
+      wait(false)
+    }
+  }
+  const links: { id: Destination; name: string }[] = [
+    ...(['today', 'coding', 'content', 'operations'] as const).map((id) => ({ id, name: deskNames[id] })),
+    ...customSpaces,
+  ]
+
   return (
     <div className="space-links" role="group" aria-label="Workspaces">
-      {(['today', 'coding', 'content', 'operations'] as const).map((d) => (
+      {links.map(({ id: d, name }) => (
         <button
           key={d}
           type="button"
@@ -23,14 +72,53 @@ export function Destinations({ active, select }: { active: Destination; select: 
           onClick={() => select(d)}
         >
           <SpaceIcon name={d} />
-          {deskNames[d]}
+          <span className="space-name">{name}</span>
           {d === active && <Check size={15} />}
         </button>
       ))}
+      {adding ? (
+        <form
+          className="space-create"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void create()
+          }}
+        >
+          <input
+            aria-label="Workspace name"
+            autoFocus
+            value={name}
+            required
+            maxLength={48}
+            placeholder="Workspace name"
+            disabled={pending}
+            onChange={(e) => {
+              edit(e.target.value)
+              fail('')
+            }}
+          />
+          {error && <small role="alert">{error}</small>}
+          <div>
+            <button type="button" disabled={pending} onClick={() => add(false)}>
+              Cancel
+            </button>
+            <button className="btn primary" type="submit" disabled={pending || !name.trim()}>
+              Create
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" className="space-new" onClick={() => add(true)}>
+          <span className="space-icon">
+            <Plus size={15} />
+          </span>{' '}
+          New workspace
+        </button>
+      )}
     </div>
   )
 }
-export function Switcher({ select }: { select: (d: Destination) => void }) {
+export function Switcher({ select, ...rest }: Navigation) {
   const [open, set] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
@@ -76,6 +164,7 @@ export function Switcher({ select }: { select: (d: Destination) => void }) {
       {open && (
         <div className="space-menu">
           <Destinations
+            {...rest}
             active="coding"
             select={(d) => {
               set(false)

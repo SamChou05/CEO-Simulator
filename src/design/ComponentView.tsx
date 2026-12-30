@@ -22,7 +22,7 @@ export type ViewNode = { css?: string } & (
 )
 type Actions = {
   onEvent: (event: { id: string; value: string | boolean }, trigger?: HTMLButtonElement) => void
-  onNavigate: (command: Command) => void
+  onNavigate?: (command: Command) => void
   pending?: boolean
 }
 
@@ -187,7 +187,7 @@ function Node({ node, actions }: { node: ViewNode; actions: Actions }) {
           type="button"
           style={style}
           title={node.command}
-          onClick={() => actions.onNavigate(node.command)}
+          onClick={() => actions.onNavigate?.(node.command)}
         >
           {node.text}
           <ArrowUpRight size={14} aria-hidden="true" />
@@ -224,7 +224,7 @@ function Node({ node, actions }: { node: ViewNode; actions: Actions }) {
 }
 
 export function ComponentView({ view, ...actions }: Actions & { view: unknown }) {
-  if (!validView(view)) return <p role="alert">Unable to display this component.</p>
+  if (!validView(view, !!actions.onNavigate)) return <p role="alert">Unable to display this component.</p>
   return (
     <div className="component-view">
       <Node node={view} actions={actions} />

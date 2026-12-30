@@ -550,6 +550,7 @@ export type Account = {
 }
 export type Snapshot = {
   deskRevision?: number
+  customSpaces?: import('./desks/types').CustomSpace[]
   subagentAccounts?: SubagentAccount[]
   antigravity?: { account: string; binding: string }
   defaultHomeChanged?: boolean

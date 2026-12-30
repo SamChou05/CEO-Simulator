@@ -5,6 +5,7 @@ import { validView } from './component-view-spec.mjs'
 import { createComponentRuntime } from './runtime'
 import {
   ComponentCheckError,
+  componentHost,
   encodeState,
   projectData,
   stateKey,
@@ -17,12 +18,18 @@ import type { Project } from '../types'
 export async function evaluate(
   runtime: ReturnType<typeof createComponentRuntime>,
   source: string,
-  project: ReturnType<typeof projectData>,
+  project: ReturnType<typeof projectData> | string,
   state: string,
   event: ComponentEvent | null,
   access?: { button: boolean; permissions?: string[]; apis?: ApiDefinition[] },
 ) {
-  const result = await runtime.run(source, { project, state: JSON.parse(state), event, now: Date.now() })
+  const desk = typeof project === 'string'
+  const result = await runtime.run(source, {
+    ...(desk ? { space: project } : { project }),
+    state: JSON.parse(state),
+    event,
+    now: Date.now(),
+  })
   if (
     !result ||
     typeof result !== 'object' ||
@@ -40,6 +47,8 @@ export async function evaluate(
     if (!validOperation(result.request))
       throw new Error('Invalid component operation. Check the kind and required fields.')
     request = result.request as Operation
+    if (desk && request.kind !== 'api')
+      throw new Error('Only declared API handlers are available in this workspace.')
     if (!access.permissions?.includes(request.kind))
       throw new Error('The component must declare each requested permission.')
     if (request.kind === 'api') {
@@ -51,7 +60,7 @@ export async function evaluate(
         )
     }
   }
-  if (!validView(result.view))
+  if (!validView(result.view, !desk))
     throw new Error('The component returned an invalid view. Check its controls, labels and styles.')
   return { state: encodeState(result.state), view: result.view, request }
 }
@@ -122,12 +131,13 @@ function* controls(node: ViewNode): Generator<{ event: ComponentEvent; button: b
 // A probe never navigates, commits data, or invokes application commands.
 export async function checkComponents(
   components: ComponentSource[],
-  project: Project,
+  project: Project | undefined,
   values: Values,
   signal: AbortSignal,
+  space?: string,
 ) {
   const views: { component: ComponentSource; view: ViewNode }[] = []
-  const data = projectData(project)
+  const { key, data } = componentHost(project, space)
   const runtime = createComponentRuntime()
   const cancel = () => runtime.dispose()
   signal.addEventListener('abort', cancel)
@@ -137,7 +147,7 @@ export async function checkComponents(
       try {
         const examples = new Map<string, unknown>()
         for (const api of component.apis ?? []) examples.set(api.id, (await testHandler(api, signal)).data)
-        const initial = component.apis?.length ? '{}' : (values[stateKey(project.id, component.id)] ?? '{}')
+        const initial = component.apis?.length ? '{}' : (values[stateKey(key, component.id)] ?? '{}')
         const first = await evaluate(runtime, component.source, data, initial, null)
         signal.throwIfAborted()
         await evaluate(runtime, component.source, data, first.state, null)

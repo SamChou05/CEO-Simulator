@@ -1,5 +1,7 @@
 export type Space = 'content' | 'operations'
-export type Destination = Space | 'today' | 'coding'
+export type CustomId = `custom-${string}`
+export type CustomSpace = { id: CustomId; name: string }
+export type Destination = Space | 'today' | 'coding' | CustomId
 export type DeskItem = {
   id: string
   revision: number

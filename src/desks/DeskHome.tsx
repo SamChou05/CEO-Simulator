@@ -1,19 +1,27 @@
-import { useState, useEffect, useRef } from 'react'
-import { Archive, ArrowRight, CalendarDays, Columns3, List, Plus, RotateCcw } from 'lucide-react'
-import { type Project } from '../types'
+import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { Archive, ArrowRight, CalendarDays, Columns3, List, Plus, RotateCcw, Hammer, X } from 'lucide-react'
+import {
+  DesignContext,
+  DesignSlot,
+  DesignReview,
+  DesignStyle,
+  useWorkspaceDesign,
+} from '../design/WorkspaceDesign'
+import { WorkspacePrompt } from '../WorkspacePrompt'
+import { type Project, type Account } from '../types'
 import { DeskAssistant } from './DeskAssistant'
 import { useDeskViews, capital, views } from './DeskViews'
 import { useDeskData, useSession } from './data'
 import { ContentDesk } from './ContentDesk'
 import { OperationsDesk } from './OperationsDesk'
 import { useToday } from './deskDate'
-import { Destinations, SpaceIcon } from './Switcher'
+import { Destinations, SpaceIcon, type Navigation } from './Switcher'
 import { deskNames, stageNames, type Destination, type DeskItem, type Space, type DeskData } from './types'
 import './desks.css'
 
-type Props = {
+type Props = Navigation & {
+  accounts?: Account[]
   active: Destination
-  select: (d: Destination) => void
   revision?: number
   projects: Project[]
   disconnected: boolean
@@ -21,6 +29,7 @@ type Props = {
 }
 type Target = { space: Space; id: string }
 const spaces: Space[] = ['content', 'operations']
+
 const icons = { calendar: CalendarDays, list: List, board: Columns3 }
 type Draft = { item: DeskItem; request: string }
 function validDraft(value: unknown, space: Space) {
@@ -132,6 +141,8 @@ function Today({
 }
 
 type AreaProps = {
+  header: (controls?: ReactNode) => ReactNode
+  build: (text: string) => boolean
   space: Space
   active: boolean
   items: DeskItem[]
@@ -139,7 +150,7 @@ type AreaProps = {
   consume: () => void
   save: ReturnType<typeof useDeskData>['save']
 }
-function Area({ space, active, items, target, consume, save }: AreaProps) {
+function Area({ header, build, space, active, items, target, consume, save }: AreaProps) {
   const [draft, write, temporary] = useSession<Draft | null>('relay:desk-editor:' + space, null, (d) =>
     validDraft(d, space),
   )
@@ -150,6 +161,7 @@ function Area({ space, active, items, target, consume, save }: AreaProps) {
   const lock = useRef(false)
   const [error, fail] = useState('')
   const [confirm, discard] = useState(false)
+  const [previousBody, keepBody] = useState<string>()
   const [undo, remember] = useState<string>()
   const layout = useDeskViews(space)
   const item = draft?.item
@@ -166,6 +178,7 @@ function Area({ space, active, items, target, consume, save }: AreaProps) {
     discard(false)
     fail('')
     remember(undefined)
+    keepBody(undefined)
     layout.customize(undefined)
     write(row ? draftFor(row) : null)
   }
@@ -190,6 +203,7 @@ function Area({ space, active, items, target, consume, save }: AreaProps) {
     if (item && !busy) {
       discard(false)
       fail('')
+      if (patch.body !== undefined) keepBody(undefined)
       write(draftFor({ ...item, ...patch }))
     }
   }
@@ -224,34 +238,30 @@ function Area({ space, active, items, target, consume, save }: AreaProps) {
       (content ? (layout.view === 'calendar' ? 'Publishing calendar' : 'Editorial board') : 'Tasks'))
   return (
     <div className="desk-area" hidden={!active}>
+      {header(
+        !item && (
+          <>
+            {!archive && layout.saved}
+            {!archive && layout.custom}
+            {(archived.length > 0 || archive) && (
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() => {
+                  toggleArchive(!archive)
+                  remember(undefined)
+                  layout.customize(undefined)
+                }}
+              >
+                <Archive size={15} />
+                {archive ? 'Back to ' + (content ? 'posts' : 'tasks') : 'Archive (' + archived.length + ')'}
+              </button>
+            )}
+          </>
+        ),
+      )}
       {active && (
         <>
-          <div className="desk-top">
-            <SpaceIcon name={space} />
-            {deskNames[space]}
-            {!item && (
-              <div className="desk-line desk-controls">
-                {!archive && layout.saved}
-                {!archive && layout.custom}
-                {(archived.length > 0 || archive) && (
-                  <button
-                    className="btn"
-                    disabled={busy}
-                    onClick={() => {
-                      toggleArchive(!archive)
-                      remember(undefined)
-                      layout.customize(undefined)
-                    }}
-                  >
-                    <Archive size={15} />
-                    {archive
-                      ? 'Back to ' + (content ? 'posts' : 'tasks')
-                      : 'Archive (' + archived.length + ')'}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
           <div className="desk-body">
             {error && (
               <p className="desk-error" role="alert">
@@ -307,6 +317,7 @@ function Area({ space, active, items, target, consume, save }: AreaProps) {
                   <label>
                     Title
                     <input
+                      autoFocus
                       required
                       maxLength={160}
                       value={item.title}
@@ -354,6 +365,11 @@ function Area({ space, active, items, target, consume, save }: AreaProps) {
                       onChange={(e) => change({ body: e.target.value })}
                     />
                   </label>
+                  {previousBody !== undefined && (
+                    <button type="button" className="btn" onClick={() => change({ body: previousBody })}>
+                      Undo Codex edit
+                    </button>
+                  )}
                   {content && item.stage === 'scheduled' && (
                     <small>This date appears on your calendar. Relay won’t publish it automatically.</small>
                   )}
@@ -464,7 +480,14 @@ function Area({ space, active, items, target, consume, save }: AreaProps) {
           </div>
         </>
       )}
+      {active && (
+        <>
+          <DesignSlot location="chat" />
+          <DesignSlot location="abovePrompt" />
+        </>
+      )}
       <DeskAssistant
+        build={build}
         space={space}
         item={item}
         disabled={busy}
@@ -472,68 +495,226 @@ function Area({ space, active, items, target, consume, save }: AreaProps) {
           toggleArchive(false)
           layout.customize(v)
         }}
-        onDraft={(v) => (item ? change({ body: v.body }) : create(v))}
+        onDraft={(v) => {
+          if (!item) return create(v)
+          change({ body: v.body })
+          keepBody(item.body)
+        }}
       />
     </div>
   )
 }
 
-export function DeskHome({ active, select, revision, projects, decision, disconnected }: Props) {
-  const { data, error, refresh, save } = useDeskData(revision)
-  const [target, setTarget] = useState<Target>()
-  return (
-    <div className="desk-home" hidden={active === 'coding'}>
-      <aside className="desk-side" aria-label="Workspace switcher">
-        <div className="brand">
-          <img src="/relay.svg" width={30} alt="" />
-          Relay
-        </div>
-        <Destinations active={active} select={select} />
-      </aside>
-      <div className="desk-stage">
-        {disconnected && (
-          <span className="desk-error" role="alert">
-            Reconnecting…
-          </span>
-        )}
-        {error && (
-          <div className="desk-line desk-error" role="alert">
-            {error}
-            <button className="btn" onClick={refresh}>
-              Retry
+type Place = Exclude<Destination, 'coding'>
+function SpaceHome({
+  space,
+  name,
+  active,
+  select,
+  customSpaces,
+  refreshSnapshot,
+  accounts,
+  projects,
+  decision,
+  disconnected,
+  desks,
+  target,
+  consume,
+  open,
+}: Props & {
+  space: Place
+  name: string
+  desks: ReturnType<typeof useDeskData>
+  target?: Target
+  consume: () => void
+  open: (t: Target) => void
+}) {
+  const visible = space === active
+  const design = useWorkspaceDesign(space)
+  const empty = space.startsWith('custom-') && !design.design
+  const [prompt, show] = useState<{ text: string } | undefined>(empty ? { text: '' } : undefined)
+  const [builder, expand] = useState(empty)
+  const [generating, setGenerating] = useState(false)
+  const stage = useRef<HTMLDivElement>(null)
+  const { data, error, refresh, save } = desks
+  const hasItems = space === 'operations' || space === 'content'
+  const blank = !hasItems && space !== 'today'
+  function build(text: string) {
+    if (generating) return false
+    show({ text })
+    expand(true)
+    stage.current?.scrollTo({ top: 0 })
+    return true
+  }
+  useEffect(() => {
+    if (!visible) return
+    function shortcut(e: KeyboardEvent) {
+      if (
+        !(e.metaKey || e.ctrlKey) ||
+        e.key.toLowerCase() !== 'k' ||
+        e.altKey ||
+        e.shiftKey ||
+        e.isComposing ||
+        e.defaultPrevented ||
+        document.querySelector('dialog[open]')
+      )
+        return
+      e.preventDefault()
+      if (!prompt) build('')
+      else expand(true)
+      requestAnimationFrame(() =>
+        stage.current?.querySelector<HTMLTextAreaElement>('.layout-request textarea')?.focus(),
+      )
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [visible, prompt, generating])
+  function header(controls?: ReactNode) {
+    return (
+      <>
+        <div className="desk-top">
+          <SpaceIcon name={space} />
+          <span className="desk-title">{name}</span>
+          <div className="desk-line desk-controls">
+            {controls}
+            <button
+              type="button"
+              className="btn"
+              aria-expanded={builder}
+              disabled={generating}
+              onClick={() => (builder ? expand(false) : prompt ? expand(true) : build(''))}
+            >
+              {builder ? <X size={14} /> : <Hammer size={14} />}
+              {generating ? 'Building…' : builder ? 'Close builder' : 'Build with Codex'}
             </button>
           </div>
+        </div>
+        {prompt && (
+          <div className="desk-builder" hidden={!builder}>
+            <WorkspacePrompt onBusy={setGenerating} prompt={prompt} close={() => expand(false)} />
+          </div>
         )}
-        {!data && !error && (
-          <p className="desk-body" role="status">
-            Opening workspace…
-          </p>
+        {visible && (
+          <>
+            {!builder && <DesignReview />}
+            <DesignSlot location="workspace" />
+          </>
         )}
-        {data && active === 'today' && (
-          <Today
-            data={data}
-            projects={projects}
-            decision={decision}
-            disconnected={disconnected}
-            open={(t) => {
-              setTarget(t)
-              select(t.space)
-            }}
-          />
+      </>
+    )
+  }
+  return (
+    <DesignContext.Provider value={{ ...design, space, spaceName: name, accounts, refreshSnapshot }}>
+      <div className="desk-home" data-design-space={space} hidden={!visible}>
+        {visible && (
+          <>
+            <DesignStyle />
+            <aside className="desk-side" aria-label="Workspace switcher">
+              <div className="brand">
+                <img src="/relay.svg" width={30} alt="" />
+                Relay
+              </div>
+              <Destinations
+                active={active}
+                select={select}
+                refreshSnapshot={refreshSnapshot}
+                customSpaces={customSpaces}
+              />
+              <DesignSlot location="sidebar" />
+            </aside>
+          </>
         )}
-        {data &&
-          spaces.map((space) => (
+        <div className="desk-stage" ref={stage}>
+          {visible && disconnected && (
+            <span className="desk-error" role="alert">
+              Reconnecting…
+            </span>
+          )}
+          {!hasItems && header()}
+          {visible && (
+            <>
+              {blank && !design.design && !builder && (
+                <div className="desk-quiet">
+                  <h2>{name}</h2>
+                  <button className="btn primary" onClick={() => build('')}>
+                    Build your first tool
+                  </button>
+                </div>
+              )}
+              {!blank && error && (
+                <div className="desk-line desk-error" role="alert">
+                  {error}
+                  <button className="btn" onClick={refresh}>
+                    Retry
+                  </button>
+                </div>
+              )}
+              {!blank && !data && !error && (
+                <p className="desk-body" role="status">
+                  Opening workspace…
+                </p>
+              )}
+              {data && space === 'today' && (
+                <Today
+                  data={data}
+                  projects={projects}
+                  decision={decision}
+                  disconnected={disconnected}
+                  open={open}
+                />
+              )}
+              {!hasItems && (
+                <>
+                  <DesignSlot location="chat" />
+                  <DesignSlot location="abovePrompt" />
+                </>
+              )}
+            </>
+          )}
+          {data && hasItems && (
             <Area
-              key={space}
               space={space}
-              active={active === space}
+              active={visible}
               items={data[space]}
               target={target}
-              consume={() => setTarget(undefined)}
+              consume={consume}
               save={save}
+              build={build}
+              header={header}
             />
-          ))}
+          )}
+        </div>
       </div>
-    </div>
+    </DesignContext.Provider>
   )
+}
+export function DeskHome(props: Props) {
+  const { active, select, revision, customSpaces = [] } = props
+  const desks = useDeskData(revision)
+  const [target, setTarget] = useState<Target>()
+  // Keep ongoing jobs, unsaved prompts and previews with their original workspace.
+  const [visited, visit] = useState<Place[]>([])
+  if (active !== 'coding' && !visited.includes(active)) visit([...visited, active])
+  return visited.map((space) => {
+    const name =
+      space === 'content' || space === 'operations' || space === 'today'
+        ? deskNames[space]
+        : customSpaces.find((d) => d.id === space)?.name
+    if (!name) return null
+    return (
+      <SpaceHome
+        key={space}
+        {...props}
+        space={space}
+        name={name}
+        desks={desks}
+        target={target}
+        consume={() => setTarget(undefined)}
+        open={(t) => {
+          setTarget(t)
+          select(t.space)
+        }}
+      />
+    )
+  })
 }

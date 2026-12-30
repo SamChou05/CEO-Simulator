@@ -10,6 +10,7 @@ type Options = {
   signal: AbortSignal
   phase: (p: GenerationPhase) => void
   reject: (e: Failure) => void
+  account?: string
   auto: boolean
   edited?: Design
   repair?: Failure
@@ -37,13 +38,15 @@ export async function generateDesign({
   phase,
   reject,
   auto,
+  account,
   edited,
   repair,
 }: Options) {
   // Manual code edits are always checked locally and never uploaded implicitly.
   const visual = await import('./visual')
   signal.throwIfAborted()
-  const layout = edited ? undefined : visual.captureWorkspace()
+  const layout = edited ? undefined : visual.captureWorkspace(context.space)
+  const scope = { space: context.space, account }
   let failure = repair
   let turns = 0
   let invalidOutput = ''
@@ -65,10 +68,16 @@ export async function generateDesign({
       turns++
       try {
         const response = await post(
-          { request: prompt, previous: failure?.design ?? context.design, layout, candidate: failure?.image },
+          {
+            ...scope,
+            request: prompt,
+            previous: failure?.design ?? context.design,
+            layout,
+            candidate: failure?.image,
+          },
           signal,
         )
-        if (!validDesign(response.design)) throw new Error('Invalid interface design.')
+        if (!validDesign(response.design, context.space)) throw new Error('Invalid interface design.')
         next = response.design as Design
         invalidOutput = ''
       } catch (error) {
@@ -88,10 +97,11 @@ export async function generateDesign({
       const main =
         components.find((c) => !context.design?.components?.some((p) => p.source === c.source)) ??
         components[0]
-      const image = await visual.captureCandidate(main.source, main.location, signal)
+      const image = await visual.captureCandidate(main.source, main.location, signal, context.space)
       turns++
       const { review } = await post(
         {
+          ...scope,
           request: request.trim() || prompt,
           review: true,
           rulesChanged: JSON.stringify(candidate.rules) !== JSON.stringify(context.design?.rules ?? []),

@@ -9,7 +9,7 @@ const schema = (properties) => ({
 })
 const choice = (...values) => ({ type: 'string', enum: values })
 const response = schema({ title: string, body: string })
-const failed = (hint = 'Check the Default Codex connection and try again.') =>
+const failed = (hint = 'Check the selected Codex connection and try again.') =>
   new Error('Could not get a workspace response. ' + hint)
 
 export function deskAssistant(workspace) {
@@ -20,6 +20,16 @@ export function deskAssistant(workspace) {
     if (!content && space !== 'operations') throw new Error('Unknown workspace.')
     if (
       !['draft', 'view'].includes(mode) ||
+      Object.keys(payload).some(
+        (key) =>
+          ![
+            'space',
+            'mode',
+            'prompt',
+            'account',
+            ...(mode === 'draft' ? ['document', 'previous'] : []),
+          ].includes(key),
+      ) ||
       typeof prompt !== 'string' ||
       !prompt.trim() ||
       prompt.length > 4000
@@ -41,6 +51,7 @@ export function deskAssistant(workspace) {
       if (document !== undefined) {
         if (
           !document ||
+          Object.keys(document).length !== 2 ||
           typeof document.title !== 'string' ||
           document.title.length > 160 ||
           typeof document.body !== 'string' ||
@@ -60,6 +71,7 @@ export function deskAssistant(workspace) {
     try {
       const { turn, answer } = await readOnlyTurn(workspace, signal, {
         failed,
+        account: payload.account,
         payload: data,
         outputSchema: mode === 'view' ? layout : response,
         baseInstructions:

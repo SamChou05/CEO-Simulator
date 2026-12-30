@@ -1,6 +1,6 @@
 # Relay
 
-Relay is a local workspace for a solo developer managing Codex threads across Git repositories. Each agent represents a persistent conversation. Assign work, open a thread from the office, map or list, and use one inbox for decisions across projects.
+Relay is a local desktop app for coding, content planning and operations. [Switch workspaces](#switch-workspaces) to move between repositories, an editorial calendar and a task list. Today brings decisions, deadlines and blockers together.
 
 [Start from one prompt](#work-in-a-repository) · [Verify a final revision](#verify-a-final-revision) · [Deliver a pull request](#deliver-a-pull-request) · [Pair a phone](#pair-a-phone) · [Try a simulated handoff](#try-the-demo) · [Connect agents](#connect-agents-on-the-map) · [Draw a workflow](#draw-a-workflow) · [Route future results](#route-future-results) · [Watch conversations](#follow-an-exchange) · [Customize the Map](#customize-the-map) · [Save a layout](#save-a-layout) · [Roadmap](ROADMAP.md)
 
@@ -126,6 +126,35 @@ A paired phone can see project names and counts, inspect eligible reports and pa
 ### Return to work
 
 Open **Overview** to jump to the decision with the most waiting tasks. Expand **Active agents** to visit a thread, **Tested results** to open acceptance and delivery receipts, or **Reported tokens** for per-project totals. Unknown and partial readings stay visible. The latest remote state requires a GitHub refresh.
+
+## Switch workspaces
+
+Click **Relay / Coding** at the top of the sidebar. In the other workspaces the destinations are always visible. Relay remembers your last workspace on this device.
+
+- **Coding** keeps your Git projects, Codex threads, tools and review inbox.
+- **Content** opens an editorial board. Choose **New post**, write a draft, set a channel and publish date, then save. Use **Calendar** to move a post to another day. Scheduling and publishing are tracking states. Relay does not post to external services.
+- **Operations** opens a task list with a board option. Add an owner, notes and a due date. Mark a task blocked, complete it or reopen it. The owner is a label and receives no notifications.
+- **Today** opens outstanding decisions from real repositories, blocked tasks and unfinished posts or tasks due today or earlier. Select an item to open it in context.
+
+Content and Operations start empty and work without a repository or Codex connection. They share this installation’s SQLite database across projects and provider sign-ins. Save to keep changes. Unsaved edits stay in the current tab during switches and reloads. If another window saves first, you can load the latest version or save your work as a copy.
+
+Use **Customize** to save a named view on this device with a layout, stage, date range and channel or owner filter. **Design a view** sends only your request and workspace type to the selected Codex account and returns a configuration you can edit before saving.
+
+**Ask Codex** sends your prompt and workspace type, plus the open editor’s title and text when present. Follow-ups can include the last reply for the same unchanged document. The composer shows what will be included. Review the result and save it explicitly. These turns run in a temporary read-only folder without tools.
+
+### Build tools in any workspace
+
+Choose **New workspace** and enter a name to start with a blank canvas. In Content, Operations, Today and custom workspaces, **Build with Codex** or **Cmd/Ctrl+K** opens the builder. Content and Operations also accept `/ui` in their assistant. In Coding, use `/ui` in chat or Quick search. Review the prompt, choose **Generate with Codex**, try the preview and choose **Keep design**. Reopen the builder to inspect code, refine the tool, undo a change or restore one of five previous versions.
+
+- In Content, try `/ui Build a report that counts posts in review by channel. Refresh the totals only when I click Update.`
+- In Operations, try `/ui Build a button that counts my blocked tasks and groups them by owner.`
+- In a blank workspace, try `Build a session log with a persistent server tally, a Log session button and a Read total button.`
+
+The builder uses the connected Codex profile selected for that workspace, initially Default. When multiple profiles are configured, choose one in the account menu. Drafts and generated views use the same selection. Changing accounts changes which subscription handles future requests. If a profile disconnects, Relay stops the turn. It never switches subscriptions automatically. The builder requires Codex’s isolated, structured turns. No separate API key is needed.
+
+The workspace list and generated API stores live in Relay’s local SQLite database. Designs, version history, selected accounts and non-API component state stay in this browser. Restoring a design keeps saved posts, tasks and API data intact. Custom workspaces have independent identifiers and no connection to a coding checkout. They can run local tools, compute on explicit inputs and request isolated storage. Today has the same access. Content and Operations can additionally request the latest 100 active record summaries in their own workspace. Each approved read includes IDs, titles, stages, dates and channel or owner labels. Draft text, notes and archived records stay out. Reads are separate from writes to the tool’s own store. A tool cannot edit a post or task, publish externally or access arbitrary network services.
+
+Run `npm run trial:desks` for the production browser and SQLite checks. After building, `npm run trial:desks:live -- --live` uses your Default account’s quota for three real Codex turns in a disposable installation. The trial retries once after a rate limit. For the [live builder trial](scripts/live-workspace-builder.mjs), run `npm run trial:builder:live -- --live` after building. It connects the installed Codex subscription as a named account with Default disconnected, using up to three turns each for Content, Operations, Custom and Today. Append one of those names to test only that workspace. Run `node scripts/live-api.mjs --live` for the Coding equivalent.
 
 ## Try the demo
 
@@ -690,14 +719,14 @@ A clean descendant with changed content on the same branch gets one automatic re
 
 Try `/ui Build a focus log with a session name, a duration picker, Log and Reset buttons, a running total and a bar chart of the last 10 sessions.` Enter it in the new thread composer, an open thread or **Cmd/Ctrl+K** Quick search. Press **Enter** to open **Settings → Workspace**. A saved personal `/ui` command takes priority in chat. Quick search always opens the workspace designer.
 
-**Generate with Codex** or **Cmd/Ctrl+Enter** uses the Default Codex account. Each turn runs in a temporary read-only thread outside your checkout. Relay sends your prompt, the current design including UI and API source and their tests, excerpts of Relay’s validation rules and a diagram of the workspace when available. The diagram uses measured boxes and colors. It omits text, media and generated components. Keep secrets out of prompts and code. Project data and saved component state stay local during generation.
+**Generate with Codex** or **Cmd/Ctrl+Enter** uses the Codex account selected for this workspace. When available Relay requests the model’s advertised default reasoning effort. Each turn runs in a temporary read-only thread outside your checkout. Relay sends your prompt, the current design including UI and API source and their tests, excerpts of Relay’s validation rules and a diagram of the workspace when available. The diagram uses measured boxes and colors. It omits text, media and generated components. Keep secrets out of prompts and code. Project data and saved component state stay local during generation.
 
 **Review and repair with Codex** is on by default. A request uses at most three turns total. After local checks, Codex can review the candidate source and a layout diagram of the first changed component rendered with sample data. Check failures or review feedback can trigger a repair. A third-turn repair receives local checks only. Disable this option for single-turn generation. **Preview code** checks manual edits locally.
 
 Codex can write JavaScript to build new tools with their own calculations, forms, filters, clocks, charts and interactions. Components appear under the workspace header or sidebar search, above the first prompt or inside chat. Codex can also restyle the sidebar, header, work views, prompt and chat or add simple panels with existing shortcuts.
 
 - **View workspace** lets you try a preview. **Refine** requests another change. **Component code** lets you inspect and edit the JavaScript. Choose **Preview code** to test edits locally.
-- **Keep design** saves the design across projects in this browser. Each project has its own component data. **Discard** drops preview changes. Changing a component's source or ID starts it with fresh browser data. **Undo design** restores the last saved version and its data. **Reset design** removes the active design. Named layouts and their exports are separate.
+- In Coding, **Keep design** saves the design across projects in this browser. Each project has its own component data. **Discard** drops preview changes. Changing a component's source or ID starts it with fresh browser data. **Undo design** restores the last saved version and its data. **Reset design** removes the active design. Named layouts and their exports are separate.
 - Relay checks repeated rendering, probes up to eight enabled controls per component, replays generated interaction steps and measures layouts at two widths. The checks simulate built-in actions and run generated API code against fixtures. **Fix with Codex** sends the failed source and diagnostic for another attempt. Runtime errors stop the affected component and offer **Retry**.
 
 Try `/ui Add a button to read the Git diff for README.md and show the changes.` The preview lists [requested capabilities](server/component-contract.mjs). **Keep design** enables requests. Each operation needs a button click followed by **Allow once** in Relay’s own dialog. **Deny** cancels the operation. Preview, automatic tests and background updates cannot authorize actions.
@@ -713,8 +742,8 @@ Try `/ui Build a project review counter. Log review should increment a tally on 
 
 Before preview, the host runs the generated handler tests on sample inputs and replays the UI checks against the handler. Tests have no project or database access. **Keep design** makes the tool available. Every real call still requires **Allow once**. The dialog shows the API, arguments, project, resource scope and **Inspect source**. Review what the handler receives before continuing.
 
-- Handlers can compute on typed inputs, read up to four declared project text files (12,000 characters each), inspect the filtered file index or process up to 50 recent Git commit subjects, dates and short hashes. They cannot access arbitrary URLs, run commands, install packages, edit checkout files or change Relay permissions.
-- A storage handler has a private JSON document of up to 32 KiB, scoped by project, component ID and API ID. It cannot also read repository resources. Relay checks revisions and records retries in [SQLite](server/component-api-store.mjs). No credentials should be stored here.
+- In Coding, handlers can compute on typed inputs, read up to four declared project text files (12,000 characters each), inspect the filtered file index or process up to 50 recent Git commit subjects, dates and short hashes. They cannot access arbitrary URLs, run commands, install packages, edit checkout files or change Relay permissions.
+- A storage handler has a private JSON document of up to 32 KiB, scoped by project or workspace, component ID and API ID. It cannot also read repository resources. Relay checks revisions and records retries in [SQLite](server/component-api-store.mjs). No credentials should be stored here.
 - API components keep browser form data and results in memory. Server data survives restart, editing the handler, undo and design reset. Reusing the same IDs in that project addresses the same data. Removing the project or resetting the demo clears that project's stored API data.
 
 ### Adjust built-in settings
@@ -743,7 +772,7 @@ Review the account and any reasoning hold before approving delegation or a sched
 
 ### Navigate the workspace
 
-Use **Overview** to see what needs attention, **Inbox** for decisions and **Tasks** for assignments. **More** reveals Messages, Activity and Missions. Relay remembers whether you leave it open on this device. A selected page stays visible when you collapse the list.
+In Coding, use **Overview** to see what needs attention, **Inbox** for decisions and **Tasks** for assignments. **More** reveals Messages, Activity and Missions. Relay remembers whether you leave it open on this device. A selected page stays visible when you collapse the list.
 
 Choose **Projects** for the project tree or **Threads** to find conversations across repositories. **Chat** opens a conversation in the main area. The adjacent switch changes the project view between Office, Map and List.
 

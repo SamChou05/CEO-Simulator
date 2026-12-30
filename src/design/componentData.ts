@@ -15,6 +15,15 @@ export type ComponentSource = {
 export type OperationResult = { ok: true; data: unknown } | { ok: false; error: string }
 export type ComponentEvent = { id: string; value: string | boolean; result?: OperationResult }
 
+// Only the kind of workspace goes into the VM. The real workspace ID stays
+// with the host for authorizing operations and isolating saved state.
+export function componentHost(project: Project | undefined, space?: string) {
+  if (space !== undefined && !project)
+    return { key: space, data: space.startsWith('custom-') ? 'custom' : space }
+  if (project && space === undefined) return { key: project.id, data: projectData(project) }
+  throw new Error('Missing or ambiguous workspace for this component.')
+}
+
 // Construct a new, bounded object. Neither chat, file paths, detailed issues,
 // account metadata nor Relay callbacks belong in a component's VM.
 export function projectData(project: Project) {

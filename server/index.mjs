@@ -1,3 +1,4 @@
+import { listSpaces, createSpace } from './desk-spaces.mjs'
 import { deskAssistant } from './desk-assistant.mjs'
 import { readDesks, writeDesk, deskRevision } from './desk-store.mjs'
 import { componentApi, testComponentApi } from './component-api.mjs'
@@ -64,9 +65,13 @@ async function createClient() {
 const codex = await createClient()
 let workspace, store, vite
 const cursor = snapshotCursor()
-// Broadcast only an invalidation cursor. Documents never enter coding
-// snapshots, provider context, the phone API or generated component inputs.
-const desktopSnapshot = () => ({ ...workspace.snapshot(), deskRevision: deskRevision(store.db) })
+// Desktop clients receive workspace names and a revision for refreshing
+// their separate desk data. Neither document bodies nor notes enter this snapshot.
+const desktopSnapshot = () => ({
+  ...workspace.snapshot(),
+  deskRevision: deskRevision(store.db),
+  customSpaces: listSpaces(store.db),
+})
 const events = createEventStream(desktopSnapshot, cursor)
 
 function json(res, status, data) {
@@ -86,7 +91,7 @@ async function api(req, res, path) {
     if (path === '/api/events') return events.subscribe(res)
   }
   const claude = path === '/api/claude-profiles'
-  const desks = path === '/api/desks' || path === '/api/desks/assist'
+  const desks = path === '/api/desks' || path === '/api/desks/spaces' || path === '/api/desks/assist'
   const designing = path === '/api/workspace-design'
   const generated = path === '/api/component-api' || path === '/api/component-api/test'
   const component = path === '/api/component-action' || path === '/api/component-origin'
@@ -118,6 +123,11 @@ async function api(req, res, path) {
         events.publish()
       }
       return json(res, 200, result)
+    }
+    if (path === '/api/desks/spaces') {
+      const result = createSpace(store.db, body)
+      events.publish()
+      return json(res, 200, { result })
     }
     if (path === '/api/desks') {
       try {

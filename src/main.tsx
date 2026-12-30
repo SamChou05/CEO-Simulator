@@ -189,6 +189,10 @@ function App() {
   const [focusMode, setFocusMode] = useState(false)
   const [width, setWidth] = useState(window.innerWidth)
   const [s, setSnapshot] = useState<Snapshot>()
+  const customName = s?.customSpaces?.find(({ id }) => id === destination)?.name
+  useEffect(() => {
+    if (s && destination.startsWith('custom-') && !customName) selectDesk('today')
+  }, [s, customName, destination])
   const [disconnected, setDisconnected] = useState(false)
   useLayoutEffect(() => pruneQuota(disconnected ? undefined : s?.accounts), [s, disconnected])
   const [selected, setSelected] = useState(() => rememberedLocation('relay:project') || '')
@@ -356,12 +360,12 @@ function App() {
   }, [])
   useEffect(() => {
     if (!coding) {
-      document.title = destination[0].toUpperCase() + destination.slice(1) + ' · Relay'
+      document.title = (customName ?? destination[0].toUpperCase() + destination.slice(1)) + ' · Relay'
       return
     }
     document.title =
       (openIssues.length ? '(' + openIssues.length + ') ' : '') + (p?.name || 'Office') + ' · Relay'
-  }, [openIssues.length, p?.name, destination])
+  }, [openIssues.length, p?.name, destination, customName])
   useDesktopNotifications(s, (project, issue) => {
     selectDesk('coding')
     jump(project, { kind: 'issue', id: issue.id })
@@ -1367,7 +1371,7 @@ function App() {
             data-active-layer={mobileSidebar ? 'sidebar' : undefined}
           >
             <div className="brand">
-              <Switcher select={selectDesk} />
+              <Switcher select={selectDesk} customSpaces={s.customSpaces} refreshSnapshot={refreshSnapshot} />
               <button className="icon-btn" onClick={toggleSidebar} title="Hide sidebar">
                 <PanelLeft size={17} />
               </button>
@@ -1884,17 +1888,27 @@ function App() {
         </DesignContext.Provider>
       </Activity>
       {visitedDesks && (
-        <DeskHome
-          active={destination}
-          select={selectDesk}
-          projects={real}
-          revision={s.deskRevision}
-          disconnected={disconnected}
-          decision={(project, id) => {
+        <PanelBoundary
+          close={() => {
             selectDesk('coding')
-            jump(project, { kind: 'issue', id })
+            markVisited(false)
           }}
-        />
+        >
+          <DeskHome
+            active={destination}
+            select={selectDesk}
+            projects={real}
+            revision={s.deskRevision}
+            accounts={s.accounts}
+            refreshSnapshot={refreshSnapshot}
+            customSpaces={s.customSpaces}
+            disconnected={disconnected}
+            decision={(project, id) => {
+              selectDesk('coding')
+              jump(project, { kind: 'issue', id })
+            }}
+          />
+        </PanelBoundary>
       )}
     </>
   )

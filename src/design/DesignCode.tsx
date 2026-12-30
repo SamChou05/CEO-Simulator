@@ -3,11 +3,12 @@ import { CodeXml } from 'lucide-react'
 import { designLimits } from '../../server/design-spec.mjs'
 import { apiSourceLimit } from '../../server/component-api-spec.mjs'
 import { apiScope, operationLabels } from './componentActions'
-import type { Design } from './WorkspaceDesign'
+import { useDesign, type Design } from './WorkspaceDesign'
 
 const placement = { workspace: 'Workspace', sidebar: 'Sidebar', chat: 'Chat', abovePrompt: 'New thread' }
 
 export function ComponentAccess({ design }: { design: Design }) {
+  const space = useDesign()?.space
   const requested = [...new Set(design.components?.flatMap((c) => c.permissions ?? []) ?? [])].filter(
     (kind) => kind !== 'api',
   )
@@ -25,7 +26,7 @@ export function ComponentAccess({ design }: { design: Design }) {
             <strong>
               {component} / {api.id}
             </strong>{' '}
-            · {apiScope(api)}
+            · {apiScope(api, space)}
           </li>
         ))}
       </ul>
@@ -45,6 +46,7 @@ export function DesignCode({
   preview: (next: Design) => void
 }) {
   const [edits, edit] = useState<Record<string, string>>({})
+  const space = useDesign()?.space
   if (!design.components?.length) return null
   const components = design.components
   const current = (id: string, source: string) => (Object.hasOwn(edits, id) ? edits[id] : source)
@@ -52,7 +54,7 @@ export function DesignCode({
     {
       id: c.id,
       label: c.name,
-      where: placement[c.location],
+      where: space && c.location === 'abovePrompt' ? 'Above prompt' : placement[c.location],
       source: c.source,
       max: designLimits.source,
     },

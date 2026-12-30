@@ -10,7 +10,7 @@ import {
   reviewTarget,
 } from './componentActions'
 import type { Operation } from '../../server/component-contract.mjs'
-import { projectData, stateKey, type ComponentSource, type ComponentEvent } from './componentData'
+import { componentHost, stateKey, type ComponentSource, type ComponentEvent } from './componentData'
 import { evaluate } from './evaluate'
 import { createComponentRuntime } from './runtime'
 import type { useDesign } from './WorkspaceDesign'
@@ -18,12 +18,14 @@ import type { Project } from '../types'
 
 type Props = {
   component: ComponentSource
-  project: Project
+  project?: Project
   context: NonNullable<ReturnType<typeof useDesign>>
 }
 
 export default function LiveComponent({ component, project, context }: Props) {
-  const key = stateKey(project.id, component.id)
+  const space = context.space
+  const host = useMemo(() => componentHost(project, space), [project, space])
+  const key = stateKey(host.key, component.id)
   // API arguments can be assembled from earlier form inputs. Keep the
   // entire guest session in memory, including edits before the first call.
   const hasApis = !!component.apis?.length
@@ -45,7 +47,7 @@ export default function LiveComponent({ component, project, context }: Props) {
     | undefined
   >(undefined)
   const latest = useRef({ project, context })
-  const input = useMemo(() => JSON.stringify(projectData(project)), [project])
+  const input = useMemo(() => JSON.stringify(host.data), [host.data])
   useLayoutEffect(() => {
     latest.current = { project, context }
   })
@@ -94,7 +96,7 @@ export default function LiveComponent({ component, project, context }: Props) {
       let repo: string | undefined
       if (operation.kind === 'githubIssues') {
         const p = latest.current.project
-        if (p.demo || p.activityStale || p.storageHold)
+        if (!p || p.demo || p.activityStale || p.storageHold)
           return denied('GitHub is unavailable in this project.')
         record('Checking GitHub origin…')
         repo = await reviewOrigin(p.id, signal)
@@ -103,12 +105,20 @@ export default function LiveComponent({ component, project, context }: Props) {
         if (!repo) return denied('Could not verify this checkout’s GitHub origin.')
       }
       const resolveTarget = () =>
-        reviewTarget(operation, latest.current.project, component, latest.current.context.accounts, repo)
+        reviewTarget(
+          operation,
+          latest.current.project,
+          component,
+          latest.current.context.accounts,
+          repo,
+          latest.current.context.space,
+          latest.current.context.spaceName,
+        )
       const target = resolveTarget()
       if (!target)
         return denied(
           operation.kind === 'api'
-            ? 'This API is unavailable for the current project or input.'
+            ? 'This API is unavailable for the current workspace or input.'
             : 'The project or agent is unavailable. Refresh the workspace and try again.',
         )
       const allowed = await new Promise<boolean>((resolve) => {
@@ -245,8 +255,8 @@ export default function LiveComponent({ component, project, context }: Props) {
     source,
     name,
     permissions,
-    project.cwd,
-    project.branch,
+    project?.cwd,
+    project?.branch,
     attempt,
     context.report,
     !!context.preview,
@@ -261,9 +271,11 @@ export default function LiveComponent({ component, project, context }: Props) {
           <button type="button" className="btn" onClick={() => retry((n) => n + 1)}>
             Retry
           </button>
-          <button type="button" className="link" onClick={() => context.run('workspace')}>
-            Workspace settings
-          </button>
+          {context.run && (
+            <button type="button" className="link" onClick={() => context.run?.('workspace')}>
+              Workspace settings
+            </button>
+          )}
         </div>
       ) : view ? (
         <ComponentView
@@ -283,7 +295,10 @@ export default function LiveComponent({ component, project, context }: Props) {
         </div>
       )}
       {hasApis ? (
-        <small>Form data stays in this view. Only approved API calls can save project data.</small>
+        <small>
+          Form data stays in this view. Only approved API calls can save {space ? 'workspace' : 'project'}{' '}
+          data.
+        </small>
       ) : privateSession ? (
         <small>Private read. Data and edits stay in this view until it closes.</small>
       ) : (

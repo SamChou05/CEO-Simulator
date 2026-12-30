@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { accountPattern, belongsTo } from './accounts/routing.mjs'
 import { input } from './codex.mjs'
 
 // The model receives only the supplied payload, in an ephemeral, tool-free
@@ -8,12 +9,22 @@ import { input } from './codex.mjs'
 export async function readOnlyTurn(
   workspace,
   signal,
-  { baseInstructions, outputSchema, payload, attachments = [], failed },
+  { baseInstructions, outputSchema, payload, attachments = [], failed, account = 'default' },
 ) {
-  const client = workspace.transport({})
-  const connection = workspace.connectionFor({})
-  const ready = () => workspace.connected({}) && connection === workspace.connectionFor({})
-  if (!ready()) throw new Error('Connect the Default Codex account to continue.')
+  if (typeof account !== 'string' || !accountPattern.test(account))
+    throw new Error('Choose a valid Codex account.')
+  // Resolve a single Codex profile, even when another provider or a different
+  // account is online. The connection generation and thread must agree.
+  const owner = { accountId: account, provider: 'codex' }
+  const client = workspace.transport(owner)
+  const connection = workspace.connectionFor(owner)
+  const ready = () => workspace.connected(owner) && connection === workspace.connectionFor(owner)
+  if (!ready())
+    throw new Error(
+      account === 'default'
+        ? 'Connect the Default Codex account to continue.'
+        : 'Connect the selected Codex account or choose another one.',
+    )
   let cwd,
     threadId,
     turnId,
@@ -94,10 +105,11 @@ export async function readOnlyTurn(
       .catch(() => {
         throw failed()
       })
-    threadId = started?.thread?.id
+    const handle = started?.thread?.id
+    if (!handle || !belongsTo(events, handle, account)) throw failed()
+    threadId = handle
     check()
     if (
-      !threadId ||
       !started.thread.ephemeral ||
       started.sandbox?.type !== 'readOnly' ||
       started.sandbox.networkAccess !== false ||
@@ -106,6 +118,10 @@ export async function readOnlyTurn(
       throw failed(
         'Codex did not confirm a temporary read-only thread. Check the CLI version and permissions.',
       )
+    // The CLI can have a pinned effort for a different model. Use the
+    // selected account's advertised default for interactive design turns.
+    const model = client.models?.find((entry) => entry.id === client.accountDefault)
+    const effort = model?.efforts?.includes(model.defaultEffort) ? model.defaultEffort : undefined
     const response = await client
       .rpc('turn/start', {
         threadId,
@@ -113,6 +129,7 @@ export async function readOnlyTurn(
         approvalPolicy: 'never',
         sandboxPolicy: { type: 'readOnly', networkAccess: false },
         outputSchema,
+        ...(effort && { effort }),
         input: [...input(JSON.stringify(payload)), ...attachments],
       })
       .catch(() => {

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { privateText } from './files/private.mjs'
 
 // These records belong to the local Relay installation. Opening, removing or
 // resetting a coding project must never change an editorial draft or task.
@@ -42,6 +43,29 @@ export function readDesks(db) {
     result[space].push({ id, revision, ...JSON.parse(data), updatedAt })
   result.revision = rows[0]?.sequence ?? 0
   return result
+}
+
+// The records permission covers the active workspace's index only. Project
+// the allowed fields in SQL so draft text and notes stay outside the handler.
+export function readDeskRecordSummaries(db, space) {
+  if (space !== 'content' && space !== 'operations') throw new Error('This workspace has no record index.')
+  ensureTables(db)
+  const limit = 100
+  const rows = db
+    .prepare(
+      `
+      SELECT id, json_extract(data,'$.title') AS title, json_extract(data,'$.stage') AS stage,
+        json_extract(data,'$.label') AS label, json_extract(data,'$.date') AS date
+      FROM desk_items WHERE space=? AND json_extract(data,'$.archived')=0
+      ORDER BY sequence DESC LIMIT ?`,
+    )
+    .all(space, limit + 1)
+  const records = rows
+    .slice(0, limit)
+    .filter(({ title, label }) =>
+      [title, label].every((s) => !privateText(s) && !/[\p{Cc}\p{Bidi_Control}]/u.test(s)),
+    )
+  return { records, truncated: records.length !== rows.length }
 }
 
 const stages = {

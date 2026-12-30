@@ -1,5 +1,5 @@
 import type { ViewNode } from './ComponentView'
-import { ComponentCheckError, type ComponentSource } from './componentData'
+import { ComponentCheckError, componentHost, type ComponentSource } from './componentData'
 import { createComponentRuntime } from './runtime'
 import { evaluate, sampleResult, testHandler } from './evaluate'
 
@@ -27,7 +27,7 @@ function content(view: ViewNode) {
 
 // Replay the generated acceptance examples in order, starting from an
 // empty project-local state. Never substitute live files or authorization.
-export async function checkScenarios(components: ComponentSource[], signal: AbortSignal) {
+export async function checkScenarios(components: ComponentSource[], signal: AbortSignal, space?: string) {
   if (!components.some((c) => c.checks?.length || c.apis?.length)) return
   const runtime = createComponentRuntime()
   const cancel = () => runtime.dispose()
@@ -36,7 +36,7 @@ export async function checkScenarios(components: ComponentSource[], signal: Abor
     for (const component of components) {
       if (!component.checks?.length && !component.apis?.length) continue
       const stores = new Map<string, Record<string, unknown>>()
-      const project = structuredClone(fixture)
+      const project = space === undefined ? structuredClone(fixture) : componentHost(undefined, space).data
       let step = 0
       try {
         signal.throwIfAborted()
@@ -81,11 +81,11 @@ export async function checkScenarios(components: ComponentSource[], signal: Abor
             }
             // A successful write also refreshes the live project snapshot.
             // Model that refresh so dependent controls are tested in order.
-            if (op.kind === 'launchAgent') {
+            if (typeof project !== 'string' && op.kind === 'launchAgent') {
               const id = 'agent-' + (project.agents.length + 1)
               project.agents.push({ id, name: op.name, role: op.role, running: false })
               data = { worker: id }
-            } else if (op.kind === 'createTask') {
+            } else if (typeof project !== 'string' && op.kind === 'createTask') {
               if (!project.agents.some((a) => a.id === op.worker))
                 throw new Error('The task must target an existing agent.')
               const id = 'task-' + (project.tasks.length + 1)

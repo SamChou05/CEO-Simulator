@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import { readValues, retainValues, type ComponentSource, type Values } from './componentData'
-import { declarations, validDesign, surfaces, shortcuts } from '../../server/design-spec.mjs'
+import { declarations, validDesign, surfaces, deskSurfaces, shortcuts } from '../../server/design-spec.mjs'
 import { useLocalText, readLocalText } from '../localDrafts'
 import type { Command } from '../preferences'
 import type { Account, Project } from '../types'
@@ -23,32 +23,48 @@ export type Design = {
   components?: ComponentSource[]
   name: string
   summary: string
-  rules: { target: keyof typeof surfaces; css: string }[]
+  rules: { target: keyof typeof surfaces | keyof typeof deskSurfaces; css: string }[]
   panels: { location: Location; css: string; items: Item[] }[]
 }
-const storage = 'relay:interface:v1'
-type Stored = { current: Design | null; previous?: Design | null; data?: Values; previousData?: Values }
-type Preview = { design: Design; original: string; data: Values; resetsData: boolean }
-function read(raw: string): Stored {
+const historyLimit = 5
+type Revision = { current: Design | null; data?: Values; savedAt?: number }
+type Stored = Revision & { history: Revision[] }
+type Preview = { design: Design; original: string; data: Values; resetsData: boolean; storage: string }
+
+function read(raw: string, space?: string): Stored {
+  const revision = (value: Partial<Revision>): Revision | undefined => {
+    if (value?.current === null || (value?.current && validDesign(value.current, space)))
+      return {
+        current: value.current,
+        data: readValues(value.data),
+        savedAt:
+          typeof value.savedAt === 'number' && Number.isFinite(new Date(value.savedAt).getTime())
+            ? value.savedAt
+            : undefined,
+      }
+  }
   try {
     const saved = JSON.parse(raw)
-    if (saved.current === null || validDesign(saved.current)) {
-      return {
-        current: saved.current,
-        previous: saved.previous === null || validDesign(saved.previous) ? saved.previous : undefined,
-        data: readValues(saved.data),
-        previousData: readValues(saved.previousData),
-      }
+    const active = revision(saved)
+    if (active) {
+      // Existing Coding installations keep their current design, undo point
+      // and project data on the first write after upgrading.
+      const earlier = Array.isArray(saved.history)
+        ? saved.history.slice(0, historyLimit)
+        : [{ current: saved.previous, data: saved.previousData }]
+      return { ...active, history: earlier.map(revision).filter(Boolean) }
     }
   } catch {}
-  return { current: null }
+  return { current: null, history: [] }
 }
 
 type Status = 'pending' | 'error'
-export function useWorkspaceDesign() {
+export function useWorkspaceDesign(space?: string) {
+  const storage = 'relay:interface:v1' + (space === undefined ? '' : ':' + space)
   const local = useLocalText(storage)
-  const saved = useMemo(() => read(local.text), [local.text])
-  const [preview, stage] = useState<Preview>()
+  const saved = useMemo(() => read(local.text, space), [local.text, space])
+  const [proposal, stage] = useState<Preview>()
+  const preview = proposal?.storage === storage ? proposal : undefined
   const [error, warn] = useState('')
   const design = preview?.design ?? saved.current
   const data = preview?.data ?? saved.data ?? {}
@@ -73,6 +89,11 @@ export function useWorkspaceDesign() {
     warn('')
   }
 
+  function replace(next: Revision) {
+    const { history, ...current } = saved
+    write({ ...next, savedAt: Date.now(), history: [current, ...history].slice(0, historyLimit) })
+  }
+
   // Apply the result to the same version the worker read. Distinct
   // components can finish concurrently. Always merge into the latest data.
   function commit(key: string, expected: string, next: string) {
@@ -86,7 +107,7 @@ export function useWorkspaceDesign() {
       return
     }
     local.updateText((raw) => {
-      const current = read(raw)
+      const current = read(raw, space)
       if (
         JSON.stringify(current.current) !== JSON.stringify(design) ||
         (current.data?.[key] ?? '{}') !== expected
@@ -106,20 +127,25 @@ export function useWorkspaceDesign() {
     pending: statuses.size > 0,
     failed: [...statuses.values()].includes('error'),
     temporary: local.temporary,
-    async propose(next: Design, project: Project, signal: AbortSignal, review: () => Promise<void>) {
-      if (!validDesign(next)) throw new Error('Invalid interface design.')
+    async propose(
+      next: Design,
+      project: Project | undefined,
+      signal: AbortSignal,
+      review: () => Promise<void>,
+    ) {
+      if (!validDesign(next, space)) throw new Error('Invalid interface design.')
       const retained = retainValues(data, design?.components, next.components)
       if (next.components?.length) {
         const { checkComponents } = await import('./evaluate')
         signal.throwIfAborted()
-        const views = await checkComponents(next.components, project, retained, signal)
+        const views = await checkComponents(next.components, project, retained, signal, space)
         const [{ checkScenarios }, { checkVisual }] = await Promise.all([
           import('./scenarios'),
           import('./visual'),
         ])
-        await checkScenarios(next.components, signal)
+        await checkScenarios(next.components, signal, space)
         for (const { component, view } of views)
-          await checkVisual(view, component.location, signal, component.source)
+          await checkVisual(view, component.location, signal, component.source, space)
         signal.throwIfAborted()
         await review()
       }
@@ -128,6 +154,7 @@ export function useWorkspaceDesign() {
         throw new Error('The saved design changed. Generate again.')
       warn('')
       stage({
+        storage,
         design: next,
         original: local.text,
         data: retained,
@@ -139,31 +166,31 @@ export function useWorkspaceDesign() {
       stage(undefined)
     },
     keep() {
-      if (preview && !statuses.size)
-        write({
-          current: preview.design,
-          previous: saved.current,
-          data: preview.data,
-          previousData: saved.data,
-        })
+      if (preview && !statuses.size) replace({ current: preview.design, data: preview.data })
     },
     reset() {
-      write({ current: null, previous: saved.current, previousData: saved.data })
+      replace({ current: null })
+    },
+    history: saved.history,
+    restore(index: number) {
+      if (!preview && saved.history[index]) replace(saved.history[index])
     },
     undo:
-      saved.previous === undefined
+      saved.history.length === 0
         ? undefined
-        : () => write({ current: saved.previous ?? null, data: saved.previousData }),
+        : () => write({ ...saved.history[0], history: saved.history.slice(1) }),
   }
 }
 type State = ReturnType<typeof useWorkspaceDesign>
+type DesignHost =
+  | { project: Project; run: (c: Command) => void; space?: never; spaceName?: never }
+  | { space: string; spaceName?: string; project?: never; run?: never }
 export const DesignContext = createContext<
-  | (State & {
-      project: Project
-      accounts?: Account[]
-      refreshSnapshot: () => Promise<boolean>
-      run: (c: Command) => void
-    })
+  | (State &
+      DesignHost & {
+        accounts?: Account[]
+        refreshSnapshot: () => Promise<boolean>
+      })
   | null
 >(null)
 export const useDesign = () => useContext(DesignContext)
@@ -177,10 +204,13 @@ function style(css: string) {
   )
 }
 
-function styles(design: Design) {
+function styles(design: Design, space?: string) {
+  const targets: Record<string, string> = space === undefined ? surfaces : deskSurfaces
+  const root = space === undefined ? '.app' : '.desk-home[data-design-space="' + CSS.escape(space) + '"]'
   return design.rules
     .map(({ target, css }) => {
-      const selector = '.app ' + surfaces[target]
+      if (!Object.hasOwn(targets, target)) return ''
+      const selector = root + ' ' + targets[target]
       const lines = declarations(css)
       const replaceArt = target === 'office' && lines.some(([key]) => key.startsWith('background'))
       return (
@@ -195,8 +225,8 @@ function styles(design: Design) {
 }
 
 export function DesignStyle() {
-  const design = useDesign()?.design
-  const rules = useMemo(() => design && styles(design), [design])
+  const { design, space } = useDesign() ?? {}
+  const rules = useMemo(() => design && styles(design, space), [design, space])
   return rules ? <style>{rules}</style> : null
 }
 
@@ -208,7 +238,8 @@ function Clock() {
   }, [])
   return <time>{time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
 }
-function panelData(p: Project) {
+function panelData(p?: Project) {
+  if (!p) return { data: { clock: <Clock /> } as Record<string, ReactNode>, completed: 0, total: 0 }
   const completed = p.tasks.filter((t) => t.status === 'completed').length
   const total = p.tasks.filter((t) => t.status !== 'cancelled').length
   const data: Record<string, React.ReactNode> = {
@@ -227,7 +258,7 @@ function panelData(p: Project) {
 function component(
   item: Item,
   { data, completed, total }: ReturnType<typeof panelData>,
-  run: (c: Command) => void,
+  run: ((c: Command) => void) | undefined,
   index: number,
 ) {
   const { kind, label, css } = item
@@ -245,7 +276,7 @@ function component(
       </span>
     )
   const name = kind.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase())
-  if (shortcuts.includes(kind))
+  if (run && shortcuts.includes(kind))
     return (
       <button key={index} type="button" title={name} {...props} onClick={() => run(kind as Command)}>
         {label || name}
@@ -296,7 +327,7 @@ export function DesignSlot({ location, project }: { location: Location; project?
   const panels = context.design.panels.filter((panel) => panel.location === location)
   const components = context.design.components?.filter((item) => item.location === location) ?? []
   if (!panels.length && !components.length) return null
-  const activeProject = project ?? context.project
+  const activeProject = context.space === undefined ? (project ?? context.project) : undefined
   const data = panelData(activeProject)
   return (
     <div className="design-slot" data-location={location}>
@@ -308,7 +339,7 @@ export function DesignSlot({ location, project }: { location: Location; project?
       {components.map((item) => (
         <ComponentBoundary
           key={JSON.stringify([
-            activeProject.id,
+            activeProject?.id ?? context.space,
             item.id,
             item.source,
             item.permissions,
@@ -334,15 +365,18 @@ export function DesignReview({ banner = false, busy = false }: { banner?: boolea
       <strong>{ctx.preview.design.name}</strong>
       {!banner && <p>{ctx.preview.design.summary}</p>}
       {!banner && ctx.preview.resetsData && (
-        <p>Changed components start with fresh data. Undo design restores the prior version and its data.</p>
+        <p>
+          Changed components start with fresh data. Undo design restores the prior version and local component
+          state. API writes are separate.
+        </p>
       )}
       {(ctx.stale || ctx.error) && (
         <span role="alert">{ctx.error || 'Saved design changed in another tab.'}</span>
       )}
       {ctx.failed && <span role="alert">Fix the failed component before keeping this design.</span>}
       <div>
-        {banner && (
-          <button type="button" onClick={() => ctx.run('workspace')}>
+        {banner && ctx.run && (
+          <button type="button" onClick={() => ctx.run?.('workspace')}>
             Refine
           </button>
         )}
@@ -359,5 +393,32 @@ export function DesignReview({ banner = false, busy = false }: { banner?: boolea
         </button>
       </div>
     </div>
+  )
+}
+
+export function DesignHistory({ busy = false }: { busy?: boolean }) {
+  const ctx = useDesign()
+  if (!ctx || ctx.preview || !ctx.history.length) return null
+  return (
+    <details className="design-history">
+      <summary>Version history ({ctx.history.length})</summary>
+      <p>Restore a design and its local component state. Saved API data stays unchanged.</p>
+      <ol>
+        {ctx.history.map(({ current, savedAt }, index) => (
+          <li key={index}>
+            <div>
+              <strong>{current?.name ?? 'Default design'}</strong>
+              {savedAt && (
+                <time dateTime={new Date(savedAt).toISOString()}>{new Date(savedAt).toLocaleString()}</time>
+              )}
+              {current && <span>{current.summary}</span>}
+            </div>
+            <button className="btn" type="button" disabled={busy} onClick={() => ctx.restore(index)}>
+              Restore version
+            </button>
+          </li>
+        ))}
+      </ol>
+    </details>
   )
 }

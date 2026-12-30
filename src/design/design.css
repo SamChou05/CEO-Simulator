@@ -169,3 +169,43 @@
 .live-component + .live-component {
   border-top: 1px solid var(--line);
 }
+.desk-home .design-slot[data-location='workspace'] {
+  max-height: none;
+}
+.design-history {
+  margin: 10px 0;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.design-history summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.design-history ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.design-history li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  gap: 8px;
+  padding-block: 10px;
+}
+.design-history li > div {
+  min-width: 0;
+  flex: 1 1 180px;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.design-history strong {
+  color: var(--ink);
+}
+.design-history .btn {
+  font-size: 12px;
+  min-height: 30px;
+}

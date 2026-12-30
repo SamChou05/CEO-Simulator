@@ -1,3 +1,5 @@
+import { useDesignAccount, DesignAccount } from '../design/DesignAccount'
+import { useDesign } from '../design/WorkspaceDesign'
 import { useRef, useState, useEffect } from 'react'
 import { ArrowUp, Sparkles, X } from 'lucide-react'
 import { deskRequest, useSession } from './data'
@@ -10,10 +12,13 @@ type Props = {
   space: Space
   item?: DeskItem
   onDraft: (draft: DraftResult) => void
+  build: (text: string) => boolean
   onView: (v: CustomView) => void
   disabled: boolean
 }
-export function DeskAssistant({ space, item, onDraft, onView, disabled }: Props) {
+export function DeskAssistant({ space, item, onDraft, onView, disabled, build }: Props) {
+  const selection = useDesignAccount(space, useDesign()?.accounts)
+  const ui = /^\s*\/ui(?:\s+|$)/i
   const [mode, choose] = useState<'draft' | 'view'>('draft')
   const [text, write] = useSession('relay:desk-prompt:' + space, '', (x) => typeof x === 'string')
   const [answer, show] = useState<Answer>()
@@ -27,7 +32,7 @@ export function DeskAssistant({ space, item, onDraft, onView, disabled }: Props)
     [],
   )
   const context = item ? { title: item.title, body: item.body } : undefined
-  const source = JSON.stringify([item?.id, context])
+  const source = JSON.stringify([selection.account, item?.id, context])
   const draft = answer?.mode === 'draft' && answer.source === source ? answer.value : undefined
   const content = space === 'content'
   useEffect(() => {
@@ -35,6 +40,13 @@ export function DeskAssistant({ space, item, onDraft, onView, disabled }: Props)
   }, [item?.id])
   async function send() {
     if (disabled || (mode === 'view' && item) || !text.trim() || controller.current) return
+    if (ui.test(text)) {
+      if (!build(text.replace(ui, '')))
+        return fail('A design is already being generated. Finish it before starting another.')
+      fail('')
+      write('')
+      return
+    }
     const job = new AbortController()
     controller.current = job
     wait(true)
@@ -44,7 +56,7 @@ export function DeskAssistant({ space, item, onDraft, onView, disabled }: Props)
         mode === 'view'
           ? { mode, space, prompt: text }
           : { mode, space, prompt: text, document: context, previous: draft?.body }
-      const { result } = await deskRequest('/assist', payload, job.signal)
+      const { result } = await deskRequest('/assist', { ...payload, account: selection.account }, job.signal)
       if (job.signal.aborted) return
       show(mode === 'view' ? { mode, value: result } : { mode, value: result, source })
       write('')
@@ -68,6 +80,7 @@ export function DeskAssistant({ space, item, onDraft, onView, disabled }: Props)
           {answer.mode === 'view' ? (
             <button
               className="btn"
+              disabled={disabled || busy || !!item}
               onClick={() => {
                 onView(answer.value)
                 show(undefined)
@@ -129,6 +142,7 @@ export function DeskAssistant({ space, item, onDraft, onView, disabled }: Props)
         />
         <div className="desk-line">
           <Sparkles size={16} />
+          <DesignAccount selection={selection} disabled={busy} />
           <select
             disabled={busy || disabled}
             aria-label="Codex mode"
@@ -140,11 +154,15 @@ export function DeskAssistant({ space, item, onDraft, onView, disabled }: Props)
               Design a view
             </option>
           </select>
-          <span className="desk-help">
-            {mode === 'view'
-              ? 'Prompt only'
-              : (item ? 'Prompt + open ' + (content ? 'draft' : 'task') : 'Prompt only') +
-                (draft ? ' + last reply' : '')}
+          <span className="desk-help" role="status">
+            {ui.test(text)
+              ? 'Open workspace builder'
+              : busy
+                ? 'Waiting for Codex…'
+                : mode === 'view'
+                  ? 'Prompt only'
+                  : (item ? 'Prompt + open ' + (content ? 'draft' : 'task') : 'Prompt only') +
+                    (draft ? ' + last reply' : '')}
           </span>
           {busy ? (
             <button type="button" className="btn" onClick={() => controller.current?.abort()}>
@@ -155,7 +173,7 @@ export function DeskAssistant({ space, item, onDraft, onView, disabled }: Props)
               type="submit"
               className="btn primary"
               disabled={!text.trim() || disabled || (mode === 'view' && !!item)}
-              aria-label="Send to Codex"
+              aria-label={ui.test(text) ? 'Open workspace builder' : 'Send to Codex'}
             >
               <ArrowUp size={17} />
             </button>

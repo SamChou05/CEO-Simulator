@@ -1,5 +1,10 @@
 import type { Operation } from '../../server/component-contract.mjs'
-import { validApi, validApiInput, type ApiDefinition } from '../../server/component-api-spec.mjs'
+import {
+  apiAllowedIn,
+  validApi,
+  validApiInput,
+  type ApiDefinition,
+} from '../../server/component-api-spec.mjs'
 import type { Account, Project } from '../types'
 import { newIntentKey } from '../useIntentKey'
 import type { ComponentSource, OperationResult } from './componentData'
@@ -20,11 +25,15 @@ export const operationLabels = {
 const resourceLabels = {
   fileIndex: 'Read project file names',
   gitHistory: 'Read Git history',
+  records:
+    'Read up to 100 active records including titles, dates, stages, IDs and owner or channel labels. Excludes drafts and notes.',
   store: 'Read and write this API’s project data',
 } satisfies Record<ApiDefinition['resources'][number], string>
 
-export function apiScope(api: ApiDefinition) {
-  const access = api.resources.map((resource) => resourceLabels[resource])
+export function apiScope(api: ApiDefinition, space?: string) {
+  const access = api.resources.map((resource) =>
+    resource === 'store' && space ? 'Read and write this API’s workspace data' : resourceLabels[resource],
+  )
   if (api.files.length) access.push('Read ' + api.files.map((path) => JSON.stringify(path)).join(', '))
   return access.join(' · ') || 'Input only'
 }
@@ -33,38 +42,52 @@ export function apiScope(api: ApiDefinition) {
 // host snapshot. The guest does not supply a project, account or review token.
 export function reviewTarget(
   operation: Operation,
-  p: Project,
+  p: Project | undefined,
   component: ComponentSource,
   accounts?: Account[],
   expectedRepo?: string,
+  space?: string,
+  spaceName?: string,
 ) {
-  if (p.activityStale || p.storageHold) return
+  if (p?.activityStale || p?.storageHold) return
+  if ((space === undefined) !== !!p) return
   const fields: [string, string][] = []
   let expectedTaskOwner: string | undefined
   let expectedIsolated: boolean | undefined
-  let api: ApiDefinition | undefined
+  if (operation.kind === 'api') {
+    const matches = component.apis?.filter((item) => item.id === operation.id)
+    if (matches?.length !== 1 || !component.permissions?.includes('api')) return
+    const api = matches[0]
+    if (
+      !validApi(api) ||
+      !apiAllowedIn(api, space) ||
+      !validApiInput(api, operation.input) ||
+      (p?.demo && api.resources.includes('gitHistory'))
+    )
+      return
+    fields.push(
+      ['API', component.id + ' / ' + api.id],
+      ['Access', apiScope(api, space)],
+      ['Arguments', JSON.stringify(operation.input, null, 2)],
+    )
+    if (p) fields.push(...projectFields(p))
+    else if (space) {
+      fields.push(['Workspace', spaceName || space])
+      if (space.startsWith('custom-')) fields.push(['Workspace ID', space])
+    } else return
+    return {
+      fields,
+      explanation: api.resources.includes('store')
+        ? 'Run this handler once on the Relay host. It can replace saved data for this API in this ' +
+          (p ? 'project' : 'workspace') +
+          '. Undoing the design won’t undo those changes.'
+        : 'Run this handler once on the Relay host and share its result with this component in this window.',
+      body: { ...(p ? { project: p.id } : { space }), operation, api, component: component.id },
+    }
+  }
+  if (!p) return
   let explanation: string
   switch (operation.kind) {
-    case 'api': {
-      const matches = component.apis?.filter((item) => item.id === operation.id)
-      if (matches?.length !== 1 || !component.permissions?.includes('api')) return
-      api = matches[0]
-      if (
-        !validApi(api) ||
-        !validApiInput(api, operation.input) ||
-        (p.demo && api.resources.includes('gitHistory'))
-      )
-        return
-      fields.push(
-        ['API', component.id + ' / ' + api.id],
-        ['Access', apiScope(api)],
-        ['Arguments', JSON.stringify(operation.input, null, 2)],
-      )
-      explanation = api.resources.includes('store')
-        ? 'Run this handler once on the Relay host. It can replace saved data for this API in this project. Undoing the design won’t undo those changes.'
-        : 'Run this handler once on the Relay host and share its result with this component in this window.'
-      break
-    }
     case 'readFile':
       fields.push(['File', operation.path])
       explanation = 'Share a text preview of this file with the component in this window.'
@@ -121,9 +144,7 @@ export function reviewTarget(
           ? 'Create a new agent and an isolated checkout. No assignment will start.'
           : 'Add an agent in the project checkout. No assignment will start.'
   }
-  fields.push(['Project', p.name])
-  if (p.cwd) fields.push(['Repository', p.cwd])
-  if (p.branch) fields.push(['Branch', p.branch])
+  fields.push(...projectFields(p))
   return {
     fields,
     explanation,
@@ -133,10 +154,16 @@ export function reviewTarget(
       expectedTaskOwner,
       expectedIsolated,
       expectedRepo,
-      api,
-      component: api ? component.id : undefined,
+      api: undefined,
     },
   }
+}
+
+function projectFields(p: Project) {
+  const fields: [string, string][] = [['Project', p.name]]
+  if (p.cwd) fields.push(['Repository', p.cwd])
+  if (p.branch) fields.push(['Branch', p.branch])
+  return fields
 }
 
 export type Target = NonNullable<ReturnType<typeof reviewTarget>>
