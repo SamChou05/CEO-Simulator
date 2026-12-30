@@ -24,6 +24,8 @@ private let designerField = operations + " [aria-label='Build a full workspace']
 private let routine = ".desk-home:not([hidden]) .routine-stage"
 private let designerDrafts = " [aria-label='Saved designer drafts']"
 private let budgetSource = routine + " select[aria-label='Source for Budget']"
+private let draftSearch = "dialog[aria-label='Drafts'][open]"
+private let draftSearchInput = draftSearch + " input[role='combobox'][aria-label='Search drafts']"
 
 private struct CheckFailed: LocalizedError {
   let errorDescription: String?
@@ -78,12 +80,15 @@ private struct ResumePage {
     browser.load(URLRequest(url: URL(string: "/#start", relativeTo: origin)!.absoluteURL))
   }
 
-  func wait(_ label: String, _ script: String, _ arguments: [String: Any] = [:]) async throws {
+  func wait(_ label: String, _ script: String, _ arguments: [String: Any] = [:],
+    diagnose: String? = nil) async throws {
     var lastError: Error?
     for _ in 0..<120 {
       do {
-        if try await browser.callAsyncJavaScript(script, arguments: arguments, in: nil,
-          contentWorld: .page) as? Bool == true {
+        let result = try await browser.callAsyncJavaScript(script, arguments: arguments, in: nil,
+          contentWorld: .page)
+        lastError = nil
+        if result as? Bool == true {
           print("Verified " + label)
           return
         }
@@ -92,7 +97,12 @@ private struct ResumePage {
       }
       try await Task.sleep(for: .milliseconds(100))
     }
-    throw CheckFailed("Failed \(label)" + (lastError.map { ": " + $0.localizedDescription } ?? ""))
+    var details = lastError.map { ": " + $0.localizedDescription } ?? ""
+    if let diagnose, let state = try? await browser.callAsyncJavaScript(diagnose, arguments: arguments,
+      in: nil, contentWorld: .page) as? String {
+      details += "\nWebKit state: " + state
+    }
+    throw CheckFailed("Failed \(label)" + details)
   }
 
   func fill(_ selector: String, _ text: String, _ label: String) async throws {
@@ -120,6 +130,33 @@ private struct ResumePage {
   func openOperationsBuilder() async throws {
     try await click(workspaces, "Operations", named: "Operations")
     try await click(operations + " .desk-controls button", "the Operations builder", named: "Build with Codex")
+  }
+
+  func openDraftFromToday(query: String, workspace: String, title: String, closedEditor: String) async throws {
+    try await click(".relay-history button[aria-label='Drafts']", "Today’s Drafts search")
+    try await fill(draftSearchInput, query, "the draft search can be filtered by \(query)")
+    try await wait("opening the one \(title) result in \(workspace) from Today", """
+      const results = document.querySelectorAll(options);
+      const result = results[0];
+      const label = result?.getAttribute('aria-label') || result?.textContent || '';
+      if (document.querySelector(search)?.value !== query || results.length !== 1 || result.disabled ||
+          !label.includes(workspace) || !label.includes(title) || document.querySelector(closedEditor) ||
+          window.resumeRequests !== 0) return false;
+      result.click();
+      return true;
+      """, ["options": draftSearch + " [role='option']", "search": draftSearchInput, "query": query,
+             "workspace": workspace, "title": title, "closedEditor": closedEditor], diagnose: """
+      const results = Array.from(document.querySelectorAll(options));
+      const labels = results.map(option => option.getAttribute('aria-label') || option.textContent || '');
+      return JSON.stringify({
+        querySet: document.querySelector(search)?.value === query,
+        results: results.length,
+        workspaceMatches: labels.filter(label => label.includes(workspace)).length,
+        titleMatches: labels.filter(label => label.includes(title)).length,
+        editorOpen: !!document.querySelector(closedEditor),
+        requests: window.resumeRequests ?? null
+      });
+      """)
   }
 
   func writeRoutineProposal() async throws {
@@ -202,7 +239,23 @@ private struct ResumePage {
         window.resumeStartedWithoutSelection && document.querySelector(composer)?.value === '' &&
         !document.querySelector('.working-draft, .relay-transcript') && !document.querySelector(setup);
       """, ["card": card, "replyLabel": replyLabel, "messageLabel": messageLabel, "appLabel": appLabel,
-             "composer": composer, "setup": setup])
+             "composer": composer, "setup": setup], diagnose: """
+      const cards = Array.from(document.querySelectorAll(card), b => b.getAttribute('aria-label'));
+      const input = document.querySelector(composer);
+      return JSON.stringify({
+        readyState: document.readyState,
+        todayVisible: !!document.querySelector("[data-design-space='today']:not([hidden])"),
+        startedWithoutSelection: window.resumeStartedWithoutSelection ?? null,
+        composerPresent: !!input,
+        composerEmpty: input?.value === '',
+        editorOpen: !!document.querySelector('.working-draft, .relay-transcript'),
+        setupOpen: !!document.querySelector(setup),
+        cardCount: cards.length,
+        replyCard: cards.includes(replyLabel),
+        messageCard: cards.includes(messageLabel),
+        appCard: cards.includes(appLabel)
+      });
+      """)
     try await click(card + "[aria-label='\(appLabel)']", "the app setup from Continue working")
     try await wait("the app setup reopened with its exact name and description and no send", """
       return document.querySelector(nameField)?.value === name &&
@@ -222,29 +275,27 @@ private struct ResumePage {
         !document.querySelector('.working-draft, .relay-transcript') && window.resumeRequests === 0;
       """, ["selector": composer, "text": message])
 
-    try await openOperationsBuilder()
-    try await click(operations + designerDrafts + " button", "the saved designer request", named: "Reopen request")
-    try await wait("the designer request reopened in Full workspace with exact text and no send", """
+    try await openDraftFromToday(query: "Operations", workspace: "Operations", title: "Workspace request",
+      closedEditor: designerField)
+    try await wait("Today’s result opened the exact designer request in Full workspace without sending", """
       const full = Array.from(document.querySelectorAll(customization)).find(
         button => button.textContent.trim() === 'Full workspace'
       );
-      return full?.getAttribute('aria-pressed') === 'true' &&
+      return !document.querySelector(search) && full?.getAttribute('aria-pressed') === 'true' &&
         document.querySelector(selector)?.value === text && window.resumeRequests === 0;
-      """, ["customization": customization, "selector": designerField, "text": designerRequest])
+      """, ["customization": customization, "selector": designerField, "text": designerRequest, "search": draftSearch])
 
-    try await click(workspaces, "the saved routine", named: routineName)
-    try await click(routine + " .desk-controls button", "the saved routine designer", named: "Talk to Relay")
-    try await wait("the saved proposal remains closed until requested", """
-      const buttons = Array.from(document.querySelectorAll(reopenSelector));
-      return buttons.some(button => button.textContent.trim() === 'Open proposal' && !button.disabled) &&
-        !document.querySelector(selector) && window.resumeRequests === 0;
-      """, ["reopenSelector": routine + designerDrafts + " button", "selector": budgetSource])
-    try await click(routine + designerDrafts + " button", "the saved routine proposal", named: "Open proposal")
+    try await click(workspaces, "Today after reopening the designer request", named: "Today")
+    try await openDraftFromToday(query: "Friday notes", workspace: routineName, title: "Friday notes",
+      closedEditor: budgetSource)
     try await wait("the exact source mapping reopened without rerunning or applying the proposal", """
       const source = document.querySelector(selector);
-      return source?.value === '2' && source.selectedOptions[0]?.textContent.trim() === 'Decisions needed' &&
+      const mode = Array.from(document.querySelectorAll(scope)).find(button => button.textContent.trim() === 'Routine');
+      return !document.querySelector(search) && mode?.getAttribute('aria-pressed') === 'true' &&
+        source?.value === '2' && source.selectedOptions[0]?.textContent.trim() === 'Decisions needed' &&
         document.querySelector(titleSelector)?.textContent.trim() === name && window.resumeRequests === 0;
-      """, ["selector": budgetSource, "titleSelector": routine + " .desk-title", "name": routineName])
+      """, ["selector": budgetSource, "titleSelector": routine + " .desk-title", "name": routineName,
+             "scope": routine + " [aria-label='What to change'] button", "search": draftSearch])
   }
 }
 
