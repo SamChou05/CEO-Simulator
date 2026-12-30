@@ -163,7 +163,7 @@ function PaneChat({ space, tab, content, change, accounts, chatStore }: ToolProp
   const id = useId()
   const selection = useDesignAccount(space, accounts)
   const latest = useRef({ content, change })
-  const job = useChatJob(space, tab)
+  const job = useChatJob(space, tab, chatStore?.refresh)
   const compose = useRef<HTMLTextAreaElement>(null)
   const transcript = useRef<HTMLOListElement>(null)
   const busy = job.phase

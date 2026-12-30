@@ -7,6 +7,24 @@ import { isolated } from './helpers/codex-loopback.mjs'
 import { button, poll } from './helpers/loopback-host.mjs'
 import { relayServer } from './helpers/relay-server.mjs'
 
+async function heldChat(t, reply) {
+  // Hold the scripted provider response. The production browser, Relay host
+  // and isolated CLI all keep their normal transport and cancellation paths.
+  const gate = Promise.withResolvers()
+  const { root, requests, c } = await isolated(t, async () => {
+    await gate.promise
+    return JSON.stringify({ kind: 'answer', text: reply, name: '', instructions: '', fields: [] })
+  })
+  const stopped = once(c.proc, 'exit')
+  c.close()
+  await stopped
+  const relay = relayServer('pane-chat', { built: true })
+  Object.assign(relay.env, { CODEX_BIN: 'codex', CODEX_HOME: root })
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'OPENAI_BASE_URL'])
+    relay.env[key] = process.env[key]
+  return { relay, gate, requests }
+}
+
 test(
   'a pane chat keeps one pending reply and its follow-up through moves, project switches and restart',
   { timeout: 60000 },
@@ -15,20 +33,7 @@ test(
     const reply = 'Review Cedar on Thursday morning.'
     const draft = '  Keep this follow-up local.\nCheck with Priya first.  '
     const separate = 'Juniper is a different project. Do not share.'
-    // Hold the scripted provider response. The production browser, Relay host
-    // and isolated CLI all keep their normal transport and cancellation paths.
-    const gate = Promise.withResolvers()
-    const { root, requests, c } = await isolated(t, async () => {
-      await gate.promise
-      return JSON.stringify({ kind: 'answer', text: reply, name: '', instructions: '', fields: [] })
-    })
-    const stopped = once(c.proc, 'exit')
-    c.close()
-    await stopped
-    const relay = relayServer('pane-chat', { built: true })
-    Object.assign(relay.env, { CODEX_BIN: 'codex', CODEX_HOME: root })
-    for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'OPENAI_BASE_URL'])
-      relay.env[key] = process.env[key]
+    const { relay, gate, requests } = await heldChat(t, reply)
     let browser, page
     const calls = []
     const errors = []
@@ -140,6 +145,70 @@ test(
         history: [],
       })
       assert.deepEqual(errors, [])
+    } finally {
+      gate.resolve()
+      await relay.cleanup(browser)
+    }
+  },
+)
+
+test(
+  'closing a sending popout refreshes its last saved edit before Send unlocks',
+  { timeout: 30000 },
+  async (t) => {
+    const prompt = 'Check the opening time.'
+    const followUp = '  Use the late schedule.\nConfirm with Samira first.  '
+    const { relay, requests, gate } = await heldChat(t, 'An interrupted response.')
+    const browser = await chromium.launch()
+    try {
+      const url = await relay.start()
+      await poll(async () => (await relay.state()).signedIn, 'loopback CLI')
+      const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+      page.context().setDefaultTimeout(7000)
+      const calls = []
+      page.context().on('request', (req) => {
+        if (req.url() === url + '/api/desks/routine-assist') calls.push(req.postDataJSON())
+      })
+      await page.goto(url + '/#personal')
+      await button(page, 'Open panes').click()
+      await button(page, 'Split right').click()
+      const pane = page.getByRole('region', { name: 'Pane 2' })
+      const opened = page.context().waitForEvent('page')
+      await button(pane, 'Pop out Chat').click()
+      const popup = await opened
+      const editor = popup.getByRole('textbox', { name: 'Message', exact: true })
+      const survivor = pane.getByRole('textbox', { name: 'Message', exact: true })
+      await editor.fill(prompt)
+      await button(popup, 'Send').click()
+      await poll(() => requests.length === 1, 'held request from the popout')
+      await pane.getByText('Waiting for Codex in another window…').waitFor()
+      await poll(async () => (await survivor.inputValue()) === prompt, 'submitted prompt')
+      assert.ok(await button(pane, 'Send').isDisabled())
+
+      // Stop precisely after IndexedDB commits, before the last notification
+      // reaches the other window. No synthetic lock or API response.
+      await popup.evaluate(() => {
+        const post = BroadcastChannel.prototype.postMessage
+        BroadcastChannel.prototype.postMessage = function (value) {
+          if (this.name === 'relay:pane-content:v1') {
+            window.close()
+            return
+          }
+          return post.call(this, value)
+        }
+      })
+      const closed = popup.waitForEvent('close')
+      await editor.fill(followUp)
+      await closed
+      await pane.getByText('No reply received').waitFor()
+      assert.ok(await button(pane, 'Send').isEnabled())
+      assert.equal(await survivor.inputValue(), followUp)
+      assert.deepEqual(
+        await pane.getByRole('list', { name: 'Chat messages' }).locator('li p').allTextContents(),
+        [prompt],
+      )
+      assert.equal(calls.length, 1)
+      assert.equal(requests.length, 1)
     } finally {
       gate.resolve()
       await relay.cleanup(browser)

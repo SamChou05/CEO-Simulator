@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import type { Layout, Tab } from './model'
 
 const channelName = 'relay:pane-chat'
@@ -9,14 +9,38 @@ type Job = {
   state: 'starting' | 'waiting' | 'drafting'
 }
 const jobs = new Map<string, Job>()
-const listeners = new Set<() => void>()
+type Reload = () => Promise<void>
+const listeners = new Map<() => void, { key: string; reload?: Reload }>()
+const syncing = new Map<string, Promise<void>>()
 let remote = new Set<string>()
 let channel: BroadcastChannel | undefined
 let generation = 0
 let timer: number | undefined
 
 function publish() {
-  listeners.forEach((listener) => listener())
+  listeners.forEach((_, listener) => listener())
+}
+
+// A popout can close after committing a draft but before broadcasting it.
+// Refresh each affected session once and keep its released chats locked until
+// their drafts have been reconciled with any pending edits in this window.
+function refreshReleased(previous: Set<string>) {
+  const sessions = new Map<Reload, Set<string>>()
+  for (const { key, reload } of listeners.values()) {
+    if (!reload || !previous.has(key) || remote.has(key)) continue
+    if (!sessions.has(reload)) sessions.set(reload, new Set())
+    sessions.get(reload)!.add(key)
+  }
+  for (const [reload, keys] of sessions) {
+    const read = reload()
+    for (const key of keys) syncing.set(key, read)
+    const finish = () => {
+      // Do not unlock a later read if another sender has already exited.
+      for (const key of keys) if (syncing.get(key) === read) syncing.delete(key)
+      publish()
+    }
+    void read.then(finish, finish)
+  }
 }
 
 // One observer per window, including workspaces with many hidden chats.
@@ -28,10 +52,12 @@ async function checkLocks() {
   try {
     const { held } = await navigator.locks.query()
     if (ticket !== generation) return
+    const previous = remote
     remote = new Set()
     for (const { name } of held ?? []) {
       if (name?.startsWith(channelName) && !jobs.has(name)) remote.add(name)
     }
+    refreshReleased(previous)
     publish()
   } finally {
     if (ticket === generation && remote.size) {
@@ -47,8 +73,8 @@ function refresh() {
   })
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener)
+function subscribe(listener: () => void, key: string, reload?: Reload) {
+  listeners.set(listener, { key, reload })
   if (listeners.size === 1) {
     try {
       channel = new BroadcastChannel(channelName)
@@ -66,6 +92,7 @@ function subscribe(listener: () => void) {
     window.clearTimeout(timer)
     window.removeEventListener('focus', refresh)
     remote.clear()
+    syncing.clear()
   }
 }
 
@@ -84,15 +111,15 @@ export function cancelParkedChats(layout: Layout) {
       if (tab.kind === 'chat') jobs.get(keyFor(layout.space, tab))?.controller.abort()
 }
 
-export function useChatJob(space: string, tab: Tab) {
+export function useChatJob(space: string, tab: Tab, reload?: Reload) {
   const key = keyFor(space, tab)
   const phase = useSyncExternalStore(
-    subscribe,
-    () => jobs.get(key)?.state ?? (remote.has(key) ? 'remote' : undefined),
+    useCallback((listener: () => void) => subscribe(listener, key, reload), [key, reload]),
+    () => jobs.get(key)?.state ?? (remote.has(key) || syncing.has(key) ? 'remote' : undefined),
   )
 
   async function run(request: (job: Job) => Promise<void>) {
-    if (jobs.has(key)) return
+    if (jobs.has(key) || syncing.has(key)) return
     if (!navigator.locks)
       throw new Error(
         'Relay can’t check whether another window is sending. Reopen this chat in the desktop app.',

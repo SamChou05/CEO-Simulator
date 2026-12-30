@@ -312,6 +312,7 @@ function createSession(space: string) {
   }
 
   const chatStore = {
+    refresh,
     retain: () => subscribe(() => {}),
     async checkpoint(tab: string) {
       await drain(tab)
