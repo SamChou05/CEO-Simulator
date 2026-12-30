@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Columns3, CalendarDays, LayoutList, Undo2 } from 'lucide-react'
 import type { Account } from '../types'
@@ -111,7 +111,8 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
   const [dirtyIds, setDirty] = useState<string[]>([])
   const reading = useRef(0)
   const [unavailable, warn] = useState('')
-  const [notice, report] = useState('')
+  const [receipt, report] = useState<{ revision: number; message: string }>()
+  const notice = receipt?.revision === project.revision ? receipt.message : ''
   const [error, fail] = useState('')
   const [undo, setUndo] = useState<Undo>()
   const [review, reviewUndo] = useState<Preview>()
@@ -127,15 +128,35 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
   const active = views.find((v) => v.name === tab) ?? views[0]
   const item = project.items.find((i) => i.id === opened?.id)
   const unfinished = edits.filter((edit) => edit.item === item?.id)
+  const draftTargets = useMemo(() => {
+    const labels = recordLabels(project.items)
+    return new Map(project.items.map(({ id, title }) => [id, { title, label: labels.get(id) ?? title }]))
+  }, [project.items])
+  const copies = new Map<string, number>()
+  for (const edit of edits) copies.set(edit.item, (copies.get(edit.item) ?? 0) + 1)
+  // Branches of one record can share both the title and the displayed second.
+  // Use the immutable snapshot reference, never its position in recency order.
+  const snapshot = (edit: Edit) => edit.key.slice(edit.key.lastIndexOf(':') + 1)
+  const reference = displayId(edits.map(snapshot))
   function draftButton(edit: Edit, resume = false) {
-    const label = resume ? 'Resume draft' : edit.values.title.trim() || 'Untitled'
+    const target = draftTargets.get(edit.item)
+    const title = edit.values.title.trim() || 'Untitled'
+    const blocksUndo = review?.changes.some(({ id }) => id === edit.item)
     return (
       <button key={edit.key} onClick={() => open({ id: edit.item, draft: edit })}>
-        {label} ·{' '}
+        {resume && 'Resume draft · '}
+        <bdi>{target?.label ?? title}</bdi>
+        {target && title !== target.title && (
+          <>
+            {' '}
+            → <bdi>{title}</bdi>
+          </>
+        )}
+        {(copies.get(edit.item) ?? 0) > 1 && ` · #${reference(snapshot(edit))}`} ·{' '}
         <time>
           {new Date(edit.at).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })}
         </time>
-        {edits.length > 1 && ` · #${edits.indexOf(edit) + 1}`}
+        {blocksUndo && <strong> · Blocks undo</strong>}
       </button>
     )
   }
@@ -210,7 +231,7 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
     if (!review) return
     if (review.revision !== project.revision) {
       reviewUndo(undefined)
-      report('')
+      report(undefined)
       fail('The workspace changed after you opened Undo. Review the latest change before undoing it.')
       return
     }
@@ -220,7 +241,7 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
   async function openUndo() {
     wait(true)
     fail('')
-    report('')
+    report(undefined)
     try {
       const preview = await undoPreview(project)
       if (preview) reviewUndo(preview)
@@ -249,13 +270,13 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
     if (busy) throw Error('Wait for the current save to finish.')
     wait(true)
     fail('')
-    report('')
+    report(undefined)
     try {
       const next = await operation()
       reviewUndo(undefined)
       setProject((prev) => (prev.revision > next.revision ? prev : next))
       notify.current?.postMessage(id)
-      report(message)
+      report({ revision: next.revision, message })
     } catch (e) {
       refresh()
       throw e

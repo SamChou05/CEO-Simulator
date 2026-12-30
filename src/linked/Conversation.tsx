@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, SendHorizontal } from 'lucide-react'
 import { deskRequest } from '../desks/data'
 import { useQuestionDraft } from './questionDraft'
@@ -33,12 +33,26 @@ type Review = {
   base: Project
   items: ReturnType<typeof scopedItems>
   proposal: Proposal
-  applied?: boolean
+  applied?: { changes: Change[]; views: boolean }
 }
 
 const kindNames = { plan: 'Plan', task: 'Task', update: 'Update' }
 const layoutNames = { list: 'List', timeline: 'Timeline', board: 'Board' }
 const fieldKeys = Object.keys(fieldLabels) as (keyof typeof fieldLabels)[]
+
+function receipt(base: Project, project: Project, applied: NonNullable<Review['applied']>) {
+  // A later revision can be an undo, an unrelated save, or several missed updates.
+  // Check only the fields and views actually approved before reporting a reversal.
+  if (project.revision === base.revision + 1) return 'Selected changes applied.'
+  const restored = applied.changes.every(({ id, patch }) => {
+    const before = base.items.find((item) => item.id === id)
+    const now = project.items.find((item) => item.id === id)
+    return before && now && fieldKeys.every((key) => !(key in patch) || now[key] === before[key])
+  })
+  return restored && (!applied.views || sameViews(base.views, project.views))
+    ? 'Selected changes reverted.'
+    : 'The workspace has changed since you applied these suggestions. Check the latest records and views.'
+}
 
 function toggle(ids: ReadonlySet<string>, id: string, include: boolean) {
   const next = new Set(ids)
@@ -178,7 +192,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
     proposal?.views && review && !sameViews(proposal.views, review.base.views) ? proposal.views : undefined
   const changes = proposal?.changes.filter(({ id }) => selected.has(id)) ?? []
   const dirty = new Set(dirtyIds)
-  const selectedDirty = changes.some(({ id }) => dirty.has(id))
+  const blocked = changes.find(({ id }) => dirty.has(id))
   const stale = !!review && !currentProposal(review.base, project, review.items)
   const canApply =
     !asking &&
@@ -186,8 +200,25 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
     !!review &&
     !review.applied &&
     !stale &&
-    !selectedDirty &&
+    !blocked &&
     (changes.length > 0 || (selectViews && !!viewChanges))
+
+  const reasonId = useId()
+  const actions = useRef<HTMLDivElement>(null)
+  const target = blocked && review?.base.items.find((item) => item.id === blocked.id)
+  const reason = stale
+    ? 'Ask again to review the latest version before applying changes.'
+    : target
+      ? `“${reviewLabels.get(target.id) ?? target.title}” has an unfinished draft. Finish it or uncheck this record above.`
+      : ''
+  useLayoutEffect(() => {
+    // A peer can block Apply after the reviewer has scrolled past a long note.
+    // Keep the reason and button together only if the action was in view.
+    const el = actions.current
+    if (!el || !reason) return
+    const { top, left } = el.getBoundingClientRect()
+    if (el.contains(document.elementFromPoint(left + 1, top + 1))) el.scrollIntoView({ block: 'nearest' })
+  }, [reason])
 
   function stop() {
     job.current?.abort()
@@ -268,7 +299,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
         await approve(review.base, changes, viewChanges)
         setKnownViews(viewChanges)
       } else await approve(review.base, changes)
-      setReview({ ...review, applied: true })
+      setReview({ ...review, applied: { changes, views: !!(selectViews && viewChanges) } })
       setSelected(new Set())
       setSelectViews(false)
     } catch (cause) {
@@ -492,7 +523,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
             </ul>
           )}
           {review.applied ? (
-            <p role="status">Selected changes applied.</p>
+            <p role="status">{receipt(review.base, project, review.applied)}</p>
           ) : (
             (review.proposal.changes.length > 0 || viewChanges) && (
               <section className="linked-proposal" aria-label="Review proposed changes">
@@ -536,14 +567,22 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
                     </div>
                   </div>
                 )}
-                <button
-                  type="button"
-                  className="btn primary"
-                  disabled={!canApply}
-                  onClick={() => void apply()}
-                >
-                  {applying ? 'Applying…' : 'Apply selected'}
-                </button>
+                <div className="linked-apply" ref={actions}>
+                  {reason && (
+                    <p role="status" id={reasonId}>
+                      {reason}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={!canApply}
+                    aria-describedby={reason ? reasonId : undefined}
+                    onClick={() => void apply()}
+                  >
+                    {applying ? 'Applying…' : 'Apply selected'}
+                  </button>
+                </div>
               </section>
             )
           )}

@@ -282,6 +282,10 @@
   flex-wrap: wrap;
 }
 .lk-edits button {
+  max-width: 100%;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
   background: var(--surface);
   border: 1px solid var(--line);
   padding: 7px 10px;

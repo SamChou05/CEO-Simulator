@@ -20,7 +20,7 @@ const confirm = (page) => button(page, 'Confirm undo')
 const click = (page, name) => button(page, name).click()
 const copy = (page, title) => page.locator('.lk-canvas .lk-edits button').filter({ hasText: title })
 
-async function fixture(t) {
+async function fixture(t, source = csv) {
   const relay = relayServer('linked-undo', { built: true })
   let context
   t.after(() => relay.cleanup(context))
@@ -37,13 +37,21 @@ async function fixture(t) {
       if (!request.url().endsWith('/linked-assist')) return route.continue()
       const body = request.postDataJSON()
       requests.push(body)
-      const [{ id, revision, date }] = body.items
+      const items = body.items.toReversed()
       return route.fulfill({
         json: {
           result: {
             answer: 'Move the booking to May 8.',
-            citations: [{ id, revision, quote: date }],
-            changes: [{ id, revision, patch: { date: '2027-05-08' }, reason: 'One week later.' }],
+            citations: items.map(({ id, revision, date }) => ({ id, revision, quote: date })),
+            changes: items.map(({ id, revision, date, body }) => ({
+              id,
+              revision,
+              patch: {
+                date: date === '2027-05-01' ? '2027-05-08' : '2027-05-09',
+                ...(body.endsWith('Hall A') && { body: body.slice(0, -1) + 'B' }),
+              },
+              reason: 'One week later.',
+            })),
           },
         },
       })
@@ -57,7 +65,7 @@ async function fixture(t) {
       await page.getByLabel('Choose plan files').setInputFiles({
         name: 'Orchid.csv',
         mimeType: 'text/csv',
-        buffer: Buffer.from(csv),
+        buffer: Buffer.from(source),
       })
       await click(page, 'Create workspace')
     } else {
@@ -90,7 +98,7 @@ async function inspect(page) {
   return preview(page).getByRole('heading').innerText()
 }
 
-test('Undo identifies a peer’s same-title edit after restart and protects both unfinished drafts', async (t) => {
+test('Undo identifies a peer’s same-title edit after restart and protects duplicate-title drafts', async (t) => {
   const { a, b, restart, requests } = await fixture(t)
   await a.getByRole('checkbox', { name: /Include Maya .*Confirm booking/ }).check()
   await a.getByRole('textbox', { name: 'Ask about this workspace' }).fill('Delay by a week')
@@ -109,6 +117,10 @@ test('Undo identifies a peer’s same-title edit after restart and protects both
   await save(b)
   await a.getByText(/workspace changed after you opened Undo/).waitFor()
   assert.equal(await confirm(a).count(), 0)
+  await a
+    .locator('.linked-answer')
+    .getByText(/workspace has changed since you applied/)
+    .waitFor()
   assert.doesNotMatch(await a.locator('body').innerText(), /Private payment|Cedar conference/)
   const second = await inspect(a)
   assert.match(second, /Otis · Orchid.csv · Line 3 · Confirm booking #/)
@@ -117,19 +129,34 @@ test('Undo identifies a peer’s same-title edit after restart and protects both
   assert.deepEqual(await preview(a).locator('dd span').allTextContents(), [payment, 'Cedar conference'])
   await click(a, 'Cancel')
   assert.doesNotMatch(await a.locator('body').innerText(), /Private payment|Cedar conference/)
-  for (const owner of ['Otis', 'Ivy']) {
+  for (const owner of ['Otis', 'Ivy', 'Maya']) {
     await row(b, owner).click()
     await notes(b).fill('Unfinished ' + owner)
     await saved(b)
     await click(b, 'Close record')
   }
+  // Another edit changes recency order. Both names must still match the
+  // same records as the proposal and the Undo preview, even after restart.
+  const maya = /Maya · Orchid.csv · Line 2 · Confirm booking/
+  const otis = /Otis · Orchid.csv · Line 3 · Confirm booking/
+  await copy(a, maya).waitFor()
+  const stable = await copy(a, maya).innerText()
+  await copy(b, otis).click()
+  await notes(b).fill('Revised Otis')
+  await saved(b)
+  await click(b, 'Close record')
+  await a.locator('.lk-canvas .lk-edits button').first().filter({ hasText: otis }).waitFor()
+  assert.equal(await copy(a, maya).innerText(), stable)
   const page = await restart()
   assert.equal(await preview(page).count(), 0)
   assert.equal(await inspect(page), second)
   await confirm(page).click()
   await page.getByText(/Undo is blocked by an unfinished draft/).waitFor()
-  await copy(page, 'Confirm booking').click()
-  assert.equal(await notes(page).inputValue(), 'Unfinished Otis')
+  assert.equal(await copy(page, maya).innerText(), stable)
+  const blocking = page.getByRole('button', { name: /Blocks undo/ })
+  assert.match(await blocking.innerText(), otis)
+  await blocking.press('Enter')
+  assert.equal(await notes(page).inputValue(), 'Revised Otis')
   await click(page, 'Discard draft')
   await click(page, 'Discard changes')
   await confirm(page).click()
@@ -137,6 +164,9 @@ test('Undo identifies a peer’s same-title edit after restart and protects both
   await row(page, 'Maya').getByText('2027-05-08').waitFor()
   await row(page, 'Otis').click()
   assert.equal(await notes(page).inputValue(), 'Cedar conference')
+  await click(page, 'Close record')
+  await copy(page, maya).press('Enter')
+  assert.equal(await notes(page).inputValue(), 'Unfinished Maya')
   await click(page, 'Close record')
   await copy(page, 'Reserve tickets').click()
   assert.equal(await notes(page).inputValue(), 'Unfinished Ivy')
@@ -215,4 +245,55 @@ test('missed window notifications cannot silently replace an Undo target before 
     await click(page, 'Close record')
   }
   assert.deepEqual(requests, [])
+})
+
+test('a long review explains a new blocker at Apply and reflects a peer undo of the whole batch', async (t) => {
+  const long = 'Check equipment and access. '.repeat(360) + 'Hall A'
+  const { a, b } = await fixture(t, csv.replace('Juniper conference', long))
+  for (const owner of ['Maya', 'Otis']) {
+    await a.getByRole('checkbox', { name: new RegExp('Include ' + owner) }).check()
+  }
+  await a
+    .getByRole('textbox', { name: 'Ask about this workspace' })
+    .fill('Move both bookings and update the hall.')
+  await click(a, 'Ask Relay')
+  for (const owner of ['Otis', 'Maya']) {
+    await a.getByRole('checkbox', { name: new RegExp('Apply changes to ' + owner) }).check()
+  }
+  const apply = button(a, 'Apply selected')
+  await a.keyboard.press('Tab')
+  assert.ok(await apply.evaluate((el) => document.activeElement === el))
+  await row(b, 'Maya').click()
+  await notes(b).fill('Unfinished hall edit')
+  await saved(b)
+  await apply.and(a.locator(':disabled')).waitFor()
+  const reason = a.locator('.linked-proposal [role=status]')
+  assert.match(await reason.innerText(), /Maya · Orchid.csv · Line 2 · Confirm booking/)
+  assert.equal(await apply.getAttribute('aria-describedby'), await reason.getAttribute('id'))
+  for (const control of [reason, apply]) {
+    assert.ok(
+      await control.evaluate((el) => {
+        const { left, top, bottom, width } = el.getBoundingClientRect()
+        return [top + 1, bottom - 1].every((y) => el.contains(document.elementFromPoint(left + width / 2, y)))
+      }),
+    )
+  }
+  await click(b, 'Discard draft')
+  await click(b, 'Discard changes')
+  await reason.waitFor({ state: 'detached' })
+  await apply.click()
+  await row(b, 'Maya').getByText('2027-05-08').waitFor()
+  await row(b, 'Otis').getByText('2027-05-09').waitFor()
+  await a.locator('.lk-canvas').getByText('Selected changes applied.').waitFor()
+  await undo(b).click()
+  await preview(b).waitFor()
+  assert.equal(await preview(b).getByRole('heading').count(), 2)
+  await confirm(b).click()
+  await row(a, 'Maya').getByText('2027-05-01').waitFor()
+  await row(a, 'Otis').getByText('2027-05-02').waitFor()
+  await a.getByText('Selected changes reverted.').waitFor()
+  assert.equal(await a.getByText('Selected changes applied.').count(), 0)
+  assert.equal(await b.getByText('Selected changes applied.').count(), 0)
+  await row(a, 'Maya').click()
+  assert.equal(await notes(a).inputValue(), long)
 })

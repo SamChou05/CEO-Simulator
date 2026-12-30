@@ -232,7 +232,13 @@
   color: var(--danger, var(--ink));
 }
 
-.linked-proposal > .btn {
+.linked-apply {
+  display: grid;
+  gap: 8px;
+  scroll-margin-block-end: 12px;
+}
+
+.linked-apply > .btn {
   justify-self: end;
 }
 
