@@ -55,5 +55,6 @@ test(
     assert.match(stdout, /Verified the document and unfinished chat after reloading Today/)
     assert.match(stdout, /Verified Copy link without Open in browser in the Mac popout/)
     assert.match(stdout, /Verified the new bookmark in Today and a fresh popout after closing the editor/)
+    assert.match(stdout, /Verified the unfinished chat after competing renames/)
   },
 )

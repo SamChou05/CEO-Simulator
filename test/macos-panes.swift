@@ -200,6 +200,66 @@ extension Relay {
     try await closePopout(route, usingButton: true)
   }
 
+  private func checkRename(_ today: PanePage, tab: String) async throws {
+    let pending = "Tuesday café · 14:30"
+    let approved = "Approved Wednesday"
+    let dialog = "dialog.pane-name-dialog[open]"
+    func rename(_ page: PanePage, _ name: String) async throws {
+      try await page.click("Tab actions", in: right)
+      try await page.click("Rename tab", in: right)
+      try await page.edit(dialog + " input", name)
+    }
+    func verifyTitle(_ page: PanePage, _ name: String) async throws {
+      try await page.wait("the original tab named " + name, """
+        const tab = document.getElementById('pane-tab-' + id)
+        return tab?.title === name && tab.getAttribute('aria-selected') === 'true' &&
+          !document.querySelector('dialog[open]')
+        """, ["name": name, "id": tab])
+    }
+    func conflict(hidden: Bool) async throws {
+      try await today.wait("the pending name and safe action", """
+        const field = document.querySelector(dialog + ' input')
+        const alert = field?.form.querySelector('[role=alert]')?.textContent
+        return field?.value === name && (hidden ?
+          alert?.includes('no longer visible') && !!field.form.querySelector('button.primary:disabled') :
+          alert?.includes(latest) && field.form.querySelector('button.primary')?.textContent.trim() === 'Replace name')
+        """, ["dialog": dialog, "name": pending, "latest": approved, "hidden": hidden])
+    }
+    showSecondWindow()
+    guard browsers.count == 2, browsers[1] !== today.view, secondWindow?.isVisible == true
+    else { throw PaneFailure("Expected a second native workspace window.") }
+    let other = PanePage(view: browsers[1])
+    try await other.expectDocument(revision)
+    try await rename(today, pending)
+    try await rename(other, approved)
+    try await other.click("Rename", in: dialog)
+    try await verifyTitle(other, approved)
+    try await conflict(hidden: false)
+    // Submitting the form cannot substitute for choosing Replace name.
+    _ = try await today.view.evaluateJavaScript("document.querySelector('dialog.pane-name-dialog form').requestSubmit()")
+    try await today.saved()
+    try await conflict(hidden: false)
+    try await other.click("Close " + approved, in: right)
+    try await conflict(hidden: true)
+    try await other.click("Restore " + approved, in: ".pane-sidebar")
+    try await verifyTitle(other, approved)
+    try await conflict(hidden: false)
+    try await today.click("Replace name", in: dialog)
+    try await verifyTitle(today, pending)
+    try await verifyTitle(other, pending)
+    try await today.expectDocument(revision)
+    try await today.saved()
+    try await other.saved()
+    _ = try await other.view.evaluateJavaScript("window.beforeReload = true")
+    other.view.reload()
+    try await other.wait("second window reload", "return !window.beforeReload && document.readyState === 'complete'")
+    try await verifyTitle(other, pending)
+    try await other.expectDocument(revision)
+    try await today.wait("the unfinished chat after competing renames", """
+      return document.querySelector(selector)?.value === text
+      """, ["selector": composer, "text": draft])
+  }
+
   fileprivate func exercisePanes() async throws {
     guard RelayOrigin.port != 14321, let bundle = Bundle(path: CommandLine.arguments[1])
     else { throw PaneFailure("A disposable local server and test app are required.") }
@@ -279,6 +339,10 @@ extension Relay {
         document.querySelector(scope + ' [role=tab][aria-selected=true]')?.id === 'pane-tab-' + tab
       """, ["selector": composer, "text": draft, "scope": right, "tab": tab])
     try await checkBookmark(today)
+    try await today.click("Close Browser", in: right)
+    try await today.expectDocument(revision)
+    try await today.saved()
+    try await checkRename(today, tab: tab)
   }
 }
 

@@ -22,6 +22,7 @@
     "trial:frontend:live": "node scripts/live-frontend.mjs",
     "trial:builder:live": "node scripts/live-workspace-builder.mjs",
     "trial:panes:live": "node scripts/live-panes.mjs",
+    "trial:pane-chat:live": "node scripts/live-pane-chat.mjs",
     "trial:automations:live": "node scripts/live-automations.mjs",
     "trial:linked:live": "node scripts/live-linked.mjs",
     "trial:desks:live": "node scripts/live-desks.mjs",
