@@ -1,6 +1,7 @@
 import type { ApiDefinition } from '../../server/component-api-spec.mjs'
 import { validApiInput } from '../../server/component-api-spec.mjs'
 import { validOperation } from '../../server/component-contract.mjs'
+import { validCheckpoint } from './checkpoint'
 export type Frontend = { name: string; summary: string; source: string; apis: ApiDefinition[] }
 export type Action = { kind: 'api'; id: string; input: Record<string, string | boolean | number> }
 export type Node = string | { id: number; tag: string; props: Record<string, unknown>; children: Node[] }
@@ -113,14 +114,8 @@ export function parseFrame(json: string, app: Frontend, click: boolean): Frame {
     if (!click || !validOperation(op) || op.kind !== 'api' || !api || !validApiInput(api, op.input))
       throw Error('Use a declared API with matching inputs from a button click.')
   }
-  // A guest may produce arbitrary output. Only a bounded JSON array can
-  // become local session data, and a bad checkpoint cannot break the UI.
+  // A malformed checkpoint should not prevent a valid app frame from rendering.
   const data = frame.checkpoint
-  if (typeof data === 'string' && data.length <= 131072) {
-    try {
-      const values = JSON.parse(data)
-      if (Array.isArray(values) && values.length) return { tree: frame.tree, request: op, checkpoint: data }
-    } catch {}
-  }
+  if (validCheckpoint(data)) return { tree: frame.tree, request: op, checkpoint: data }
   return { tree: frame.tree, request: op }
 }

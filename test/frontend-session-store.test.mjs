@@ -52,6 +52,7 @@ const session = (extra = {}) => ({
   updated: 1,
   ...extra,
 })
+const recordCheckpoint = (records, root = []) => JSON.stringify({ version: 1, root, records })
 
 const put = (page, space, value) =>
   page.evaluate(({ space, value }) => sessionStore.putSession(space, value), { space, value })
@@ -105,10 +106,20 @@ test('persists exact snapshots across a browser restart and isolates tabs and wo
   const buildCheckpoint = (text) => JSON.stringify([{ text }])
   const checkpoint = buildCheckpoint('y'.repeat(131072 - buildCheckpoint(rest).length) + rest)
   const original = { ...base, signature, checkpoint }
-  const old = session({ updated: 0 })
+  const old = session({ checkpoint: '[]', updated: 0 })
   const code = { ...base, app: 'Coding tracker', updated: 2 }
   const demo = { ...base, app: 'Demo tracker', updated: 3 }
-  const unreviewed = session({ updated: 5 })
+  const unreviewed = session({
+    checkpoint: recordCheckpoint(
+      [
+        ['agenda-3', 'done', false],
+        ['agenda-1', 'notes', { text: 'Previously filtered' }],
+        ['agenda-3', 'notes', ['Follow up', 0]],
+      ],
+      [['agenda-1', 'agenda-3']],
+    ),
+    updated: 5,
+  })
   const reviewed = { ...unreviewed, reviewed: true }
   try {
     await prepare(context)
@@ -185,7 +196,7 @@ test('serializes competing writes and revision-checked deletes across tabs', asy
   assert.equal(removed.filter(Boolean).length, 1)
   assert.deepEqual(await list(second, space), [])
 
-  const automatic = session()
+  const automatic = session({ checkpoint: recordCheckpoint([['agenda-2', 'done', true]]) })
   const reviewed = { ...automatic, reviewed: true }
   const classifications = await Promise.all([put(first, space, automatic), put(second, space, reviewed)])
   assert.equal(classifications.filter(Boolean).length, 1)
@@ -210,6 +221,18 @@ test('validates stored records and reports failed reads and writes without chang
     { ...base, checkpoint: '{"name":"not an array"}' },
     { ...base, checkpoint: JSON.stringify(['x'.repeat(131072)]) },
     { ...base, checkpoint: '[malformed' },
+    { ...base, checkpoint: recordCheckpoint([]) },
+    {
+      ...base,
+      checkpoint: recordCheckpoint([
+        ['r', 'notes', 0],
+        ['r', 'notes', 1],
+      ]),
+    },
+    { ...base, checkpoint: recordCheckpoint([['r', ' notes', 0]]) },
+    { ...base, checkpoint: recordCheckpoint([['🧪'.repeat(65), 'notes', 0]]) },
+    { ...base, checkpoint: recordCheckpoint([['r', 'notes', 'x'.repeat(131072)]]) },
+    { ...base, checkpoint: '{"version":1,"root":[],"records":[["r","notes",1e999]]}' },
     { ...base, reviewed: false },
     { ...base, reviewed: 'true' },
     { ...base, reviewed: undefined },
@@ -237,7 +260,14 @@ test('validates stored records and reports failed reads and writes without chang
   const broken = session()
   const brokenReview = session()
   await writeRawSessions(page, [
-    { space: 'operations', ...broken, checkpoint: { unexpected: true } },
+    {
+      space: 'operations',
+      ...broken,
+      checkpoint: recordCheckpoint([
+        ['r', 'notes', 0],
+        ['r', 'notes', 1],
+      ]),
+    },
     { space: 'coding:demo', ...brokenReview, reviewed: undefined },
   ])
   await assert.rejects(list(page, 'operations'), /saved workspace session could not be read/)

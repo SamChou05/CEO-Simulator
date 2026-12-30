@@ -1,3 +1,5 @@
+import { validCheckpoint } from './checkpoint'
+
 export type AppSession = {
   id: string
   app: string
@@ -34,8 +36,7 @@ function validatedSession(input: unknown): AppSession | undefined {
     typeof app !== 'string' ||
     typeof signature !== 'string' ||
     signature.length > 512000 ||
-    typeof checkpoint !== 'string' ||
-    checkpoint.length > 131072 ||
+    !validCheckpoint(checkpoint, { allowEmptyLegacy: true }) ||
     typeof updated !== 'number' ||
     !Number.isSafeInteger(updated) ||
     updated < 0 ||
@@ -43,7 +44,7 @@ function validatedSession(input: unknown): AppSession | undefined {
   )
     return
   try {
-    if (!object(JSON.parse(signature)) || !Array.isArray(JSON.parse(checkpoint))) return
+    if (!object(JSON.parse(signature))) return
   } catch {
     return
   }
