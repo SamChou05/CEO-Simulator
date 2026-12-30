@@ -1,5 +1,5 @@
 import { ActionCommands, ActionOptions, ActionPurpose } from '../ProjectActions'
-import { useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { FileCheck2, LoaderCircle, Play, Square, TriangleAlert } from 'lucide-react'
 import type { Action, Attempt, Issue, Project, Task, DetailProps } from '../types'
 import { by } from '../model'
@@ -49,11 +49,13 @@ function validate(data: CheckPreview, worker: string, cwd?: string, final?: Fina
 
 function Review({
   preview,
+  picker,
   agent,
   run,
   starting,
 }: {
   preview: CheckPreview
+  picker: RefObject<HTMLSelectElement | null>
   agent: string
   run: (action: CheckAction) => void
   starting: boolean
@@ -88,7 +90,7 @@ function Review({
         <label className="rd-field">
           Check to run
           <select
-            autoFocus
+            ref={picker}
             aria-label="Check to run"
             value={fingerprint}
             onChange={(e) => choose(e.target.value)}
@@ -131,7 +133,11 @@ function Review({
   )
 }
 
-function Controls({ p, task, act, final }: Props) {
+function Controls({ p, task, act, final, region }: Props & { region: RefObject<HTMLElement | null> }) {
+  const picker = useRef<HTMLSelectElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef(false)
+  const writing = useRef<HTMLTextAreaElement | null>(null)
   const [preview, setPreview] = useState<CheckPreview>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -150,11 +156,40 @@ function Controls({ p, task, act, final }: Props) {
         : final.issue.claudeChange
           ? 'Run a passing check to accept this result, or cancel this task before another proposal.'
           : 'Run a passing check to accept this result, or send it back for changes.'
+  // The launching button becomes disabled while the request runs. Park focus
+  // on the stable region so a late reply cannot steal it from another field.
+  useLayoutEffect(() => {
+    if (!returnFocus.current || pending) return
+    returnFocus.current = false
+    const field = writing.current
+    writing.current = null
+    if (field && field === document.activeElement) {
+      // Inserting the command picker above a feedback field can push the
+      // caret below the viewport even when focus never moved.
+      const rect = field.getBoundingClientRect()
+      if (document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) !== field)
+        field.scrollIntoView({ block: 'center', inline: 'nearest' })
+    }
+    if (document.activeElement !== region.current) return
+    const next = picker.current ?? trigger.current
+    if (next && !next.disabled) {
+      next.focus({ preventScroll: true })
+      next.scrollIntoView({ block: 'center', inline: 'nearest' })
+    }
+  }, [pending, preview, region])
+  function closePreview() {
+    region.current?.focus({ preventScroll: true })
+    returnFocus.current = true
+    setPreview(undefined)
+  }
+
   // The parent remounts these controls when the assignment or latest run
   // changes. A late response belongs to its old review only.
   async function request(action: 'review' | 'stop' | CheckAction) {
     if (lock.current || receipt || disabled) return
     lock.current = true
+    region.current?.focus({ preventScroll: true })
+    returnFocus.current = action === 'review'
     setPending(true)
     setError('')
     const target = { task: task.id, ...(final && { finalReview: final.issue.id }) }
@@ -179,6 +214,16 @@ function Controls({ p, task, act, final }: Props) {
       setPreview(undefined)
       setError(err instanceof Error ? err.message : 'Could not confirm the request. Check the latest status.')
     } finally {
+      const field = document.activeElement
+      if (
+        action === 'review' &&
+        field instanceof HTMLTextAreaElement &&
+        region.current?.closest('.rd')?.contains(field)
+      ) {
+        const rect = field.getBoundingClientRect()
+        if (document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === field)
+          writing.current = field
+      }
       setPending(false)
       lock.current = false
     }
@@ -206,7 +251,8 @@ function Controls({ p, task, act, final }: Props) {
               type="button"
               className="rd-link"
               disabled={disabled}
-              onClick={() => setPreview(undefined)}
+              ref={trigger}
+              onClick={closePreview}
             >
               Close review
             </button>
@@ -215,6 +261,7 @@ function Controls({ p, task, act, final }: Props) {
               type="button"
               className="rd-btn rd-mini"
               title="Read available commands without running them"
+              ref={trigger}
               onClick={() => request('review')}
               disabled={disabled}
             >
@@ -241,7 +288,13 @@ function Controls({ p, task, act, final }: Props) {
         </p>
       )}
       {preview && (
-        <Review preview={preview} agent={owner?.name || preview.worker} starting={disabled} run={request} />
+        <Review
+          preview={preview}
+          picker={picker}
+          agent={owner?.name || preview.worker}
+          starting={disabled}
+          run={request}
+        />
       )}
     </>
   )
@@ -255,6 +308,7 @@ export function TaskChecks({
   focusRun,
   open,
 }: Props & { focusRun?: string; open?: DetailProps['open'] }) {
+  const region = useRef<HTMLElement>(null)
   const runs = (final ? final.issue : task).checkRuns || []
   const latest = runs.at(-1)
   const waiting = !final && task.requireCheck && task.status === 'waiting'
@@ -295,6 +349,12 @@ export function TaskChecks({
   return (
     <section
       className="rd-box rd-outline tc-checks"
+      ref={region}
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.repeat && event.key === 'Enter' && event.target instanceof HTMLButtonElement)
+          event.preventDefault()
+      }}
       aria-label={final ? 'Final revision checks' : 'Task checks'}
     >
       {controls && waitingForReports ? (
@@ -303,7 +363,7 @@ export function TaskChecks({
           arrive.
         </p>
       ) : controls ? (
-        <Controls key={scope} p={p} task={task} act={act} final={final} />
+        <Controls key={scope} region={region} p={p} task={task} act={act} final={final} />
       ) : (
         <span className="rd-inline rd-name">
           <FileCheck2 size={16} />

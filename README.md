@@ -1390,6 +1390,8 @@ Relay uses the [Codex App Server](https://developers.openai.com/codex/app-server
 
 ## Verify
 
+After building Relay, `node scripts/live-checked-assignment.mjs --live` uses one Default Codex turn on synthetic inventory data. The trial commits validated JSON in a disposable repository, runs a check with missing data, restores that data and verifies the accepted retry after restart. It never publishes the change.
+
 Run `npm run trial:review` for the [first-prompt CLI checks](test/first-task.integration.mjs) and the [full browser trial](test/first-review-host.mjs). The installed Codex CLI uses scripted replies on loopback. The fixture commits a fix in a disposable repository. The browser previews and runs a real regression command, accepts the reviewed commit and checks the saved evidence after restart. A temporary fake GitHub CLI then verifies separate publish and merge actions and the saved delivery receipt. The second path returns a failed PR to the builder and retests it before acceptance. No live provider or remote repository is used.
 
 The [component trial](scripts/live-component.mjs) uses a disposable profile in Chromium and the built Relay host. After `npm run build`, `npm run trial:component -- --live` uses one real Default account turn to generate a focus tracker, click it, verify persistence across reload and reset it. Without the flag it prints usage. The [scripted CLI tests](test/workspace-components-host.mjs) run on loopback without live inference.
