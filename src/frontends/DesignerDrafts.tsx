@@ -2,19 +2,43 @@ import { useEffect, useState } from 'react'
 import { Trash2, PanelsTopLeft, PenLine } from 'lucide-react'
 import { useDesign } from '../design/WorkspaceDesign'
 import { useDesignerBook } from './designerBook'
-import type { DesignerCopy } from './designerStore'
+import { isDesignerRequest, type DesignerCopy } from './designerStore'
 import { readDesignDraft } from './designDraft'
 import './designer-drafts.css'
 
 function title(row: DesignerCopy) {
-  if (row.kind !== 'design') return row.text.trim() || 'Untitled request'
+  if (isDesignerRequest(row.kind)) return row.text.trim() || 'Untitled request'
+  if (row.kind !== 'design') {
+    try {
+      const draft = JSON.parse(row.text)
+      const name = row.kind === 'proposal' ? draft?.plan?.routine?.name : draft?.design?.name
+      if (typeof name === 'string' && name.trim()) return name
+    } catch {}
+    return row.kind === 'proposal' ? 'Routine changes' : 'Unfinished layout'
+  }
   const draft = readDesignDraft(row.text)
   const app = draft?.preview?.app
   if (app && typeof app === 'object' && 'name' in app && typeof app.name === 'string') return app.name
   return draft ? 'Unfinished code' : 'Unreadable design'
 }
 
-const labels = { full: 'Full workspace', tools: 'Tools & layout', routine: 'Routine', design: 'Design' }
+const labels = {
+  full: 'Full workspace',
+  tools: 'Tools & layout',
+  routine: 'Routine',
+  design: 'Design',
+  layout: 'Layout draft',
+  proposal: 'Routine proposal',
+}
+const actions = { design: 'Open design draft', layout: 'Open layout draft', proposal: 'Open proposal' }
+const editorMode = {
+  full: 'full',
+  design: 'full',
+  routine: 'routine',
+  proposal: 'routine',
+  tools: 'tools',
+  layout: 'tools',
+}
 type Props = {
   mode: 'full' | 'tools' | 'routine'
   busy: boolean
@@ -34,7 +58,7 @@ export function DesignerDrafts({ mode, busy, locked, select }: Props) {
     return () => window.removeEventListener('focus', book.refresh)
   }, [book])
   const failed = book.editors.filter((slot) => slot.failed)
-  const active = book.editors.filter((s) => s.kind === mode || (s.kind === 'design' && mode === 'full'))
+  const active = book.editors.filter((s) => editorMode[s.kind] === mode)
   const stale = active.filter((s) => book.stale(s))
   const saving = active.some((s) => s.saving)
   const saved = active.some((s) => s.saved)
@@ -52,18 +76,20 @@ export function DesignerDrafts({ mode, busy, locked, select }: Props) {
   function render(row: DesignerCopy) {
     const slot = book.slot(row.kind)
     const current = slot.saved?.id === row.id
-    const full = row.kind === 'full' || row.kind === 'design'
+    const full = editorMode[row.kind] === 'full'
     const blocked =
       busy ||
       !!slot.saving ||
       !!slot.failed ||
       (!current && book.stale(slot)) ||
       (full !== (mode === 'full') && (locked || !!context.preview || !!preview)) ||
-      (row.kind === 'design' && !current && (!!slot.text || !!preview))
+      (!current && !isDesignerRequest(row.kind) && !!slot.text) ||
+      (!current && row.kind === 'design' && !!preview) ||
+      (!current && row.kind === 'layout' && (!!context.preview || locked))
     const name = title(row)
     return (
       <div className="designer-copy" key={row.id}>
-        {row.kind === 'design' ? <PanelsTopLeft size={16} /> : <PenLine size={16} />}
+        {!isDesignerRequest(row.kind) ? <PanelsTopLeft size={16} /> : <PenLine size={16} />}
         <div>
           <strong title={name}>{name}</strong>
           <span>
@@ -103,7 +129,7 @@ export function DesignerDrafts({ mode, busy, locked, select }: Props) {
                 else fail('Finish saving your current edits before opening another copy.')
               }}
             >
-              {row.kind === 'design' ? 'Open design draft' : 'Reopen request'}
+              {isDesignerRequest(row.kind) ? 'Reopen request' : actions[row.kind]}
             </button>
           </>
         )}

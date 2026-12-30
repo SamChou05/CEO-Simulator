@@ -1,6 +1,13 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { protectWork } from '../protectWork'
-import { listCopies, writeCopy, deleteCopy, readCopy, type DesignerCopy } from './designerStore'
+import {
+  isDesignerRequest,
+  listCopies,
+  writeCopy,
+  deleteCopy,
+  readCopy,
+  type DesignerCopy,
+} from './designerStore'
 
 type Kind = DesignerCopy['kind']
 type Slot = {
@@ -20,6 +27,8 @@ const keys = {
   tools: 'relay:builder-prompt:',
   routine: 'relay:reshape:',
   design: 'relay:frontend-design-draft:v1:',
+  layout: 'relay:layout-draft:v1:',
+  proposal: 'relay:routine-proposal:v1:',
 }
 
 // The tab owns the open editor. IndexedDB holds independently resumable copies.
@@ -30,8 +39,8 @@ function restore(scope: string, kind: Kind): Slot {
   try {
     const raw = sessionStorage.getItem(key)
     if (raw) {
-      const text = kind === 'design' ? raw : JSON.parse(raw)
-      if (typeof text === 'string' && (kind === 'design' || text.length <= 4000)) slot.text = text
+      const text = isDesignerRequest(kind) ? JSON.parse(raw) : raw
+      if (typeof text === 'string' && (!isDesignerRequest(kind) || text.length <= 4000)) slot.text = text
     }
     slot.paused = !!slot.text
     slot.migrate = !!slot.text
@@ -56,7 +65,7 @@ function remember(slot: Slot) {
     else if (saved)
       sessionStorage.setItem(key + ':copy', JSON.stringify({ id: saved.id, updated: saved.updated }))
     else sessionStorage.removeItem(key + ':copy')
-    if (text) sessionStorage.setItem(key, slot.kind === 'design' ? text : JSON.stringify(text))
+    if (text) sessionStorage.setItem(key, isDesignerRequest(slot.kind) ? JSON.stringify(text) : text)
     else sessionStorage.removeItem(key)
   } catch {}
 }
@@ -146,7 +155,7 @@ class DesignerBook {
       this.stale(slot)
     )
       return false
-    if (row.kind === 'design' && slot.text) return false
+    if (!isDesignerRequest(row.kind) && slot.text) return false
     slot.version++
     slot.saved = row
     slot.text = row.text
@@ -252,7 +261,7 @@ export function useDesignerSlot(scope: string, kind: Kind) {
   return slot
 }
 
-export function useDesignerRequest(scope: string, kind: Exclude<Kind, 'design'>) {
+export function useDesignerRequest(scope: string, kind: 'full' | 'tools' | 'routine') {
   const slot = useDesignerSlot(scope, kind)
   const version = slot.version
   const write = (text: string) => designerBook(scope).write(kind, text)

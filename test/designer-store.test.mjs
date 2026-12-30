@@ -38,6 +38,15 @@ test('validates designer kinds, bounds and exact draft text', () => {
     assert.equal(readCopy({ ...prompt, text: limit + 'x' }), undefined)
     assert.deepEqual(readCopy({ ...prompt, text: ' \t ' }), { ...prompt, text: ' \t ' })
   }
+  for (const [kind, max] of [
+    ['proposal', 160000],
+    ['layout', 4000000],
+  ]) {
+    const draft = copy({ kind, scope: 'custom-' + randomUUID(), text: 'x'.repeat(max) })
+    assert.deepEqual(readCopy(draft), draft)
+    assert.equal(readCopy({ ...draft, text: draft.text + 'x' }), undefined)
+  }
+  assert.equal(readCopy(copy({ kind: 'proposal', scope: 'coding:demo' })), undefined)
   const design = copy({ kind: 'design', text: 'x'.repeat(4000000 - ending.length) + ending })
   assert.deepEqual(readCopy(design), design)
   assert.equal(readCopy({ ...design, text: design.text + 'x' }), undefined)
@@ -145,21 +154,25 @@ test('persists designer copies by exact scope across a browser restart', async (
   const tools = copy({ scope: 'coding:release', kind: 'tools' })
   const other = copy({ scope: 'coding:release:branch', kind: 'tools' })
   const personal = copy({ scope: `custom-${randomUUID()}`, kind: 'design' })
+  const proposal = copy({ scope: personal.scope, kind: 'proposal', text: 'P'.repeat(8500), updated: 5 })
+  const layout = copy({ scope: tools.scope, kind: 'layout', text: 'L'.repeat(9800), updated: 6 })
   try {
     await prepare(context)
     const page = await designerPage(context)
     assert.deepEqual(
-      await Promise.all([prompt, preview, routine, tools, other, personal].map((item) => write(page, item))),
-      [true, true, true, true, true, true],
+      await Promise.all(
+        [prompt, preview, routine, tools, other, personal, proposal, layout].map((item) => write(page, item)),
+      ),
+      [true, true, true, true, true, true, true, true],
     )
     await context.close()
     context = await open()
     await prepare(context)
     const reopened = await designerPage(context)
     assert.deepEqual(await list(reopened, 'today'), [routine, preview, prompt])
-    assert.deepEqual(await list(reopened, tools.scope), [tools])
+    assert.deepEqual(await list(reopened, tools.scope), [layout, tools])
     assert.deepEqual(await list(reopened, other.scope), [other])
-    assert.deepEqual(await list(reopened, personal.scope), [personal])
+    assert.deepEqual(await list(reopened, personal.scope), [proposal, personal])
     assert.deepEqual(await list(reopened, 'content'), [])
     assert.deepEqual(await reopened.evaluate(() => indexedDB.databases()), [
       { name: 'relay-designer', version: 1 },
@@ -181,6 +194,7 @@ test('rejects duplicate, stale and retargeted changes in transactions across tab
   assert.equal(await write(second, { ...a, scope: 'operations' }), false)
   assert.equal(await write(second, { ...a, scope: 'operations' }, original), false)
   assert.equal(await write(second, a, { ...original, kind: 'tools' }), false)
+  assert.equal(await write(second, { ...a, kind: 'layout' }, original), false)
   assert.equal(await write(second, { ...a, updated: 1 }, original), false)
   assert.equal(await remove(second, { ...original, scope: 'operations' }), false)
 

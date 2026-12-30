@@ -1,9 +1,13 @@
 export type DesignerCopy = {
   id: string
   scope: string
-  kind: 'full' | 'tools' | 'routine' | 'design'
+  kind: 'full' | 'tools' | 'routine' | 'design' | 'layout' | 'proposal'
   text: string
   updated: number
+}
+
+export function isDesignerRequest(kind: DesignerCopy['kind']) {
+  return kind === 'full' || kind === 'tools' || kind === 'routine'
 }
 
 const databaseName = 'relay-designer'
@@ -42,10 +46,16 @@ export function readCopy(input: unknown): DesignerCopy | undefined {
     typeof id !== 'string' ||
     !uuid.test(id) ||
     !validScope(scope) ||
-    (kind !== 'full' && kind !== 'tools' && kind !== 'routine' && kind !== 'design') ||
+    (kind !== 'full' &&
+      kind !== 'tools' &&
+      kind !== 'routine' &&
+      kind !== 'design' &&
+      kind !== 'layout' &&
+      kind !== 'proposal') ||
+    (kind === 'proposal' && !customScope.test(scope)) ||
     typeof text !== 'string' ||
     text.length === 0 ||
-    text.length > (kind === 'design' ? 4000000 : 4000) ||
+    text.length > (isDesignerRequest(kind) ? 4000 : kind === 'proposal' ? 160000 : 4000000) ||
     typeof updated !== 'number' ||
     !Number.isSafeInteger(updated) ||
     updated <= 0
@@ -152,7 +162,13 @@ function changeCopy(id: string, expected: DesignerCopy | undefined, next?: Desig
 export async function writeCopy(next: DesignerCopy, expected?: DesignerCopy): Promise<boolean> {
   const copy = inputCopy(next)
   const prior = expected === undefined ? undefined : inputCopy(expected)
-  if (prior && (copy.id !== prior.id || copy.scope !== prior.scope || copy.updated <= prior.updated))
+  if (
+    prior &&
+    (copy.id !== prior.id ||
+      copy.scope !== prior.scope ||
+      copy.kind !== prior.kind ||
+      copy.updated <= prior.updated)
+  )
     return false
   return changeCopy(copy.id, prior, copy)
 }
