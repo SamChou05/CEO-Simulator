@@ -17,7 +17,8 @@ import { resolveTurnPlan } from './turn-settings.mjs'
 import { effortAlerts } from './effort-alerts.mjs'
 import { readRecovery } from './recovery/index.mjs'
 import { readQuota } from './usage/quota.mjs'
-import { filesAction } from './files/index.mjs'
+import { directoryIdentity, filesAction } from './files/index.mjs'
+import { createHash } from 'node:crypto'
 import { githubAction } from './github/index.mjs'
 import { demoChanges, demoDiff } from './demo.mjs'
 import { changes, diff } from './git.mjs'
@@ -25,12 +26,27 @@ import { owner } from './scheduling.mjs'
 import { usageSnapshot } from './usage/index.mjs'
 import { workspaceWaits } from './usage/workspace.mjs'
 
-function gitReader(p, a) {
+async function gitReader(p, a) {
   const worker = a.worker ? owner(p, a.worker) : undefined
   if (p.demo && (a.base || a.target)) throw new Error('Branch comparison requires a local repository.')
   if (p.demo) return a.type === 'changes' ? demoChanges() : demoDiff(a.path)
   const cwd = worker?.cwd || p.cwd
-  return a.type === 'changes' ? changes(cwd, a.base, a.target) : diff(cwd, a.path, a.base, a.target)
+  // Unlike a Files capability, this local recovery label has to survive a
+  // restart. Replacing either the project or a worktree retires its label.
+  async function identity() {
+    const roots = [...new Set([p.cwd, cwd])]
+    const ids = await Promise.all(roots.map(directoryIdentity))
+    return createHash('sha256')
+      .update(JSON.stringify([p.id, roots, ids]))
+      .digest('base64url')
+  }
+  const reviewRoot = await identity()
+  const moved = 'The checkout changed. Refresh Git changes before continuing.'
+  if (a.reviewRoot !== undefined && a.reviewRoot !== reviewRoot) throw new Error(moved)
+  const value =
+    a.type === 'changes' ? await changes(cwd, a.base, a.target) : await diff(cwd, a.path, a.base, a.target)
+  if (reviewRoot !== (await identity()) || (worker?.cwd || p.cwd) !== cwd) throw new Error(moved)
+  return a.type === 'changes' ? { ...value, reviewRoot } : value
 }
 
 // Reads bypass both in-flight mutations and the persisted request log. They can

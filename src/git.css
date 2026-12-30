@@ -768,3 +768,31 @@
     padding-inline: 7px;
   }
 }
+
+.git-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--git-accent-bg);
+  font-size: 13px;
+  min-width: 0;
+}
+.git-recovery span:last-of-type,
+.git-recovery select {
+  min-width: 0;
+  flex: 1 1 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-recovery span[role] {
+  white-space: normal;
+}
+.git-recovery > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

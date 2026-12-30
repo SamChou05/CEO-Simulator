@@ -1,9 +1,13 @@
-type DraftStore = 'questions' | 'edits' | 'feedback'
+type DraftStore = 'questions' | 'edits' | 'feedback' | 'gitReviews'
 
 function open(store: DraftStore) {
   return new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(
-      store === 'feedback' ? 'relay-review-feedback' : 'relay-linked-' + store,
+      store === 'feedback'
+        ? 'relay-review-feedback'
+        : store === 'gitReviews'
+          ? 'relay-git-reviews'
+          : 'relay-linked-' + store,
       1,
     )
     let blocked = false

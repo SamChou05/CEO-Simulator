@@ -54,6 +54,7 @@ export type Changes = {
   cwd: string
   files: ChangedFile[]
   truncated?: boolean
+  reviewRoot?: string
   revision?: string
   bases?: Base[]
   comparison?: { kind: 'branch' | 'commit'; name: string; revision: string; target?: string }
@@ -71,15 +72,16 @@ function useGitRead<T>(
   base: string,
   target: string,
   path?: string,
+  reviewRoot?: string,
 ) {
-  const key = JSON.stringify([action, worker, revision, base, target, path])
+  const key = JSON.stringify([action, worker, revision, base, target, path, reviewRoot])
   const [data, setData] = useState<Result<T>>()
   const api = useRef(act)
   api.current = act
   useEffect(() => {
     if (action === 'diff' && !path) return
     let current = true
-    api.current(action, { worker, path, base, target }).then(
+    api.current(action, { worker, path, base, target, ...(reviewRoot && { reviewRoot }) }).then(
       (value) => {
         if (current) setData({ key, value })
       },
@@ -90,9 +92,17 @@ function useGitRead<T>(
     return () => {
       current = false
     }
-  }, [action, key, base, target, path, revision, worker])
+  }, [action, key, base, target, path, revision, worker, reviewRoot])
   return data?.key === key ? data : undefined
 }
+
+const reviewTime = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+})
 
 function Counts({ additions, deletions }: Pick<ChangedFile, 'additions' | 'deletions'>) {
   return (
@@ -355,6 +365,7 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
   const review = useReview(
     'relay:review:' + JSON.stringify([p.id, checkout, assignee?.id, branch, base, target]),
     branch + ' · ' + scope,
+    changes?.reviewRoot,
   )
   const files = changes?.files || []
   const groupsShown = useMemo(() => {
@@ -385,8 +396,49 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
     comparison?.revision || base,
     target,
     file?.binary ? undefined : file?.path,
+    changes?.reviewRoot,
   )
   const diff = patch?.value
+  const { book } = review
+  const [copyId, selectCopy] = useState('')
+  const [discardVersion, confirmDiscard] = useState('')
+  const copy = book.copies.find((row) => row.id === copyId) ?? book.copies[0]
+  function restoreReview() {
+    if (!changes || !copy) return
+    const rows = new Map<string, ChangeLine[]>()
+    let latest: Changes | undefined
+    void book.open(copy, async (note) => {
+      latest ??= await act('changes', { worker, base, target, reviewRoot: changes.reviewRoot })
+      if (
+        !latest ||
+        latest.reviewRoot !== changes.reviewRoot ||
+        latest.branch !== changes.branch ||
+        latest.revision !== changes.revision ||
+        latest.comparison?.revision !== comparison?.revision
+      )
+        throw new Error('Refresh this comparison first.')
+      if (
+        note.scope !== review.scope ||
+        !latest.files.some((f) => f.path === note.path && f.oldPath === note.previousPath)
+      )
+        return
+      if (!rows.has(note.path)) {
+        const value: Diff = await act('diff', {
+          worker,
+          path: note.path,
+          base: comparison?.revision || base,
+          target,
+          reviewRoot: changes.reviewRoot,
+        })
+        rows.set(note.path, readPatch(value.diff))
+      }
+      return rows
+        .get(note.path)
+        ?.find((row) =>
+          note.side === 'current' ? row.after === note.number : !row.after && row.before === note.number,
+        )?.text
+    })
+  }
   const eligible = useMemo(
     () =>
       !!(
@@ -670,6 +722,75 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
           Review{review.notes.length > 0 && <span>{review.notes.length}</span>}
         </button>
       </div>
+      {changes &&
+        (book.status !== 'ready' || book.error || (copy && !book.notes.length && !book.pending.size)) && (
+          <div className="git-recovery">
+            {book.status === 'private' ? (
+              <span role="status">Some comments can’t be saved for restart. Copy them before quitting.</span>
+            ) : book.status === 'failed' ? (
+              <>
+                <span role="alert">Couldn’t save the review. Keep this window open.</span>
+                <button className="btn" onClick={() => book.save()}>
+                  Retry save
+                </button>
+              </>
+            ) : book.error ? (
+              <>
+                <span role="alert">{book.error}</span>
+                <button className="btn" onClick={book.scan}>
+                  Refresh reviews
+                </button>
+              </>
+            ) : (
+              copy && (
+                <>
+                  <span>Saved review</span>
+                  {book.copies.length > 1 ? (
+                    <select
+                      aria-label="Saved review"
+                      disabled={book.busy}
+                      value={copy.id}
+                      onChange={(event) => selectCopy(event.target.value)}
+                    >
+                      {book.copies.map((row, i) => (
+                        <option key={row.id} value={row.id}>
+                          {i + 1} · {row.entries[0].path} · {reviewTime.format(row.updated)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span>
+                      {copy.entries[0].path} · {reviewTime.format(copy.updated)}
+                    </span>
+                  )}
+                  {discardVersion === copy.version ? (
+                    <>
+                      <button className="btn" disabled={book.busy} onClick={() => confirmDiscard('')}>
+                        Keep review
+                      </button>
+                      <button className="btn" disabled={book.busy} onClick={() => void book.open(copy)}>
+                        Confirm discard
+                      </button>
+                    </>
+                  ) : (
+                    <div key={copy.version}>
+                      <button className="btn" disabled={book.busy} onClick={restoreReview}>
+                        Restore review
+                      </button>
+                      <button
+                        className="btn"
+                        disabled={book.busy}
+                        onClick={() => confirmDiscard(copy.version)}
+                      >
+                        Discard saved review
+                      </button>
+                    </div>
+                  )}
+                </>
+              )
+            )}
+          </div>
+        )}
       {review.board && changes ? (
         <ReviewBoard
           review={review}
@@ -837,7 +958,7 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
               ) : (
                 patch.value && (
                   <Patch
-                    key={file.path}
+                    key={JSON.stringify([file.path, changes?.reviewRoot, book.generation])}
                     value={patch.value}
                     file={file}
                     wrap={wrap}

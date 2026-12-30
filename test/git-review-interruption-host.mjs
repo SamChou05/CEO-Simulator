@@ -1,6 +1,6 @@
 // Production Relay, real local Git reads and two independent tab sessions.
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright'
@@ -124,3 +124,178 @@ test('unfinished Git review comments survive file changes and reload in their ow
     assert.ok(!JSON.stringify(requests).includes(JSON.stringify(text).slice(1, -1)))
   assert.deepEqual(errors, [])
 })
+
+const saved = (page) =>
+  page.waitForFunction(() => window.dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
+const records = (page) =>
+  page.evaluate(async () => {
+    const db = await new Promise((ok, fail) => {
+      const r = indexedDB.open('relay-git-reviews')
+      r.onsuccess = () => ok(r.result)
+      r.onerror = fail
+    })
+    try {
+      return await new Promise((ok, fail) => {
+        const r = db.transaction('gitReviews').objectStore('gitReviews').getAll()
+        r.onsuccess = () => ok(r.result)
+        r.onerror = fail
+      })
+    } finally {
+      db.close()
+    }
+  })
+
+test(
+  'a browser and host restart keeps separate reviews and rejects a replacement repository at the same path',
+  { timeout: 60000 },
+  async (t) => {
+    const cwd = temporaryRepository(t)
+    const swap = temporaryRepository(t)
+    const code = 'const inventory = 312 // do not persist this line'
+    for (const repo of [cwd, swap])
+      for (const name of ['alpha.js', 'beta.js']) writeFileSync(join(repo, name), code + '\n')
+    const relay = relayServer('git-reopen', { built: true })
+    let context
+    t.after(() => relay.cleanup(context))
+    async function launch() {
+      const url = await relay.start()
+      context = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
+        headless: true,
+        viewport: { width: 840, height: 560 },
+      })
+      context.setDefaultTimeout(6500)
+      await context.route('**/*', (route) =>
+        new URL(route.request().url()).origin === url ? route.continue() : route.abort(),
+      )
+      return url
+    }
+    const url = await launch()
+    async function visit(open = false) {
+      const p = await context.newPage()
+      await p.goto(url)
+      if (open) {
+        await button(p, 'Show sidebar').click()
+        await p.locator('.side-bottom').getByText('Open repository').click()
+        const picker = p.getByRole('dialog', { name: 'Open repository' })
+        await picker.getByPlaceholder('~/Projects/my-app').fill(cwd)
+        await button(picker, 'Open repository').click()
+      }
+      await review(p)
+      return p
+    }
+    const left = await visit(true)
+    await line(left)
+    const comment = 'Did we count backorders?'
+    const edited = '  Follow up on returns.\nKeep the count precise. '
+    await editor(left).fill(comment)
+    await button(left, 'Add to review').click()
+    await button(left, 'Edit comment').click()
+    await editor(left).fill(edited)
+    await file(left, 'beta.js')
+    await line(left)
+    const original = 'Confirm the supplier count'
+    await editor(left).fill(original)
+    await button(left, 'Add to review').click()
+    await button(left, 'Edit comment').click()
+    const shifted = 'Check this before ordering more'
+    await editor(left).fill(shifted)
+    await saved(left)
+    const right = await visit()
+    assert.equal(await button(right, 'Restore review').count(), 0)
+    const other = 'Second independent draft'
+    await line(right)
+    await editor(right).fill(other)
+    await saved(right)
+    const copies = await records(right)
+    assert.equal(copies.length, 2)
+    assert.ok(!JSON.stringify(copies).includes(code))
+    assert.ok(!JSON.stringify(copies).includes(cwd))
+    await context.close()
+    await relay.stop()
+    writeFileSync(join(cwd, 'beta.js'), 'const inventory = 100\n')
+    // A different repository at exactly the same path, branch and line.
+    renameSync(cwd, cwd + '.old')
+    renameSync(swap, cwd)
+    try {
+      assert.equal(await launch(), url)
+      const replacement = await visit()
+      await replacement.getByRole('button', { name: 'Review', exact: true }).click()
+      await replacement.getByText('No comments yet').waitFor()
+      assert.equal(await button(replacement, 'Restore review').count(), 0)
+      assert.ok(!(await replacement.locator('body').innerText()).includes(other))
+      await replacement.close()
+    } finally {
+      renameSync(cwd, swap)
+      renameSync(cwd + '.old', cwd)
+    }
+    const first = await visit()
+    const second = await visit()
+    for (const p of [first, second])
+      await p.getByLabel('Saved review', { exact: true }).selectOption({ index: 1 })
+    await button(first, 'Discard saved review').click()
+    await button(first, 'Keep review').click()
+    assert.equal((await records(first)).length, 2)
+    await button(first, 'Restore review').click()
+    assert.equal(await editor(first).inputValue(), edited)
+    await button(second, 'Restore review').click()
+    await second.getByText(/Could not reopen this review/).waitFor()
+    await button(second, 'Refresh reviews').click()
+    await button(second, 'Restore review').click()
+    assert.equal(await editor(second).inputValue(), other)
+    await button(second, 'Cancel').click()
+    await saved(second)
+    assert.equal((await records(second)).length, 1)
+    await button(first, 'Cancel').click()
+    await file(first, 'beta.js')
+    assert.equal(await editor(first).count(), 0)
+    await first.getByRole('button', { name: /^Review\s*1$/ }).click()
+    await first.getByText(comment, { exact: true }).waitFor()
+    await first.getByText(shifted, { exact: true }).waitFor()
+    await first.getByText(original, { exact: true }).waitFor()
+    const detached = first.locator('.git-note-text')
+    await button(detached.filter({ hasText: original }), 'Discard').click()
+    await button(detached.filter({ hasText: shifted }), 'Discard').click()
+    await button(first, 'Remove comment').click()
+    await saved(first)
+    assert.deepEqual(await records(first), [])
+    // A blocked local write must retain the active text and guard a native quit until retry.
+    await button(first, 'Back to files').click()
+    await file(first, 'alpha.js')
+    await line(first)
+    await first.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === 'gitReviews') throw new DOMException('Full', 'QuotaExceededError')
+        return put.apply(this, args)
+      }
+      window.restorePut = () => {
+        IDBObjectStore.prototype.put = put
+      }
+    })
+    await editor(first).fill(edited)
+    await button(first, 'Retry save').waitFor()
+    const canQuit = () =>
+      first.evaluate(() => window.dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
+    assert.equal(await canQuit(), false)
+    await first.evaluate(() => window.restorePut())
+    await button(first, 'Retry save').click()
+    await saved(first)
+    assert.equal((await records(first))[0].entries[0].comment, edited)
+    await editor(first).fill('token = synthetic-value')
+    await first.getByText(/comments can’t be saved for restart/).waitFor()
+    assert.equal(await canQuit(), false)
+    assert.deepEqual(await records(first), [])
+    await button(first, 'Cancel').click()
+    await saved(first)
+    await line(first)
+    await editor(first).fill('Retire just this draft.')
+    await saved(first)
+    await first.close()
+    const final = await visit()
+    await button(final, 'Discard saved review').click()
+    await button(final, 'Confirm discard').click()
+    await button(final, 'Restore review').waitFor({ state: 'detached' })
+    await final.locator('.git-recovery').waitFor({ state: 'detached' })
+    assert.deepEqual(await records(final), [])
+  },
+)

@@ -19,7 +19,7 @@ const identityKey = randomBytes(32)
 
 // A repository can be replaced at the same location on the same branch.
 // In linked checkouts .git may be a pointer to a replaced metadata directory.
-async function directoryIdentity(cwd) {
+export async function directoryIdentity(cwd) {
   const stat = (path) => lstat(path, { bigint: true })
   const records = await Promise.all([stat(cwd), stat(join(cwd, '.git'))])
   if (records[1].isFile()) {

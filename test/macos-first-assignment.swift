@@ -145,26 +145,40 @@ extension Relay {
       let restored = "return document.querySelector('.git-note-editor textarea')?.value === comment"
       let readsOnly = "return firstActions.includes('diff') && firstActions.every(a => ['changes','diff'].includes(a))"
       try await startReview()
-      try await wait("open comment", "document.querySelector('.git-line-comment').click(); return true")
-      try await wait("edit comment", """
-        const field = document.querySelector('.git-note-editor textarea')
-        if (!field) return false
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, comment)
-        field.dispatchEvent(new Event('input', { bubbles: true }))
-        return true
-        """)
-      try await wait("draft", restored)
-      try await reviewFile("beta.js")
-      try await wait("same text in another file", "return !document.querySelector('.git-note-editor textarea')")
-      try await reviewFile("alpha.js")
-      try await wait("draft after file switch", restored)
-      try await wait("reads only", readsOnly)
-      _ = try await view.evaluateJavaScript("window.beforeReload = true")
-      view.reload()
-      try await startReview()
-      try await wait("draft after reload", restored)
-      try await wait("reads only after reload", readsOnly)
-      print("Recovered a Git comment after a file switch and WebKit reload.")
+      if CommandLine.arguments[4] == "recover" {
+        try await wait("private Git copy after quit", """
+          const restore = [...document.querySelectorAll('.git-recovery button')]
+            .find(button => button.textContent === 'Restore review')
+          if (!restore || document.querySelector('.git-note-editor') ||
+              Object.keys(sessionStorage).some(key => key.includes('relay:git:v2'))) return false
+          restore.click()
+          return true
+          """)
+        try await wait("comment after full quit", restored)
+        try await wait("reads only after full quit", readsOnly)
+        print("Recovered the unsubmitted Git comment after a full quit.")
+      } else {
+        try await wait("open comment", "document.querySelector('.git-line-comment').click(); return true")
+        try await wait("edit comment", """
+          const field = document.querySelector('.git-note-editor textarea')
+          if (!field) return false
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, comment)
+          field.dispatchEvent(new Event('input', { bubbles: true }))
+          return true
+          """)
+        try await wait("draft", restored)
+        try await reviewFile("beta.js")
+        try await wait("same text in another file", "return !document.querySelector('.git-note-editor textarea')")
+        try await reviewFile("alpha.js")
+        try await wait("draft after file switch", restored)
+        try await wait("reads only", readsOnly)
+        _ = try await view.evaluateJavaScript("window.beforeReload = true")
+        view.reload()
+        try await startReview()
+        try await wait("draft after reload", restored)
+        try await wait("reads only after reload", readsOnly)
+        print("Recovered a Git comment after a file switch and WebKit reload.")
+      }
     }
     let clear = await withCheckedContinuation { continuation in
       quitCheck.check(browsers) { continuation.resume(returning: $0) }
@@ -190,7 +204,7 @@ struct FirstAssignmentCheck {
           let identifier = UUID(uuidString: args[2])
         else { throw AssignmentFailure("Expected a private app, store and port on macOS 14+.") }
         switch args[4] {
-        case "write", "read":
+        case "write", "read", "recover":
           try await Relay().exerciseAssignment(bundle, repo: args[3], writing: args[4] == "write")
         case "cleanup":
           let config = WKWebViewConfiguration()

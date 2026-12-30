@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { ArrowLeft, ArrowRight, MessageSquarePlus, Pencil, Trash2, X } from 'lucide-react'
 import { gitReviewDraft, groupNotes, safeReviewPath, type Anchor, type Note } from './gitReviewDraft'
+import { draftId, useGitBook } from './gitReviewRecovery'
 import type { DetailProps } from './types'
 
 export type { Anchor } from './gitReviewDraft'
@@ -9,37 +10,6 @@ function label(anchor: Anchor) {
   const location = anchor.side === 'base' ? anchor.previousPath || anchor.path : anchor.path
   return location + ':' + anchor.number + (anchor.side === 'base' ? ' (removed)' : '')
 }
-function read(key: string): Note[] {
-  try {
-    const notes = JSON.parse(sessionStorage.getItem(key) || '[]')
-    return Array.isArray(notes)
-      ? notes.filter(
-          (n) =>
-            typeof n?.id === 'string' &&
-            typeof n.scope === 'string' &&
-            Number.isSafeInteger(n.number) &&
-            n.number > 0 &&
-            (n.side === 'base' || n.side === 'current') &&
-            (n.previousPath == null || typeof n.previousPath === 'string') &&
-            typeof n.path === 'string' &&
-            typeof n.comment === 'string' &&
-            typeof n.text === 'string',
-        )
-      : []
-  } catch {
-    return []
-  }
-}
-function save(key: string, notes: Note[]) {
-  try {
-    if (notes.length) sessionStorage.setItem(key, JSON.stringify(notes))
-    else sessionStorage.removeItem(key)
-    return true
-  } catch {
-    return false
-  }
-}
-
 // A receipt can arrive while a saved comment is open in an editor. Wait
 // until it closes so clearing the note cannot unmount an unsaved edit.
 function commentEditors() {
@@ -61,38 +31,21 @@ function commentEditors() {
   }
 }
 
-// A new line comment and an edit of a collected comment can coexist.
-// Keep the exact comparison and anchor, including the original line text.
-function draftId({ id, scope, path, previousPath, side, number, text }: Note) {
-  return JSON.stringify([id, scope, path, previousPath, side, number, text])
-}
-
-export function useReview(key: string, scope: string) {
-  // Scope contains the selected checkout and base. Save feedback only in
-  // this tab until the developer explicitly assigns the prepared task.
-  const [changes, setChanges] = useState<Record<string, Note[]>>({})
-  const [temporary, setTemporary] = useState(false)
+export function useReview(key: string, scope: string, root?: string) {
+  const book = useGitBook(JSON.stringify(['relay:git:v2', key, root]), !!root)
   const [board, showBoard] = useState(false)
-  const editors = useMemo(commentEditors, [key])
-  const notes = changes[key] ?? read(key)
-  // Keep unfinished text apart from the comments used to prepare a task.
-  const storage = 'relay:unfinished:' + key
-  const pending = useMemo(() => new Map(read(storage).map((note) => [draftId(note), note])), [storage])
-  const [unsaved, setUnsaved] = useState(false)
-  const [, refreshDrafts] = useState(0)
+  const editors = useMemo(commentEditors, [book])
+  const { notes, pending } = book
   function keep(note: Note, value?: string) {
     const id = draftId(note)
     const size = pending.size
     if (value === undefined || value === note.comment) pending.delete(id)
     else pending.set(id, { ...note, comment: value })
-    setUnsaved(!save(storage, [...pending.values()]))
-    // The active editor owns keystrokes. Repaint the board only when
-    // membership changes, rather than rendering the entire diff on input.
-    if (size !== pending.size) refreshDrafts((n) => n + 1)
+    book.save(size !== pending.size)
   }
   function update(next: Note[]) {
-    setChanges((old) => ({ ...old, [key]: next }))
-    setTemporary(!save(key, next))
+    book.notes = next
+    book.save()
   }
   function edit(anchor: Anchor, comment: string, id?: string) {
     const text = comment.trim()
@@ -111,21 +64,9 @@ export function useReview(key: string, scope: string) {
     if (!panel?.reviewDraft) return
     // A checkout can acquire new comments under the same storage key while
     // a task is in flight. Clear only the exact review used for this task.
-    const sent = JSON.stringify(notes)
     panel.reviewDraft.created = () =>
       editors.whenIdle(() => {
-        try {
-          if (key.startsWith('relay:review:') && sessionStorage.getItem(key) === sent)
-            sessionStorage.removeItem(key)
-        } catch {
-          // The in-memory review remains usable with storage disabled.
-        }
-        setChanges((old) => {
-          if (old[key] && JSON.stringify(old[key]) !== sent) return old
-          const next = { ...old }
-          delete next[key]
-          return next
-        })
+        if (book.notes === notes) update([])
       })
     open(panel)
   }
@@ -134,7 +75,8 @@ export function useReview(key: string, scope: string) {
     edit,
     remove,
     draft,
-    temporary: temporary || unsaved,
+    book,
+    temporary: book.status === 'failed',
     board,
     showBoard,
     editors,
@@ -153,7 +95,8 @@ function Editor({ review, note, close }: { review: Review; note: Note; close: ()
     close()
   }
   function submit() {
-    cancel()
+    review.pending.delete(draftId(note))
+    close()
     review.edit(note, value, note.id)
   }
   return (
@@ -318,7 +261,9 @@ export function ReviewBoard({
               <div className="git-note-text" key={draftId(note)}>
                 <div>
                   <strong>{label(note)}</strong>
-                  <code>{note.text || 'Empty line'}</code>
+                  <code>
+                    {note.id && !note.text ? 'Original line unavailable' : note.text || 'Empty line'}
+                  </code>
                   <p>{note.comment}</p>
                 </div>
                 <button className="btn" onClick={() => review.keep(note)}>
