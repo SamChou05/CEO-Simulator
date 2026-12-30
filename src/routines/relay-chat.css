@@ -500,3 +500,8 @@
   margin: 4px 0 8px;
   white-space: pre-wrap;
 }
+
+.relay-transcript ::highlight(today-match) {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--ink);
+}

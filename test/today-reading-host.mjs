@@ -69,5 +69,21 @@ test('Today opens long answers at the start and respects readers who scroll back
   const step = await send('Give me just the first step.')
   await step('Call the site manager.')
   assert.ok(await visible(answers.last().getByRole('button', { name: 'Edit draft' })))
+  await relay.restart(page)
+  await page.getByRole('button', { name: 'Personal workspaces' }).click()
+  const search = page.getByRole('combobox', { name: 'Search chats' })
+  for (const [query, target] of [
+    ['Garden plan', first],
+    ['Rose Street', page.locator('.relay-message').first()],
+    ['Week 12', answers.nth(1).getByText('Week 12', { exact: true })],
+  ]) {
+    await page.getByRole('button', { name: 'Search chats' }).click()
+    await search.fill(query)
+    await search.press('Enter')
+    await search.waitFor({ state: 'hidden' })
+    assert.ok(await visible(target), query + ' should be readable immediately')
+    assert.ok(await box.evaluate((el) => document.activeElement === el))
+    assert.equal(await page.evaluate(() => [...CSS.highlights.get('today-match')][0].toString()), query)
+  }
   assert.deepEqual(errors, [])
 })

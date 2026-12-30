@@ -312,3 +312,79 @@ test('search finds another window’s saved message without replacing the open t
     assert.equal(await field(reopened).inputValue(), text)
   }
 })
+
+test('search keeps an unsent message separate from its file, even when another window moves the match', async (t) => {
+  const { page, restart } = await today(t)
+  const file = (site) => '# ' + site + '\nJanuary briefing\n'
+  const prompt = (site) => 'Compare the ' + site + ' budget before Friday'
+  for (let i = 1; i <= 8; i++) await unsent(page, 'Budget status for department ' + i)
+  for (const site of ['Cedar', 'Birch', 'Willow']) {
+    await button(page, 'Open file').click()
+    const dialog = page.getByRole('dialog', { name: 'Open a draft' })
+    await dialog.locator('input[type=file]').setInputFiles({
+      name: 'briefing.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from(file(site)),
+    })
+    await button(dialog, 'Open copy').click()
+    await field(page, 'Draft text').waitFor()
+    await unsent(page, prompt(site))
+  }
+
+  const reopened = await restart()
+  const search = reopened.getByRole('combobox', { name: 'Search chats' })
+  const results = reopened.getByRole('dialog', { name: 'Search chats' }).getByRole('option')
+  const selected = () => search.getAttribute('aria-activedescendant')
+  const focused = (control) => control.evaluate((el) => el === document.activeElement)
+  await button(reopened, 'Search chats').press('Enter')
+  await search.fill('before Friday')
+  assert.equal(await results.count(), 3)
+  await search.press('ArrowDown')
+  const birch = results.filter({ hasText: prompt('Birch') })
+  assert.match(await birch.innerText(), /Earlier · 2 of 3/)
+  assert.equal(await selected(), await birch.getAttribute('id'))
+  await search.press('Enter')
+  const draft = field(reopened, 'Draft text')
+  await draft.waitFor()
+  assert.ok(await focused(field(reopened)), 'Enter should focus the matched message, not its file')
+  await reopened.keyboard.type(' please')
+  assert.equal(await field(reopened).inputValue(), prompt('Birch') + ' please')
+  assert.equal(await draft.inputValue(), file('Birch'))
+  await reopened.getByRole('region', { name: 'Working draft' }).getByText('Saved in this chat').waitFor()
+  await reopened.keyboard.press('ControlOrMeta+f')
+  await search.fill('January briefing')
+  await results.filter({ hasText: 'Birch' }).click()
+  assert.ok(await focused(draft), 'Choosing the already open matching file should focus its editor')
+  await reopened.keyboard.type('Revised ')
+  assert.equal(await draft.inputValue(), 'Revised ' + file('Birch'))
+  assert.equal(await field(reopened).inputValue(), prompt('Birch') + ' please')
+  await reopened.getByRole('region', { name: 'Working draft' }).getByText('Saved in this chat').waitFor()
+  await button(reopened, 'New chat').press('Enter')
+
+  const peer = await reopened.context().newPage()
+  await peer.goto(new URL(reopened.url()).origin + '/#start')
+  await button(peer, 'Drafts').press('Enter')
+  await peer.getByRole('combobox', { name: 'Search drafts' }).fill('Birch')
+  await peer.getByRole('option').filter({ hasText: 'January briefing' }).click()
+  await field(peer, 'Draft text').waitFor()
+  await button(reopened, 'Search chats').press('Enter')
+  await search.fill('before Friday')
+  assert.equal(await selected(), await birch.getAttribute('id'))
+
+  // The same chat still matches, but Enter would now edit a different document.
+  const revised = 'Prepare invoices before Friday'
+  await field(peer, 'Draft text').fill(revised)
+  await peer.getByRole('region', { name: 'Working draft' }).getByText('Saved in this chat').waitFor()
+  // Headless windows do not reliably deliver the browser focus event on switching back.
+  await reopened.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await results.filter({ hasText: revised }).waitFor()
+  assert.equal(await selected(), null)
+  await search.press('Enter')
+  assert.ok(await focused(search))
+  await search.press('ArrowDown')
+  await search.press('Enter')
+  await draft.waitFor()
+  assert.ok(await focused(draft))
+  assert.equal(await draft.inputValue(), revised)
+  assert.equal(await field(reopened).inputValue(), prompt('Birch') + ' please')
+})

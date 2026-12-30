@@ -7,13 +7,15 @@ import type { ResumableDraft } from './resumeDrafts'
 import { titleLimit } from './workbench/model'
 import './chat-search.css'
 
+export type ConversationHit = { index: number; reply: boolean; text: string }
+
 type Props = {
   chats: Chat[]
   drafts?: TodayDraft[]
   notice?: ReactNode
   openDraft: (draft: TodayDraft) => void
   active: string
-  open: (id: string, target?: ResumableDraft['target']) => void
+  open: (id: string, target?: ResumableDraft['target'] | ConversationHit) => void
   close: () => void
 }
 type Result = { key: string; title: string; snippet?: ReturnType<typeof context> } & (
@@ -57,17 +59,21 @@ function excerpt(value: string, source: 'Draft' | 'Message' | 'Reply' | 'File', 
   }
 }
 
-function context(chat: Chat, query?: RegExp) {
+type ChatMatch = NonNullable<ReturnType<typeof excerpt>> & {
+  target?: 'file' | 'message' | number | ConversationHit
+}
+
+function context(chat: Chat, query?: RegExp): ChatMatch | undefined {
   if (chat.file) {
     const match = (query && excerpt(chat.file.name, 'File', query)) ?? excerpt(chat.file.text, 'Draft', query)
-    if (match) return match
+    if (match) return { ...match, target: 'file' }
   }
   const draft = excerpt(chat.draft, 'Draft', query)
-  if (draft) return draft
+  if (draft) return { ...draft, target: 'message' }
   if (query) {
     for (const doc of chat.documents ?? []) {
       const found = excerpt(doc.text, 'Draft', query)
-      if (found) return { ...found, turn: doc.turn }
+      if (found) return { ...found, target: doc.turn }
     }
   }
   for (let i = chat.turns.length - 1; i >= 0; i--) {
@@ -75,6 +81,8 @@ function context(chat: Chat, query?: RegExp) {
     const found = query
       ? (excerpt(prompt, 'Message', query) ?? excerpt(reply.text, 'Reply', query))
       : (excerpt(reply.text, 'Reply') ?? excerpt(prompt, 'Message'))
+    if (found && query)
+      return { ...found, target: { index: i, reply: found.source === 'Reply', text: found.match } }
     if (found) return found
   }
 }
@@ -137,7 +145,14 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
       .flatMap((chat) => {
         const snippet = context(chat, pattern)
         const title = chatTitle(chat)
-        return pattern && !snippet ? [] : [{ key: chat.id, chat, title, snippet }]
+        // A background save can move the match between editors in the same chat.
+        // Require a fresh choice before Enter can direct typing to another editor.
+        const target = snippet?.target
+        const key =
+          chat.id +
+          ':' +
+          (typeof target === 'object' ? snippet?.source + ':' + target.index : (target ?? 'chat'))
+        return pattern && !snippet ? [] : [{ key, chat, title, snippet }]
       })
   }, [chats, drafts, term])
   const highlight = selected ?? results[0]?.key
@@ -167,8 +182,7 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
       openDraft(draft)
       return
     }
-    const turn = snippet && 'turn' in snippet && typeof snippet.turn === 'number' ? snippet.turn : undefined
-    open(chat.id, turn)
+    open(chat.id, snippet?.target)
   }
 
   return (
@@ -242,6 +256,7 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
         >
           {results.map(({ key, chat, draft, title, snippet }) => {
             const date = new Date(draft ? draft.updated : chat.updated)
+            const label = labels.get(chat?.id ?? key)
             const repeated = !term && snippet?.source === 'Draft' && title === snippet.after
             return (
               <button
@@ -270,7 +285,7 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
                         ? title
                         : displayTitle(title)}
                     </strong>
-                    {labels.has(key) && <small>{labels.get(key)}</small>}
+                    {label && <small>{label}</small>}
                     {!draft && chat.id === active && <small>Current</small>}
                     {draft && (
                       <small>
@@ -289,7 +304,7 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
                   )}
                   {snippet && !repeated && (
                     <span className="chat-search-snippet">
-                      {snippet.source} ·{' '}
+                      {chat?.file && snippet.target === 'message' ? 'Message draft' : snippet.source} ·{' '}
                       <bdi>
                         {snippet.before}
                         {snippet.match && <mark>{snippet.match}</mark>}

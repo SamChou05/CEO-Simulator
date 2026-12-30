@@ -35,7 +35,8 @@ import { useWorkspaceDrafts, type WorkspaceDraft } from './workspaceDrafts'
 import type { CustomSpace } from '../desks/types'
 import { ContinueWorking, type TodayDraft } from './ContinueWorking'
 import { resumeDrafts, type ResumableDraft } from './resumeDrafts'
-import { ChatSearch } from './ChatSearch'
+import { textRange } from '../textRange'
+import { ChatSearch, type ConversationHit } from './ChatSearch'
 import { ChatConnectionDialog, selectedConnection, type ChatConnection } from './ChatConnection'
 import './relay-chat.css'
 
@@ -166,6 +167,7 @@ export function RelayChat({
     if (visible) input.current?.focus()
   }, [connecting, visible])
   const pendingFocus = useRef<typeof current>(undefined)
+  const pendingDraftFocus = useRef<typeof current>(undefined)
   // Chat storage opens asynchronously. Only offer initial focus once, and
   // yield to anyone who has already started navigating while it opened.
   const firstVisit = useRef(true)
@@ -197,6 +199,15 @@ export function RelayChat({
   // Move focus as the dialog closes. Waiting a frame can redirect an edit
   // back into the message after the user has already returned to the draft.
   useLayoutEffect(() => {
+    // Selecting an already open draft does not remount its auto-focused textarea.
+    if (pendingDraftFocus.current) {
+      if (current === pendingDraftFocus.current)
+        input.current
+          ?.closest('.relay-pair')
+          ?.querySelector<HTMLTextAreaElement>('.working-draft > textarea')
+          ?.focus()
+      pendingDraftFocus.current = undefined
+    }
     if (!pendingFocus.current) return
     const target = pendingFocus.current
     pendingFocus.current = undefined
@@ -262,6 +273,34 @@ export function RelayChat({
     else if (active) end.current?.scrollIntoView({ block: 'nearest' })
     if (waiting && stage) pendingReply.current = { count, scrollTop: stage.scrollTop }
   }, [pane, turn, count, waiting, active])
+  const passage = useRef<ConversationHit>(undefined)
+  useLayoutEffect(() => {
+    const hit = passage.current
+    passage.current = undefined
+    if (!hit || search || !visible) return
+    const row = transcript.current?.children[hit.index]
+    const field = row?.querySelector<HTMLElement>(
+      hit.reply ? '.relay-answer .rd-md' : '.relay-message > span:last-child',
+    )
+    const stage = field?.closest<HTMLElement>('.desk-stage')
+    if (!field || !stage || !composer.current) return
+    // Search also indexes Markdown syntax. When the literal is absent from the
+    // rendered answer, show the right reply without highlighting unrelated text.
+    const offset = field.textContent.indexOf(hit.text)
+    const range = offset >= 0 ? textRange(field, offset, hit.text.length) : undefined
+    const rect = range?.getBoundingClientRect() ?? field.getBoundingClientRect()
+    const top = stage.getBoundingClientRect().top
+    const height = composer.current.getBoundingClientRect().top - top
+    stage.scrollTop += rect.top - top - Math.max(12, (height - rect.height) / 2)
+    const code = range?.startContainer.parentElement?.closest('pre')
+    if (code) code.scrollLeft += rect.left - code.getBoundingClientRect().left - 16
+    if (!range || !CSS.highlights) return
+    const mark = new Highlight(range)
+    CSS.highlights.set('today-match', mark)
+    return () => {
+      if (CSS.highlights.get('today-match') === mark) CSS.highlights.delete('today-match')
+    }
+  }, [search, pane, visible])
   function choose(thread?: typeof current, target?: ResumableDraft['target']) {
     if (thread?.removing) return
     confirm(false)
@@ -356,7 +395,7 @@ export function RelayChat({
     find(undefined)
     openWorkspaceDraft(draft)
   }
-  function openResult(id: string, target?: ResumableDraft['target']) {
+  function openResult(id: string, target?: ResumableDraft['target'] | ConversationHit) {
     if (target === 'app' || target === 'routine') {
       find(undefined)
       openSetup(id)
@@ -365,7 +404,13 @@ export function RelayChat({
     const thread = available.find((t) => t.chat.id === id)
     if (thread) {
       find(undefined)
-      choose(thread, target)
+      if (typeof target === 'object') {
+        passage.current = target
+        choose(thread, 'message')
+      } else {
+        if (target === 'file' || typeof target === 'number') pendingDraftFocus.current = thread
+        choose(thread, target)
+      }
     }
   }
   const unavailable = workspace.unavailable && (
@@ -573,7 +618,7 @@ export function RelayChat({
               <article key={chat.id + ':' + index}>
                 <div className="relay-message">
                   {source && <SentAttachment source={source} review={inspect} />}
-                  {prompt}
+                  <span>{prompt}</span>
                 </div>
                 <Answer
                   reply={reply}

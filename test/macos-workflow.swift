@@ -196,6 +196,12 @@ struct WorkflowSmoke {
     try await check(
       "document.querySelector('.working-draft footer')?.innerText.includes('Saved in this chat')",
       "file persistence")
+    try await check(
+      "fillText(document.querySelector('.relay-compose textarea'),'Check the tax')",
+      "leave an unsent message beside the file")
+    try await check(
+      "document.querySelector('.working-draft footer')?.innerText.includes('Saved in this chat')",
+      "message persistence")
     browser.reload()
     try await check(
       "!window.fillText && document.querySelector('.working-draft textarea')?.value==='Revised local note'",
@@ -207,6 +213,47 @@ struct WorkflowSmoke {
     try await check(
       "document.querySelector('.working-draft [role=status]')?.textContent==='Copy saved.'",
       "receive the edited file over the WebKit save bridge")
+    try await press(".relay-history button", "New chat")
+
+    // Direct native events only to this hidden window. Enter and the next
+    // character must reach the matched message without refocusing by script.
+    let previousFrame = browser.frame
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 840, height: 560),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.contentView = browser
+    guard window.makeFirstResponder(browser), !window.isVisible else { exit(2) }
+    func key(_ code: UInt16, _ chars: String) {
+      for type: NSEvent.EventType in [.keyDown, .keyUp] {
+        guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false,
+          keyCode: code) else { exit(2) }
+        window.sendEvent(event)
+      }
+    }
+    try await press(".relay-mobile-history button", "Search chats")
+    try await check(
+      "innerWidth === 840 && innerHeight === 560 && document.activeElement.matches('dialog[open] input')",
+      "compact search ready for typing")
+    key(17, "t")
+    key(0, "a")
+    key(7, "x")
+    try await check(
+      "document.querySelector('dialog[open] [aria-selected=true] mark')?.textContent === 'tax'",
+      "find unsubmitted text beside Brief.md")
+    key(36, "\r")
+    key(34, "i")
+    try await check(
+      """
+      document.activeElement === document.querySelector('.relay-compose textarea') &&
+        document.activeElement.value === 'Check the taxi' &&
+        document.querySelector('.working-draft textarea')?.value === 'Revised local note'
+      """, "immediate typing edits only the matched message")
+    window.contentView = nil
+    browser.frame = previousFrame
+
     try await press(".relay-history button", "New chat")
     try await press(".relay-actions button", "Software project")
     try await press("button", "Map")
