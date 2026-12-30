@@ -31,6 +31,7 @@ test('macOS app builds without installing, waits for its child and closes only t
   for (const file of [
     'package.json',
     'desktop/Relay.swift',
+    'desktop/Quit.swift',
     'desktop/Server.swift',
     'desktop/watch-parent.mjs',
     'scripts/package-macos.mjs',

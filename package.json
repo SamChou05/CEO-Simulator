@@ -10,7 +10,7 @@
     "dev": "node server/index.mjs --dev",
     "build": "vite build",
     "package:macos": "node scripts/package-macos.mjs",
-    "test:macos": "npm run build && node --test --test-concurrency=1 test/package-macos.test.mjs test/macos-release.test.mjs test/macos-window-browser.test.mjs test/macos-workflow.mjs test/macos-resume.mjs",
+    "test:macos": "npm run build && node --test --test-concurrency=1 test/package-macos.test.mjs test/macos-release.test.mjs test/macos-window-browser.test.mjs test/macos-workflow.mjs test/macos-resume.mjs test/macos-quit.mjs",
     "start": "node server/index.mjs",
     "start:claude": "node server/index.mjs --personal-claude",
     "test": "node --test --test-concurrency=4 test/*.test.mjs",

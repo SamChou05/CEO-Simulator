@@ -259,6 +259,10 @@ test('unavailable browser storage warns and keeps an unsent message through work
   await field(page).fill('This cannot be saved')
   await page.getByText(/unsaved changes in this tab/).waitFor()
   await click(page, 'Software project')
+  assert.equal(
+    await page.evaluate(() => dispatchEvent(new Event('relay:can-quit', { cancelable: true }))),
+    false,
+  )
   await click(page, 'Personal workspaces')
   assert.equal(await field(page).inputValue(), 'This cannot be saved')
   assert.deepEqual(calls, [])
@@ -319,17 +323,23 @@ test('only the selected draft excerpt enters the message, and sending remains ex
 
 test('oversized drafts stay editable with a storage warning and recover after shortening', async (t) => {
   const { page, errors } = await fixture(t, (route) => respond(route, answer('Original')))
+  const canLeave = () =>
+    page.evaluate(() =>
+      ['beforeunload', 'relay:can-quit'].map((name) => dispatchEvent(new Event(name, { cancelable: true }))),
+    )
   await ask(page, 'Write an agenda')
   await click(page, 'Edit draft')
   const editor = field(page, 'Draft text')
   await editor.fill('a'.repeat(100001))
   await page.getByText(/Over the save limit/).waitFor()
   await page.getByText(/unsaved changes in this tab/).waitFor()
+  assert.deepEqual(await canLeave(), [false, false])
   await click(page, 'Quote')
   await page.getByText(/Select a shorter passage/).waitFor()
   assert.equal(await field(page).inputValue(), '')
   await editor.fill('Updated agenda')
   await done(page)
+  assert.deepEqual(await canLeave(), [true, true])
   await page.reload()
   await click(page, 'Edit draft')
   assert.equal(await editor.inputValue(), 'Updated agenda')

@@ -1,3 +1,4 @@
+import { protectWork } from '../protectWork'
 // Only user-edited controls enter this history. Never persist the guest tree,
 // handler responses or events that could invoke an action.
 import { useEffect, useState } from 'react'
@@ -18,17 +19,12 @@ export function onlyInMemory(space: string, id: string) {
   return !!temporary.get(space)?.has(id)
 }
 
-function warnBeforeLeaving(event: BeforeUnloadEvent) {
-  event.preventDefault()
-  event.returnValue = true
-}
+const protect = protectWork()
 
 function refresh(space: string, draft?: AppDraft) {
   // Tab-only field drafts outlive their renderer, including while working
   // in another project. Keep the warning until every such copy is resolved.
-  if ([...temporary.values()].some((drafts) => drafts.size))
-    window.addEventListener('beforeunload', warnBeforeLeaving)
-  else window.removeEventListener('beforeunload', warnBeforeLeaving)
+  protect([...temporary.values()].some((drafts) => drafts.size))
   changes.dispatchEvent(new CustomEvent(space, { detail: draft }))
 }
 

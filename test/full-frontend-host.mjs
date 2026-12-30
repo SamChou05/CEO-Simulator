@@ -223,6 +223,8 @@ test('a revised session in another tab invalidates open removal and preserves ne
 
 test('session storage failure keeps the latest copy available in this tab and preserves the earlier one on disk', async (t) => {
   const { page, canvas, click, sessions } = await board(t)
+  const canQuit = () => page.evaluate(() => dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
+  assert.equal(await canQuit(), true)
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put
     IDBObjectStore.prototype.put = function (...args) {
@@ -236,6 +238,7 @@ test('session storage failure keeps the latest copy available in this tab and pr
   await click('New task', canvas)
   await canvas.getByText('Task 2').waitFor()
   await page.getByText(/Some sessions are only in this tab/).waitFor()
+  assert.equal(await canQuit(), false)
   await sessions.click()
   const dialog = page.getByRole('dialog', { name: 'App sessions' })
   assert.equal(await dialog.locator('pre').innerText(), '• Task 1\n• Task 2')
@@ -244,6 +247,7 @@ test('session storage failure keeps the latest copy available in this tab and pr
   await dialog.waitFor({ state: 'hidden' })
   await sessions.click()
   assert.equal(await dialog.locator('pre').innerText(), '• Task 1')
+  assert.equal(await canQuit(), true)
 })
 
 test('a fresh browser process can recover a local list and keep editing after the host restarts', async (t) => {

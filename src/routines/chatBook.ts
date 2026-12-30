@@ -1,3 +1,4 @@
+import { protectWork } from '../protectWork'
 import { useEffect, useSyncExternalStore } from 'react'
 import { chatRequest, validChatSource } from './chatRequest'
 import { deskRequest } from '../desks/data'
@@ -35,13 +36,9 @@ function subscribe(listener: () => void) {
     listeners.delete(listener)
   }
 }
-function warn(event: BeforeUnloadEvent) {
-  event.preventDefault()
-  event.returnValue = true
-}
+const protect = protectWork()
 function changed() {
-  if (threads.some((t) => t.saving || t.temporary)) window.addEventListener('beforeunload', warn)
-  else window.removeEventListener('beforeunload', warn)
+  protect(threads.some((t) => t.saving || t.temporary || t.removing))
   revision++
   for (const notify of listeners) notify()
 }

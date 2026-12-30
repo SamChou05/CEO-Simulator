@@ -175,6 +175,7 @@ test('two tabs keep independent copies and stale recovery never overwrites a cha
 
 test('Coding keeps a draft by project and quota failure leaves the latest copy accessible', async (t) => {
   const { page, errors } = await fixture(t, true)
+  const canQuit = () => page.evaluate(() => dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
   await click(page, 'Keep frontend')
   await field(page, 'Notes').fill('Dev notes')
   await page.reload()
@@ -184,6 +185,7 @@ test('Coding keeps a draft by project and quota failure leaves the latest copy a
   await click(box, 'Restore fields')
   await box.waitFor({ state: 'hidden' })
   assert.equal(await field(page, 'Notes').inputValue(), 'Dev notes')
+  assert.equal(await canQuit(), true)
   await page.evaluate(() => {
     const original = Storage.prototype.setItem
     Storage.prototype.setItem = function (key, value) {
@@ -193,12 +195,14 @@ test('Coding keeps a draft by project and quota failure leaves the latest copy a
   })
   await field(page, 'Notes').fill('Not on disk')
   await page.getByText(/only in this tab/).waitFor()
+  assert.equal(await canQuit(), false)
   await drafts(page)
   await box.getByText('Not on disk', { exact: true }).waitFor()
   await click(box, 'Remove this draft')
   await click(box, 'Delete draft')
   await box.getByText('Dev notes', { exact: true }).waitFor()
   await click(box, 'Close field drafts')
+  assert.equal(await canQuit(), true)
   assert.deepEqual(errors, [])
 })
 

@@ -251,6 +251,7 @@ async function packageApp() {
       '-O',
       ...(distribution?.swiftFlags ?? []),
       join(root, 'desktop/Server.swift'),
+      join(root, 'desktop/Quit.swift'),
       join(root, 'desktop/Relay.swift'),
       '-o',
       join(bin, 'Relay'),

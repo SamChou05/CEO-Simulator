@@ -19,6 +19,7 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
   private let preferences = UserDefaults.standard
   private var background: Bool { preferences.bool(forKey: "KeepRunning") }
   private var quitting = false
+  private let quitCheck = RelayQuitCheck()
   private var failed = false
   private var filePanel: NSSavePanel?
   private var navigationGeneration = 0
@@ -266,6 +267,7 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
   }
 
   private func serverExited() {
+    quitCheck.cancel()
     web?.stopLoading()
     filePanel?.cancel(nil)
     web?.configuration.userContentController.removeScriptMessageHandler(
@@ -417,12 +419,41 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard let server, server.running else { return .terminateNow }
+    guard !quitting else { return .terminateLater }
     quitting = true
     filePanel?.cancel(nil)
+    if let web, !failed, RelayOrigin.accepts(web.url) {
+      quitCheck.check(web) { [weak self] saved in
+        self?.finishQuit(saved: saved)
+      }
+    } else {
+      finishQuit(saved: true)
+    }
+    return .terminateLater
+  }
+
+  private func finishQuit(saved: Bool) {
+    guard quitting, let server, server.running else { return }
+    if !saved {
+      let alert = NSAlert()
+      alert.messageText = "Some changes may be lost if you quit."
+      alert.informativeText =
+        "Relay couldn’t confirm that all local changes were saved. Stay open to check your work or save a copy."
+      alert.addButton(withTitle: "Stay Open")
+      alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+      let choice = alert.runModal()
+      guard server.running else { return }
+      if choice != .alertSecondButtonReturn {
+        quitting = false
+        NSApp.reply(toApplicationShouldTerminate: false)
+        NSApp.unhide(nil)
+        showWindow()
+        return
+      }
+    }
     web?.stopLoading()
     window.orderOut(nil)
     server.stop()
-    return .terminateLater
   }
 
   private func installMenu() {

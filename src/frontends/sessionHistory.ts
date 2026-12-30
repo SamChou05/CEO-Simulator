@@ -1,3 +1,4 @@
+import { protectWork } from '../protectWork'
 import { useEffect, useState } from 'react'
 import type { Frontend } from './protocol'
 import { listSessions, putSession, removeSession, type AppSession } from './sessionStore'
@@ -105,14 +106,10 @@ export async function discardSession(space: string, item: AppSession) {
 }
 
 let pending = 0
-function warn(event: BeforeUnloadEvent) {
-  event.preventDefault()
-  event.returnValue = true
-}
+const protect = protectWork()
 
 function updateWarning() {
-  if (pending || [...temporary.values()].some((v) => v.size)) window.addEventListener('beforeunload', warn)
-  else window.removeEventListener('beforeunload', warn)
+  protect(pending > 0 || [...temporary.values()].some((v) => v.size))
 }
 
 // A reviewed copy is a one-time consent for this data only. Never reuse
