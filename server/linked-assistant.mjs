@@ -1,3 +1,4 @@
+import { separatePassages } from './linked-passages.mjs'
 import { accountPattern } from './accounts/routing.mjs'
 import { readOnlyTurn } from './read-only-turn.mjs'
 
@@ -196,7 +197,7 @@ function proposal(value, scoped) {
   const uncertain = value.basis === 'conflict' || value.basis === 'insufficient'
   if (
     (value.basis === 'records' && !cited.size) ||
-    (value.basis === 'conflict' && cited.size < 2) ||
+    (value.basis === 'conflict' && !separatePassages(value.citations, scoped, fields)) ||
     (value.basis === 'views' && (cited.size || value.changes.length)) ||
     (uncertain && (value.changes.length || value.views != null))
   )

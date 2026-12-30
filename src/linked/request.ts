@@ -1,3 +1,4 @@
+import { separatePassages } from '../../server/linked-passages.mjs'
 import { kinds, type Change, type Fields, type Item, type Project, type Proposal, type View } from './model'
 
 export const scopeLimit = 48_000
@@ -184,15 +185,15 @@ export function readProposal(value: unknown, items: readonly ScopedItem[]): Prop
       if (!validField(field, value)) return
       if (item[field] !== value) patch[field] = value
     }
-    if (Object.keys(patch).length)
-      changes.push({ id: item.id, revision: item.revision, patch, reason: change.reason })
+    if (!Object.keys(patch).length) return
+    changes.push({ id: item.id, revision: item.revision, patch, reason: change.reason })
   }
 
   const proposal: Proposal = { answer: value.answer, citations, changes }
   if (Object.hasOwn(value, 'uncertainty')) {
     if (
       (value.uncertainty !== 'conflict' && value.uncertainty !== 'insufficient') ||
-      (value.uncertainty === 'conflict' && citations.length < 2) ||
+      (value.uncertainty === 'conflict' && !separatePassages(citations, byId, fields)) ||
       value.changes.length ||
       value.views
     )

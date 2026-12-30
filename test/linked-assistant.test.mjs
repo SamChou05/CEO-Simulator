@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 import { linkedAssistant } from '../server/linked-assistant.mjs'
 import { relayServer } from './helpers/relay-server.mjs'
 
@@ -351,4 +353,63 @@ test('uncertain answers explain the gap without permitting edits or dropping con
     { ...conflict, basis: 'views' },
   ])
     await assert.rejects(scripted(response).ask(request), /unsupported changes or citations/)
+})
+
+const { outputFiles } = await build({
+  entryPoints: [fileURLToPath(new URL('../src/linked/request.ts', import.meta.url))],
+  bundle: true,
+  format: 'esm',
+  write: false,
+})
+const { readProposal } = await import('data:text/javascript,' + encodeURIComponent(outputFiles[0].text))
+
+test('one negative statement cannot be cited twice as contradictory evidence', async () => {
+  const item = { ...items[0], body: 'The launch is not approved.', links: [] }
+  const body = { ...request, prompt: 'Is the launch approved?', items: [item] }
+  const conflict = (...quotes) => ({
+    answer: 'Is the launch approved or not?',
+    uncertainty: 'conflict',
+    citations: quotes.map((quote) => ({ ...citations[0], quote })),
+    changes: [],
+  })
+  const ask = ({ uncertainty: basis, ...result }) => scripted({ ...result, basis, views: null }).ask(body)
+  for (const response of [
+    conflict('not approved', 'approved'),
+    conflict('approved', ' approved'),
+    conflict('approved', 'The launch is not approved.', 'not approved'),
+  ]) {
+    await assert.rejects(ask(response), /unsupported changes or citations/)
+    assert.equal(readProposal(response, body.items), undefined)
+  }
+  // Two passages in one record can genuinely disagree, even if one contains the other quote.
+  item.body = 'Initial review: approved. Final review: not approved.'
+  for (const supported of [
+    conflict('not approved', 'approved'),
+    conflict('Initial review: approved. ', ' Final review: not approved.'),
+  ]) {
+    assert.deepEqual(await ask(supported), supported)
+    assert.deepEqual(readProposal(supported, body.items), supported)
+  }
+})
+
+test('a bad second change cannot leave a partial proposal available for approval', async () => {
+  const replaceSecond = (change) => ({ ...delay, changes: [delay.changes[0], change, delay.changes[2]] })
+  for (const response of [
+    replaceSecond({ ...delay.changes[1], patch: { date: items[1].date } }),
+    replaceSecond({ ...delay.changes[1], revision: 2 }),
+    replaceSecond(delay.changes[0]),
+    { ...delay, citations: [citations[0], citations[2]] },
+  ]) {
+    await assert.rejects(scripted(response).ask(request), /unsupported changes or citations/)
+    assert.equal(readProposal(response, items), undefined)
+  }
+  const response = {
+    ...delay,
+    changes: delay.changes.map((change, index) => ({
+      ...change,
+      patch: { owner: items[index].owner, ...change.patch },
+    })),
+  }
+  assert.deepEqual(await scripted(response).ask(request), delay)
+  assert.deepEqual(readProposal(response, items), delay)
 })
