@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 
 const space = 'custom-11111111-1111-4111-8111-111111111111'
+const otherSpace = 'custom-44444444-4444-4444-8444-444444444444'
 const routine = {
   name: 'Weekly client update',
   instructions: 'Summarize the week and list next steps.',
@@ -62,7 +66,7 @@ async function bundle() {
           <div className="desk-stage">
             <header className="desk-top"><h1>{record.routine.name}</h1></header>
             <Workbench
-              space="${space}"
+              space={window.workspaceId}
               {...record}
               accounts={[
                 { id: 'default', name: 'Default', provider: 'codex', online: true, signedIn: !window.offline },
@@ -94,11 +98,17 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
   t.after(() => browser.close())
   const assets = await bundle()
 
-  async function setup(t, answer, { offline = false, record = defaultRecord, legacyDraft } = {}) {
-    const context = await browser.newContext({
-      viewport: { width: 390, height: 844 },
-      permissions: ['clipboard-read', 'clipboard-write'],
-    })
+  async function setup(
+    t,
+    answer,
+    { offline = false, record = defaultRecord, legacyDraft, context: persistent } = {},
+  ) {
+    const context =
+      persistent ??
+      (await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        permissions: ['clipboard-read', 'clipboard-write'],
+      }))
     if (legacyDraft) {
       await context.addInitScript(
         ({ origin, key, value }) => {
@@ -120,12 +130,13 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
     })
     await context.route('**/*', async (route) => {
       const url = new URL(route.request().url())
-      if (url.origin === origin && url.pathname === '/') {
+      if (url.origin === origin && ['/', '/other'].includes(url.pathname)) {
         return route.fulfill({
           contentType: 'text/html',
           body: `<meta name="viewport" content="width=device-width,initial-scale=1">
             <div id="root"></div><link rel="stylesheet" href="/app.css">
             <script>window.offline=${offline}
+            window.workspaceId=${JSON.stringify(url.pathname === '/other' ? otherSpace : space)}
             window.record=${JSON.stringify(serverRecord)}</script><script src="/app.js"></script>`,
         })
       }
@@ -151,7 +162,7 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
       serverRecord = record
       if (render) await page.evaluate((record) => window.showRoutine(true, record), record)
     }
-    return { page, workbench, requests, setRecord }
+    return { context, page, workbench, requests, setRecord }
   }
 
   await t.test('manual writing, tab restoration, idempotent retry, and history', async (t) => {
@@ -473,6 +484,135 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
       await setRecord(latest)
       assert.equal(await button('Open ' + existing.title).count(), 0)
       assert.equal(await title.inputValue(), legacyDraft.title)
+    },
+  )
+
+  await t.test(
+    'two windows keep separate drafts and recover or discard only after explicit review',
+    async (t) => {
+      const { context, page, requests } = await setup(t, (route) => route.abort())
+      const textbox = (page, name) => page.getByRole('textbox', { name, exact: true })
+      const button = (page, name) => page.getByRole('button', { name, exact: true })
+      const review = (page) => page.getByRole('dialog', { name: 'Review browser draft' })
+      const recovery = (page) => page.getByRole('region', { name: 'Draft recovery' })
+      const popup = context.waitForEvent('page')
+      await page.evaluate(() => window.open(location.href, '_blank', 'popup,noopener'))
+      const other = await popup
+      await textbox(other, 'Entry title').waitFor()
+
+      await textbox(page, 'Entry title').fill('Window one')
+      await textbox(page, 'Output').fill('Only in the first window')
+      await button(other, 'Review draft: Window one').waitFor()
+      assert.equal(await textbox(other, 'Output').inputValue(), '')
+      await textbox(other, 'Entry title').fill('Window two')
+      await textbox(other, 'Output').fill('Only in the second window')
+      await button(page, 'Review draft: Window two').waitFor()
+      assert.equal(await textbox(page, 'Output').inputValue(), 'Only in the first window')
+
+      await other.reload()
+      assert.equal(await textbox(other, 'Output').inputValue(), 'Only in the second window')
+      assert.equal(await recovery(other).getByRole('button').count(), 1)
+      await button(other, 'Review draft: Window one').click()
+      assert.equal(await textbox(review(other), 'Output').inputValue(), 'Only in the first window')
+      assert.equal(await other.locator('.routine-entry textarea').inputValue(), 'Only in the second window')
+
+      await textbox(page, 'Output').fill('First window edited after review')
+      await button(review(other), 'Reopen draft').click()
+      await review(other)
+        .getByRole('alert')
+        .getByText(/changed or was cleared/)
+        .waitFor()
+      await button(review(other), 'Close').click()
+      await page.close()
+
+      await button(other, 'Review draft: Window one').click()
+      assert.equal(await textbox(review(other), 'Output').inputValue(), 'First window edited after review')
+      await button(review(other), 'Reopen draft').click()
+      assert.equal(await textbox(other, 'Output').inputValue(), 'First window edited after review')
+      await button(other, 'Review draft: Window two').click()
+      assert.equal(await textbox(review(other), 'Output').inputValue(), 'Only in the second window')
+      await button(review(other), 'Discard draft').click()
+      await button(
+        other.getByRole('dialog', { name: 'Discard this browser draft?' }),
+        'Discard draft',
+      ).click()
+      await recovery(other).waitFor({ state: 'hidden' })
+
+      const isolated = await context.newPage()
+      await isolated.goto(origin + '/other')
+      assert.equal(await textbox(isolated, 'Output').inputValue(), '')
+      assert.equal(await recovery(isolated).count(), 0)
+      assert.deepEqual(requests, [])
+    },
+  )
+
+  await t.test(
+    'reopens a closed browser profile and remaps active and retired values by field ID',
+    async (t) => {
+      const profile = await mkdtemp(join(tmpdir(), 'relay-routine-profile-'))
+      let firstContext
+      let secondContext
+      try {
+        firstContext = await chromium.launchPersistentContext(profile)
+        const first = await setup(t, (route) => route.abort(), {
+          context: firstContext,
+          record: { ...defaultRecord, versions: [versionOne] },
+        })
+        await first.page.getByRole('textbox', { name: 'Entry title', exact: true }).fill('Before closing')
+        await first.page.getByRole('textbox', { name: 'Output', exact: true }).fill('Unsubmitted writing')
+        await first.page.getByRole('textbox', { name: 'Progress', exact: true }).fill('Retired progress')
+        await first.page.getByRole('textbox', { name: 'Next steps', exact: true }).fill('Kept steps')
+        await firstContext.close()
+
+        secondContext = await chromium.launchPersistentContext(profile)
+        const revised = { ...defaultRecord, routine: versionTwo.routine, versions: [versionTwo, versionOne] }
+        const reopened = await setup(t, (route) => route.abort(), { context: secondContext, record: revised })
+        const { page, workbench } = reopened
+        await workbench.getByRole('button', { name: 'Review draft: Before closing', exact: true }).waitFor()
+        const output = workbench.getByRole('textbox', { name: 'Output', exact: true })
+        assert.equal(await output.inputValue(), '')
+        await workbench.getByRole('button', { name: 'Review draft: Before closing', exact: true }).click()
+        const review = page.getByRole('dialog', { name: 'Review browser draft' })
+        assert.equal(
+          await review.getByRole('textbox', { name: 'Progress', exact: true }).inputValue(),
+          'Retired progress',
+        )
+        await review.getByRole('button', { name: 'Reopen draft', exact: true }).click()
+        assert.equal(await output.inputValue(), 'Unsubmitted writing')
+        const inputs = workbench.getByRole('region', { name: 'Inputs', exact: true })
+        const retired = workbench.getByRole('region', { name: 'Retired inputs', exact: true })
+        assert.equal(
+          await inputs.getByRole('textbox', { name: 'Next actions', exact: true }).inputValue(),
+          'Kept steps',
+        )
+        assert.equal(await inputs.getByRole('textbox', { name: 'Progress', exact: true }).inputValue(), '')
+        assert.equal(
+          await retired.getByRole('textbox', { name: 'Progress', exact: true }).inputValue(),
+          'Retired progress',
+        )
+
+        await reopened.setRecord({ ...defaultRecord, versions: [restoredVersion, versionTwo, versionOne] })
+        await retired.waitFor({ state: 'hidden' })
+        assert.equal(
+          await inputs.getByRole('textbox', { name: 'Progress', exact: true }).inputValue(),
+          'Retired progress',
+        )
+        await workbench.getByRole('button', { name: 'Clear for next', exact: true }).click()
+        await page
+          .getByRole('dialog', { name: 'Clear this draft?' })
+          .getByRole('button', { name: 'Clear draft' })
+          .click()
+        const fresh = await secondContext.newPage()
+        await fresh.goto(origin)
+        assert.equal(await fresh.getByRole('textbox', { name: 'Output', exact: true }).inputValue(), '')
+        assert.equal(await fresh.getByRole('region', { name: 'Draft recovery' }).count(), 0)
+        assert.deepEqual(first.requests, [])
+        assert.deepEqual(reopened.requests, [])
+      } finally {
+        await firstContext?.close()
+        await secondContext?.close()
+        await rm(profile, { recursive: true, force: true })
+      }
     },
   )
 })

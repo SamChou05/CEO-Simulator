@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { BookOpen, ChevronDown, Copy, History, Save, Sparkles, Trash2 } from 'lucide-react'
-import { deskRequest, useSession } from '../desks/data'
+import { deskRequest } from '../desks/data'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import type { Account } from '../types'
 import {
@@ -11,21 +11,19 @@ import {
   inputLimit,
   inputsFor,
   outputLimit,
-  restoreDraft,
   retiredFields,
   sameInputs,
   titleLimit,
   updateInput,
-  validDraft,
   validText,
   validTitle,
   type Editor,
   type Entry,
   type Routine,
-  type StoredDraft,
   type Version,
   type Writing,
 } from './workbench/model'
+import { useRoutineDraft, type BrowserDraft } from './workbench/recovery'
 import './workbench.css'
 
 export type { Version } from './workbench/model'
@@ -40,7 +38,10 @@ type Props = {
   versions?: Version[]
   onBusyChange?: (busy: boolean) => void
 }
-type Confirm = { action: 'clear' | 'replace' } | { action: 'open' | 'remove' | 'view'; entry: Entry }
+type Confirm =
+  | { action: 'clear' | 'replace' }
+  | { action: 'open' | 'remove' | 'view'; entry: Entry }
+  | { action: 'review-draft' | 'discard-draft'; copy: BrowserDraft }
 type Notice = { text: string; error?: boolean }
 
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -67,13 +68,10 @@ function RoutineEditor({
   const initial = versions?.find((version) => version.revision === 1) ?? initialVersion(definition)
   const current = versions?.[0] ?? initial
   const { revision, routine } = current
-  // Read the original storage key so older tabs can recover their positional drafts.
-  const [stored, write, temporary] = useSession<StoredDraft>(
-    'relay:routine-draft:v1:' + space,
-    blank,
-    (value) => validDraft(value as StoredDraft | null),
+  const { editor, write, temporary, copies, backupError, ensureCopy, resume, discard } = useRoutineDraft(
+    space,
+    initial,
   )
-  const editor = restoreDraft(stored, initial)
   const inputs = inputsFor(editor, current)
   const retired = retiredFields(editor, current, versions ?? [])
   const [localEntries, setLocalEntries] = useState<Entry[]>([])
@@ -81,6 +79,7 @@ function RoutineEditor({
   const [notice, setNotice] = useState<Notice>()
   const [staleRevision, setStaleRevision] = useState<number>()
   const [historyNotice, setHistoryNotice] = useState<Notice>()
+  const [recoveryNotice, setRecoveryNotice] = useState<Notice>()
   const [assistNotice, setAssistNotice] = useState<Notice>()
   const [suggestion, setSuggestion] = useState<Suggestion>()
   const [drafting, setDrafting] = useState(false)
@@ -116,6 +115,11 @@ function RoutineEditor({
   )
   const busy = !!mutation || drafting || !!suggestion
   const stale = staleRevision === revision
+  const unfinished = dirty || retiredDirty
+
+  useEffect(() => {
+    if (unfinished) ensureCopy()
+  })
 
   useEffect(() => {
     reportBusy.current = onBusyChange
@@ -146,7 +150,7 @@ function RoutineEditor({
   }, [active, confirm])
 
   function edit(patch: Partial<Pick<Editor, 'title' | 'output' | 'fields'>>) {
-    write({ ...editor, ...patch, pending: undefined })
+    write({ ...editor, ...patch, pending: undefined }, true)
     setNotice(undefined)
   }
 
@@ -162,7 +166,7 @@ function RoutineEditor({
     setSuggestion(undefined)
     setAssistNotice(undefined)
     setNotice(undefined)
-    write(entry ? fromEntry(entry, versionOf(entry)) : blank)
+    write(entry ? fromEntry(entry, versionOf(entry)) : blank, false)
     if (entry) titleInput.current?.focus()
     else firstInput.current?.focus()
   }
@@ -172,7 +176,7 @@ function RoutineEditor({
       setConfirm({ action: 'view', entry })
       return
     }
-    if (dirty || retiredDirty || suggestion || drafting)
+    if (unfinished || suggestion || drafting)
       setConfirm(entry ? { action: 'open', entry } : { action: 'clear' })
     else loadEntry(entry)
   }
@@ -249,7 +253,7 @@ function RoutineEditor({
     }
     historyJob.current = job
     // Keep the request ID with the draft so a lost response can be retried after a reload.
-    write({ ...editor, pending: { id: entry.id, revision } })
+    write({ ...editor, pending: { id: entry.id, revision } }, true)
     setNotice(undefined)
     setMutation('save')
     try {
@@ -268,7 +272,7 @@ function RoutineEditor({
         throw new Error('Relay could not confirm the save. Try saving again.')
       const saved = { ...entry, createdAt: result.createdAt, revision }
       setLocalEntries((rows) => [saved, ...rows.filter((row) => row.id !== saved.id)])
-      write({ ...editor, entryId: entry.id, pending: undefined })
+      write({ ...editor, entryId: entry.id, pending: undefined }, !!retired.length)
       setNotice({ text: 'Entry saved.' })
     } catch (error) {
       if (!job.signal.aborted) {
@@ -339,7 +343,32 @@ function RoutineEditor({
       case 'remove':
         void removeEntry(confirm.entry)
         break
+      case 'discard-draft':
+        if (!discard(confirm.copy.id)) {
+          setRecoveryNotice({ text: 'Could not discard this browser draft.', error: true })
+        }
+        break
     }
+  }
+
+  function resumeDraft(copy: BrowserDraft) {
+    if (busy) return
+    const outcome = resume(copy.id, unfinished)
+    if (outcome !== 'resumed') {
+      setRecoveryNotice({
+        error: true,
+        text:
+          outcome === 'missing'
+            ? 'This draft changed or was cleared. Review the available drafts again.'
+            : 'Browser storage could not keep your current draft. Copy your text before switching drafts.',
+      })
+      return
+    }
+    dialog.current?.close()
+    setConfirm(undefined)
+    setRecoveryNotice(undefined)
+    setNotice({ text: 'Browser draft reopened.' })
+    titleInput.current?.focus()
   }
 
   const saving = mutation === 'save'
@@ -347,6 +376,8 @@ function RoutineEditor({
   const removing = confirm?.action === 'remove'
   const opening = confirm?.action === 'open'
   const viewed = confirm?.action === 'view' ? confirm.entry : undefined
+  const reviewing = confirm?.action === 'review-draft' ? confirm.copy : undefined
+  const discarding = confirm?.action === 'discard-draft'
   const targetTitle = confirm && 'entry' in confirm ? confirm.entry.title : ''
 
   const inputsPanel = (
@@ -468,9 +499,14 @@ function RoutineEditor({
             <Save size={15} aria-hidden="true" /> {saving ? 'Saving…' : 'Save entry'}
           </button>
         </div>
-        {temporary && (
+        {backupError && (
           <p className="routine-message" role="status">
-            This draft may be lost on reload. Copy any text you want to keep.
+            Browser storage could not keep the latest draft for recovery. Copy any text you want to keep.
+          </p>
+        )}
+        {temporary && !backupError && (
+          <p className="routine-message" role="status">
+            If you reload, reopen your draft from Draft recovery.
           </p>
         )}
         {stale && (
@@ -548,6 +584,41 @@ function RoutineEditor({
         <p>{routine.instructions}</p>
       </details>
 
+      {(!!copies.length || recoveryNotice) && (
+        <section className="routine-recovery" aria-labelledby={id + '-recovery'}>
+          <h2 id={id + '-recovery'}>Draft recovery</h2>
+          {!!copies.length && (
+            <ul>
+              {copies.map((copy) => {
+                const date = new Date(copy.updatedAt)
+                const title = copy.editor.title.trim() || 'Untitled draft'
+                return (
+                  <li key={copy.id}>
+                    <button
+                      className="routine-open"
+                      type="button"
+                      aria-label={'Review draft: ' + title}
+                      onClick={() => {
+                        setRecoveryNotice(undefined)
+                        setConfirm({ action: 'review-draft', copy })
+                      }}
+                    >
+                      <strong>{title}</strong>
+                      <time dateTime={date.toISOString()}>{dates.format(date)}</time>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {recoveryNotice && !reviewing && (
+            <p className="routine-message" role="alert">
+              {recoveryNotice.text}
+            </p>
+          )}
+        </section>
+      )}
+
       <div className="routine-layout">
         {current.layout === 'writing-first' ? [writingPanel, inputsPanel] : [inputsPanel, writingPanel]}
       </div>
@@ -556,7 +627,7 @@ function RoutineEditor({
         <section className="routine-panel routine-retired" aria-labelledby={id + '-retired'}>
           <h2 id={id + '-retired'}>Retired inputs</h2>
           <p className="routine-message">
-            These draft values stay in this tab. Copy them to reuse them, or restore a version with these
+            These values stay in your browser draft. Copy them to reuse them, or restore a version with these
             fields.
           </p>
           <div className="routine-fields">
@@ -623,7 +694,50 @@ function RoutineEditor({
           setConfirm(undefined)
         }}
       >
-        {viewed ? (
+        {reviewing ? (
+          <>
+            <h2 id={id + '-confirmation'}>Review browser draft</h2>
+            <h3>{reviewing.editor.title.trim() || 'Untitled draft'}</h3>
+            <div className="routine-fields">
+              {reviewing.editor.fields.map(({ id, label, value }) => (
+                <label key={id}>
+                  <span>{label}</span>
+                  <textarea readOnly rows={2} value={value} />
+                </label>
+              ))}
+              <label>
+                <span>Output</span>
+                <textarea readOnly rows={6} value={reviewing.editor.output} />
+              </label>
+            </div>
+            {unfinished && <p>After reopening this draft, find your current draft in Draft recovery.</p>}
+            {busy && <p>Finish the current save, removal or Codex draft before reopening.</p>}
+            {recoveryNotice && <p role="alert">{recoveryNotice.text}</p>}
+            <div className="routine-actions">
+              <button
+                className="btn"
+                type="button"
+                onClick={() => {
+                  setRecoveryNotice(undefined)
+                  setConfirm({ action: 'discard-draft', copy: reviewing })
+                }}
+              >
+                Discard draft
+              </button>
+              <button className="btn" type="button" onClick={() => setConfirm(undefined)}>
+                Close
+              </button>
+              <button
+                className="btn primary"
+                type="button"
+                disabled={busy}
+                onClick={() => resumeDraft(reviewing)}
+              >
+                Reopen draft
+              </button>
+            </div>
+          </>
+        ) : viewed ? (
           <>
             <h2 id={id + '-confirmation'}>Saved entry</h2>
             <h3>{viewed.title}</h3>
@@ -654,7 +768,9 @@ function RoutineEditor({
                   ? 'Replace title and output?'
                   : opening
                     ? 'Open saved entry?'
-                    : 'Clear this draft?'}
+                    : discarding
+                      ? 'Discard this browser draft?'
+                      : 'Clear this draft?'}
             </h2>
             <p>
               {removing
@@ -663,7 +779,9 @@ function RoutineEditor({
                   ? 'Use the Codex draft in place of the current title and output.'
                   : opening
                     ? `Open “${targetTitle}” and discard the current draft.`
-                    : 'Discard the current draft and start a new entry.'}
+                    : discarding
+                      ? 'Remove this draft from browser recovery.'
+                      : 'Discard the current draft and start a new entry.'}
             </p>
             <div className="routine-actions">
               <button className="btn" type="button" onClick={() => setConfirm(undefined)}>
@@ -676,7 +794,9 @@ function RoutineEditor({
                     ? 'Replace with draft'
                     : opening
                       ? 'Open entry'
-                      : 'Clear draft'}
+                      : discarding
+                        ? 'Discard draft'
+                        : 'Clear draft'}
               </button>
             </div>
           </>

@@ -221,17 +221,17 @@
   margin-inline-end: auto;
 }
 
-.routine-workbench :is(.routine-history, .routine-preview) h2 {
+.routine-workbench :is(.routine-history, .routine-recovery, .routine-preview) h2 {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.routine-workbench .routine-history {
+.routine-workbench :is(.routine-history, .routine-recovery) {
   min-width: 0;
 }
 
-.routine-workbench .routine-history h2 {
+.routine-workbench :is(.routine-history, .routine-recovery) h2 {
   margin-bottom: 10px;
 }
 
@@ -241,7 +241,7 @@
   border-radius: 10px;
 }
 
-.routine-workbench .routine-history ul {
+.routine-workbench :is(.routine-history, .routine-recovery) ul {
   padding: 0;
   margin: 0;
   list-style: none;
@@ -249,7 +249,13 @@
   border-radius: 10px;
 }
 
-.routine-workbench .routine-history li {
+.routine-workbench .routine-recovery ul {
+  max-height: 172px;
+  overflow: auto;
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+}
+
+.routine-workbench :is(.routine-history, .routine-recovery) li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -257,7 +263,11 @@
   padding: 5px 8px 5px 5px;
 }
 
-.routine-workbench .routine-history li + li {
+.routine-workbench .routine-recovery li {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.routine-workbench :is(.routine-history, .routine-recovery) li + li {
   border-top: 1px solid var(--line);
 }
 
