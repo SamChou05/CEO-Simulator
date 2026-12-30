@@ -271,9 +271,16 @@ export function RelayChat({
       stage.scrollTop += Math.max(0, Math.min(start, bottom))
       return
     }
-    if (opening && typeof turn === 'number')
-      transcript.current?.children[turn]?.scrollIntoView({ block: 'start' })
-    else if (active) end.current?.scrollIntoView({ block: 'nearest' })
+    if (opening && typeof turn === 'number') {
+      const row = transcript.current?.children[turn]
+      // On a short laptop the two editors can be a few pixels taller than
+      // the stage. Keep the workspace controls if the reply already fits.
+      if (stage && row && composer.current) {
+        stage.scrollTop = 0
+        if (row.getBoundingClientRect().bottom > composer.current.getBoundingClientRect().top)
+          stage.scrollTop = row.getBoundingClientRect().top - stage.getBoundingClientRect().top
+      }
+    } else if (active) end.current?.scrollIntoView({ block: 'nearest' })
     if (waiting && stage) pendingReply.current = { count, scrollTop: stage.scrollTop }
   }, [pane, turn, count, waiting, active])
   const passage = useRef<ConversationHit>(undefined)
@@ -430,6 +437,17 @@ export function RelayChat({
   }
   const saved = turn === 'file' ? chat.file : chat.documents?.find((d) => d.turn === turn)
   const original = typeof turn === 'number' ? chat.turns[turn].reply.text : chat.file?.original
+  // A pending copy can outlive the editor it came from. Compare with that
+  // exact document even when another reply is open. Older copies lack IDs.
+  const attachmentDraft = (origin: number | 'file' | undefined) => {
+    return origin === 'file'
+      ? chat.file?.text
+      : origin !== undefined
+        ? (chat.documents?.find((d) => d.turn === origin)?.text ?? chat.turns[origin]?.reply.text)
+        : turn !== undefined
+          ? (saved?.text ?? original)
+          : (chat.file?.text ?? (chat.documents?.length === 1 ? chat.documents[0].text : undefined))
+  }
   const remaining = 4000 - chat.draft.length - (chat.draft ? 2 : 0)
   function quote(excerpt: string) {
     if (waiting || current?.removing || !chat || excerpt.length > remaining) return
@@ -466,6 +484,7 @@ export function RelayChat({
         {attachment && (
           <ReviewAttachment
             info={attachment}
+            draft={attachmentDraft(attachment.source.origin)}
             disabled={blocked}
             replacing={!!chat.source}
             close={() => inspect(undefined)}
@@ -740,6 +759,7 @@ export function RelayChat({
             {chat.source && !waiting && (
               <PendingAttachment
                 source={chat.source}
+                draft={attachmentDraft(chat.source.origin)}
                 review={inspect}
                 remove={() => {
                   if (book.attach()) focusMessage()
@@ -887,15 +907,17 @@ export function RelayChat({
           text={saved?.text ?? original}
           original={original}
           versions={saved?.versions}
+          pending={saved?.review}
           selection={selection}
           saved={!!saved}
           saving={!!current.saving}
           temporary={!!current.temporary}
+          retry={() => void book.save(current)}
           blocked={blocked}
           attach={(source) => inspect({ source, mode: 'attach' })}
           readOnly={!!current.removing}
           remaining={remaining}
-          edit={(text, reason) => book.editDocument(turn, text, reason)}
+          edit={(text, reason, pending) => book.editDocument(turn, text, reason, pending)}
           close={closeDraft}
           quote={quote}
         />

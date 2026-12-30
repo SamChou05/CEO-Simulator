@@ -1,10 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, History, RotateCcw, WandSparkles } from 'lucide-react'
 import { deskRequest } from '../desks/data'
 import type { useDesignAccount } from '../design/DesignAccount'
-import type { DraftVersion } from './chatStore'
-import { revisionDiff } from './revisionDiff'
+import type { DraftVersion, RevisionDraft } from './chatStore'
+import TextComparison from '../TextComparison'
 import './draft-revision.css'
 
 export type Review = {
@@ -12,10 +12,18 @@ export type Review = {
   fileName?: string
   original: string
   versions: DraftVersion[]
-  edit: (text: string, reason?: DraftVersion['reason']) => boolean
+  previous?: RevisionDraft
+  edit: (text: string, reason?: DraftVersion['reason'], pending?: RevisionDraft | null) => boolean
   passage?: { start: number; end: number; selected: boolean }
 }
-type Props = { review: Review; selection: ReturnType<typeof useDesignAccount>; close: () => void }
+type Props = {
+  retry: () => void
+  saving: boolean
+  temporary: boolean
+  review: Review
+  selection: ReturnType<typeof useDesignAccount>
+  close: () => void
+}
 const labels = { manual: 'Saved version', restore: 'Before restore', revision: 'Before revision' }
 
 function readable(value: unknown, limit: number): value is string {
@@ -26,7 +34,6 @@ function readable(value: unknown, limit: number): value is string {
 
 function Suggestion({ before, after }: { before: string; after: string }) {
   const [preview, set] = useState(false)
-  const changes = useMemo(() => revisionDiff(before, after), [before, after])
   return (
     <>
       <div className="revision-controls">
@@ -40,33 +47,22 @@ function Suggestion({ before, after }: { before: string; after: string }) {
       {preview ? (
         <pre tabIndex={0}>{after}</pre>
       ) : (
-        <div className="revision-comparison">
-          <span>Current</span>
-          <pre tabIndex={0}>
-            {changes.map(({ kind, text }, i) =>
-              kind === 'remove' ? <del key={i}>{text}</del> : kind === 'same' ? text : null,
-            )}
-          </pre>
-          <span>Suggested</span>
-          <pre tabIndex={0}>
-            {changes.map(({ kind, text }, i) =>
-              kind === 'add' ? <ins key={i}>{text}</ins> : kind === 'same' ? text : null,
-            )}
-          </pre>
-        </div>
+        <TextComparison before={before} after={after} left="Current" right="Suggested" />
       )}
     </>
   )
 }
 
-export function DraftRevision({ review, selection, close }: Props) {
+export function DraftRevision({ review, selection, close, saving, temporary, retry }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const job = useRef<AbortController | null>(null)
-  const [prompt, type] = useState('')
+  const previous = review.previous
+  const [prompt, type] = useState(previous?.prompt ?? '')
+  const [detached, detach] = useState(previous?.start === null)
   const [waiting, wait] = useState(false)
   const [error, fail] = useState('')
-  const [result, suggest] = useState('')
+  const [result, suggest] = useState(previous?.suggestion ?? '')
   const [index, choose] = useState(0)
   const { text, passage, versions, original, edit } = review
   const title = passage ? 'Revise draft' : 'Draft history'
@@ -83,7 +79,34 @@ export function DraftRevision({ review, selection, close }: Props) {
       : !readable(before, 24000) || (prompt.trim() && !readable(prompt, 2000))
         ? 'Check for invalid characters in the passage or instructions.'
         : ''
-  const valid = !!prompt.trim() && !problem
+  const valid = !!prompt.trim() && !problem && !detached
+  const stale = 'This draft has changed. Close this window and review the latest text.'
+  function checkpoint(instructions: string, suggestion?: string) {
+    if (!passage) return false
+    const saved = edit(
+      text,
+      undefined,
+      instructions
+        ? {
+            prompt: instructions,
+            source: before,
+            selected: passage.selected,
+            start: passage.start,
+            suggestion,
+          }
+        : null,
+    )
+    fail(saved ? '' : stale)
+    return saved
+  }
+  function change(next: string) {
+    type(next)
+    checkpoint(next)
+  }
+  function cancel() {
+    if (passage && (prompt || previous) && !edit(text, undefined, null)) return fail(stale)
+    close()
+  }
   useLayoutEffect(() => {
     const el = dialog.current!
     el.showModal()
@@ -112,7 +135,7 @@ export function DraftRevision({ review, selection, close }: Props) {
       if (next === before) throw Error('Relay suggested no changes. Try a different instruction.')
       if (text.length - before.length + next.length > 100000)
         throw Error('This revision would exceed 100,000 characters. Ask for a shorter version.')
-      suggest(next)
+      if (checkpoint(prompt, next)) suggest(next)
     } catch (e) {
       if (!controller.signal.aborted) fail(e instanceof Error ? e.message : 'Could not reach Relay.')
     } finally {
@@ -122,12 +145,13 @@ export function DraftRevision({ review, selection, close }: Props) {
   }
   function commit(next: string, reason: DraftVersion['reason']) {
     if (edit(next, reason)) close()
-    else fail('This draft has changed. Close this window and review the latest text.')
+    else fail(stale)
   }
   return createPortal(
     <dialog
       ref={dialog}
       className="draft-review"
+      onKeyDown={(e) => e.stopPropagation()}
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault()
@@ -137,9 +161,26 @@ export function DraftRevision({ review, selection, close }: Props) {
       <header>
         {passage ? <WandSparkles size={18} /> : <History size={18} />}
         <h2>{title}</h2>
-        {passage && <span>{passage.selected ? 'Selected text' : 'Full draft'}</span>}
+        {passage && (
+          <span>{detached ? 'Earlier draft' : passage.selected ? 'Selected text' : 'Full draft'}</span>
+        )}
       </header>
-      {passage ? (
+      {detached && previous ? (
+        <>
+          <p role="alert">
+            The draft changed since this revision. The earlier suggestion cannot be applied. Select text in
+            the draft to reuse your instructions.
+          </p>
+          <pre tabIndex={0} aria-label="Earlier instructions">
+            {previous.prompt}
+          </pre>
+          {previous.suggestion && (
+            <pre tabIndex={0} aria-label="Earlier suggestion">
+              {previous.suggestion}
+            </pre>
+          )}
+        </>
+      ) : passage ? (
         result ? (
           <>
             <Suggestion before={before} after={result} />
@@ -158,8 +199,7 @@ export function DraftRevision({ review, selection, close }: Props) {
               value={prompt}
               readOnly={waiting}
               onChange={(e) => {
-                type(e.target.value)
-                fail('')
+                change(e.target.value)
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
@@ -174,8 +214,7 @@ export function DraftRevision({ review, selection, close }: Props) {
                   key={instruction}
                   disabled={waiting}
                   onClick={() => {
-                    type(prompt.trim() ? prompt.trimEnd() + '\n' + instruction : instruction)
-                    fail('')
+                    change(prompt.trim() ? prompt.trimEnd() + '\n' + instruction : instruction)
                     input.current?.focus()
                   }}
                 >
@@ -209,11 +248,45 @@ export function DraftRevision({ review, selection, close }: Props) {
         </>
       )}
       {error && <p role="alert">{error}</p>}
+      {passage && prompt && (
+        <p className="revision-saved" role={temporary ? 'alert' : 'status'}>
+          {temporary ? (
+            <>
+              Only in this tab. Keep it open.{' '}
+              <button className="link" disabled={saving} onClick={retry}>
+                Retry saving
+              </button>
+            </>
+          ) : saving ? (
+            'Saving revision…'
+          ) : (
+            'Saved in this chat. Escape pauses the revision. Cancel discards it.'
+          )}
+        </p>
+      )}
       <footer>
-        <button className="btn" onClick={close}>
+        <button className="btn" onClick={cancel}>
           Cancel
         </button>
-        {!passage ? (
+        {passage && prompt && (
+          <button className="btn" onClick={close}>
+            Pause
+          </button>
+        )}
+        {detached && passage ? (
+          <button
+            className="btn primary"
+            disabled={!passage.selected || !readable(before, 24000) || text.length > 100000}
+            onClick={() => {
+              if (!checkpoint(prompt)) return
+              suggest('')
+              detach(false)
+              requestAnimationFrame(() => input.current?.focus())
+            }}
+          >
+            Use instructions on selection
+          </button>
+        ) : !passage ? (
           <>
             <button
               className="btn"
@@ -236,8 +309,8 @@ export function DraftRevision({ review, selection, close }: Props) {
             <button
               className="btn"
               onClick={() => {
+                if (!checkpoint(prompt)) return
                 suggest('')
-                fail('')
                 requestAnimationFrame(() => input.current?.focus())
               }}
             >

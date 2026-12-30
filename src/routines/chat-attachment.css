@@ -99,3 +99,12 @@
   color: var(--active);
   font-weight: 550;
 }
+.relay-attachment[data-differs='true'] {
+  border-color: light-dark(#ca8b3a, #a87b3b);
+  background: color-mix(in srgb, #f6aa38 9%, var(--surface));
+}
+.relay-attachment[data-differs='true'] small,
+.attachment-review .attachment-warning {
+  color: light-dark(#964811, #ffc780);
+  font-weight: 550;
+}

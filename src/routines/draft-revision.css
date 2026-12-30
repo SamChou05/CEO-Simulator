@@ -95,17 +95,21 @@
   padding: 0;
   border: 0;
 }
-.revision-comparison {
-  display: grid;
-  grid-template-rows: auto minmax(60px, auto) auto minmax(60px, auto);
-  grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
-  min-height: 190px;
-  max-height: 49dvh;
+.draft-review:has(.text-comparison) {
+  width: min(800px, calc(100% - 32px));
 }
-.revision-comparison span {
-  font-weight: 580;
+.draft-review .text-comparison {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 560;
 }
-.revision-comparison span:nth-child(3) {
-  margin-top: 6px;
+.draft-review .text-comparison pre {
+  padding: 12px;
+  max-height: min(38dvh, 340px);
+  font-weight: 400;
+  color: var(--ink);
+}
+.draft-review .revision-saved {
+  margin: 0;
+  font-size: 12px;
 }

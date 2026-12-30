@@ -3,7 +3,7 @@ import { Check, Copy, Download, FileText, History, Paperclip, WandSparkles, Text
 import { SaveDraft } from './DraftFilesDialog'
 import { DraftRevision, type Review } from './DraftRevision'
 import type { useDesignAccount } from '../design/DesignAccount'
-import type { ChatSource, DraftVersion } from './chatStore'
+import type { ChatSource, DraftVersion, RevisionDraft } from './chatStore'
 import './working-draft.css'
 
 type Props = {
@@ -13,11 +13,13 @@ type Props = {
   saved: boolean
   saving: boolean
   temporary: boolean
+  retry: () => void
   blocked: boolean
   readOnly: boolean
   remaining: number
   selection: ReturnType<typeof useDesignAccount>
   versions?: DraftVersion[]
+  pending?: RevisionDraft
   original: string
   edit: Review['edit']
   attach: (source: ChatSource) => void
@@ -32,11 +34,13 @@ export function WorkingDraft({
   saved,
   saving,
   temporary,
+  retry,
   blocked,
   readOnly,
   remaining,
   selection,
   versions,
+  pending,
   original,
   edit,
   quote,
@@ -106,12 +110,25 @@ export function WorkingDraft({
   function show(history: boolean) {
     fail('')
     const passage = range()
-    if (!history) {
+    if (!history && !pending) {
       const excerpt = text.slice(passage.start, passage.end)
       if (!excerpt.trim()) return fail('Select a passage that contains text.')
       if (excerpt.length > 24000) return fail('Select up to 24,000 characters to revise at a time.')
     }
-    open({ text, edit, original, fileName, versions: versions ?? [], passage: history ? undefined : passage })
+    const previous = history ? undefined : pending
+    const target =
+      previous && previous.start !== null
+        ? { start: previous.start, end: previous.start + previous.source.length, selected: previous.selected }
+        : passage
+    open({
+      text,
+      edit,
+      original,
+      fileName,
+      versions: versions ?? [],
+      previous,
+      passage: history ? undefined : target,
+    })
   }
   const words = text.match(/\S+/g)?.length ?? 0
   async function copy() {
@@ -127,7 +144,16 @@ export function WorkingDraft({
   function discuss() {
     fail('')
     const { start, end, selected } = range()
-    attach({ scope: selected ? 'selection' : 'draft', text: text.slice(start, end) })
+    const excerpt = text.slice(start, end)
+    // A unique passage can move when the introduction is edited. For a
+    // repeated passage only the chosen occurrence can stand in for it.
+    const repeated = selected && text.indexOf(excerpt) !== text.lastIndexOf(excerpt)
+    attach({
+      scope: selected ? 'selection' : 'draft',
+      text: excerpt,
+      origin: turn,
+      ...(repeated && { offset: start }),
+    })
   }
   function add() {
     const { start, end } = range()
@@ -180,9 +206,9 @@ export function WorkingDraft({
           className="draft-revise"
           onClick={() => show(false)}
           title="Revise a selection or the whole draft"
-          disabled={!text.trim() || readOnly || text.length > 100000}
+          disabled={readOnly || (!pending && (!text.trim() || text.length > 100000))}
         >
-          <WandSparkles size={15} /> Revise
+          <WandSparkles size={15} /> {pending ? 'Resume revision' : 'Revise'}
         </button>
         <button
           onClick={discuss}
@@ -263,6 +289,9 @@ export function WorkingDraft({
       {review && (
         <DraftRevision
           review={review}
+          saving={saving}
+          temporary={temporary}
+          retry={retry}
           selection={selection}
           close={() => {
             report('')

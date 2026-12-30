@@ -599,3 +599,55 @@ test('rejects malformed chats and reports storage failures without changing prio
   await assert.rejects(write(page, chat()), /Storage denied/)
   await assert.rejects(remove(page, base), /Storage denied/)
 })
+
+test('pending revisions and attachment origins are bound to the saved chat and exact draft', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await chatPage(context)
+  const text = 'Never change this. Revise this.'
+  const review = {
+    prompt: 'Use active voice.',
+    source: 'Revise this.',
+    start: text.indexOf('Revise'),
+    selected: true,
+    suggestion: 'Update this.',
+  }
+  const source = { text: review.source, scope: 'selection', origin: 0, offset: review.start }
+  const document = { turn: 0, text, review }
+  const base = chat({ source, documents: [document] })
+  assert.ok(await write(page, base))
+  assert.deepEqual(await list(page), [base])
+  for (const patch of [
+    { start: 0 },
+    { start: -1 },
+    { start: 1.1 },
+    { source: 'Never change this.' },
+    { selected: false },
+    { suggestion: review.source },
+    { prompt: '' },
+    { source: '  ' },
+  ]) {
+    await assert.rejects(
+      write(page, chat({ documents: [{ ...document, review: { ...review, ...patch } }] })),
+      /Invalid Relay chat/,
+    )
+  }
+  for (const patch of [
+    { origin: 1 },
+    { origin: 'file' },
+    { origin: -1 },
+    { offset: -1 },
+    { offset: 2.5 },
+    { scope: 'draft' },
+  ]) {
+    await assert.rejects(write(page, chat({ source: { ...source, ...patch } })), /Invalid Relay chat/)
+  }
+  assert.equal(
+    await remove(page, {
+      ...base,
+      documents: [{ ...document, review: { ...review, prompt: 'Other request' } }],
+    }),
+    false,
+  )
+  assert.deepEqual(await list(page), [base])
+})

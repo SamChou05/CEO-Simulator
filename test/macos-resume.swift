@@ -6,6 +6,8 @@ private let messageTitle = "Review the agenda Add a time for the handoff."
 private let prompt = "Write a handoff note"
 private let reply = "Share the updated checklist."
 private let edited = "  # Handoff\n\n- Share the checklist\n- Confirm café hours ☕️\n"
+private let rewriteNote = "  Keep the café name.\nUse the shorter phrasing.  "
+private let revision = "dialog[aria-label='Revise draft'][open]"
 private let appName = "Event handoff board"
 private let appDescription = "  # Event handoff\n\nTrack café bookings and owners.\n"
 private let designerRequest = "  # Operations handoff\n\nTrack blocked reviews and café bookings by owner.\n"
@@ -411,6 +413,18 @@ private struct ResumePage {
         document.querySelector('.working-draft footer')?.textContent.includes('Saved in this chat') &&
         sessionStorage.getItem('relay:chat:active')?.endsWith(':0') && window.resumeRequests === 2;
       """, ["selector": editor, "text": edited])
+    try await wait("selecting only the final handoff task", """
+      const field = document.querySelector(selector);
+      field.setSelectionRange(field.value.indexOf('Confirm'), field.value.length - 1);
+      return true;
+      """, ["selector": editor])
+    try await click(".working-tools button", "a selection review", named: "Revise")
+    try await fill(revision + " textarea", rewriteNote, "local revision instructions")
+    try await wait("the revision was saved without a request", """
+      return document.querySelector(dialog + ' .revision-saved')?.textContent.includes('Saved in this chat') &&
+        window.resumeRequests === 2;
+      """, ["dialog": revision])
+    try await click(revision + " button", "pausing the local revision", named: "Pause")
     try await click(".relay-history button[aria-label='New chat']", "Today before setup")
     try await click(".relay-actions button", "a Custom app setup", named: "Custom app")
     try await fill(appNameField, appName, "the app name can be edited")
@@ -461,6 +475,13 @@ private struct ResumePage {
     try await wait("the reply reopened with its exact edited text", """
       return document.querySelector(selector)?.value === text;
       """, ["selector": editor, "text": edited])
+    try await click(".working-tools button", "resuming the revision", named: "Resume revision")
+    try await wait("only the selected task and exact instructions returned after quit without sending", """
+      return document.querySelector(dialog + ' textarea')?.value === note &&
+        document.querySelector(dialog + ' pre')?.textContent === 'Confirm café hours ☕️' &&
+        window.resumeRequests === 0;
+      """, ["dialog": revision, "note": rewriteNote])
+    try await click(revision + " button", "closing the review", named: "Cancel")
     try await click(".relay-history button[aria-label='New chat']", "Today again")
     try await click(card + "[aria-label='\(messageLabel)']", "the other draft from Continue working")
     try await wait("the unsent message reopened with exact text and no provider request", """

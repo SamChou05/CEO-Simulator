@@ -5,10 +5,24 @@ export type Reply = {
   fields: string[]
   instructions: string
 }
-export type ChatSource = { text: string; scope: 'draft' | 'selection' }
+export type ChatSource = {
+  text: string
+  scope: 'draft' | 'selection'
+  origin?: number | 'file'
+  offset?: number
+}
 export type Exchange = { prompt: string; reply: Reply; source?: ChatSource }
 export type DraftVersion = { text: string; updated: number; reason: 'revision' | 'restore' | 'manual' }
-type DraftContent = { text: string; versions?: DraftVersion[]; edited?: number }
+// A local review is part of the working copy, never a chat turn or a queued
+// request. Any subsequent change to the document invalidates its position.
+export type RevisionDraft = {
+  prompt: string
+  source: string
+  selected: boolean
+  start: number | null
+  suggestion?: string
+}
+type DraftContent = { text: string; versions?: DraftVersion[]; edited?: number; review?: RevisionDraft }
 type ChatDocument = { turn: number } & DraftContent
 type ChatFile = { name: string; original: string } & DraftContent
 export type Chat = {
@@ -113,6 +127,35 @@ function readVersions(value: unknown): DraftVersion[] | undefined {
   return versions
 }
 
+function readReview(value: unknown, draft: string): RevisionDraft | undefined {
+  if (!record(value, ['prompt', 'source', 'selected', 'start'], ['suggestion'])) return
+  const { prompt, source, selected, start, suggestion } = value
+  if (
+    !draftText(prompt) ||
+    !prompt.length ||
+    !nonblank(source, 24000) ||
+    typeof selected !== 'boolean' ||
+    (start !== null &&
+      (typeof start !== 'number' ||
+        !Number.isSafeInteger(start) ||
+        start < 0 ||
+        draft.slice(start, start + source.length) !== source ||
+        (!selected && source !== draft)))
+  )
+    return
+  const review: RevisionDraft = { prompt, source, selected, start }
+  if (suggestion !== undefined) {
+    if (
+      !nonblank(suggestion, 32000) ||
+      suggestion === source ||
+      (start !== null && draft.length - source.length + suggestion.length > 100000)
+    )
+      return
+    review.suggestion = suggestion
+  }
+  return review
+}
+
 function readDraft(value: Record<string, unknown>): DraftContent | undefined {
   const { text } = value
   const edited = Object.hasOwn(value, 'edited') ? value.edited : undefined
@@ -124,6 +167,11 @@ function readDraft(value: Record<string, unknown>): DraftContent | undefined {
     draft.versions = versions
   }
   if (edited !== undefined) draft.edited = edited
+  if (Object.hasOwn(value, 'review') && value.review !== undefined) {
+    const review = readReview(value.review, text)
+    if (!review) return
+    draft.review = review
+  }
   return draft
 }
 
@@ -132,7 +180,7 @@ function readDocuments(value: unknown, turnCount: number): ChatDocument[] | unde
   const documents: ChatDocument[] = []
   const seen = new Set<number>()
   for (const document of value) {
-    if (!record(document, ['turn', 'text'], ['versions', 'edited'])) return
+    if (!record(document, ['turn', 'text'], ['versions', 'edited', 'review'])) return
     const { turn } = document
     if (
       typeof turn !== 'number' ||
@@ -151,7 +199,7 @@ function readDocuments(value: unknown, turnCount: number): ChatDocument[] | unde
 }
 
 function readFile(value: unknown): ChatFile | undefined {
-  if (!record(value, ['name', 'original', 'text'], ['versions', 'edited'])) return
+  if (!record(value, ['name', 'original', 'text'], ['versions', 'edited', 'review'])) return
   const { name, original } = value
   if (
     !label(name, 255) ||
@@ -164,16 +212,26 @@ function readFile(value: unknown): ChatFile | undefined {
   if (draft) return { name, original, ...draft }
 }
 
-function readSource(value: unknown): ChatSource | undefined {
-  if (!record(value, ['text', 'scope'])) return
-  const { text, scope } = value
+function readSource(value: unknown, turns: number, hasFile: boolean): ChatSource | undefined {
+  if (!record(value, ['text', 'scope'], ['origin', 'offset'])) return
+  const { text, scope, origin, offset } = value
   if (
     (scope !== 'draft' && scope !== 'selection') ||
     !nonblank(text, 100000) ||
     /[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(text)
   )
     return
-  return { text, scope }
+  if (origin === undefined && offset === undefined) return { text, scope }
+  if (origin === 'file') {
+    if (!hasFile) return
+  } else if (typeof origin !== 'number' || !Number.isSafeInteger(origin) || origin < 0 || origin >= turns)
+    return
+  if (offset !== undefined) {
+    if (scope !== 'selection' || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
+      return
+    return { text, scope, origin, offset }
+  }
+  return { text, scope, origin }
 }
 
 // Return an independent copy in a fixed property order for exact revision comparison.
@@ -200,7 +258,7 @@ function readChat(value: unknown): Chat | undefined {
     if (!reply) return
     const exchange: Exchange = { prompt: turn.prompt, reply }
     if (Object.hasOwn(turn, 'source') && turn.source !== undefined) {
-      const source = readSource(turn.source)
+      const source = readSource(turn.source, exchanges.length, !!value.file)
       if (!source) return
       exchange.source = source
     }
@@ -219,7 +277,7 @@ function readChat(value: unknown): Chat | undefined {
     chat.file = file
   }
   if (Object.hasOwn(value, 'source') && value.source !== undefined) {
-    const source = readSource(value.source)
+    const source = readSource(value.source, exchanges.length, !!chat.file)
     if (!source) return
     chat.source = source
   }

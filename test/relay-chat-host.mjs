@@ -571,8 +571,10 @@ test('a selection after CRLF is exact, and a second tab cannot overwrite an acce
   assert.equal(calls[1].text, 'walking tour')
   await field(other, 'Draft text').fill('Parallel tab edit')
   await done(other)
+  // The first tab has already saved its review. The peer now forks on
+  // typing, before the original editor commits the approved replacement.
+  await other.getByText(/separate copy/).waitFor()
   await click(page, 'Apply revision')
-  await page.getByText(/separate copy/).waitFor()
   await done(page)
   await page.reload()
   await click(page, 'Edit draft')

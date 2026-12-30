@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useId, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { FileText, Paperclip, TextSelect, X } from 'lucide-react'
 import type { ChatSource } from './chatStore'
@@ -19,19 +19,36 @@ function describe(source: ChatSource) {
   )
 }
 
-export function PendingAttachment({ source, review, remove }: Props & { remove: () => void }) {
+// A duplicate elsewhere in a long document must not hide a redaction.
+function differs(source: ChatSource, draft?: string) {
+  if (draft === undefined) return false
+  if (source.offset !== undefined) return !draft.startsWith(source.text, source.offset)
+  return source.scope === 'selection' ? !draft.includes(source.text) : draft !== source.text
+}
+
+export function PendingAttachment({
+  source,
+  draft,
+  review,
+  remove,
+}: Props & { draft?: string; remove: () => void }) {
+  const description = useId()
+  const changed = differs(source, draft)
   return (
-    <div className="relay-attachment">
+    <div className="relay-attachment" data-differs={changed}>
       <button
         type="button"
         aria-label="Review attachment"
+        aria-describedby={description}
         title="Review the exact text attached to this message"
         onClick={() => review({ source, mode: 'pending' })}
       >
         {source.scope === 'selection' ? <TextSelect size={16} /> : <FileText size={16} />}
-        <span>
+        <span id={description}>
           <strong>{describe(source)}</strong>
-          <small>Attached to this message only</small>
+          <small role="status">
+            {changed ? 'Differs from current draft' : 'Attached to this message only'}
+          </small>
         </span>
         <span className="relay-attachment-review">Review</span>
       </button>
@@ -58,6 +75,7 @@ export function SentAttachment({ source, review }: Props) {
 }
 
 type ReviewProps = {
+  draft?: string
   info: AttachmentReview
   replacing: boolean
   disabled: boolean
@@ -66,6 +84,7 @@ type ReviewProps = {
 }
 export function ReviewAttachment({
   info: { mode, source },
+  draft,
   replacing,
   disabled,
   close,
@@ -80,11 +99,14 @@ export function ReviewAttachment({
   const title =
     mode === 'attach' ? 'Attach to chat' : mode === 'sent' ? 'Sent attachment' : 'Review attachment'
   const valid = validChatSource(source.text)
+  const warn = mode !== 'attach' && differs(source, draft)
+  const warning = useId()
   return createPortal(
     <dialog
       className="draft-review attachment-review"
       ref={dialog}
       aria-label={title}
+      aria-describedby={warn ? warning : undefined}
       onKeyDown={(e) => e.stopPropagation()}
       onCancel={(e) => {
         e.preventDefault()
@@ -96,6 +118,12 @@ export function ReviewAttachment({
         <h2>{title}</h2>
         <span>{describe(source)}</span>
       </header>
+      {warn && (
+        <p className="attachment-warning" id={warning}>
+          This copy differs from the current draft and may include removed text.
+          {mode === 'pending' && ' To share your edits, attach the updated text again.'}
+        </p>
+      )}
       <pre tabIndex={0}>{source.text}</pre>
       {valid ? (
         <p>
@@ -190,7 +218,7 @@ export function DraftIntro({
                 type="button"
                 className="btn"
                 disabled={blocked}
-                onClick={() => review({ source: { scope: 'draft', text }, mode: 'attach' })}
+                onClick={() => review({ source: { scope: 'draft', text, origin: 'file' }, mode: 'attach' })}
               >
                 <Paperclip size={14} /> Attach full draft
               </button>

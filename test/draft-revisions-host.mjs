@@ -229,3 +229,153 @@ test('whole-draft revisions leave the draft intact on failure or cancellation', 
   assert.equal(requests.length, 4)
   assert.deepEqual(errors, [])
 })
+
+test('a paused review restores its exact selection and suggestion after reload without replaying the request', async (t) => {
+  const selected = 'Check proof'
+  const prefix = 'Keep this private.\nCheck proof • '
+  const suffix = '\nInternal copy for Thursday.'
+  const prompt = '  Use a specific time.\nInclude the reviewer.  '
+  const result = 'Rita will check the proof at noon.'
+  const { page, requests, errors } = await fixture(
+    t,
+    new Map([[prompt, { json: { result: { text: result } } }]]),
+  )
+  await page.setViewportSize({ width: 840, height: 560 })
+  await draftText(page).fill(prefix + selected + suffix)
+  await composer(page).fill(unsent)
+  await savedDraft(page)
+  const dialog = await revise(page, selected, prefix.length, prefix.length + selected.length)
+  await suggest(dialog, prompt)
+  await previewSuggestion(dialog, result)
+  await page.waitForFunction(() =>
+    document.querySelector('.working-draft footer')?.innerText.includes('Saved in this chat'),
+  )
+  await page.reload()
+  assert.equal(await draftText(page).inputValue(), prefix + selected + suffix)
+  assert.equal(
+    await draftText(page).evaluate((el) => el.closest('.desk-stage').scrollTop),
+    0,
+    'Header clipped while resuming a short draft',
+  )
+  assert.equal(
+    await button(workingDraft(page), 'Resume revision').count(),
+    1,
+    'The pending suggestion was lost on reload',
+  )
+  await button(workingDraft(page), 'Resume revision').press('Enter')
+  await previewSuggestion(dialog, result)
+  assert.equal(requests.length, 2)
+  assertRewrite(requests[1], selected, prompt)
+  await button(dialog, 'Apply revision').press('Enter')
+  await savedDraft(page)
+  assert.equal(await draftText(page).inputValue(), prefix + result + suffix)
+  assert.equal(await composer(page).inputValue(), unsent)
+  assert.equal(await button(workingDraft(page), 'Resume revision').count(), 0)
+  await page.reload()
+  await restoreVersion(page, /^Before revision/, prefix + selected + suffix)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(errors, [])
+})
+
+test('new wording cannot inherit an old suggestion or broaden its scope on resume', async (t) => {
+  const selected = 'Proof before noon'
+  const prompt = 'Private style correction: use a deadline.'
+  const result = 'Review by 12 pm.'
+  const { page, requests, errors } = await fixture(
+    t,
+    new Map([[prompt, { json: { result: { text: result } } }]]),
+  )
+  const draft = draftText(page)
+  await draft.fill(selected + '\nKeep this out of scope')
+  const dialog = await revise(page, selected, 0, selected.length)
+  await suggest(dialog, prompt)
+  await button(dialog, 'Apply revision').waitFor()
+  await button(dialog, 'Pause').click()
+  const changed = 'Different account.\nReview by 10 am.\nSecret note'
+  await draft.fill(changed)
+  await savedDraft(page)
+  await page.reload()
+  await draft.evaluate((el) => el.setSelectionRange(0, 0))
+  const resume = button(workingDraft(page), 'Resume revision')
+  await resume.press('Enter')
+  await dialog.getByText(prompt, { exact: true }).waitFor()
+  assert.equal(await dialog.getByLabel('Earlier suggestion').textContent(), result)
+  assert.ok(await button(dialog, 'Use instructions on selection').isDisabled())
+  assert.equal(await button(dialog, 'Apply revision').count(), 0)
+  assert.equal(await button(dialog, 'Suggest changes').count(), 0)
+  await page.keyboard.press('Escape')
+  await draft.evaluate((el) => el.setSelectionRange(el.value.indexOf('Review'), el.value.lastIndexOf('\n')))
+  await resume.press('Enter')
+  await button(dialog, 'Use instructions on selection').press('Enter')
+  assert.equal(await textbox(dialog, 'Revision instructions').inputValue(), prompt)
+  assert.equal(await dialog.locator('pre').textContent(), 'Review by 10 am.')
+  await button(dialog, 'Cancel').click()
+  await savedDraft(page)
+  await page.reload()
+  assert.equal(await draft.inputValue(), changed)
+  assert.equal(await resume.count(), 0)
+  assert.equal(requests.length, 2)
+  await sendChat(page, followUp, followUpReply)
+  assert.doesNotMatch(JSON.stringify(requests[2]), /style correction|Secret note|Proof before noon|12 pm/)
+  assert.deepEqual(errors, [])
+})
+
+test('an interrupted rewrite restores the instructions without an automatic retry', async (t) => {
+  const { page, requests, errors } = await fixture(t, new Map())
+  const prompt = '  Keep exact spacing.\nUse an em dash.  '
+  const dialog = await revise(page, original.text, 0, 0)
+  const gate = Promise.withResolvers()
+  t.after(gate.resolve)
+  let calls = 0
+  await page.route('**/api/desks/routine-assist', async (route) => {
+    calls++
+    assertRewrite(route.request().postDataJSON(), original.text, prompt)
+    await gate.promise
+    await route.fulfill({ json: { result: { text: 'Late answer' } } }).catch(() => {})
+  })
+  await textbox(dialog, 'Revision instructions').fill(prompt)
+  await dialog.getByText(/Saved in this chat/).waitFor()
+  await Promise.all([
+    page.waitForRequest('**/api/desks/routine-assist'),
+    button(dialog, 'Suggest changes').click(),
+  ])
+  await page.reload()
+  gate.resolve()
+  await button(workingDraft(page), 'Resume revision').click()
+  assert.equal(await textbox(dialog, 'Revision instructions').inputValue(), prompt)
+  assert.equal(await dialog.locator('pre').textContent(), original.text)
+  assert.ok(await button(dialog, 'Suggest changes').isEnabled())
+  assert.equal(await button(dialog, 'Apply revision').count(), 0)
+  assert.equal(calls, 1)
+  assert.equal(requests.length, 1)
+  assert.deepEqual(errors, [])
+})
+
+test('a failed revision checkpoint keeps the quit guard and retries from the open review', async (t) => {
+  const { page, requests, errors } = await fixture(t, new Map())
+  const dialog = await revise(page, original.text, 0, 0)
+  const prompt = '  Keep this private while offline.  '
+  const canQuit = () =>
+    page.evaluate(() => window.dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
+  await page.evaluate(() => {
+    const transaction = IDBDatabase.prototype.transaction
+    IDBDatabase.prototype.transaction = function (...args) {
+      if (this.name === 'relay-chat' && args[1] === 'readwrite') {
+        IDBDatabase.prototype.transaction = transaction
+        throw new DOMException('Full', 'QuotaExceededError')
+      }
+      return transaction.apply(this, args)
+    }
+  })
+  await textbox(dialog, 'Revision instructions').fill(prompt)
+  await dialog.getByRole('alert').filter({ hasText: 'Only in this tab' }).waitFor()
+  assert.equal(await canQuit(), false)
+  await button(dialog, 'Retry saving').press('Enter')
+  await dialog.getByText(/Saved in this chat/).waitFor()
+  assert.equal(await canQuit(), true)
+  await page.reload()
+  await button(workingDraft(page), 'Resume revision').click()
+  assert.equal(await textbox(dialog, 'Revision instructions').inputValue(), prompt)
+  assert.equal(requests.length, 1)
+  assert.deepEqual(errors, [])
+})

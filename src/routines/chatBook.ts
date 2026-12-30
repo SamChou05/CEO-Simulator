@@ -10,6 +10,7 @@ import {
   type Chat,
   type ChatSource,
   type DraftVersion,
+  type RevisionDraft,
 } from './chatStore'
 
 // Keep requests and writes attached to their conversation while a different
@@ -295,6 +296,9 @@ export function useChatBook() {
   }, [])
   const thread = current
   const snapshot = thread?.chat
+  // A review holds one editor callback while it saves instructions, then a
+  // suggestion. Advance its baseline only for writes from that same callback.
+  let editorBase = snapshot
   return {
     current,
     unavailable,
@@ -329,7 +333,13 @@ export function useChatBook() {
       next.editor = 'file'
       update(next, { file: { name, text, original: text } })
     },
-    editDocument: (turn: number | 'file', text: string, reason?: DraftVersion['reason']) => {
+    editDocument: (
+      turn: number | 'file',
+      text: string,
+      reason?: DraftVersion['reason'],
+      pending?: RevisionDraft | null,
+    ) => {
+      const snapshot = editorBase
       if (!thread || current !== thread || thread.removing || !snapshot) return false
       const original = turn === 'file' ? snapshot.file?.original : snapshot.turns[turn]?.reply.text
       const getDocument = (chat: Chat) =>
@@ -351,7 +361,11 @@ export function useChatBook() {
         const version = { text: before, updated, reason }
         versions = [version, ...(versions ?? [])].slice(0, 10)
       }
-      const next = versions ? { text, versions } : { text }
+      let review = old?.review
+      if (pending !== undefined) review = pending ?? undefined
+      else if (reason === 'revision') review = undefined
+      else if (review && text !== old?.text) review = { ...review, start: null }
+      const next = { text, ...(versions && { versions }), review }
       if (turn === 'file') {
         if (!snapshot.file) return false
         update(thread, { file: { ...snapshot.file, ...next } })
@@ -361,6 +375,7 @@ export function useChatBook() {
         documents.push({ turn, ...next, edited: Math.min(updated, 8.64e15) })
         update(thread, { documents }, updated)
       }
+      editorBase = thread.chat
       return true
     },
     type: (draft: string) => {
