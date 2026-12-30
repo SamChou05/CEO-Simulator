@@ -413,6 +413,54 @@ test('pane frame controls work with the layout reducer in offline Chromium', asy
     })
   }
 
+  await t.test('keyboard splits focus the new chat and keep its draft through a nested move', async (t) => {
+    const page = await fixture(t, browser, assets)
+    await page.setViewportSize({ width: 840, height: 560 })
+    const message = (n) => pane(page, n).getByRole('textbox', { name: 'Message', exact: true })
+    const focused = (el) => el.and(page.locator(':focus-visible')).waitFor()
+    await button(pane(page, 1), 'Split right').press('Enter')
+    await focused(message(2))
+    await page.keyboard.type('Catering')
+    // The previous pane's focus save can finish before the split's own write.
+    await page.evaluate(() => {
+      window.delaySave = true
+    })
+    await button(pane(page, 2), 'Split below').press('Space')
+    await page.evaluate(() => window.dispatch({ type: 'focus', pane: window.activeLayout().panes[0].id }))
+    await pane(page, 1).and(page.locator('[data-focused]')).waitFor()
+    await page.evaluate(() => {
+      window.delaySave = false
+      window.finishSave()
+    })
+    await focused(message(3))
+    await page.keyboard.type('Pergola')
+    assert.equal(await message(2).inputValue(), 'Catering')
+    const moved = (await active(page)).panes[2].active
+    await button(pane(page, 3), 'Tab actions').press('Enter')
+    await button(pane(page, 3), 'Move to pane 1 · Workspace').press('Enter')
+    await focused(button(pane(page, 1), 'Tab actions'))
+    await page.keyboard.press('Tab')
+    await focused(message(1))
+    await page.keyboard.type('!')
+    assert.equal((await active(page)).panes[0].active, moved)
+    assert.equal(await message(1).inputValue(), 'Pergola!')
+    assert.equal(await message(2).inputValue(), 'Catering')
+  })
+
+  await t.test('a delayed keyboard split leaves later navigation alone', async (t) => {
+    const page = await fixture(t, browser, assets)
+    await page.evaluate(() => {
+      window.delaySave = true
+    })
+    await button(pane(page, 1), 'Split right').press('Enter')
+    const later = button(page, 'Return to workspace')
+    await later.focus()
+    await page.evaluate(() => window.finishSave())
+    await pane(page, 2).getByRole('textbox', { name: 'Message' }).waitFor()
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())))
+    assert.ok(await later.evaluate((el) => el === document.activeElement))
+  })
+
   await t.test('keyboard focus follows a move or close that removes its source pane', async (t) => {
     const page = await fixture(t, browser, assets)
     const left = pane(page, 1)

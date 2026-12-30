@@ -47,12 +47,9 @@ type NameRequest = { type: 'project' } | { type: 'rename'; tab: Tab; project: st
 type PaneAction = { label: string; run: (keyboard: boolean) => void }
 type FrameDispatch = (command: Command, keyboard?: boolean) => void
 type FocusRequest = {
-  action: 'move' | 'close' | 'restore'
   project: string
-  pane: string
-  tab: string
   saved?: Layout
-}
+} & ({ action: 'split' } | { action: 'move' | 'close' | 'restore'; pane: string; tab: string })
 const tabKinds = [
   ['chat', 'Chat', MessageSquare],
   ['document', 'Document', FileText],
@@ -548,7 +545,9 @@ function TabPane({ pane, project, panes, dispatch, render, popout, rename }: Tre
             type="button"
             aria-label="Split right"
             title="Split right"
-            onClick={() => dispatch({ type: 'split', pane: pane.id, axis: 'row', kind: 'chat' })}
+            onClick={(event) =>
+              dispatch({ type: 'split', pane: pane.id, axis: 'row', kind: 'chat' }, event.detail === 0)
+            }
           >
             <Columns2 size={15} aria-hidden="true" />
           </button>
@@ -556,7 +555,9 @@ function TabPane({ pane, project, panes, dispatch, render, popout, rename }: Tre
             type="button"
             aria-label="Split below"
             title="Split below"
-            onClick={() => dispatch({ type: 'split', pane: pane.id, axis: 'column', kind: 'chat' })}
+            onClick={(event) =>
+              dispatch({ type: 'split', pane: pane.id, axis: 'column', kind: 'chat' }, event.detail === 0)
+            }
           >
             <Rows2 size={15} aria-hidden="true" />
           </button>
@@ -750,15 +751,21 @@ export default function PaneFrame({
     if (
       !keyboard ||
       !project ||
-      (command.type !== 'move' && command.type !== 'close' && command.type !== 'restore')
+      (command.type !== 'move' &&
+        command.type !== 'close' &&
+        command.type !== 'restore' &&
+        command.type !== 'split')
     )
       return dispatch(command)
-    const request: FocusRequest = {
-      action: command.type,
-      project: project.id,
-      pane: command.type === 'move' ? command.pane : project.focus,
-      tab: command.tab,
-    }
+    const request: FocusRequest =
+      command.type === 'split'
+        ? { action: 'split', project: project.id }
+        : {
+            action: command.type,
+            project: project.id,
+            pane: command.type === 'move' ? command.pane : project.focus,
+            tab: command.tab,
+          }
     pendingFocus.current = request
     dispatch(command, (saved) => {
       request.saved = saved
@@ -770,28 +777,39 @@ export default function PaneFrame({
   useLayoutEffect(() => {
     const request = pendingFocus.current
     if (!request) return
+    // Focusing a control can queue its own write just before activation.
+    // Wait for this command's acknowledgement while still in this project.
+    if (!request.saved && request.project === project?.id) return
     if (request.saved !== layout || request.project !== project?.id) {
       pendingFocus.current = undefined
       return
     }
     const pane = allPanes(project.root).find((item) => item.id === project.focus)
-    if (!pane || (request.action !== 'close' && (pane.id !== request.pane || pane.active !== request.tab)))
+    if (
+      !pane ||
+      ((request.action === 'move' || request.action === 'restore') &&
+        (pane.id !== request.pane || pane.active !== request.tab))
+    )
       return
     const region = work.current?.querySelector<HTMLElement>(`[data-frame-pane="${pane.id}"]`)
     if (!region || region.hidden) return
     const selected = region.querySelector<HTMLElement>(`[id="pane-tab-${pane.active}"][aria-selected="true"]`)
     const tab = pane.tabs.find((item) => item.id === pane.active)
-    if (request.action === 'restore' && (tab?.kind === 'document' || tab?.kind === 'chat')) {
-      // A restored tool mounts in its portal after the new pane slot attaches.
-      const frame = requestAnimationFrame(() => {
-        if (pendingFocus.current !== request) return
+    if (
+      (request.action === 'restore' || request.action === 'split') &&
+      (tab?.kind === 'document' || tab?.kind === 'chat')
+    ) {
+      // The portal mounts in a second layout pass. Let React finish that
+      // commit without waiting for an animation frame to deliver focus.
+      queueMicrotask(() => {
+        if (pendingFocus.current !== request || !region.isConnected) return
         pendingFocus.current = undefined
-        const editor = region.querySelector<HTMLTextAreaElement>(`[data-tool-slot="${request.tab}"] textarea`)
+        const editor = region.querySelector<HTMLTextAreaElement>(`[data-tool-slot="${pane.active}"] textarea`)
         if (!editor) return selected?.focus()
         editor.setSelectionRange(editor.value.length, editor.value.length)
         editor.focus()
       })
-      return () => cancelAnimationFrame(frame)
+      return
     }
     pendingFocus.current = undefined
     // Follow the moved menu so Tab reaches the same draft in its new pane.
