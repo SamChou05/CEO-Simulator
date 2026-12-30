@@ -8,12 +8,17 @@ private let reply = "Share the updated checklist."
 private let edited = "  # Handoff\n\n- Share the checklist\n- Confirm café hours ☕️\n"
 private let appName = "Event handoff board"
 private let appDescription = "  # Event handoff\n\nTrack café bookings and owners.\n"
+private let designerRequest = "  # Operations handoff\n\nTrack blocked reviews and café bookings by owner.\n"
 private let composer = "textarea[aria-label='Message Relay']"
 private let editor = "textarea[aria-label='Draft text']"
 private let card = ".continue-working > button"
 private let setup = "section[aria-label='Personal workspace setup']"
 private let appNameField = setup + " .setup-title input"
 private let appDescriptionField = setup + " textarea[aria-label='Describe your app']"
+private let workspaces = "[aria-label='Workspaces'] button"
+private let operations = "[data-design-space='operations']:not([hidden])"
+private let customization = operations + " [aria-label='Customization scope'] button"
+private let designerField = operations + " [aria-label='Build a full workspace'] textarea[aria-label='Describe your workspace']"
 
 private struct CheckFailed: LocalizedError {
   let errorDescription: String?
@@ -36,8 +41,8 @@ private struct ResumePage {
       window.fetch = (input, options) => {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
         const method = options?.method ?? (input instanceof Request ? input.method : 'GET');
-        const setupRoutes = ['/api/desks/routine-assist', '/api/desks/spaces', '/api/desks/routines', '/api/workspace-design'];
-        if (method !== 'POST' || !setupRoutes.includes(url.pathname)) return realFetch(input, options);
+        const draftRoutes = ['/api/desks/routine-assist', '/api/desks/spaces', '/api/desks/routines', '/api/workspace-design'];
+        if (method.toUpperCase() !== 'POST' || !draftRoutes.includes(url.pathname)) return realFetch(input, options);
         window.resumeRequests++;
         if (\(writing) && window.resumeRequests === 1 && url.pathname === '/api/desks/routine-assist') {
           const body = JSON.parse(options?.body ?? '{}');
@@ -92,7 +97,23 @@ private struct ResumePage {
       """, ["selector": selector, "name": name ?? ""])
   }
 
+  func openOperationsBuilder() async throws {
+    try await click(workspaces, "Operations", named: "Operations")
+    try await click(operations + " .desk-controls button", "the Operations builder", named: "Build with Codex")
+  }
+
   func write() async throws {
+    try await openOperationsBuilder()
+    try await click(customization, "the Full workspace editor", named: "Full workspace")
+    try await fill(designerField, designerRequest, "the unsent designer request can be edited")
+    try await wait("the exact designer request was saved locally without sending", """
+      const statuses = Array.from(document.querySelectorAll(statusSelector));
+      return document.querySelector(selector)?.value === text &&
+        statuses.some(status => status.textContent.trim() === 'Saved on this device') &&
+        window.resumeRequests === 0;
+      """, ["selector": designerField, "text": designerRequest, "statusSelector": operations + " .desk-builder [role='status']"])
+    try await click(workspaces, "Today after editing the designer request", named: "Today")
+
     try await fill(composer, message, "an unsent message can be edited")
     try await wait("the exact unsent message was saved", """
       return document.querySelector(selector)?.value === text &&
@@ -149,6 +170,16 @@ private struct ResumePage {
         document.activeElement === document.querySelector(selector) &&
         !document.querySelector('.working-draft, .relay-transcript') && window.resumeRequests === 0;
       """, ["selector": composer, "text": message])
+
+    try await openOperationsBuilder()
+    try await click(operations + " [aria-label='Saved designer drafts'] button", "the saved designer request", named: "Reopen request")
+    try await wait("the designer request reopened in Full workspace with exact text and no send", """
+      const full = Array.from(document.querySelectorAll(customization)).find(
+        button => button.textContent.trim() === 'Full workspace'
+      );
+      return full?.getAttribute('aria-pressed') === 'true' &&
+        document.querySelector(selector)?.value === text && window.resumeRequests === 0;
+      """, ["customization": customization, "selector": designerField, "text": designerRequest])
   }
 }
 
