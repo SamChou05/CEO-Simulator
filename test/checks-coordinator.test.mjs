@@ -827,6 +827,63 @@ test('final check binds the finished commit to acceptance across restart and nev
   assert.deepEqual(f.commands(), ['pass', 'pass'])
 })
 
+function localPackage(f) {
+  mkdirSync(join(f.cwd, '.git', 'info'), { recursive: true })
+  writeFileSync(join(f.cwd, '.git', 'info', 'exclude'), 'package.json\n')
+  f.actions.verify = 'npm test'
+  const configure = (test) =>
+    writeFileSync(join(f.cwd, 'package.json'), JSON.stringify({ scripts: { test, nested: 'npm test' } }))
+  configure(f.actions.pass)
+  return configure
+}
+
+test('a legacy npm final check cannot run a different package script under the same approval', async (t) => {
+  const f = fixture(t)
+  const configure = localPackage(f)
+  const r = await pendingFinal(f)
+  const review = await r.request('verify')
+  configure(f.actions.fail)
+  assert.equal(f.git(['status', '--porcelain']), '')
+  await assert.rejects(f.act('runCheck', review), /command changed/)
+  assert.deepEqual(f.commands(), [])
+  assert.equal(r.latest(), undefined)
+  await r.run('verify', 'failed')
+  assert.deepEqual(f.commands(), ['fail'])
+})
+
+test('a nested npm check that finishes successfully after its script changes is stale', async (t) => {
+  const f = fixture(t)
+  const configure = localPackage(f)
+  const r = await pendingFinal(f)
+  configure(f.actions.hold)
+  const run = await f.act('runCheck', await r.request('nested'))
+  await until(() => f.commands().includes('hold'), 'nested npm command')
+  configure(f.actions.fail)
+  f.release()
+  await until(() => r.latest().status !== 'running', 'final check completion')
+  assert.equal(r.latest().code, 0)
+  assert.equal(r.latest().status, 'stale')
+  await assert.rejects(f.act('resolve', r.accept(run)), /latest final check/)
+  assert.deepEqual(f.commands(), ['hold'])
+})
+
+test('a changed npm script invalidates a passing final check after restart at the same commit', async (t) => {
+  const f = fixture(t)
+  const configure = localPackage(f)
+  const r = await pendingFinal(f)
+  const pass = await r.run('verify', 'passed')
+  await f.restart()
+  configure(f.actions.fail)
+  assert.equal(f.git(['rev-parse', 'HEAD']), r.revision)
+  assert.equal(f.git(['status', '--porcelain']), '')
+  await assert.rejects(f.act('resolve', r.accept(pass)), /checkout or final check changed/)
+  assert.equal(r.issue().acceptance, undefined)
+  assert.deepEqual(f.commands(), ['pass'])
+  configure(f.actions.pass)
+  await f.act('resolve', r.accept(pass))
+  assert.equal(f.snapshot().issues.find((i) => i.id === r.finalReview).acceptance.finalCheck, pass)
+})
+
 test('final check failure, cancellation and interrupted restart hold only this review', async (t) => {
   const f = fixture(t)
   const r = await pendingFinal(f)

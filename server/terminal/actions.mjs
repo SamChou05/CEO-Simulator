@@ -134,7 +134,7 @@ export async function actionCatalog(cwd, { checksOnly = false } = {}) {
           truncated = true
           continue
         }
-        const usesNpm = metadata.purpose && /\bnpm\b/.test(command)
+        const usesNpm = !packageAction && /\bnpm\b/.test(command)
         const npm = packageAction ? lifecycle(scripts, name) : usesNpm && npmSteps(pkg?.json.scripts, command)
         if ((usesNpm && !pkg) || (npm && !reviewable(npm))) {
           skippedHooks = true
@@ -142,11 +142,12 @@ export async function actionCatalog(cwd, { checksOnly = false } = {}) {
         }
         const steps = npm || [{ name, command }]
         const launch = packageAction ? 'npm run ' + name : command
-        // Existing check receipts hash precisely these four fields in order.
+        // Preserve the four-field identity for ordinary commands and simple npm scripts.
         const identity = { source, name, steps, launch }
-        // Nested scripts and more complex shell forms can depend on other entries.
-        // Bind structured npm launchers to the whole root manifest, even when ignored.
-        if (usesNpm) identity.packageDigest = pkg.digest
+        // Legacy launchers and lifecycle hooks can call other npm scripts.
+        // Bind the same manifest snapshot used for preview, including ignored files.
+        if (usesNpm || (packageAction && steps.some((step) => /\bnpm\b/.test(step.command))))
+          identity.packageDigest = pkg.digest
         const fingerprint = createHash('sha256')
           .update(JSON.stringify(metadata.purpose ? { version, ...identity, ...metadata } : identity))
           .digest('hex')

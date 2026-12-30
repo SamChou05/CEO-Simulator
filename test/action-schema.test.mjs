@@ -70,6 +70,26 @@ test('versioned npm reviews preserve launch bytes and bind nested scripts withou
   assert.equal(before[2].fingerprint, after[2].fingerprint)
 })
 
+test('legacy npm commands preview literal scripts and expire when nested hooks change', async (t) => {
+  const { cwd, write, review } = fixture(t)
+  write({ actions: { verify: 'npm test', compound: 'npm test -- --watch=false', local: 'node lint.mjs' } })
+  const scripts = { pretest: 'npm run compile', test: 'node test.mjs', compile: 'node build.mjs' }
+  write({ scripts }, 'package.json')
+  const before = (await review()).actions
+  assert.deepEqual(
+    before[0].steps.map((step) => step.command),
+    [scripts.pretest, scripts.test],
+  )
+  assert.equal(before[1].steps[0].command, 'npm test -- --watch=false')
+  assert.deepEqual(before, (await actionCatalog(cwd)).actions)
+  write({ scripts: { ...scripts, compile: 'node build-2.mjs' } }, 'package.json')
+  const after = (await review()).actions
+  for (const index of [0, 1, 3, 4]) assert.notEqual(before[index].fingerprint, after[index].fingerprint)
+  assert.equal(before[2].fingerprint, after[2].fingerprint)
+  write({ scripts: { ...scripts, pretest: 'x'.repeat(8001) } }, 'package.json')
+  assert.ok(!names(await review()).includes('verify'))
+})
+
 test('hidden or oversized npm hooks cannot supply a misleading preview', async (t) => {
   const { write, review } = fixture(t)
   write({ version: 1, actions: { simple: { ...smoke, command: 'npm test' }, plain: smoke } })
