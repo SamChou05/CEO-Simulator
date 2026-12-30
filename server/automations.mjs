@@ -5,6 +5,7 @@ import { routineJobs } from './routine-jobs.mjs'
 
 const fields = {
   inspect: [],
+  'review-report': ['id', 'runId', 'expected', 'decision'],
   learning: ['enabled'],
   correct: ['id', 'correction', 'expected'],
   forget: ['id'],
@@ -82,7 +83,7 @@ export function automations(db, askRoutine, connected) {
       if (action === 'forget' && change.id === '*') forget.run(space)
     } else if (action !== 'inspect') {
       jobs.act(space, change)
-      runDue()
+      if (action !== 'review-report') runDue()
     }
     const learning = learningState(db, space)
     return { learning, suggestion: suggestion(space, snapshot, learning), jobs: jobs.list(space) }

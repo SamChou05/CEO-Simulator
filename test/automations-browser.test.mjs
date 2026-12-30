@@ -210,6 +210,63 @@ async function fixture(
   }
 }
 
+test('a lost decision receipt resolves only against the reviewed run and leaves schedule edits alone', async (t) => {
+  const job = {
+    id: example,
+    generation: 8,
+    revision: 1,
+    status: 'needs-input',
+    dueAt: Date.now() + 86400000,
+    plan: { instructions: 'Check stock.', preference: '', account: '', inputs: [] },
+    runs: [finished, { ...finished, id: 'previous-run', output: 'Check the archive.' }],
+  }
+  const app = await fixture(t, {
+    learning: { enabled: false, observations: [] },
+    suggestion: null,
+    jobs: [job],
+  })
+  if (!app) return
+  const { page, dialog, state, errors } = app
+  await page.setViewportSize({ width: 840, height: 560 })
+  const decisions = []
+  const [latest, earlier] = state.jobs[0].runs
+  await page.route(origin + '/api/desks/automations', (route) => {
+    const body = route.request().postDataJSON()
+    if (body.action !== 'review-report') return route.fallback()
+    decisions.push(body)
+    const run = decisions.length === 1 ? earlier : latest
+    run.review = { decision: 'accepted', version: 1 }
+    return route.abort()
+  })
+  const values = field(dialog, 'Next run Figures')
+  await values.fill('Next week only')
+  await button(dialog, 'Review report').press('Enter')
+  const opened = dialog.locator('.automation-runs details[open]')
+  assert.equal(await opened.locator('pre').textContent(), finished.output)
+  assert.ok(await opened.locator('summary').evaluate((el) => el === document.activeElement))
+  const accept = button(opened, 'Accept report')
+  await accept.press('Enter')
+  await dialog.locator('[data-run="previous-run"]').getByText('Accepted', { exact: true }).waitFor()
+  await dialog.getByRole('alert').waitFor()
+  await opened.getByText('Needs review', { exact: true }).waitFor()
+  assert.equal(decisions.length, 1)
+  await accept.press('Enter')
+  await opened.getByText('Accepted', { exact: true }).waitFor()
+  await dialog.getByRole('alert').waitFor({ state: 'hidden' })
+  const expected = {
+    space,
+    action: 'review-report',
+    id: example,
+    runId: latest.id,
+    decision: 'accepted',
+    expected: 0,
+  }
+  assert.deepEqual(decisions, [expected, expected])
+  assert.equal(await values.inputValue(), 'Next week only')
+  assert.deepEqual(app.writes(), [])
+  assert.deepEqual(errors, [])
+})
+
 test('long pastes never truncate or approve a correction, plan or next run', async (t) => {
   const job = {
     id: other,

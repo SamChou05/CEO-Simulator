@@ -381,3 +381,28 @@
 .automation-job {
   scroll-margin: 8px;
 }
+
+.automation-runs details {
+  scroll-margin-block: 10px;
+}
+
+.automation-runs summary [data-decision] {
+  display: inline-block;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.automation-runs summary [data-decision='pending'] {
+  color: var(--active);
+}
+
+.automation-report {
+  display: grid;
+  gap: 7px;
+}
+
+.automation-report p:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}

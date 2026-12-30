@@ -8,7 +8,7 @@ import { displayId } from '../records'
 import { inputLimit, validText, type Version } from '../routines/workbench/model'
 import type { Account, Snapshot } from '../types'
 import { accountProblem } from '../work/loginChange.mjs'
-import type { Action, Job, Plan, Run, State } from './model'
+import type { Action, Job, Plan, ReportDecision, Run, State } from './model'
 import './automations.css'
 
 type Props = {
@@ -24,6 +24,7 @@ type Form = Plan & { includePreference: boolean; due: string }
 type Exit = { job: Job; run: Run } | 'close'
 type Command = 'pause' | 'disable' | 'cancel' | 'retry' | 'resume'
 type Submit = (action: Action, success?: () => void) => Promise<void>
+type ReportAction = Extract<Action, { action: 'review-report' }>
 type Approval = { key: string; id: string }
 type SupplyDraft = { generation: number; inputs: string[] }
 type CorrectionDraft = { title: string; revision: number; expected: string; text: string }
@@ -98,8 +99,24 @@ function useDefaultConnection(fallback: boolean) {
   }
 }
 
+const reviewLabel = { pending: 'Needs review', accepted: 'Accepted', declined: 'Declined' }
+
+function needsReview(run: Run) {
+  return run.status === 'complete' && !!run.output && (!run.review || run.review.decision === 'pending')
+}
+
+// A receipt from a later inspection can also resolve a lost response.
+// Neither an earlier identical decision nor one after an undo counts.
+function confirmsReview(state: State, action: ReportAction) {
+  const job = state.jobs.find((item) => item.id === action.id)
+  const review = job?.runs.find((item) => item.id === action.runId)?.review
+  return review?.version === action.expected + 1 && review.decision === action.decision
+}
+
 function jobSummary(job: Job) {
   const when = job.dueAt && dateTime.format(job.dueAt)
+  const decision = job.runs[0]?.review?.decision
+  const reviewed = decision && decision !== 'pending' ? 'Report ' + decision + '.' : ''
   switch (job.status) {
     case 'failed':
       return job.plan.inputs.length
@@ -109,13 +126,18 @@ function jobSummary(job: Job) {
       return 'Drafting your report…'
     case 'needs-input': {
       const last = job.runs[0]?.status
-      const outcome = last === 'complete' ? 'Draft ready. ' : last === 'cancelled' ? 'Run cancelled. ' : ''
+      const outcome =
+        last === 'complete'
+          ? (reviewed || 'Draft ready.') + ' '
+          : last === 'cancelled'
+            ? 'Run cancelled. '
+            : ''
       return outcome + 'Supply fresh inputs for ' + when + '.'
     }
     case 'scheduled':
       return when ? 'Scheduled for ' + when + '. Keep Relay running.' : 'Run queued.'
     case 'complete':
-      return 'Draft ready to review.'
+      return reviewed || 'Draft ready to review.'
     default:
       return 'Automation ' + statusLabel[job.status].toLowerCase() + '.'
   }
@@ -338,6 +360,88 @@ function ApprovedInputs({ job, children }: { job: Job; children: ReactNode }) {
   )
 }
 
+function ReportReview({
+  job,
+  run,
+  locked,
+  submit,
+  description,
+  open,
+}: {
+  job: Job
+  run: Run
+  locked: boolean
+  submit: Submit
+  description?: string
+  open: () => void
+}) {
+  const info = useId()
+  const status = useRef<HTMLParagraphElement>(null)
+  const expected = run.review?.version ?? 0
+  const decision = run.review?.decision ?? 'pending'
+  function decide(next: ReportDecision) {
+    void submit({ action: 'review-report', id: job.id, runId: run.id, decision: next, expected }, () => {
+      const target = status.current
+      if (
+        target &&
+        (document.activeElement === document.body || target.parentElement?.contains(document.activeElement))
+      ) {
+        target.focus({ preventScroll: true })
+        target.scrollIntoView({ block: 'nearest' })
+      }
+    })
+  }
+  return (
+    <div className="automation-report">
+      <p id={info} role="status" ref={status} tabIndex={-1}>
+        {decision === 'pending'
+          ? 'Review the original report. Your decision stays here and sends nothing.'
+          : 'Report ' + decision + '. Saved copies and schedules are unchanged.'}
+      </p>
+      <div className="automation-row">
+        {/* Replace the action targets on every decision, including a peer undo. */}
+        <div className="automation-row" key={expected}>
+          {decision === 'pending' ? (
+            <>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={locked}
+                aria-describedby={info}
+                onClick={() => decide('accepted')}
+              >
+                Accept report
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={locked}
+                aria-describedby={info}
+                onClick={() => decide('declined')}
+              >
+                Decline report
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              disabled={locked}
+              aria-describedby={info}
+              onClick={() => decide('pending')}
+            >
+              Undo decision
+            </button>
+          )}
+        </div>
+        <button type="button" className="btn" disabled={locked} onClick={open} aria-describedby={description}>
+          Open as draft
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function JobCard({
   job,
   label,
@@ -511,13 +615,17 @@ function JobCard({
             const note = run.status === 'complete' && historyNote?.(job, run)
             const matchId = note ? `${headingId}-saved-${run.id}` : undefined
             return (
-              <details key={run.id}>
+              <details key={run.id} data-run={run.id}>
                 <summary>
                   <strong>{run.title || statusLabel[run.status]}</strong>
-                  <span>
-                    {run.title ? statusLabel[run.status] + ' · ' : ''}
-                    {dateTime.format(run.at)}
-                  </span>
+                  {run.status === 'complete' && run.output ? (
+                    <span data-decision={run.review?.decision ?? 'pending'}>
+                      {reviewLabel[run.review?.decision ?? 'pending']}
+                    </span>
+                  ) : run.title ? (
+                    <span>{statusLabel[run.status]}</span>
+                  ) : null}
+                  <time>{dateTime.format(run.at)}</time>
                 </summary>
                 {run.error && <p>{run.error}</p>}
                 {run.output && <pre tabIndex={0}>{run.output}</pre>}
@@ -527,15 +635,14 @@ function JobCard({
                   </p>
                 )}
                 {run.status === 'complete' && run.output && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={locked}
-                    onClick={() => openDraft(job, run)}
-                    aria-describedby={matchId}
-                  >
-                    Open as draft
-                  </button>
+                  <ReportReview
+                    job={job}
+                    run={run}
+                    locked={locked}
+                    submit={submit}
+                    open={() => openDraft(job, run)}
+                    description={matchId}
+                  />
                 )}
               </details>
             )
@@ -570,7 +677,8 @@ export default function Automations({
   const outstanding = useRef<{ id: string; form: Form; action: 'once' | 'schedule' }>(undefined)
   const [snapshot, setSnapshot] = useState<State>()
   const [readError, setReadError] = useState('')
-  const [error, setError] = useState('')
+  const [failure, setError] = useState<string | { attempted: ReportAction; message: string }>('')
+  const error = typeof failure === 'string' ? failure : failure.message
   const [pending, setPending] = useState<Action['action']>()
   const [learningChoice, chooseLearning] = useState<boolean>()
   const [approvedVersion] = useState(version)
@@ -626,6 +734,9 @@ export default function Automations({
       const { result } = await deskRequest('/automations', { space, action: 'inspect' }, controller.signal)
       if (controller.signal.aborted) return
       setSnapshot((previous) => refreshHistory(previous, result))
+      setError((previous) =>
+        typeof previous !== 'string' && confirmsReview(result, previous.attempted) ? '' : previous,
+      )
       setReadError('')
     } catch (cause) {
       if (readable.current === controller)
@@ -687,9 +798,21 @@ export default function Automations({
     jobs.find((job) => job.status === 'failed' || job.status === 'needs-input') ??
     jobs[0]
   const blocked = jobs.filter((job) => job.status === 'failed' || job.status === 'needs-input').length
+  const pendingReport = currentJob?.runs.find(needsReview)
   function jumpToJob() {
     if (!currentJob) return
     const card = dialog.current?.querySelector<HTMLElement>('[data-job="' + CSS.escape(currentJob.id) + '"]')
+    if (pendingReport) {
+      const details = card?.querySelector<HTMLDetailsElement>(
+        '[data-run="' + CSS.escape(pendingReport.id) + '"]',
+      )
+      if (details) {
+        details.open = true
+        details.querySelector('summary')?.focus({ preventScroll: true })
+        details.scrollIntoView({ block: 'start' })
+        return
+      }
+    }
     card?.focus()
     card?.scrollIntoView({ block: 'start' })
   }
@@ -827,29 +950,34 @@ export default function Automations({
     const controller = new AbortController()
     writable.current = controller
     const timer = window.setTimeout(() => controller.abort(), requestTimeout)
+    let recheck = false
     setPending(action.action)
     setError('')
     try {
       const { result } = await deskRequest('/automations', { space, ...action }, controller.signal)
       if (controller.signal.aborted) return
+      if (action.action === 'review-report' && !confirmsReview(result, action))
+        throw Error('Decision unconfirmed. Check the report in Run history.')
       setSnapshot((previous) => refreshHistory(previous, result))
       setReadError('')
       if ('id' in action && result.jobs.some((job: Job) => job.id === action.id)) setRecent(action.id)
       success?.()
     } catch (cause) {
-      if (writable.current === controller)
-        setError(
-          controller.signal.aborted
-            ? 'Change unconfirmed. Check the latest status before trying again.'
-            : cause instanceof Error
-              ? cause.message
-              : 'Could not update the automation.',
-        )
+      if (writable.current === controller) {
+        const message = controller.signal.aborted
+          ? 'Change unconfirmed. Check the latest status before trying again.'
+          : cause instanceof Error
+            ? cause.message
+            : 'Could not update the automation.'
+        recheck = action.action === 'review-report'
+        setError(action.action === 'review-report' ? { attempted: action, message } : message)
+      }
     } finally {
       window.clearTimeout(timer)
       if (writable.current === controller) {
         writable.current = undefined
         setPending(undefined)
+        if (recheck) void inspect()
       }
     }
   }
@@ -1003,7 +1131,7 @@ export default function Automations({
             </button>
             {currentJob && (
               <button type="button" className="link" onClick={jumpToJob}>
-                View run
+                {pendingReport ? 'Review report' : 'View run'}
               </button>
             )}
           </div>
@@ -1507,13 +1635,24 @@ export default function Automations({
               }}
               onClickCapture={(event) => {
                 const prior = pointer.current
-                pointer.current = undefined
-                if (!prior || !event.detail || prior.x !== event.clientX || prior.y !== event.clientY) return
                 const button = (event.target as Element).closest('button')
-                if (!button || prior.button === button) return
+                pointer.current = undefined
+                if (!event.detail || !button) return
+                const { clientX: x, clientY: y } = event
+                const report = button.closest('.automation-report')
+                if (!prior || prior.x !== x || prior.y !== y || prior.button === button) {
+                  // A fast second click can otherwise undo the first decision
+                  // or open a draft when the buttons change under the pointer.
+                  if (report) pointer.current = { x, y, button }
+                  return
+                }
                 event.preventDefault()
                 event.stopPropagation()
-                setError('Run history changed. Check the automation number and select the action again.')
+                setError(
+                  report
+                    ? 'Report updated. Check the decision before choosing another action.'
+                    : 'Run history changed. Check the automation number and select the action again.',
+                )
               }}
             >
               <h2 ref={history} tabIndex={-1}>

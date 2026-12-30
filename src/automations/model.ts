@@ -15,6 +15,7 @@ export type Suggestion = {
   reason: string
 }
 export type Plan = { instructions: string; preference: string; inputs: string[]; account: string }
+export type ReportDecision = 'accepted' | 'declined' | 'pending'
 export type Run = {
   id: string
   at: number
@@ -22,6 +23,7 @@ export type Run = {
   title: string
   output: string
   error: string
+  review?: { decision: ReportDecision; version: number }
 }
 export type Job = {
   id: string
@@ -36,6 +38,7 @@ export type Job = {
 export type State = { learning: Learning; suggestion: Suggestion | null; jobs: Job[] }
 export type Action =
   | { action: 'inspect' }
+  | { action: 'review-report'; id: string; runId: string; expected: number; decision: ReportDecision }
   | { action: 'learning'; enabled: boolean }
   | { action: 'forget'; id: string }
   | { action: 'correct'; id: string; correction: string; expected: string }

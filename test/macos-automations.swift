@@ -156,12 +156,46 @@ struct WeeklyCheck {
       try await verify("returning to run history", "return click('Automations')")
     }
     try await verify("disabled", "return !!get('.automation-status[data-status=disabled]')")
-    try await verify("review", """
-      const item = get('.automation-runs details')
-      if(!item) return false;
-      item.open = true;
-      return click('Open as draft');
-      """)
+    // Read the original report in a fresh WebKit process at each step.
+    // The summary, review actions and editable copy must refer to the same run.
+    func report(_ status: String, click action: String? = nil) async throws {
+      try await verify(status + (action.map { " → " + $0 } ?? ""), """
+        const item = get('.automation-runs details');
+        if (!item?.querySelector('summary')?.textContent.includes('\(status)') ||
+            item.querySelector('pre')?.textContent !== output) return false;
+        item.open = true;
+        const buttons = [...item.querySelectorAll('button')];
+        const enabled = label => buttons.find(b => b.textContent.trim() === label &&
+          !b.disabled && b.getClientRects().length);
+        if (!enabled('Open as draft')) return false;
+        const action = '\(action ?? "")';
+        if (!action) return true;
+        const button = enabled(action);
+        if (!button) return false;
+        button.click();
+        return true;
+        """)
+    }
+    switch args[3] {
+    case "decline":
+      try await report("Needs review", click: "Decline report")
+      try await report("Declined")
+      return
+    case "undo":
+      try await report("Declined", click: "Undo decision")
+      try await report("Needs review")
+      return
+    case "accept":
+      try await report("Needs review", click: "Accept report")
+      try await report("Accepted")
+      return
+    case "schedule":
+      try await report("Needs review", click: "Open as draft")
+    case "read":
+      try await report("Accepted", click: "Open as draft")
+    default:
+      throw CocoaError(.fileReadCorruptFile)
+    }
     try await verify("editable result", """
       const field=get('.routine-output textarea')
       return field?.value === output && !field.disabled && !field.readOnly

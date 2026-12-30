@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { automations } from '../server/automations.mjs'
 import { routineJobs } from '../server/routine-jobs.mjs'
 import { routineStore } from '../server/routine-store.mjs'
 import { Store } from '../server/store.mjs'
@@ -723,4 +724,186 @@ test('competing edits to one scheduled report save and learn once across request
   assert.equal(replacementSave.historyRevision, 3)
   assert.equal(replacementSave.result.runId, runId)
   assert.equal(replacementSave.result.id, other.id)
+})
+
+function review(job, decision, expected = 0) {
+  return { action: 'review-report', id: job.id, runId: job.runs[0].id, expected, decision }
+}
+
+test('report reviews require the exact workspace, job and completed run', async (t) => {
+  const { jobs, space, other } = setup(t, (_, __, call) => (call === 1 ? null : result))
+  jobs.act(space, approval())
+  const failing = jobs.tick()
+  const first = review(jobs.list(space)[0], 'accepted')
+  assert.throws(() => jobs.act(space, first), { status: 409 })
+  await failing
+  assert.throws(() => jobs.act(space, first), { status: 409 })
+  jobs.act(space, approval())
+  const active = jobs.tick()
+  const cancel = jobs.list(space)[0]
+  command(jobs, space, 'cancel', cancel.id)
+  await active
+  assert.throws(() => jobs.act(space, review(cancel, 'declined')), { status: 409 })
+
+  jobs.act(space, approval())
+  jobs.act(space, approval())
+  jobs.act(other, approval())
+  await jobs.tick()
+  const before = jobs.list(space)
+  const foreign = jobs.list(other)
+  const request = review(before[0], 'accepted')
+  for (const bad of [
+    { id: 'invalid' },
+    { runId: [request.runId] },
+    { runId: 'bad-id' },
+    { decision: 'approve' },
+    { expected: null },
+    { expected: -1 },
+    { expected: 1.5 },
+    { expected: '0' },
+    { expected: Number.MAX_SAFE_INTEGER },
+    { generation: 1 },
+    { output: 'replacement' },
+  ])
+    assert.throws(() => jobs.act(space, { ...request, ...bad }), { status: 400 })
+  for (const bad of [
+    { id: before[1].id },
+    { runId: foreign[0].runs[0].id },
+    { runId: randomUUID() },
+    { id: randomUUID() },
+    { expected: 1 },
+    { decision: 'pending' },
+  ])
+    assert.throws(() => jobs.act(space, { ...request, ...bad }), { status: 409 })
+  assert.throws(() => jobs.act(other, request), { status: 409 })
+  assert.deepEqual(jobs.list(space), before)
+  assert.deepEqual(jobs.list(other), foreign)
+})
+
+test('reviewing an earlier report leaves saved copies, learning, scheduled inputs and due work alone', async (t) => {
+  const setTime = clock(t)
+  const { db, jobs, calls, space } = setup(t)
+  const api = automations(db)
+  const requested = approval({ action: 'schedule', dueAt: time + 100 })
+  jobs.act(space, requested)
+  setTime(requested.dueAt)
+  await jobs.tick()
+  const [first] = jobs.list(space)
+  api.request({ space, action: 'learning', enabled: true })
+  routineStore(db, {
+    space,
+    action: 'save',
+    runId: first.runs[0].id,
+    entry: { ...result, id: randomUUID(), output: 'My edited version', inputs: fresh },
+  })
+  command(jobs, space, 'supply', requested.id, { inputs: replacement })
+  setTime(first.dueAt)
+  await jobs.tick()
+  command(jobs, space, 'supply', requested.id, { inputs: fresh })
+  const before = api.request({ space, action: 'inspect' })
+  const saved = routineStore(db, { space, action: 'inspect' })
+  setTime(before.jobs[0].dueAt)
+  const request = { space, ...review(first, 'declined') }
+  assert.throws(() => api.request({ ...request, generation: 4 }), { status: 400 })
+  const reviewed = api.request(request)
+  assert.equal(calls.length, 2)
+  before.jobs[0].runs[1].review = { decision: 'declined', version: 1 }
+  assert.deepEqual(reviewed, before)
+  assert.deepEqual(routineStore(db, { space, action: 'inspect' }), saved)
+})
+
+test('an interrupted migration leaves the original report history ready to retry', async (t) => {
+  const { db, jobs, space } = setup(t)
+  jobs.act(space, approval())
+  await jobs.tick()
+  const before = jobs.list(space)
+  jobs.stop()
+  // Force the final index creation to fail after adding the review table.
+  db.exec(`
+    DROP TABLE desk_routine_report_reviews;
+    DROP INDEX desk_routine_review;
+    CREATE TABLE desk_routine_review (id TEXT);
+  `)
+  assert.throws(() => routineJobs(db), /desk_routine_review/)
+  assert.equal(
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE name='desk_routine_report_reviews'").get(),
+    undefined,
+  )
+  db.exec('DROP TABLE desk_routine_review')
+  const retry = routineJobs(db)
+  assert.deepEqual(retry.list(space), before)
+  retry.stop()
+})
+
+test('legacy reports gain one durable decision across competing requests, retry, undo and restart', async (t) => {
+  const relay = relayServer('report-review')
+  t.after(() => relay.cleanup())
+  const space = spaceId()
+  const store = new Store(relay.db)
+  const jobs = routineJobs(store.db, () => result)
+  let original
+  try {
+    routineStore(store.db, { action: 'create', space, routine })
+    const now = Date.now()
+    t.mock.timers.enable({ apis: ['Date'], now })
+    for (let i = 0; i < 3; i++) jobs.act(space, approval({ action: 'schedule', dueAt: now + 100 }))
+    t.mock.timers.tick(100)
+    await jobs.tick()
+    command(jobs, space, 'disable', jobs.list(space)[0].id)
+    original = jobs.list(space)
+    store.db.exec('DROP TABLE desk_routine_report_reviews')
+  } finally {
+    t.mock.timers.reset()
+    jobs.stop()
+    store.close()
+  }
+
+  const origin = await relay.start()
+  async function post(action = { action: 'inspect' }) {
+    const response = await fetch(origin + '/api/desks/automations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: JSON.stringify({ space, ...action }),
+    })
+    const { result } = await response.json()
+    return { status: response.status, jobs: result?.jobs }
+  }
+  const { jobs: before } = await post()
+  const [disabled, active, control] = before
+  assert.deepEqual(disabled, original[0])
+  assert.equal(active.runs[0].review, undefined)
+  const choices = [review(active, 'accepted'), review(active, 'declined')]
+  const responses = await Promise.all(choices.map(post))
+  assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 409])
+  const i = responses.findIndex(({ status }) => status === 200)
+  const winner = choices[i]
+  active.runs[0].review = { decision: winner.decision, version: 1 }
+  assert.deepEqual(responses[i].jobs, before)
+  assert.deepEqual(await post(winner), responses[i])
+  assert.equal((await post({ ...choices[1 - i], expected: 1 })).status, 409)
+  assert.equal((await post({ ...winner, expected: 1 })).status, 409)
+  const undo = review(active, 'pending', 1)
+  active.runs[0].review = { decision: 'pending', version: 2 }
+  assert.deepEqual((await post(undo)).jobs, before)
+  assert.equal((await post(winner)).status, 409)
+  const accepted = review(disabled, 'accepted')
+  disabled.runs[0].review = { decision: 'accepted', version: 1 }
+  assert.deepEqual((await post(accepted)).jobs, before)
+  await relay.stop()
+  assert.equal(await relay.start(), origin)
+  // Startup invalidates prior profile approvals for both active schedules.
+  // Reviews must not advance the job generation beyond that same reset.
+  const { jobs: reopened } = await post()
+  assert.equal(reopened[2].generation, control.generation + 1)
+  active.generation++
+  control.generation++
+  assert.deepEqual(reopened, before)
+  assert.deepEqual((await post(undo)).jobs, reopened)
+  assert.deepEqual((await post(accepted)).jobs, reopened)
+  assert.equal((await post(winner)).status, 409)
+  const again = { ...winner, expected: 2 }
+  active.runs[0].review = { decision: winner.decision, version: 3 }
+  assert.deepEqual((await post(again)).jobs, before)
+  assert.equal((await post(winner)).status, 409)
+  assert.equal((await post(undo)).status, 409)
 })

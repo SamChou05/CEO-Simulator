@@ -69,7 +69,7 @@ export async function weeklyReport({ offlineHome } = {}) {
       const response = page.waitForResponse(
         (r) => r.url().endsWith('/api/desks/automations') && r.request().postDataJSON().action === action,
       )
-      const [r] = await Promise.all([response, perform()])
+      const [r] = await Promise.all([response, perform?.()])
       if (!r.ok()) throw Error((await r.json()).error)
       return (await r.json()).result
     }
@@ -130,10 +130,12 @@ export async function weeklyReport({ offlineHome } = {}) {
       .filter({ hasText: /Needs fresh inputs|Failed/ })
       .waitFor({ timeout: offlineHome ? 100000 : 375000 })
     if ((await status.innerText()) === 'Failed') throw Error('Scheduled report did not produce a draft.')
-    const disabled = await change('disable', () => click('Disable'))
-    const job = disabled.jobs[0]
-    assert.equal(job.status, 'disabled')
-    assert.equal(job.dueAt, null)
+    await click('Review report')
+    const original = panel().locator('.automation-runs details[open]')
+    await original.getByText('Needs review', { exact: true }).waitFor()
+    const generated = await change('inspect')
+    const job = generated.jobs[0]
+    assert.equal(job.status, 'needs-input')
     assert.deepEqual(job.plan.inputs, [])
     assert.equal(job.runs.length, 1)
     const run = job.runs[0]
@@ -146,7 +148,15 @@ export async function weeklyReport({ offlineHome } = {}) {
     )
     assert.doesNotMatch(run.output, /EXCLUDED/)
     assert.equal(run.output.split('\n').filter((line) => /^\s*[-*•]\s/.test(line)).length, 3)
-    await panel().locator('.automation-runs summary').click()
+    assert.equal(await original.locator('pre').textContent(), run.output)
+    const accepted = await change('review-report', () => click('Accept report'))
+    assert.deepEqual(accepted.jobs[0].runs[0].review, { decision: 'accepted', version: 1 })
+    assert.equal(accepted.jobs[0].generation, job.generation)
+    assert.equal(accepted.jobs[0].dueAt, job.dueAt)
+    assert.deepEqual(accepted.learning, generated.learning)
+    const disabled = await change('disable', () => click('Disable'))
+    assert.equal(disabled.jobs[0].status, 'disabled')
+    assert.equal(disabled.jobs[0].dueAt, null)
     await click('Open as draft')
     await panel().waitFor({ state: 'hidden' })
     assert.equal(await field(page, 'Output').inputValue(), run.output)
@@ -158,6 +168,7 @@ export async function weeklyReport({ offlineHome } = {}) {
     page = await launch()
     await click('Automations')
     await panel().getByText('Disabled', { exact: true }).waitFor()
+    await panel().locator('.automation-runs summary').getByText('Accepted', { exact: true }).waitFor()
     assert.equal(await panel().locator('.automation-runs summary').count(), 1)
     await click('Close automations')
     await click('Review draft: ' + title)
@@ -177,6 +188,8 @@ export async function weeklyReport({ offlineHome } = {}) {
     await panel()
       .getByText('Saved from this run · ' + reviewed, { exact: true })
       .waitFor()
+    assert.equal(await panel().locator('.automation-runs pre').textContent(), run.output)
+    await panel().locator('.automation-runs summary').getByText('Accepted', { exact: true }).waitFor()
     await click('Open as draft')
     await page
       .getByText('This report was already saved. Your draft is still here.', { exact: true })

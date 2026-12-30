@@ -11,7 +11,7 @@ import { correction, fresh, offlineOutput } from './helpers/weekly-report.mjs'
 
 const run = promisify(execFile)
 test(
-  'two native WebKit windows competing for one review produce one weekly report that survives restart',
+  'native WebKit windows schedule one report and review the original separately from its saved draft',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const { root, requests } = await isolated(t, () =>
@@ -106,19 +106,36 @@ test(
     assert.ok(job.runs[0].at >= winner.dueAt)
     assert.equal(job.runs[0].output, offlineOutput)
     assert.doesNotMatch(JSON.stringify(before), /EXCLUDED/)
-    await relay.stop()
-    assert.equal(await relay.start(), origin)
+    assert.equal(job.runs[0].review, undefined)
+    const saved = await post('routines', { action: 'inspect' })
+    assert.equal(saved.entries.length, 3)
+    assert.equal(saved.entries[0].runId, job.runs[0].id)
+    assert.equal(saved.entries[0].output, offlineOutput + ' Reviewed on Mac.')
+
+    const expected = structuredClone(before)
+    async function unchangedExceptReview() {
+      assert.deepEqual(await post('automations', { action: 'inspect' }), expected)
+      assert.deepEqual(await post('routines', { action: 'inspect' }), saved)
+      assert.equal(requests.length, 1)
+    }
+    for (const [phase, decision, version] of [
+      ['decline', 'declined', 1],
+      ['undo', 'pending', 2],
+      ['accept', 'accepted', 3],
+    ]) {
+      await check(phase)
+      expected.jobs[0].runs[0].review = { decision, version }
+      await unchangedExceptReview()
+      if (decision !== 'pending') {
+        await relay.stop()
+        assert.equal(await relay.start(), origin)
+      }
+    }
     await check('read')
-    assert.equal(requests.length, 1)
+    await unchangedExceptReview()
     const body = JSON.parse(requests[0].input.findLast((row) => row.role === 'user').content[0].text)
     assert.deepEqual(body.inputs, fresh)
     assert.ok(body.routine.instructions.endsWith(correction))
     assert.doesNotMatch(JSON.stringify(requests), /EXCLUDED/)
-    const { jobs } = await post('automations', { action: 'inspect' })
-    assert.deepEqual(jobs, before.jobs)
-    const { entries } = await post('routines', { action: 'inspect' })
-    assert.equal(entries.length, 3)
-    assert.equal(entries[0].runId, job.runs[0].id)
-    assert.equal(entries[0].output, offlineOutput + ' Reviewed on Mac.')
   },
 )

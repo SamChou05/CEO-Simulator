@@ -9,6 +9,7 @@ const week = 7 * 24 * 60 * 60 * 1000
 const grace = 60 * 60 * 1000
 const dateLimit = 8.64e15 - 2 * week
 const commands = {
+  'review-report': ['action', 'id', 'runId', 'expected', 'decision'],
   once: ['action', 'id', 'revision', 'plan', 'dueAt'],
   schedule: ['action', 'id', 'revision', 'plan', 'dueAt'],
   pause: ['action', 'id', 'generation'],
@@ -145,6 +146,11 @@ function initialize(db) {
       error TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS desk_routine_runs_job ON desk_routine_runs(job);
+    CREATE TABLE IF NOT EXISTS desk_routine_report_reviews (
+      run TEXT PRIMARY KEY NOT NULL REFERENCES desk_routine_runs(id) ON DELETE CASCADE,
+      decision TEXT NOT NULL CHECK(decision IN ('accepted','declined','pending')),
+      version INTEGER NOT NULL CHECK(version > 0)
+    ) WITHOUT ROWID;
   `)
   const columns = db.prepare('PRAGMA table_info(desk_routine_jobs)').all()
   if (!columns.some(({ name }) => name === 'generation'))
@@ -162,7 +168,7 @@ export function routineJobs(db, askRoutine, connected) {
   const existing = schedulers.get(db)
   if (existing) return existing
   routineSpaces(db)
-  initialize(db)
+  transaction(db, () => initialize(db))
   const active = new Map()
   const completions = new Map()
   let stopped = false
@@ -174,7 +180,9 @@ export function routineJobs(db, askRoutine, connected) {
     FROM desk_routines r WHERE r.space=?
   `)
   const runsForJob = db.prepare(`
-    SELECT id, at, status, title, output, error FROM desk_routine_runs WHERE job=? ORDER BY rowid DESC
+    SELECT r.id, r.at, r.status, r.title, r.output, r.error, v.decision, v.version
+    FROM desk_routine_runs r LEFT JOIN desk_routine_report_reviews v ON v.run=r.id
+    WHERE r.job=? ORDER BY r.rowid DESC
   `)
   const save = db.prepare(`
     UPDATE desk_routine_jobs SET status=?, due_at=?, plan=?, retry_now=?, active_run=?, owner=?,
@@ -257,7 +265,11 @@ export function routineJobs(db, askRoutine, connected) {
       plan: JSON.parse(row.plan),
       dueAt: row.due_at,
       status: row.status,
-      runs: runsForJob.all(row.id).map((run) => ({ ...run })),
+      runs: runsForJob
+        .all(row.id)
+        .map(({ decision, version, ...run }) =>
+          version === null ? run : { ...run, review: { decision, version } },
+        ),
     }))
   }
 
@@ -339,21 +351,70 @@ export function routineJobs(db, askRoutine, connected) {
     })
   }
 
+  function reviewReport(space, { id, runId, expected, decision }) {
+    if (
+      typeof runId !== 'string' ||
+      !uuid.test(runId) ||
+      !Number.isSafeInteger(expected) ||
+      expected < 0 ||
+      !Number.isSafeInteger(expected + 1) ||
+      !['accepted', 'declined', 'pending'].includes(decision)
+    )
+      fail('Check the report, review version and decision.')
+
+    transaction(db, () => {
+      const current = db
+        .prepare(
+          `
+        SELECT COALESCE(v.decision, 'pending') AS decision, COALESCE(v.version, 0) AS version
+        FROM desk_routine_runs r JOIN desk_routine_jobs j ON j.id=r.job
+        LEFT JOIN desk_routine_report_reviews v ON v.run=r.id
+        WHERE j.space=? AND j.id=? AND r.id=? AND r.status='complete'
+      `,
+        )
+        .get(space, id, runId)
+      if (!current) fail('This completed report is unavailable in this workspace.', 409)
+      // Only the most recent decision can be replayed. Undo keeps a new
+      // version so an older window cannot decide again against stale state.
+      if (current.version === expected + 1 && current.decision === decision) return
+      if (current.version !== expected)
+        fail(
+          current.decision === 'pending'
+            ? 'The review changed. Check the report again before deciding.'
+            : 'This report was already ' + current.decision + '. Undo the decision to change it.',
+          409,
+        )
+      if (current.decision === 'pending' && decision === 'pending') fail('There is no decision to undo.', 409)
+      if (current.decision !== 'pending' && decision !== 'pending')
+        fail('Undo the current decision before reviewing again.', 409)
+      db.prepare(
+        `
+        INSERT INTO desk_routine_report_reviews(run, decision, version) VALUES (?, ?, ?)
+        ON CONFLICT(run) DO UPDATE SET decision=excluded.decision, version=excluded.version
+      `,
+      ).run(runId, decision, expected + 1)
+    })
+  }
+
   function act(space, body) {
     requireSpace(space)
     const action = body?.action
     const creating = action === 'once' || action === 'schedule'
     const reviewed = creating && Object.hasOwn(body, 'reviewId')
     if (
+      typeof action !== 'string' ||
       !Object.hasOwn(commands, action) ||
       !exact(body, reviewed ? [...commands[action], 'reviewId'] : commands[action]) ||
       (reviewed && (typeof body.reviewId !== 'string' || !uuid.test(body.reviewId))) ||
       typeof body.id !== 'string' ||
       !uuid.test(body.id) ||
-      (!creating && (!Number.isSafeInteger(body.generation) || body.generation < 1))
+      (!creating &&
+        action !== 'review-report' &&
+        (!Number.isSafeInteger(body.generation) || body.generation < 1))
     )
       fail('Check the automation action and ID.')
     if (stopped) fail('Relay is shutting down. Reopen it to manage automations.', 409)
+    if (action === 'review-report') return reviewReport(space, body)
     const row = rowForId.get(body.id)
     if (row && row.space !== space) fail('This automation is unavailable in this workspace.', 409)
     if (creating) return create(space, body, row)
