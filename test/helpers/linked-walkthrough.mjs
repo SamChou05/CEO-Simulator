@@ -148,9 +148,33 @@ export async function walkthrough({ live = false } = {}) {
     assert.doesNotMatch(JSON.stringify(preview), /EXCLUDED|Juniper.csv|Meeting.md/)
     await page.getByText('Preview data for Codex').click()
     await ask(reshaping)
+    const proposed = page
+      .locator('.linked-view-list')
+      .filter({ has: page.getByRole('heading', { name: 'Proposed views' }) })
+    await proposed.waitFor()
+    const viewNames = ['Launch calendar', 'Artwork board', 'Messages']
+    assert.deepEqual(
+      await proposed.locator('li strong').allTextContents(),
+      viewNames,
+      'Names and order before approval',
+    )
+    const layouts = await proposed.locator('li small').allTextContents()
+    const [layout, ...kinds] = layouts[0].split(' · ')
+    assert.equal(layout, 'Timeline')
+    assert.deepEqual(kinds.sort(), ['Plan', 'Task', 'Update'])
+    assert.deepEqual(layouts.slice(1), ['Board · Task', 'List · Update'])
+    assert.deepEqual(await proposed.locator('li').nth(1).locator('span').allTextContents(), [
+      'Date label · Due',
+    ])
+    assert.equal(await page.locator('.linked-record-proposal').count(), 0)
     await box('Replace current views').check()
     await click('Apply selected')
     await approved()
+    assert.deepEqual(
+      await page.locator('.lk-canvas nav button').allTextContents(),
+      viewNames,
+      'Saved views after approval',
+    )
     await page.locator('.lk-timeline').waitFor()
     await click('Artwork board')
     await open(1).click()
