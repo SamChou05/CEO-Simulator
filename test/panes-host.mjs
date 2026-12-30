@@ -115,6 +115,7 @@ test('desktop panes keep unsent work across workspaces, projects, tab moves, pop
   await click('Ask across panes')
   await page.getByText('Unfinished requests (1)').click()
   await click('Resume request')
+  await button(page, 'Resume request').waitFor({ state: 'hidden' })
   assert.equal(await page.getByRole('textbox', { name: 'Ask across panes' }).inputValue(), question)
   assert.equal(await page.getByLabel('All panes', { exact: true }).isChecked(), false)
   await click('Close pane review')

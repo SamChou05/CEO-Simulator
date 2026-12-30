@@ -213,6 +213,7 @@ export async function paneWalkthrough({ offlineHome, live = false } = {}) {
       await click('Ask across panes')
       await review.getByText('Unfinished requests (1)').click()
       await button(review, 'Resume request').click()
+      await button(review, 'Resume request').waitFor({ state: 'hidden' })
       assert.equal(await review.getByRole('textbox').inputValue(), question)
       assert.ok(await button(review, 'Ask Relay').isDisabled())
     }

@@ -131,6 +131,17 @@ export default function Shell({
   // A second window can switch the workspace's active project. Keep an open
   // request attached to its original project until the author closes it.
   const [review, setReview] = useState<{ project: string; suspended: boolean }>()
+  // Select the passage after the modal closes but before the user can
+  // edit it. A later animation frame could steal focus or reopen a review.
+  const citation = useRef<{ tab: string; passage: Passage }>(undefined)
+  useLayoutEffect(() => {
+    const source = citation.current
+    citation.current = undefined
+    if (review?.suspended && source && !showQuote(source.tab, source.passage)) {
+      setReview({ ...review, suspended: false })
+      void session.refresh()
+    }
+  }, [review, session.refresh])
   const [recovery, showRecovery] = useState(false)
   const [error, fail] = useState('')
   const [waitingForSave, waitForSave] = useState(false)
@@ -438,14 +449,8 @@ export default function Shell({
               close={() => setReview(undefined)}
               checkSources={checkSources}
               reveal={(tab, passage) => {
-                const paused = { ...review, suspended: true }
-                setReview(paused)
-                requestAnimationFrame(() => {
-                  if (!showQuote(tab, passage)) {
-                    setReview((open) => (open === paused ? review : open))
-                    void session.refresh()
-                  }
-                })
+                citation.current = { tab, passage }
+                setReview({ ...review, suspended: true })
               }}
               approve={(commands, edits) => commit({ commands, edits })}
             />

@@ -119,6 +119,7 @@ async function fixture(t, { hold = false } = {}) {
     const reopened = review(next)
     await reopened.getByText('Unfinished requests (1)').click()
     await button(reopened, 'Resume request').click()
+    await button(reopened, 'Resume request').waitFor({ state: 'hidden' })
     assert.equal(await reopened.getByRole('textbox').inputValue(), question)
     assert.equal(await reopened.locator('input:checked').count(), 0)
     assert.ok(await button(reopened, 'Ask Relay').isDisabled())

@@ -123,6 +123,7 @@ test('undoing an older edit preserves the paused review and its request without 
   await click('Ask across panes')
   await review.getByText('Unfinished requests (1)').click()
   await button(review, 'Resume request').click()
+  await button(review, 'Resume request').waitFor({ state: 'hidden' })
   assert.equal(await review.getByRole('textbox').inputValue(), followup)
   assert.equal(await review.locator('input:checked').count(), 0)
   assert.ok(await button(review, 'Ask Relay').isDisabled())
@@ -153,4 +154,29 @@ test('a paused review survives an excluded edit but rejects changes to either se
     assert.equal(await doc(n).inputValue(), 'New manual version ' + n)
   }
   assert.equal(requests.length, 3)
+})
+
+test('a citation is selected before the paused document becomes editable', async (t) => {
+  const { page, ask, pause, doc, saved, expectStale } = await scopedReview(t)
+  await ask('Change the target using the source')
+  // Observe the first point an editor can accept input after leaving the modal.
+  await page.evaluate(() => {
+    const dialog = document.querySelector('.pane-review')
+    const observer = new MutationObserver(() => {
+      if (dialog.open) return
+      observer.disconnect()
+      const focus = document.activeElement
+      window.selectedAtDismissal =
+        focus instanceof HTMLTextAreaElement
+          ? focus.value.slice(focus.selectionStart, focus.selectionEnd)
+          : ''
+    })
+    observer.observe(dialog, { attributes: true, attributeFilter: ['open'] })
+  })
+  await pause()
+  assert.equal(await page.evaluate(() => window.selectedAtDismissal), 'Source')
+  await doc(3).fill('Immediate correction')
+  await saved()
+  await expectStale()
+  assert.equal(await doc(3).inputValue(), 'Immediate correction')
 })

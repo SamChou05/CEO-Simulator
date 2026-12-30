@@ -278,7 +278,11 @@ function Review({
   const question = useRef<HTMLTextAreaElement>(null)
   const job = useRef<AbortController | null>(null)
   const committing = useRef(false)
-  const { prompt, write, copies, discard, failure, sent } = useRequestDraft(space, project.id, blocked)
+  const { prompt, write, copies, recover, notice, failure, sent } = useRequestDraft(
+    space,
+    project.id,
+    blocked,
+  )
   const [confirmDiscard, confirm] = useState(false)
   const [selected, select] = useState(new Set<string>())
   const [needsSelection, remind] = useState(false)
@@ -527,13 +531,7 @@ function Review({
           >
             Keep editing
           </button>
-          <button
-            className="btn"
-            onClick={() => {
-              write('')
-              close()
-            }}
-          >
+          <button className="btn" onClick={close}>
             Discard and close
           </button>
         </div>
@@ -543,28 +541,34 @@ function Review({
           {!!copies.length && (
             <details className="pr-requests">
               <summary>Unfinished requests ({copies.length})</summary>
+              {!navigator.locks && <p>Other windows can still be editing. Resuming keeps a separate copy.</p>}
               {copies.map((copy) => (
                 <div key={copy.key}>
                   <p>{copy.text}</p>
                   <button
                     className="btn"
                     disabled={!!prompt}
-                    onClick={() => {
-                      if (write(copy.text)) {
-                        discard(copy)
+                    onClick={() =>
+                      void recover(copy, () => {
+                        choose(new Set())
+                        accept(new Set())
+                        fail('')
                         question.current?.focus()
-                      }
-                    }}
+                      })
+                    }
                   >
                     Resume request
                   </button>
-                  <button className="btn" onClick={() => discard(copy)}>
-                    Discard request
-                  </button>
+                  {navigator.locks && (
+                    <button className="btn" onClick={() => void recover(copy)}>
+                      Discard request
+                    </button>
+                  )}
                 </div>
               ))}
             </details>
           )}
+          {notice && <div role="alert">{notice}</div>}
           {failure && (
             <div role="alert">
               Storage is unavailable. Keep this window open until the request is saved.{' '}

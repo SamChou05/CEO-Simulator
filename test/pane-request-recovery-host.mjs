@@ -93,6 +93,7 @@ test('unfinished pane requests survive storage failure and another window switch
   await click('Ask across panes')
   await page.getByText('Unfinished requests (1)').click()
   await click('Resume request')
+  await button(dialog, 'Resume request').waitFor({ state: 'hidden' })
   assert.equal(await question.inputValue(), safe)
   await question.fill('')
   assert.deepEqual(await backups(), [])
@@ -104,4 +105,148 @@ test('unfinished pane requests survive storage failure and another window switch
   assert.equal(await canQuit(), true)
   assert.deepEqual(await backups(), [])
   assert.deepEqual(calls, [])
+})
+
+async function requestWindows(t) {
+  const relay = relayServer('pane-request-owners', { built: true })
+  const browser = await chromium.launch()
+  const context = await browser.newContext({ viewport: { width: 840, height: 560 } })
+  const sent = []
+  context.setDefaultTimeout(7000)
+  context.on('request', (r) => {
+    if (r.url().includes('assist')) sent.push(r.url())
+  })
+  t.after(async () => {
+    await relay.cleanup(browser)
+    assert.deepEqual(sent, [])
+  })
+  const url = await relay.start()
+  async function open(first = false) {
+    const page = await context.newPage()
+    await page.goto(url + '/#personal')
+    if (first) await button(page, 'Open panes').click()
+    const ask = () => button(page, 'Ask across panes').click()
+    await ask()
+    const box = page.getByRole('dialog', { name: 'Ask across panes' })
+    const input = box.getByRole('textbox', { name: 'Ask across panes' })
+    await input.waitFor()
+    const close = () => button(box, 'Close pane review').click()
+    return { page, box, input, ask, close }
+  }
+  return open
+}
+
+const firstText = 'Summarize the shipping plan for Willow.'
+const secondText = 'List decisions still needed for Bay.'
+test('a different window cannot remove a live pane request, including after resuming it', async (t) => {
+  const open = await requestWindows(t)
+  const a = await open(true)
+  await a.input.fill(firstText)
+  const b = await open()
+  await b.input.fill(secondText)
+  await b.close()
+  await b.ask()
+  await b.box.getByText(/Unfinished requests/).click()
+  await b.box.getByText(secondText, { exact: true }).waitFor()
+  assert.equal(await b.box.getByText(firstText, { exact: true }).count(), 0)
+  await a.close()
+  await b.close()
+  await b.ask()
+  await b.box.getByText('Unfinished requests (2)').click()
+  await button(b.box.getByText(firstText, { exact: true }).locator('..'), 'Resume request').click()
+  await b.page.waitForFunction(
+    (text) => document.querySelector('.pane-review textarea')?.value === text,
+    firstText,
+  )
+  await a.ask()
+  await a.box.getByText(/Unfinished requests/).click()
+  await a.box.getByText(secondText, { exact: true }).waitFor()
+  assert.equal(await a.box.getByText(firstText, { exact: true }).count(), 0)
+  await button(a.box, 'Discard request').click()
+  await a.box.getByText(/Unfinished requests/).waitFor({ state: 'hidden' })
+  await b.page.reload()
+  await b.ask()
+  await b.box.getByText('Unfinished requests (1)').click()
+  await b.box.getByText(firstText, { exact: true }).waitFor()
+})
+
+test('resuming a request clears any pane selection prepared for another prompt', async (t) => {
+  const open = await requestWindows(t)
+  const a = await open(true)
+  await a.input.fill(firstText)
+  await a.close()
+  await a.ask()
+  const all = a.box.getByRole('checkbox', { name: 'All panes' })
+  await all.check()
+  await a.box.getByText('Unfinished requests (1)').click()
+  await button(a.box, 'Resume request').click()
+  await a.page.waitForFunction(
+    (text) => document.querySelector('.pane-review textarea')?.value === text,
+    firstText,
+  )
+  assert.equal(await all.isChecked(), false)
+  assert.ok(await button(a.box, 'Ask Relay').isDisabled())
+  assert.ok(await a.input.evaluate((el) => el === document.activeElement))
+})
+
+test('a stale resume action cannot revive a request discarded elsewhere even without a notification', async (t) => {
+  const open = await requestWindows(t)
+  const a = await open(true)
+  await a.input.fill(firstText)
+  await a.close()
+  await a.ask()
+  await a.box.getByText('Unfinished requests (1)').click()
+  // A delayed storage event must not make the stale DOM an authority.
+  await a.page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('relay:pane-request:'))
+    localStorage.removeItem(key)
+  })
+  await button(a.box, 'Resume request').click()
+  assert.equal(await a.input.inputValue(), '')
+  await a.box.getByText(/changed or is open in another window/).waitFor()
+  assert.equal(
+    await a.page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('relay:pane-request:'))),
+    false,
+  )
+})
+
+test('competing windows can resume a saved request only once', async (t) => {
+  const open = await requestWindows(t)
+  const a = await open(true)
+  await a.input.fill(firstText)
+  await a.close()
+  const b = await open()
+  await a.ask()
+  const pages = [a, b]
+  for (const { box } of pages) await box.getByText('Unfinished requests (1)').click()
+  // Keep both lists on the same snapshot while two users click Resume.
+  await Promise.all(pages.map(({ box }) => button(box, 'Resume request').evaluate((el) => el.click())))
+  await Promise.all(pages.map(({ box }) => box.getByText(/Unfinished requests/).waitFor({ state: 'hidden' })))
+  assert.deepEqual((await Promise.all(pages.map(({ input }) => input.inputValue()))).sort(), ['', firstText])
+  const copies = await a.page.evaluate(() =>
+    Object.keys(localStorage).filter((k) => k.startsWith('relay:pane-request:')),
+  )
+  assert.equal(copies.length, 1)
+})
+
+test('discarding an unsaved revision preserves the prior pane request on disk', async (t) => {
+  const open = await requestWindows(t)
+  const a = await open(true)
+  await a.input.fill(firstText)
+  await a.page.evaluate(() => {
+    const original = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, text) {
+      if (key.startsWith('relay:pane-request:')) throw new DOMException('Full', 'QuotaExceededError')
+      return original.call(this, key, text)
+    }
+  })
+  await a.input.fill(secondText)
+  await a.box.getByText(/Storage is unavailable/).waitFor()
+  await a.close()
+  await button(a.box, 'Discard and close').click()
+  await a.page.reload()
+  await a.ask()
+  await a.box.getByText('Unfinished requests (1)').click()
+  await a.box.getByText(firstText, { exact: true }).waitFor()
+  assert.equal(await a.box.getByText(secondText, { exact: true }).count(), 0)
 })
