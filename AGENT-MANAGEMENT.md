@@ -4,6 +4,8 @@ Build [workspaces for everyone](ROADMAP.md#next-release-priorities). Verify the 
 
 ## Personal workspaces
 
+- [x] **Start with a chat on Today.** [Scripted Codex tests](test/relay-chat.test.mjs) cover read-only answers and proposals. [Browser storage](test/relay-chat-store.test.mjs) and [offline Chromium](test/relay-chat-host.mjs) verify separate conversations, context, interrupted drafts and concurrent edits. [Two live Default Codex turns](scripts/live-relay-chat.mjs) turned synthetic museum notes into a draft and a reviewed routine. The [offscreen WebKit check](test/macos-workflow.swift) opens Coding from Today.
+
 - [x] **Review a reusable setup.** [Scripted provider tests](test/routine-assistant.test.mjs) cover selected-account routing, validation and cancellation. The [offline browser trial](test/routines-host.mjs) retains the request after an unavailable connection and creates an edited starter with no repository.
 - [x] **Keep results by workspace.** [SQLite tests](test/routine-store.test.mjs) cover writes, removal, limits and retries. [Offline Chromium](test/routines-host.mjs) checks isolation, switching and restart.
 - [x] **Exercise planning and drafting with a real provider.** The [live trial](scripts/live-routines.mjs) used one Default Codex account and synthetic garden notes. Reviewed creation and draft acceptance stayed separate. The reopened bulletin contained the supplied event code.

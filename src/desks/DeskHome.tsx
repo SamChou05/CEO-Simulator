@@ -95,15 +95,7 @@ function Today({
     )
     .sort((a, b) => (a.item.date || '').localeCompare(b.item.date || ''))
   return (
-    <section className="desk-body">
-      <div className="desk-line desk-heading">
-        <h1>Today</h1>
-        <span className="desk-help">
-          {new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(
-            new Date(today + 'T12:00'),
-          )}
-        </span>
-      </div>
+    <section className="desk-body today-body">
       <div className="desk-agenda">
         {issues.map(({ project, issue }) => (
           <button
@@ -537,6 +529,7 @@ function SpaceHome({
   open: (t: Target) => void
 }) {
   const visible = space === active
+  const [chatSidebar, mountSidebar] = useState<HTMLDivElement | null>(null)
   const design = useWorkspaceDesign(space)
   const empty = space.startsWith('custom-') && !design.design && !design.frontend.active
   const [prompt, show] = useState<{ text: string } | undefined>(
@@ -583,7 +576,11 @@ function SpaceHome({
       <>
         <div className="desk-top">
           <SpaceIcon name={space} />
-          <span className="desk-title">{name}</span>
+          {space === 'today' ? (
+            <h1 className="desk-title">{name}</h1>
+          ) : (
+            <span className="desk-title">{name}</span>
+          )}
           <div className="desk-line desk-controls">
             {controls}
             <button
@@ -633,6 +630,7 @@ function SpaceHome({
                 refreshSnapshot={refreshSnapshot}
                 customSpaces={customSpaces}
               />
+              {space === 'today' && <div ref={mountSidebar} className="relay-sidebar" />}
               {!design.frontend.active && <DesignSlot location="sidebar" />}
             </aside>
           </>
@@ -671,6 +669,7 @@ function SpaceHome({
                 <Today
                   setup={
                     <RoutineSetup
+                      sidebar={chatSidebar}
                       startApp={startApp}
                       accounts={accounts}
                       customSpaces={customSpaces}

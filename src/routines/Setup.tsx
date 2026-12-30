@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
+  ArrowLeft,
+  PanelsTopLeft,
+  PenLine,
   BookOpen,
   BriefcaseBusiness,
   GitPullRequest,
@@ -10,6 +13,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
+import { RelayChat } from './RelayChat'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { deskRequest, useSession } from '../desks/data'
 import type { CustomId } from '../desks/types'
@@ -18,7 +22,7 @@ import type { Account } from '../types'
 import './setup.css'
 
 type Routine = { name: string; fields: string[]; instructions: string }
-type Setup = { prompt: string; appName?: string; routine?: Routine; space?: CustomId }
+type Setup = { proposal?: true; prompt: string; appName?: string; routine?: Routine; space?: CustomId }
 const starters = [
   {
     icon: BriefcaseBusiness,
@@ -81,11 +85,16 @@ function isSetup(raw: unknown) {
 
 export function RoutineSetup({
   startApp,
+  sidebar,
   accounts,
   select,
   refreshSnapshot,
   customSpaces,
-}: Navigation & { accounts?: Account[]; startApp: (id: CustomId, text: string) => void }) {
+}: Navigation & {
+  sidebar: HTMLElement | null
+  accounts?: Account[]
+  startApp: (id: CustomId, text: string) => void
+}) {
   const selection = useDesignAccount('today', accounts)
   const [setup, write, temporary] = useSession<Setup>('relay:routine-setup', { prompt: '' }, isSetup)
   const { prompt, routine, appName } = setup
@@ -95,12 +104,21 @@ export function RoutineSetup({
   const job = useRef<AbortController | null>(null)
   const first = useRef<HTMLInputElement>(null)
   const editing = !!routine
-  const [collapsed, collapse] = useState(
-    !app && !editing && !prompt && !!customSpaces?.some((s) => s.routine),
+  const [chat, showChat] = useSession<boolean>(
+    'relay:home-chat',
+    !app && !editing && !prompt,
+    (v) => typeof v === 'boolean',
   )
+  const [discarding, discard] = useState(false)
+  const pending = !!(routine || prompt || appName)
+  const saved = customSpaces?.filter((s) => s.routine) ?? []
+  function start(next: Setup) {
+    update(next)
+    showChat(false)
+  }
   useEffect(() => {
-    if (editing) first.current?.focus()
-  }, [editing])
+    if (!chat && editing) first.current?.focus()
+  }, [chat, editing])
   useEffect(() => () => job.current?.abort(), [])
   function update(next: Setup) {
     fail('')
@@ -124,6 +142,7 @@ export function RoutineSetup({
           throw Error('Could not confirm the workspace. Retry to check.')
         if (controller.signal.aborted) return
         write({ prompt: '' })
+        showChat(true)
         startApp(id, prompt)
         return
       }
@@ -147,6 +166,7 @@ export function RoutineSetup({
         throw Error('Could not confirm the workspace. Retry to check.')
       if (controller.signal.aborted) return
       write({ prompt: '' })
+      showChat(true)
       select(space)
     } catch (e) {
       if (!controller.signal.aborted) fail(e instanceof Error ? e.message : 'Please try again.')
@@ -161,42 +181,146 @@ export function RoutineSetup({
     routine && (!routine.name.trim() || !routine.instructions.trim() || routine.fields.some((f) => !f.trim()))
   const duplicate =
     routine && new Set(routine.fields.map((f) => f.trim().toLowerCase())).size < routine.fields.length
-  if (collapsed && customSpaces?.some((s) => s.routine))
-    return (
-      <section className="routine-library" aria-label="Saved routines">
-        <div className="desk-line desk-heading">
-          <h2>My routines</h2>
+  const templates = (
+    <>
+      <div className="routine-local">
+        <strong>Start without AI</strong>
+        <button
+          type="button"
+          className="link"
+          disabled={!!busy}
+          onClick={() =>
+            start({
+              prompt,
+              routine: {
+                name: '',
+                fields: ['Notes'],
+                instructions: prompt.length <= 2000 ? prompt : '',
+              },
+            })
+          }
+        >
+          Start from scratch
+        </button>
+      </div>
+      <div className="routine-starters">
+        {starters.map(({ icon: Icon, note, plan }) => (
           <button
-            className="btn"
             type="button"
-            onClick={() => {
-              update({ prompt: '', appName: '' })
-              collapse(false)
-            }}
+            key={plan.name}
+            disabled={!!busy}
+            onClick={() => start({ prompt, routine: plan })}
           >
-            New custom app
+            <Icon size={19} />
+            <strong>{plan.name}</strong>
+            <span>{note}</span>
           </button>
-          <button className="btn" type="button" onClick={() => collapse(false)}>
-            <Plus size={16} />
-            New routine
-          </button>
-        </div>
-        <div className="desk-agenda">
-          {customSpaces
-            ?.filter((s) => s.routine)
-            .map((s) => (
-              <button type="button" key={s.id} onClick={() => select(s.id)}>
-                <span>
-                  <strong>{s.name}</strong>
-                </span>
-                <ArrowRight size={16} />
+        ))}
+      </div>
+    </>
+  )
+  if (chat)
+    return (
+      <>
+        {pending && (
+          <div className="relay-pending">
+            <span>{appName || routine?.name || 'Unfinished setup'}</span>
+            <button className="btn" onClick={() => showChat(false)}>
+              Resume setup
+            </button>
+            {discarding ? (
+              <>
+                <button className="btn" onClick={() => discard(false)}>
+                  Cancel
+                </button>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    discard(false)
+                    update({ prompt: '' })
+                  }}
+                >
+                  Discard setup
+                </button>
+              </>
+            ) : (
+              <button className="link" onClick={() => discard(true)}>
+                Discard…
               </button>
-            ))}
-        </div>
-      </section>
+            )}
+          </div>
+        )}
+        <RelayChat
+          sidebar={sidebar}
+          selection={selection}
+          review={({ kind, fields, name, instructions }) => {
+            if (kind === 'coding') return select('coding')
+            if (pending) {
+              fail('Resume or discard the unfinished setup before opening another proposal.')
+              return
+            }
+            if (kind === 'routine')
+              start({ proposal: true, prompt: '', routine: { name, fields, instructions } })
+            if (kind === 'app') start({ proposal: true, prompt: instructions, appName: name })
+          }}
+          shortcuts={
+            <div className="relay-actions">
+              <button type="button" disabled={pending} onClick={() => start({ prompt: '' })}>
+                <PenLine size={15} />
+                {saved.length ? 'New routine' : 'Writing routine'}
+              </button>
+              <button type="button" disabled={pending} onClick={() => start({ prompt: '', appName: '' })}>
+                <PanelsTopLeft size={15} />
+                Custom app
+              </button>
+              <button type="button" onClick={() => select('coding')}>
+                <GitPullRequest size={15} />
+                Software project <ArrowUpRight size={12} />
+              </button>
+            </div>
+          }
+        >
+          {saved.length ? (
+            <section className="routine-library" aria-label="Saved routines">
+              <h3>My routines</h3>
+              <div className="desk-agenda">
+                {saved.map((s) => (
+                  <button type="button" key={s.id} onClick={() => select(s.id)}>
+                    <span>
+                      <strong>{s.name}</strong>
+                    </span>
+                    <ArrowRight size={16} />
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : (
+            !pending && templates
+          )}
+        </RelayChat>
+        {error && (
+          <div role="alert" className="desk-error">
+            {error}
+          </div>
+        )}
+      </>
     )
   return (
     <section className="routine-start" aria-label="Personal workspace setup">
+      <button
+        type="button"
+        className="relay-return"
+        disabled={!!busy}
+        onClick={() => {
+          fail('')
+          // Untouched proposals remain in the chat. Edited forms stay resumable.
+          if (setup.proposal && !setup.space) write({ prompt: '' })
+          showChat(true)
+        }}
+      >
+        <ArrowLeft size={15} />
+        Back to chat
+      </button>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -378,44 +502,7 @@ export function RoutineSetup({
                 {error}
               </div>
             )}
-            {!app && (
-              <>
-                <div className="routine-local">
-                  <strong>Start without AI</strong>
-                  <button
-                    type="button"
-                    className="link"
-                    disabled={!!busy}
-                    onClick={() =>
-                      update({
-                        prompt,
-                        routine: {
-                          name: '',
-                          fields: ['Notes'],
-                          instructions: prompt.length <= 2000 ? prompt : '',
-                        },
-                      })
-                    }
-                  >
-                    Start from scratch
-                  </button>
-                </div>
-                <div className="routine-starters">
-                  {starters.map(({ icon: Icon, note, plan }) => (
-                    <button
-                      type="button"
-                      key={plan.name}
-                      disabled={!!busy}
-                      onClick={() => update({ prompt, routine: plan })}
-                    >
-                      <Icon size={19} />
-                      <strong>{plan.name}</strong>
-                      <span>{note}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
+            {!app && templates}
           </>
         )}
         {error && routine && (

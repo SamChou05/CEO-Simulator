@@ -6,14 +6,16 @@ export function initialDestination(): Destination {
     if (window.location.hash === '#personal') return 'today'
     const saved = sessionStorage.getItem('relay:desk') ?? localStorage.getItem('relay:desk')
     if (saved?.startsWith('custom-')) return saved as Destination
+    if (saved === 'coding') return 'coding'
     if (saved === 'today' || saved === 'operations' || saved === 'content') return saved
+    if (window.location.hash === '#start') return 'today'
   } catch {}
   return 'coding'
 }
 
 export function rememberDesk(dest: Destination) {
   try {
-    if (window.location.hash === '#personal')
+    if (window.location.hash === '#personal' || window.location.hash === '#start')
       history.replaceState(history.state, '', location.pathname + location.search)
     sessionStorage.setItem('relay:desk', dest)
     localStorage.setItem('relay:desk', dest)

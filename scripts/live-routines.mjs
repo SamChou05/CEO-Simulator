@@ -37,6 +37,7 @@ try {
   }
   await page.goto(url)
   await click('Personal workspaces')
+  await click('Writing routine')
   await field('Describe your routine').fill(
     'I manage a community garden. Turn my notes into a short weekly bulletin for volunteers. Use exactly one input called Garden notes. Preserve the exact event code in the bulletin body.',
   )

@@ -1,0 +1,287 @@
+// Real browser, local API and SQLite. Only conversational answers are scripted.
+import { chromium } from 'playwright'
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { relayServer } from './helpers/relay-server.mjs'
+
+const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' })
+const click = (page, name) => button(page, name).click()
+const field = (page, name = 'Message Relay') => page.getByRole('textbox', { name, exact: true })
+const answer = (text, extra = {}) => ({
+  text,
+  kind: 'answer',
+  name: '',
+  instructions: '',
+  fields: [],
+  ...extra,
+})
+const respond = (route, result) => route.fulfill({ json: { result } })
+const done = (page) =>
+  page
+    .locator('.relay-meta')
+    .getByText(/Chats stay/)
+    .waitFor()
+const ask = async (page, prompt) => {
+  await field(page).fill(prompt)
+  await field(page).press('Enter')
+}
+
+async function fixture(t, handler) {
+  const relay = relayServer('chat', { built: true })
+  let browser
+  t.after(() => relay.cleanup(browser))
+  const url = await relay.start()
+  browser = await chromium.launch()
+  const ctx = await browser.newContext()
+  ctx.setDefaultTimeout(6800)
+  const calls = [],
+    errors = [],
+    designs = []
+  ctx.on('page', (p) => p.on('pageerror', (e) => errors.push(e.message)))
+  ctx.on('request', (r) => {
+    if (r.url().endsWith('/api/workspace-design')) designs.push(r.postDataJSON())
+  })
+  await ctx.route('**/api/desks/routine-assist', (route) => {
+    const body = route.request().postDataJSON()
+    calls.push(body)
+    return handler(route, body.prompt)
+  })
+  const page = await ctx.newPage()
+  await page.goto(url + '/#start')
+  await field(page).waitFor()
+  return { page, ctx, url, relay, calls, errors, designs }
+}
+
+test('Today answers directly, refines a proposal and creates only the reviewed routine', async (t) => {
+  const initial = answer('**Decision**: ship on Tuesday.')
+  const routine = answer('I can turn this into a weekly report.', {
+    kind: 'routine',
+    name: 'Weekly report',
+    fields: ['Progress', 'Blockers'],
+    instructions: 'Lead with the decision.',
+  })
+  const revised = { ...routine, name: 'Launch report', fields: ['Progress', 'Blockers', 'Owners'] }
+  const replies = [initial, routine, revised]
+  const { page, relay, calls, errors, designs } = await fixture(t, (route) => respond(route, replies.shift()))
+  await ask(page, 'Summarize my confidential notes')
+  await page.getByRole('strong').filter({ hasText: 'Decision' }).waitFor()
+  assert.equal(await button(page, 'Review routine').count(), 0)
+  await ask(page, 'Make it a weekly routine')
+  await click(page, 'Review routine')
+  assert.equal(await field(page, 'Workspace name').inputValue(), 'Weekly report')
+  await click(page, 'Back to chat')
+  await ask(page, 'Add owners and rename it')
+  await button(page, 'Review routine').nth(1).click()
+  assert.equal(await field(page, 'Field 3').inputValue(), 'Owners')
+  await field(page, 'Workspace name').fill('Tuesday review')
+  await click(page, 'Back to chat')
+  await page.reload()
+  await click(page, 'Resume setup')
+  assert.equal(await field(page, 'Workspace name').inputValue(), 'Tuesday review')
+  assert.equal((await relay.state()).customSpaces.length, 0)
+  await click(page, 'Create workspace')
+  await field(page, 'Owners').waitFor()
+  await field(page, 'Owners').fill('Private owner')
+  await click(page, 'Today')
+  await field(page).waitFor()
+  assert.equal(await button(page, 'Review routine').count(), 2)
+  assert.deepEqual(calls[2], {
+    mode: 'chat',
+    prompt: 'Add owners and rename it',
+    history: [
+      { prompt: 'Summarize my confidential notes', reply: initial },
+      { prompt: 'Make it a weekly routine', reply: routine },
+    ],
+  })
+  assert.equal(calls.length, 3)
+  assert.doesNotMatch(JSON.stringify(await relay.state()), /confidential notes|Private owner/)
+  assert.deepEqual(designs, [])
+  assert.deepEqual(errors, [])
+})
+
+test('parallel chats retain independent drafts and replies, review an app without sending or leaking the chat', async (t) => {
+  let finish
+  const held = new Promise((resolve) => {
+    finish = resolve
+  })
+  const { page, calls, errors, designs, relay } = await fixture(t, async (route, prompt) => {
+    if (prompt === 'First project') {
+      await held
+      return respond(route, answer('Ready for Monday.'))
+    }
+    return respond(
+      route,
+      answer('Here is a reading tracker.', {
+        kind: 'app',
+        name: 'Reading',
+        instructions: 'Build a searchable reading tracker.',
+      }),
+    )
+  })
+  await ask(page, 'First project')
+  await button(page, 'Stop response').waitFor()
+  await click(page, 'New chat')
+  await ask(page, 'Make a reading tracker')
+  await button(page, 'Review app').waitFor()
+  await field(page).fill('Unsent research')
+  finish()
+  await click(page, /^First project/)
+  await page.getByRole('log').getByText('Ready for Monday.').waitFor()
+  await field(page).fill('Unsent launch notes')
+  await done(page)
+  await page.reload()
+  assert.equal(await field(page).inputValue(), 'Unsent launch notes')
+  await click(page, /^Make a reading tracker/)
+  assert.equal(await field(page).inputValue(), 'Unsent research')
+  await click(page, 'Review app')
+  assert.equal(await field(page, 'App name').inputValue(), 'Reading')
+  assert.equal((await relay.state()).customSpaces.length, 0)
+  await click(page, 'Continue to designer')
+  assert.equal(
+    await field(page, 'Describe your workspace').inputValue(),
+    'Build a searchable reading tracker.',
+  )
+  assert.deepEqual(
+    calls.map((c) => c.history),
+    [[], []],
+  )
+  assert.deepEqual(designs, [])
+  assert.deepEqual(errors, [])
+})
+
+test('a second tab forks stale edits, deleting the fork keeps the original, and mobile fits', async (t) => {
+  const { page, ctx, url, calls, errors } = await fixture(t, (route) =>
+    respond(route, answer('Saved conversation')),
+  )
+  await ask(page, 'Source chat')
+  await page.getByRole('log').getByText('Saved conversation').waitFor()
+  await done(page)
+  const other = await ctx.newPage()
+  await other.goto(url + '/#personal')
+  await click(other, 'Source chat')
+  await other.getByRole('log').getByText('Saved conversation').waitFor()
+  await field(page).fill('First tab note')
+  await done(page)
+  await field(other).fill('Second tab note')
+  await other.getByText(/separate copy/).waitFor()
+  await done(other)
+  await other.reload()
+  assert.equal(await field(other).inputValue(), 'Second tab note')
+  await other.setViewportSize({ width: 390, height: 780 })
+  const list = other.getByRole('combobox', { name: 'Recent chats' })
+  assert.equal(await list.locator('option').count(), 3)
+  assert.ok(
+    await other
+      .locator('.desk-home:visible .desk-stage')
+      .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  )
+  await click(other, 'Delete chat')
+  await click(other, 'Confirm deletion')
+  await other.getByRole('heading', { name: 'What are you working on?' }).waitFor()
+  await other.reload()
+  await list.selectOption({ index: 1 })
+  assert.equal(await field(other).inputValue(), 'First tab note')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(errors, [])
+})
+
+test('failed and cancelled requests retain the prompt. Coding is explicit and the next launch respects it', async (t) => {
+  let finish
+  const held = new Promise((resolve) => {
+    finish = resolve
+  })
+  const { page, ctx, calls, url, errors } = await fixture(t, async (route, prompt) => {
+    if (prompt === 'Stop this') {
+      await held
+      return respond(route, answer('Stale answer'))
+    }
+    if (prompt === 'Retry prompt') return route.fulfill({ status: 503, json: { error: 'Offline' } })
+    return respond(route, answer('Choose a repository.', { kind: 'coding' }))
+  })
+  await ask(page, 'Retry prompt')
+  await page.getByText('Offline', { exact: true }).waitFor()
+  assert.equal(await field(page).inputValue(), 'Retry prompt')
+  const request = page.waitForRequest('**/api/desks/routine-assist')
+  await ask(page, 'Stop this')
+  await request
+  await click(page, 'Stop response')
+  finish()
+  await button(page, 'Send message').waitFor()
+  assert.equal(await field(page).inputValue(), 'Stop this')
+  await ask(page, 'Fix the tests in my repository')
+  await click(page, 'Open Coding')
+  await button(page, 'Switch workspace').waitFor()
+  const next = await ctx.newPage()
+  await next.goto(url + '/#start')
+  await button(next, 'Switch workspace').waitFor()
+  assert.deepEqual(
+    calls.map((c) => c.history),
+    [[], [], []],
+  )
+  assert.deepEqual(errors, [])
+})
+
+test('context preview matches the last six exchanges, and omits earlier notes and drafts', async (t) => {
+  const { page, calls, errors } = await fixture(t, (route, prompt) =>
+    respond(route, answer('Answer for ' + prompt)),
+  )
+  for (let i = 0; i < 7; i++) {
+    await ask(page, 'Question ' + i)
+    await page
+      .getByRole('log')
+      .getByText('Answer for Question ' + i, { exact: true })
+      .waitFor()
+  }
+  const context = page.locator('.relay-context')
+  await context.locator('summary').click()
+  await field(page).fill('Next question')
+  const preview = await context.locator('section').allTextContents()
+  assert.equal(preview.length, 6)
+  assert.doesNotMatch(preview.join(' '), /Question 0|Next question/)
+  await click(page, 'Send message')
+  await page.getByRole('log').getByText('Answer for Next question', { exact: true }).waitFor()
+  assert.deepEqual(
+    calls.at(-1).history.map(({ prompt, reply }) => 'You' + prompt + 'Relay' + reply.text),
+    preview,
+  )
+  assert.deepEqual(errors, [])
+})
+
+test('unavailable browser storage warns and keeps an unsent message through workspace changes', async (t) => {
+  const { page, calls, errors } = await fixture(t, (route) => route.abort())
+  await page.evaluate(() => {
+    const open = indexedDB.open.bind(indexedDB)
+    indexedDB.open = (name, ...args) => {
+      if (name === 'relay-chat') throw new Error('No storage')
+      return open(name, ...args)
+    }
+  })
+  await field(page).fill('This cannot be saved')
+  await page.getByText(/unsaved changes in this tab/).waitFor()
+  await click(page, 'Software project')
+  await click(page, 'Personal workspaces')
+  assert.equal(await field(page).inputValue(), 'This cannot be saved')
+  assert.deepEqual(calls, [])
+  assert.deepEqual(errors, [])
+})
+
+test('the mobile composer leaves the latest proposal action in view', async (t) => {
+  const { page } = await fixture(t, (route) =>
+    respond(
+      route,
+      answer('Each week you can review the schedule and the open decisions. '.repeat(12), {
+        kind: 'app',
+        name: 'Planning board',
+        instructions: 'Build a schedule with a decision log.',
+      }),
+    ),
+  )
+  await page.setViewportSize({ width: 390, height: 780 })
+  await ask(page, 'Build a planning board for our team')
+  await button(page, 'Review app').waitFor()
+  await page.waitForFunction(() => {
+    const action = document.querySelector('.relay-proposal button')?.getBoundingClientRect()
+    const compose = document.querySelector('.relay-compose')?.getBoundingClientRect()
+    return action && compose && action.top > 0 && action.bottom < compose.top
+  })
+})

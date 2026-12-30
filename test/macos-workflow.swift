@@ -15,7 +15,7 @@ struct WorkflowSmoke {
     guard args.count == 2, let origin = URL(string: args[1]), origin.host == "127.0.0.1",
       origin.scheme == "http"
     else { exit(1) }
-    browser.load(URLRequest(url: origin))
+    browser.load(URLRequest(url: URL(string: "#start", relativeTo: origin)!.absoluteURL))
     func check(_ js: String, _ label: String) async throws {
       for _ in 0..<120 {
         if let yes = try? await browser.evaluateJavaScript(js) as? Bool, yes {
@@ -39,6 +39,9 @@ struct WorkflowSmoke {
         })()
         """, label)
     }
+    try await check(
+      "!!document.querySelector('textarea[aria-label=\"Message Relay\"]')", "Today chat on first launch")
+    try await press(".relay-actions button", "Software project")
     try await press("button", "Map")
     try await press(".map-edit-bar button", "Workflow builder")
     try await press(".wb-starters > button", "Parallel research")

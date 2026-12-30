@@ -91,7 +91,8 @@ final class Relay: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     web = view
     window.contentView = view
     window.makeFirstResponder(view)
-    view.load(URLRequest(url: RelayOrigin.url))
+    // Start in Today on first use and honor the last selected workspace on return.
+    view.load(URLRequest(url: URL(string: "#start", relativeTo: RelayOrigin.url)!.absoluteURL))
   }
 
   func webView(

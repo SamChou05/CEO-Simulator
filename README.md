@@ -2,7 +2,7 @@
 
 Tell Relay what you want to do. Build a workspace for [client updates, research or release notes](#create-a-personal-workspace), [write and review software with coding agents](#work-in-a-repository), or [plan content and manage operations](#switch-workspaces). Ask Relay to change the workspace as your work evolves.
 
-[Start from one prompt](#work-in-a-repository) · [Verify a final revision](#verify-a-final-revision) · [Deliver a pull request](#deliver-a-pull-request) · [Pair a phone](#pair-a-phone) · [Try a simulated handoff](#try-the-demo) · [Connect agents](#connect-agents-on-the-map) · [Draw a workflow](#draw-a-workflow) · [Route future results](#route-future-results) · [Watch conversations](#follow-an-exchange) · [Customize the Map](#customize-the-map) · [Save a layout](#save-a-layout) · [Roadmap](ROADMAP.md)
+[Talk to Relay](#talk-to-relay) · [Work in a repository](#work-in-a-repository) · [Verify a final revision](#verify-a-final-revision) · [Deliver a pull request](#deliver-a-pull-request) · [Pair a phone](#pair-a-phone) · [Try a simulated handoff](#try-the-demo) · [Connect agents](#connect-agents-on-the-map) · [Draw a workflow](#draw-a-workflow) · [Route future results](#route-future-results) · [Watch conversations](#follow-an-exchange) · [Customize the Map](#customize-the-map) · [Save a layout](#save-a-layout) · [Roadmap](ROADMAP.md)
 
 ## Start
 
@@ -14,7 +14,7 @@ codex login status
 npm run dev
 ```
 
-Open [Personal workspaces](http://127.0.0.1:4321/#personal) or [resume Relay](http://127.0.0.1:4321). To serve the production build, run `npm run build` and then `npm start`. Both modes use the same database. Run one server at a time. Node 22 may warn about experimental SQLite.
+Open [Relay](http://127.0.0.1:4321/#start). First use opens Today. Later visits resume the last workspace. [Go straight to Today](http://127.0.0.1:4321/#personal) or use the [base address](http://127.0.0.1:4321) for a Coding start on a fresh browser profile. To serve the production build, run `npm run build` and then `npm start`. Both modes use the same database. Run one server at a time. Node 22 may warn about experimental SQLite.
 
 ### Open a macOS window
 
@@ -163,11 +163,21 @@ A paired phone can see project names and counts, inspect eligible reports and pa
 
 Open **Overview** to jump to the decision with the most waiting tasks. Expand **Active agents** to visit a thread, **Tested results** to open acceptance and delivery receipts, or **Reported tokens** for per-project totals. Unknown and partial readings stay visible. The latest remote state requires a GitHub refresh.
 
+## Talk to Relay
+
+Open **Today** and type what you need. For example, “Draft a short update for volunteers. Saturday’s tour moves to 2 pm. Meet at the side gate.” Ask for a revision or say “Turn this into a weekly routine.” Choose **Review routine** to edit the proposed setup before creating it. **Review app** opens an editable brief for a tool such as a tracker. **Open Coding** takes you to the project workspace. Chat itself cannot run tools, read files, schedule work or send messages for you.
+
+- Press Enter to send or Shift+Enter for a new line. Use **New chat** to start another task while a response is in progress. Choose a conversation under **Recent chats** to return. Stopping a response keeps the prompt.
+- **Review context** shows which prior messages and proposals will accompany your next message to the selected Codex account. This includes up to six recent exchanges from this chat. It excludes other chats, unfinished setup edits and workspace records. A message can contain up to 4,000 characters.
+- Relay keeps conversations and unsent messages in this browser profile. Anyone using the same profile can see them. Simultaneous edits in separate tabs produce separate copies. **Delete chat** removes a local conversation and its draft after confirmation. Created workspaces are separate. Clearing site data removes local chat history.
+
+For an optional live check after building, `node scripts/live-relay-chat.mjs --live` uses two Default Codex turns with synthetic museum notes and a disposable workspace.
+
 ## Create a personal workspace
 
-Open **Today** from the workspace switcher. If you have no projects, **Personal workspaces** in the Coding sidebar also takes you there. Once you have a routine, choose **New routine** on Today to make another.
+Open **Today** from the workspace switcher. If you have no projects, **Personal workspaces** in the Coding sidebar also takes you there. Choose **New chat** for a fresh start. Once you have a routine, choose **New routine** to make another.
 
-1. Choose **Client update**, **Meeting follow-up**, **Research brief**, **Release notes** or **Start from scratch**. Choose **Software project** to go directly to Coding. For a custom suggestion, describe the task and choose **Suggest a setup**. For example, “Every Monday I turn garden notes into a short volunteer bulletin. Keep event codes intact.”
+1. Choose **Client update**, **Meeting follow-up**, **Research brief**, **Release notes** or **Start from scratch**. Choose **Software project** to go directly to Coding. For a custom suggestion, choose **Writing routine**, describe the task and choose **Suggest a setup**. For example, “Every Monday I turn garden notes into a short volunteer bulletin. Keep event codes intact.”
 2. Edit the name, one to six fields and draft instructions. Choose **Create workspace**. Pick a different name to keep separate histories for two clients.
 3. Fill in the fields. Write a title and output yourself or choose **Draft with Codex**. Review the suggestion and choose **Use draft** to bring it into the editor. You can edit it before saving.
 4. **Save entry** adds a snapshot to history. Use **Copy output** for another app and **Clear for next** to start again. Reopen an entry to reuse it. Saving an edited result adds a new entry. At 100 entries, remove an old one to make room.
@@ -182,7 +192,7 @@ In a routine choose **Talk to Relay**. Try “Put progress first, rename it High
 
 Saved entries retain their original labels. Values removed from the current draft appear under **Retired inputs**. Open **Setup history**, review an earlier version and choose **Restore setup** to bring the original fields back. Restoring a setup adds a version and leaves entries alone. If another tab changed the setup, reload to see the latest version. Save important work as an entry before clearing browser storage.
 
-For a custom app, choose **Today → Custom app** or **New custom app**. You can also choose **Talk to Relay → Full workspace** inside a routine. Describe a dashboard or interactive tool, then choose **Build preview**. Ask for refinements, try the preview and choose **Use this app**. A dashboard can request permission to read up to 100 saved titles, dates and setup versions from this routine. That permission excludes inputs, drafts and output. **Use built-in view** returns to the routine.
+For a custom app, choose **Custom app** from a new chat on Today. You can also choose **Talk to Relay → Full workspace** inside a routine. Describe a dashboard or interactive tool, then choose **Build preview**. Ask for refinements, try the preview and choose **Use this app**. A dashboard can request permission to read up to 100 saved titles, dates and setup versions from this routine. That permission excludes inputs, drafts and output. **Use built-in view** returns to the routine.
 
 Installing a preview keeps it running with your edits intact. Discarding it returns to the current app. If you replace a running app, **Previous session** lets you copy work such as an unsaved list with external actions disabled. This live view ends when you leave the app, reload or install another design. For saved session copies, see [Recover unfinished work](#recover-unfinished-work). **Edit app → App history** can restore up to five previous designs in this browser. If a change affects how the app stores data, review the warning before installing it.
 

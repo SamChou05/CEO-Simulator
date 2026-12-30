@@ -211,6 +211,7 @@ test('Today opens Coding directly and preserves unfinished release notes on retu
   const page = await browser.newPage({ viewport: { width: 1200, height: 850 } })
   page.setDefaultTimeout(8000)
   await page.goto(url + '/#personal')
+  await click(page, 'Writing routine')
   await field(page, 'Describe your routine').fill('Summarize release v3.12')
   await click(page, 'Software project')
   await page.getByRole('button', { name: 'Switch workspace' }).waitFor()

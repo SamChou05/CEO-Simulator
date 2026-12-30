@@ -22,6 +22,7 @@ test('personal workspace from Today survives a restart without a repository or a
   const field = (name) => page.getByRole('textbox', { name, exact: true })
   await page.goto(url)
   await click('Personal workspaces')
+  await click('Writing routine')
   await field('Describe your routine').waitFor()
   await click('Coding')
   await page.goto('about:blank')
