@@ -34,11 +34,16 @@ async function scripted() {
     env.ANTHROPIC_BASE_URL
   )
     process.exit(2)
-  const mode = fs.readFileSync(dir + '/mode', 'utf8')
+  const mode = fs.existsSync(dir + '/mode') ? fs.readFileSync(dir + '/mode', 'utf8') : 'out'
   const user = dir.split('/').at(-1)
   const email = (mode === 'changed' ? 'changed' : user) + '@example.invalid'
   const log = (row) => console.log(JSON.stringify(row))
   if (args[0] === '--version') return console.log('2.1.326 (Claude Code)')
+  if (args.join(' ') === 'auth login --claudeai') return fs.writeFileSync(dir + '/mode', 'ok')
+  if (args.join(' ') === 'auth status' && mode === 'out') {
+    process.exitCode = 1
+    return log({ loggedIn: false, configDirectory: dir })
+  }
   if (args.join(' ') === 'auth status')
     return log({
       loggedIn: true,
@@ -152,7 +157,7 @@ function setup(t) {
   return { env, mode, read }
 }
 
-test('startup exposes only opted-in profiles and normal restart removes subscription choices', async (t) => {
+test('normal startup discovers signed-in profiles and respects an explicit profile filter', async (t) => {
   const host = relayServer('local-sdk', { built: existsSync('dist/index.html') })
   t.after(() => host.cleanup())
   const bin = join(host.home, 'claude')
@@ -175,7 +180,63 @@ test('startup exposes only opted-in profiles and normal restart removes subscrip
   await host.stop()
   delete host.env.RELAY_PERSONAL_CLAUDE
   await host.start()
+  await poll(async () => (await profiles()).length === 2, 'automatic profile discovery')
+  assert.notEqual(
+    (await profiles()).find((r) => r.account === 'Subscription · two').choices[0].key,
+    rows[0].choices[0].key,
+  )
+  await host.stop()
+  host.env.RELAY_PERSONAL_CLAUDE = ''
+  await host.start()
   assert.deepEqual(await profiles(), [])
+})
+
+test('login exposes helpers without restart and logout or identity changes expire choices', async (t) => {
+  const host = relayServer('sdk-login', { built: existsSync('dist/index.html') })
+  t.after(() => host.cleanup())
+  const bin = join(host.home, 'claude')
+  writeFileSync(bin, '#!' + process.execPath + '\n(' + scripted.toString() + ')()\n', { mode: 0o700 })
+  host.env.RELAY_CLAUDE_BIN = bin
+  const url = await host.start()
+  const profile = async (action, review) => {
+    const response = await fetch(url + '/api/claude-profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: url },
+      body: JSON.stringify({ action, name: 'personal', review }),
+    })
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const keys = async () =>
+    (await host.state()).subagentAccounts
+      .filter((a) => a.personal)
+      .flatMap((a) => a.choices.map((c) => c.key))
+  const dir = join(host.home, '.relay', 'claude-interactive', 'personal')
+  const mode = (value) => writeFileSync(join(dir, 'mode'), value)
+  const added = await profile('add')
+  assert.equal(added.status, 'signed-out')
+  assert.deepEqual(await keys(), [])
+  assert.ok(!existsSync(join(dir, 'launches')))
+  assert.equal((await profile('login', added.review)).helpers, true)
+  const approved = await keys()
+  assert.equal(approved.length, 2)
+  await profile('check')
+  assert.deepEqual(await keys(), approved)
+  mode('changed')
+  await profile('check')
+  const changed = await keys()
+  assert.equal(changed.length, 2)
+  assert.ok(changed.every((key) => !approved.includes(key)))
+  mode('out')
+  assert.equal((await profile('check')).status, 'signed-out')
+  assert.deepEqual(await keys(), [])
+  mode('free')
+  assert.equal((await profile('check')).helpers, false)
+  assert.deepEqual(await keys(), [])
+  mode('ok')
+  await profile('check')
+  assert.equal((await keys()).length, 2)
+  assert.ok(!existsSync(join(dir, 'calls')))
 })
 
 test('SDK discovers named logins, gates input on identity and model, and rejects tool access', async (t) => {

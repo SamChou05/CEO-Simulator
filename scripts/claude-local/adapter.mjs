@@ -1,8 +1,7 @@
 // Adapted from T3 Code's ClaudeProvider and ClaudeAdapter. See NOTICE.md.
 import { randomUUID } from 'node:crypto'
-import { query } from '@anthropic-ai/claude-agent-sdk'
 import { inEmptyDirectory } from '../../server/providers/antigravity/profiles.mjs'
-import { personalClaudeProfile } from '../../server/providers/claude/interactive.mjs'
+import { claudeProfiles, personalClaudeProfile } from '../../server/providers/claude/interactive.mjs'
 import { isClaudeModel, resultStream } from '../../server/providers/claude/stream.mjs'
 
 function modelsFrom(init) {
@@ -19,6 +18,8 @@ function modelsFrom(init) {
 // An empty input stream lets us inspect this process's identity and model list
 // before disclosing any task text. Each call owns one non-persistent session.
 async function session(local, cwd, controller, request) {
+  const { query } = await import('@anthropic-ai/claude-agent-sdk')
+  controller.signal.throwIfAborted()
   const sessionId = randomUUID()
   const input = Promise.withResolvers()
   async function* messages() {
@@ -94,31 +95,39 @@ async function session(local, cwd, controller, request) {
 
 export function personalClaude(names) {
   if (
-    !names.length ||
-    names.length > 16 ||
-    new Set(names).size !== names.length ||
-    names.some((name) => !/^[a-z][a-z0-9_-]{0,31}$/.test(name) || name.startsWith('sk-'))
+    names &&
+    (!names.length ||
+      names.length > 16 ||
+      new Set(names).size !== names.length ||
+      names.some((name) => !/^[a-z][a-z0-9_-]{0,31}$/.test(name) || name.startsWith('sk-')))
   )
     throw new Error('Provide distinct Claude profile labels, for example npm run start:claude -- personal.')
-  const rows = names.map((name) => ({
+  const create = (name) => ({
     name,
     id: 'local-claude:' + name,
     models: [],
     state: 'Checking',
-  }))
-  const active = new Set()
+  })
+  const rows = (names ?? []).map(create)
+  const active = new Map()
   let closed = false
 
   function invalidate(row) {
+    row.probe = undefined
     row.models = []
     row.state = 'Check profile, CLI and subscription'
     row.review = undefined
     row.generation = randomUUID()
   }
 
+  function revoke(row) {
+    invalidate(row)
+    for (const [controller, owner] of active) if (owner === row) controller.abort()
+  }
+
   async function execute(row, projects, request) {
     const controller = new AbortController()
-    active.add(controller)
+    active.set(controller, row)
     if (request) request.job.cancel = () => controller.abort()
     try {
       const local = await personalClaudeProfile(row.name)
@@ -135,23 +144,52 @@ export function personalClaude(names) {
     }
   }
 
+  // A late probe cannot restore approvals after sign-out or an account switch.
+  async function discover(row, projects, expectedReview) {
+    const probe = Symbol()
+    row.probe = probe
+    try {
+      const { result, review } = await execute(row, projects)
+      if (row.probe !== probe || closed) return false
+      if (expectedReview && expectedReview !== review) {
+        revoke(row)
+        return false
+      }
+      if (row.review !== review || JSON.stringify(row.models) !== JSON.stringify(result))
+        row.generation = randomUUID()
+      row.review = review
+      row.models = result
+      row.state = result.length ? 'Ready' : 'No models'
+      return !!result.length
+    } catch {
+      if (row.probe === probe) revoke(row)
+      return false
+    }
+  }
+
   return {
     rows,
+    async update(projects, name, status) {
+      if (closed || (names && !names.includes(name))) return
+      let row = rows.find((entry) => entry.name === name)
+      if (status.status !== 'signed-in' || !status.review || !status.plan || status.plan === 'free') {
+        if (row && status.status !== 'exists') revoke(row)
+        return false
+      }
+      if (!row) {
+        row = create(name)
+        rows.push(row)
+      } else if (row.review === status.review && row.state === 'Ready') return true
+      else revoke(row)
+      return discover(row, projects, status.review)
+    },
     async refresh(projects) {
-      await Promise.all(
-        rows.map(async (row) => {
-          try {
-            const { result, review } = await execute(row, projects)
-            if (row.review !== review || JSON.stringify(row.models) !== JSON.stringify(result))
-              row.generation = randomUUID()
-            row.review = review
-            row.models = result
-            row.state = result.length ? 'Ready' : 'No models'
-          } catch {
-            invalidate(row)
-          }
-        }),
-      )
+      if (!names) {
+        const list = await claudeProfiles({ action: 'list' })
+        for (const name of list.names ?? [])
+          if (!rows.some((row) => row.name === name)) rows.push(create(name))
+      }
+      await Promise.all(rows.map((row) => discover(row, projects)))
     },
     async answer(row, projects, request) {
       const generation = row.generation
@@ -164,7 +202,7 @@ export function personalClaude(names) {
     },
     close() {
       closed = true
-      for (const controller of active) controller.abort()
+      for (const controller of active.keys()) controller.abort()
     },
   }
 }

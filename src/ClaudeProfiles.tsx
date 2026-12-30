@@ -3,6 +3,7 @@ import './claude-profiles.css'
 
 type Profile = { name: string; review: string }
 type Result = {
+  helpers?: boolean
   shared?: boolean
   names?: string[]
   status?: string
@@ -92,7 +93,6 @@ export function ClaudeProfiles({ initial, checkout, onOpen }: Props) {
       <strong>Claude Code · Interactive</strong>
       <small>
         Use a separate profile for each subscription. You submit prompts and approve tools in Terminal.
-        Automatic text helpers use separate sessions and require approval in New task.
       </small>
       <div className="claude-choices">
         {names.length > 0 && (
@@ -182,6 +182,13 @@ export function ClaudeProfiles({ initial, checkout, onOpen }: Props) {
         )}
         {version && ' · CLI ' + version}
       </small>
+      {ready && result.helpers !== undefined && (
+        <small>
+          {result.helpers
+            ? 'Models available in New task → Subagent models. Choose which ones your lead can use automatically.'
+            : 'No text helpers available for this profile. Check the subscription and CLI, then choose Check again.'}
+        </small>
+      )}
       {status === 'missing' && (
         <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer">
           Claude Code installation guide

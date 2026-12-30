@@ -117,7 +117,7 @@ test(
     await wait(200)
     assert.ok(!existsSync(sent), 'no Enter from Relay')
     await page.keyboard.press('Enter')
-    await poll(() => existsSync(sent), 'approved input')
+    await poll(() => existsSync(sent) && readFileSync(sent, 'utf8').endsWith('\n'), 'complete approved input')
     assert.equal(readFileSync(sent, 'utf8'), brief + ' No edits.\n')
     assert.equal(requests.length, 1)
     const row = page.locator('.xterm-rows > div').filter({ hasText: 'FINDING42' }).first()

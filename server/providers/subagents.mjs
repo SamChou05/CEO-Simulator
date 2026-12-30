@@ -95,17 +95,19 @@ export class Subagents {
     ]
     const accounts = [
       ...profiles,
-      ...(this.personal?.rows ?? []).map(({ id, name, models, state, generation }) => ({
-        id,
-        name: 'Subscription · ' + name,
-        provider: 'claude',
-        models,
-        state,
-        generation,
-        online: true,
-        signedIn: state === 'Ready',
-        personal: true,
-      })),
+      ...(this.personal?.rows ?? [])
+        .filter((row) => row.state === 'Ready')
+        .map(({ id, name, models, state, generation }) => ({
+          id,
+          name: 'Subscription · ' + name,
+          provider: 'claude',
+          models,
+          state,
+          generation,
+          online: true,
+          signedIn: state === 'Ready',
+          personal: true,
+        })),
       ...this.google.map(({ profile, models, state }) => ({
         id: profile.accountId,
         name: profile.accountId,

@@ -60,7 +60,7 @@ Install the [standalone Claude Code CLI](https://code.claude.com/docs/en/setup) 
 2. From a local project, select the profile and choose **Open in Terminal**. Check the branch and folder, then choose **Start Claude Code**. Verify the intended account with `/status` before entering a prompt. The CLI has normal local tool access. Use a trusted checkout.
 3. In **Terminal → Claude Code**, start the second profile. Use the named tabs or click **Split** next to the other tab to work side by side. Both sessions can edit the same files. Select a separate checkout for independent changes.
 
-You enter prompts and review permissions directly in Claude Code. By default these profiles stay out of automatic assignments, the subagent picker and usage totals. Terminal sessions end when the host stops. Profile directories persist. See [profile storage and verification](server/providers/claude/INTEGRATION.md#interactive-subscriptions).
+You enter prompts and review permissions directly in Claude Code. With the [optional local SDK](#try-a-personal-claude-text-helper) installed, eligible profiles also appear in the subagent picker after sign-in. Interactive sessions stay separate from automatic tasks and usage totals. Terminal sessions end when the host stops. Profile directories persist. See [profile storage and verification](server/providers/claude/INTEGRATION.md#interactive-subscriptions).
 
 ### Return a Claude Code report to a waiting agent
 
@@ -75,12 +75,13 @@ The handoff expires when the original request ends. Closing the panel leaves the
 
 ### Try a personal Claude text helper
 
-The [local SDK experiment](server/providers/claude/INTEGRATION.md#personal-sdk-experiment) lets a lead such as Astra send text to Claude Code automatically after you approve the account and models for that task. It is off by default and has only been tested with simulated accounts.
+After you sign in, the [local SDK experiment](server/providers/claude/INTEGRATION.md#personal-sdk-experiment) lists models for eligible Claude Code subscriptions. A lead such as Astra can send text automatically only after you approve specific models for a task. This flow has been tested with simulated accounts.
 
-1. Use your own eligible Claude Code subscription and [set up a named profile](#use-multiple-claude-subscriptions). Leave credentials in Claude Code. Quit Relay before starting another host on the same database.
-2. In the checkout, run `npm ci --prefix scripts/claude-local --omit=optional --ignore-scripts` once and `npm run build`. Run `npm run start:claude -- personal` with your profile label. List additional labels separated by spaces. For a linked macOS build, launch `RELAY_PERSONAL_CLAUDE=personal .relay/Relay.app/Contents/MacOS/Relay` instead. Separate multiple labels in this variable with commas.
-3. In **Settings → Connection → Subagent models**, check **Subscription · personal** and refresh after signing in. On Astra’s **New task → Subagent models**, check the Claude models you allow. Leave the manual handoff unchecked. Try “Ask one approved Claude helper for the product of 37 and 19 and verify its answer.” Inspect the sent brief and reply on the task.
-4. Quit and launch normally to disable the experiment. Starting a new host invalidates old task approvals.
+1. For a fresh source checkout, install the optional SDK once with `npm ci --prefix scripts/claude-local --omit=optional --ignore-scripts` and run `npm run build`. Start Relay normally with `npm start` or open the linked macOS app. The standalone app does not include the SDK.
+2. In **Settings → Connection → Claude subscriptions**, [sign in to a named profile](#use-multiple-claude-subscriptions). Check **Subagent models** for **Subscription · personal** if you used the label `personal`. If you change accounts outside Relay, choose **Check again** to update the list. Signed-out and free profiles offer no models.
+3. In Astra’s **New task → Subagent models**, check the Claude models you allow. Leave the manual handoff unchecked. Try “Ask one approved Claude helper for the product of 37 and 19 and verify its answer.” Inspect the sent brief and reply on the task.
+
+To limit discovery to particular profiles, start with `npm run start:claude -- personal work` or set `RELAY_PERSONAL_CLAUDE=personal,work`. Set `RELAY_PERSONAL_CLAUDE=` to disable subscription helpers. Restarting the host invalidates old task approvals.
 
 ### Let a lead choose subagent models
 

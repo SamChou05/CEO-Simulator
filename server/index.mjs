@@ -4,6 +4,7 @@ import { componentApi, testComponentApi } from './component-api.mjs'
 import { componentAction, componentOrigin } from './component-actions.mjs'
 import { workspaceDesigner, InvalidDesignOutput } from './workspace-design.mjs'
 import { createServer } from 'node:http'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -20,14 +21,17 @@ import { mountTerminals } from './terminal/socket.mjs'
 import { startPhone } from './phone/index.mjs'
 
 const port = Number(process.env.PORT || 4321)
-// Source-only entry point for the account holder's own SDK automation.
-const personalNames = process.argv[2] === '--personal-claude'
-  ? process.argv.slice(3)
-  : process.env.RELAY_PERSONAL_CLAUDE?.split(',')
+// The account holder's optional SDK installation is local to the source checkout.
+const personalNames =
+  process.argv[2] === '--personal-claude' ? process.argv.slice(3) : process.env.RELAY_PERSONAL_CLAUDE?.split(',')
 delete process.env.RELAY_PERSONAL_CLAUDE
-const personal = personalNames
-  ? (await import('../scripts/claude-local/adapter.mjs')).personalClaude(personalNames)
-  : undefined
+const hasSDK = existsSync(
+  new URL('../scripts/claude-local/node_modules/@anthropic-ai/claude-agent-sdk/package.json', import.meta.url),
+)
+const personal =
+  hasSDK && personalNames?.[0] !== ''
+    ? (await import('../scripts/claude-local/adapter.mjs')).personalClaude(personalNames)
+    : undefined
 const phonePort = process.env.RELAY_PHONE_PORT
 const phoneTailscale = process.env.RELAY_PHONE_TAILSCALE
 delete process.env.RELAY_PHONE_PORT
@@ -108,7 +112,12 @@ async function api(req, res, path) {
     if (claude) {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
-      return json(res, 200, await claudeProfiles(body, controller.signal))
+      const result = await claudeProfiles(body, controller.signal)
+      if (personal && ['add', 'login', 'check'].includes(body?.action) && result.status !== 'invalid') {
+        result.helpers = await personal.update(workspace.projects, body.name, result)
+        events.publish()
+      }
+      return json(res, 200, result)
     }
     if (path === '/api/desks') {
       try {
