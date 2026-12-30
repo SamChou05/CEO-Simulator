@@ -3,7 +3,9 @@ type Span = { kind: Chunk['kind']; start: number; end: number }
 type Token = { index: number; segment: string }
 type Match = { left: number; right: number; length: number }
 
-const maxTextLength = 65_536
+// Cover both sides of the largest permitted pane edit. Search work is
+// still bounded by the edit-distance and comparison budgets below.
+const maxTextLength = 2 * 48_000
 const maxEditSteps = 256
 const maxComparisons = 500_000
 const words = new Intl.Segmenter(undefined, { granularity: 'word' })

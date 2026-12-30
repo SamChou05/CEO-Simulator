@@ -143,3 +143,12 @@ test('reconstructs varied short inputs across many ambiguous alignments', () => 
   const text = () => Array.from({ length: integer(35) }, () => tokens[integer(tokens.length)]).join('')
   for (let attempt = 0; attempt < 300; attempt++) check(text(), text())
 })
+
+test('one word in a maximum-size pane edit does not highlight the whole document', () => {
+  const head = 'Launch schedule for the café ☕️. '.repeat(1100)
+  const tail = '\n' + 'X'.repeat(48000 - head.length - 'Friday\n'.length)
+  const before = head + 'Friday' + tail
+  const after = head + 'Monday' + tail
+  assert.equal(before.length, 48000)
+  assert.deepEqual(check(before, after), [same(head), remove('Friday'), add('Monday'), same(tail)])
+})

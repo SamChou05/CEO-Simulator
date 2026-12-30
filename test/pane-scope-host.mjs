@@ -24,7 +24,7 @@ async function missNotifications(other) {
   })
 }
 
-async function fixture(t, { hold = false } = {}) {
+async function fixture(t, { hold = false, before = original, after = 'Friday launch confirmed.' } = {}) {
   const relay = relayServer('pane-scope', { built: true })
   const gate = Promise.withResolvers()
   const requests = []
@@ -51,8 +51,8 @@ async function fixture(t, { hold = false } = {}) {
         json: {
           result: {
             answer: 'The launch is on Friday.',
-            citations: [{ tab, revision, quote: text }],
-            edits: [{ tab, revision, before: text, after: 'Friday launch confirmed.' }],
+            citations: [{ tab, revision, quote: text.slice(0, 120) }],
+            edits: [{ tab, revision, before: text, after }],
             commands: [],
           },
         },
@@ -70,12 +70,12 @@ async function fixture(t, { hold = false } = {}) {
   for (const n of [1, 2]) {
     await button(pane(page, n), 'Open tab').click()
     await button(pane(page, n), 'Document').click()
-    await doc(page, n).fill(n === 1 ? 'EXCLUDED other client' : original)
+    await doc(page, n).fill(n === 1 ? 'EXCLUDED other client' : before)
     await saved(page)
   }
   const other = await context.newPage()
   await other.goto(url + '/#personal')
-  assert.equal(await doc(other, 2).inputValue(), original)
+  assert.equal(await doc(other, 2).inputValue(), before)
   const dialog = review(page)
   const source = dialog.getByRole('checkbox', { name: /Include Pane 2/ })
   const ask = button(dialog, 'Ask Relay')
@@ -89,7 +89,7 @@ async function fixture(t, { hold = false } = {}) {
   const selected = await preview()
   assert.deepEqual(
     selected.panes.map((s) => s.text),
-    [original],
+    [before],
   )
   assert.doesNotMatch(JSON.stringify(selected), /EXCLUDED|HIDDEN/)
 
@@ -283,4 +283,73 @@ test('repeated document citations highlight the chosen occurrence on either page
   await button(dialog, 'Previous matches').click()
   await follow(/Match 1 of 6/, text.indexOf('approved'))
   assert.equal(calls, 1)
+})
+
+test('long pane comparisons show the first change in both boxes without moving focus on redraw', async (t) => {
+  const prefix = 'Staffing and facilities confirmed.\n'.repeat(1100)
+  const suffix = '\nSecurity will close the other venues.'.repeat(25)
+  const before = prefix + 'Close Friday at four.' + suffix
+  const after = prefix + 'Close Monday at noon.' + suffix
+  const { page, dialog, ask, apply } = await fixture(t, { before, after })
+  await page.setViewportSize({ width: 840, height: 560 })
+  await ask.click()
+  const boxes = dialog.locator('.pr-comparison pre')
+  await boxes.first().waitFor()
+  assert.deepEqual(await boxes.allTextContents(), [before, after])
+  assert.deepEqual(await boxes.first().locator('del').allTextContents(), ['Friday', 'four'])
+  assert.deepEqual(await boxes.last().locator('ins').allTextContents(), ['Monday', 'noon'])
+  assert.equal(await dialog.locator('.pr-body').evaluate((el) => el.scrollTop), 0)
+  assert.ok(await apply.isDisabled())
+  for (const box of await boxes.all()) {
+    assert.ok(
+      await box.evaluate((el) => {
+        const bounds = el.getBoundingClientRect()
+        const change = el.querySelector('del, ins').getClientRects()[0]
+        return change.top >= bounds.top && change.bottom <= bounds.bottom && !el.matches(':focus')
+      }),
+    )
+  }
+
+  const checkbox = dialog.getByRole('checkbox', { name: /Update Pane 2/ })
+  await checkbox.focus()
+  const positions = () => boxes.evaluateAll((els) => els.map((el) => el.scrollTop))
+  const initial = await positions()
+  for (const label of ['Before', 'After']) {
+    await page.keyboard.press('Tab')
+    assert.equal(await page.locator(':focus').getAttribute('aria-label'), label)
+    await page.keyboard.press('Home')
+  }
+  await poll(async () => (await positions()).every((y) => y === 0), 'both boxes scroll independently')
+  assert.ok(initial.every((y) => y > 0))
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  assert.ok(await checkbox.evaluate((el) => el.matches(':focus')))
+  await page.keyboard.press('Space')
+  assert.ok(await apply.isEnabled())
+  assert.ok(await checkbox.evaluate((el) => el.matches(':focus')))
+  assert.deepEqual(await positions(), [0, 0])
+})
+
+test('a one-sided insertion aligns the other pane with the gap instead of a later replacement', async (t) => {
+  const prefix = 'Volunteer station open.\n'.repeat(140)
+  const suffix = 'Lunch break at noon.\n'.repeat(55)
+  const before = prefix + suffix + 'Close Friday.'
+  const after = prefix + 'Security briefing.\n' + suffix + 'Close Monday.'
+  const { dialog, ask } = await fixture(t, { before, after })
+  await ask.click()
+  const boxes = dialog.locator('.pr-comparison pre')
+  await boxes.first().waitFor()
+  const [left, right] = await boxes.evaluateAll((els) => els.map((el) => el.scrollTop))
+  assert.ok(left > 0 && Math.abs(left - right) < 25)
+  assert.ok(
+    await boxes
+      .last()
+      .locator('ins')
+      .first()
+      .evaluate((mark) => {
+        const bounds = mark.closest('pre').getBoundingClientRect()
+        const first = mark.getClientRects()[0]
+        return first.top >= bounds.top && first.bottom <= bounds.bottom
+      }),
+  )
 })
