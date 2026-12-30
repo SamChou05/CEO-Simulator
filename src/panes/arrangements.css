@@ -1,0 +1,82 @@
+.pane-arrangements {
+  width: min(480px, 92vw);
+  max-height: 84dvh;
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.pane-arrangements::backdrop {
+  background: #0f14204d;
+}
+
+.pane-arrangements :is(header, form, li) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pane-arrangements header {
+  justify-content: space-between;
+}
+
+.pane-arrangements h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.pane-arrangements p {
+  margin: 10px 0;
+  color: var(--secondary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pane-arrangements [role='alert'] {
+  color: var(--danger, #b44331);
+}
+
+.pane-arrangements form {
+  align-items: end;
+  margin: 16px 0;
+}
+
+.pane-arrangements label,
+.pane-arrangements li > span {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.pane-arrangements input {
+  min-width: 0;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+}
+
+.pane-arrangements ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pane-arrangements li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.pane-arrangements small {
+  color: var(--secondary);
+}

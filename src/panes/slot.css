@@ -1,0 +1,85 @@
+[data-workspace-slot] {
+  width: 100%;
+  height: 100%;
+}
+[data-workspace-host] {
+  display: contents;
+}
+/* Preserve the full-window design review banner's flex layout. */
+[data-workspace-host]:has(> .design-review.banner) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+[data-workspace-host][data-slotted] {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+[data-workspace-host][hidden] {
+  display: none;
+}
+[data-workspace-host][data-slotted] > :is(.app, .desk-home) {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+[data-workspace-host][data-overlay-nav] > .app {
+  position: relative;
+}
+[data-workspace-host][data-overlay-nav] > .app > .sidebar {
+  position: absolute;
+  inset-block: 0;
+  height: 100%;
+  width: min(240px, 100%);
+  z-index: 16;
+  overflow: auto;
+}
+[data-workspace-host][data-overlay-nav] > .app > .nav-shade {
+  position: absolute;
+  display: block;
+  z-index: 15;
+}
+[data-workspace-host][data-narrow] > .desk-home {
+  grid-template: minmax(0, auto) minmax(0, 1fr) / minmax(0, 1fr);
+}
+[data-workspace-host][data-narrow] .desk-side {
+  display: flex;
+  flex-wrap: nowrap;
+  padding: 4px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+[data-workspace-host][data-narrow] .desk-side :is(.brand, .relay-sidebar),
+[data-workspace-host][data-narrow] .desk-side .space-links > button:first-child::after {
+  display: none;
+}
+[data-workspace-host][data-narrow] .desk-side .space-links {
+  display: flex;
+  flex-wrap: nowrap;
+  flex: none;
+  align-items: center;
+  padding: 0;
+  border: 0;
+}
+[data-workspace-host][data-narrow] .desk-side .space-links > button {
+  flex-direction: row;
+  margin: 0;
+  padding: 4px 8px;
+}
+[data-workspace-host][data-narrow] .relay-mobile-history {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+[data-workspace-host][data-narrow] .relay-mobile-history select {
+  max-width: 55%;
+}
+[data-workspace-host][data-narrow] .relay-chat {
+  padding-top: 0;
+}
+[data-workspace-host][data-narrow] .desk-stage {
+  --gut: 14px;
+}

@@ -1,0 +1,333 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+
+const origin = 'https://relay.invalid/'
+const { outputFiles } = await build({
+  absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
+  stdin: {
+    contents: `export * from './src/panes/layout'; export * from './src/panes/contents'`,
+    resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+    sourcefile: 'pane-contents-tests.js',
+  },
+  bundle: true,
+  write: false,
+  format: 'iife',
+  globalName: 'paneStore',
+})
+const bundle = outputFiles[0].text
+const { paneStore } = await import(
+  'data:text/javascript,' + encodeURIComponent(`${bundle}\nexport { paneStore }`)
+)
+
+async function browserContext(t) {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!String(error).includes("Executable doesn't exist")) throw error
+    t.skip('Install Playwright Chromium for pane content storage checks')
+    return
+  }
+  t.after(() => browser.close())
+  const context = await browser.newContext({ offline: true })
+  await context.route(origin, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
+  return context
+}
+
+async function open(context) {
+  const page = await context.newPage()
+  await page.goto(origin)
+  await page.addScriptTag({ content: bundle })
+  return page
+}
+
+const call = (page, key, ...args) => page.evaluate(({ key, args }) => paneStore[key](...args), { key, args })
+const attempt = (page, key, ...args) =>
+  page.evaluate(
+    async ({ key, args }) => {
+      try {
+        return { ok: true, value: await paneStore[key](...args) }
+      } catch (error) {
+        return { ok: false, name: error.name, message: error.message }
+      }
+    },
+    { key, args },
+  )
+
+async function reject(page, key, ...args) {
+  const result = await attempt(page, key, ...args)
+  assert.equal(result.ok, false, `Expected ${key} to reject`)
+  return result
+}
+
+const space = 'today'
+const activeProject = (layout) => layout.projects.find(({ id }) => id === layout.current)
+const openTabs = (project) => paneStore.panes(project.root).flatMap(({ tabs }) => tabs)
+const byKind = (layout, kind) => openTabs(activeProject(layout)).find((tab) => tab.kind === kind)
+const content = ({ id }, extra = {}) => ({ tab: id, revision: 0, text: '', url: '', messages: [], ...extra })
+const edit = ({ tab, revision, text }, after) => ({ tab, revision, before: text, after })
+
+async function start(page, ...kinds) {
+  const root = await call(page, 'loadLayout', space)
+  const pane = activeProject(root).focus
+  const next = kinds.reduce(
+    (layout, kind) => paneStore.applyCommand(layout, { type: 'add', pane, kind }),
+    root,
+  )
+  return call(page, 'saveLayout', root, next)
+}
+
+async function saveCommand(page, layout, command) {
+  const next = paneStore.applyCommand(layout, command)
+  assert.notEqual(next, layout)
+  return call(page, 'saveLayout', layout, next)
+}
+
+test('content saves compare revisions across windows and stay separate from the layout', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const first = await open(context)
+  const second = await open(context)
+  const base = await start(first, 'document', 'chat')
+  const doc = byKind(base, 'document')
+  const chat = byKind(base, 'chat')
+  const workspace = byKind(base, 'workspace')
+  const original = content(doc, { text: 'Draft with exact spacing.\r\n\t' })
+  assert.deepEqual(await call(second, 'loadContents', space), {})
+  const saved = await call(first, 'saveContent', space, original)
+  assert.deepEqual(saved, { ...original, revision: 1 })
+  const chatSaved = await call(
+    first,
+    'saveContent',
+    space,
+    content(chat, {
+      messages: [
+        { role: 'user', text: 'Keep the dateline.' },
+        { role: 'assistant', text: 'Okay, keeping it.' },
+      ],
+    }),
+  )
+  assert.deepEqual(await call(second, 'loadContents', space), { [doc.id]: saved, [chat.id]: chatSaved })
+
+  await call(first, 'loadLayout', 'operations')
+  await reject(first, 'saveContent', 'operations', original)
+  await reject(first, 'saveContent', space, content({ id: randomUUID() }, { text: 'No tab here.' }))
+  await reject(first, 'saveContent', space, content(workspace, { text: 'Workspace tabs hold no content.' }))
+  await reject(first, 'saveContent', space, { ...saved, messages: chatSaved.messages })
+  assert.deepEqual(await call(first, 'loadContents', 'operations'), {})
+
+  const writes = await Promise.all([
+    attempt(first, 'saveContent', space, { ...saved, text: 'First window' }),
+    attempt(second, 'saveContent', space, { ...saved, text: 'Second window' }),
+  ])
+  assert.deepEqual(writes.map(({ ok }) => ok).sort(), [false, true])
+  const winner = writes.find(({ ok }) => ok).value
+  assert.equal(winner.revision, 2)
+  assert.deepEqual(await call(first, 'loadContents', space), { [doc.id]: winner, [chat.id]: chatSaved })
+  assert.deepEqual(await call(second, 'loadLayout', space), base)
+})
+
+test('reviews require exact source revisions and before text, including for an unsaved document', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const firstLayout = await start(page, 'document', 'chat')
+  const firstProject = activeProject(firstLayout)
+  const outsideProject = paneStore.applyCommand(firstLayout, { type: 'project', name: 'Another project' })
+  const outsideDocLayout = paneStore.applyCommand(outsideProject, {
+    type: 'add',
+    pane: activeProject(outsideProject).focus,
+    kind: 'document',
+  })
+  const outsideDoc = content(byKind(outsideDocLayout, 'document'))
+  const base = await call(
+    page,
+    'saveLayout',
+    firstLayout,
+    paneStore.applyCommand(outsideDocLayout, {
+      type: 'switch',
+      project: firstProject.id,
+    }),
+  )
+  const doc = content(byKind(base, 'document'))
+  const chat = content(byKind(base, 'chat'))
+  const proposed = edit(doc, 'Reviewed first draft.\n')
+
+  await reject(page, 'applyReview', firstLayout, [], [proposed], [doc, chat])
+  await reject(page, 'applyReview', base, [], [{ ...proposed, before: 'Different snapshot' }], [doc, chat])
+  await reject(page, 'applyReview', base, [], [edit(outsideDoc, 'Wrong project')], [outsideDoc])
+  assert.equal(await call(page, 'canUndoReview', space), false)
+  assert.deepEqual(await call(page, 'loadContents', space), {})
+  const applied = await call(page, 'applyReview', base, [], [proposed], [doc, chat])
+  const saved = await call(page, 'loadContents', space)
+  assert.deepEqual(saved[doc.tab], { ...doc, revision: 1, text: proposed.after })
+  assert.equal(saved[chat.tab], undefined)
+  assert.deepEqual(await call(page, 'loadLayout', space), applied)
+
+  const newerChat = await call(page, 'saveContent', space, { ...chat, text: 'An independent draft' })
+  await reject(
+    page,
+    'applyReview',
+    applied,
+    [],
+    [edit(saved[doc.tab], 'Must not land')],
+    [saved[doc.tab], chat],
+  )
+  assert.deepEqual(await call(page, 'loadContents', space), { ...saved, [chat.tab]: newerChat })
+  const undone = await call(page, 'undoReview', applied)
+  const afterUndo = await call(page, 'loadContents', space)
+  assert.equal(afterUndo[doc.tab]?.text ?? '', '')
+  assert.deepEqual(afterUndo[chat.tab], newerChat)
+  assert.deepEqual(await call(page, 'loadLayout', space), undone)
+  assert.equal(await call(page, 'canUndoReview', space), false)
+})
+
+test('document undo survives inspection and restores only the text in its own project', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const startLayout = await start(page, 'document')
+  const main = startLayout.current
+  const other = await saveCommand(page, startLayout, { type: 'project', name: 'Separate client' })
+  const back = await saveCommand(page, other, { type: 'switch', project: main })
+  const first = activeProject(back).focus
+  const base = await saveCommand(page, back, { type: 'split', pane: first, axis: 'row', kind: 'chat' })
+  const doc = await call(page, 'saveContent', space, content(byKind(base, 'document'), { text: 'Original' }))
+  const applied = await call(page, 'applyReview', base, [], [edit(doc, 'Changed')], [doc])
+  const focused = await saveCommand(page, applied, { type: 'focus', pane: first })
+  assert.equal(await call(page, 'canUndoReview', space), true)
+  assert.equal((await reject(page, 'undoReview', applied)).name, 'StaleLayoutError')
+  const activated = await saveCommand(page, focused, { type: 'activate', tab: byKind(base, 'workspace').id })
+  const full = await saveCommand(page, activated, { type: 'maximize', pane: first })
+  const collapsed = await saveCommand(page, full, { type: 'sidebar' })
+  const switched = await saveCommand(page, collapsed, { type: 'switch', project: other.current })
+  assert.equal(await call(page, 'canUndoReview', space), false)
+  await reject(page, 'undoReview', switched)
+  const current = await saveCommand(page, switched, { type: 'switch', project: main })
+  const reopened = await open(context)
+  assert.equal(await call(reopened, 'canUndoReview', space), true)
+  const undone = await call(reopened, 'undoReview', current)
+  assert.deepEqual(undone, { ...current, revision: current.revision + 1 })
+  assert.deepEqual((await call(page, 'loadContents', space))[doc.tab], { ...doc, revision: 3 })
+  assert.equal(await call(page, 'canUndoReview', space), false)
+})
+
+test('undo restores approved edits and parks tabs added by the review without dropping drafts', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const base = await start(page, 'document')
+  const doc = await call(
+    page,
+    'saveContent',
+    space,
+    content(byKind(base, 'document'), { text: 'Before review.' }),
+  )
+  const target = activeProject(base).focus
+  const next = await call(
+    page,
+    'applyReview',
+    base,
+    [{ type: 'split', pane: target, axis: 'column', kind: 'chat' }],
+    [edit(doc, 'Approved replacement.')],
+    [doc],
+  )
+  assert.equal(await call(page, 'canUndoReview', space), true)
+  assert.equal(next.revision, base.revision + 1)
+  assert.equal(paneStore.panes(activeProject(next).root).length, 2)
+  const added = byKind(next, 'chat')
+  const draft = await call(page, 'saveContent', space, content(added, { text: 'Keep this new chat draft.' }))
+  const changed = (await call(page, 'loadContents', space))[doc.tab]
+  assert.equal(changed.text, 'Approved replacement.')
+  const inspected = await saveCommand(page, next, { type: 'focus', pane: target })
+  assert.equal(await call(page, 'canUndoReview', space), true)
+  const undone = await call(page, 'undoReview', inspected)
+  assert.deepEqual(activeProject(undone).root, activeProject(base).root)
+  assert.deepEqual(activeProject(undone).parked, [added])
+  const contents = await call(page, 'loadContents', space)
+  assert.equal(contents[doc.tab].text, doc.text)
+  assert.ok(contents[doc.tab].revision > changed.revision)
+  assert.deepEqual(contents[added.id], draft)
+  assert.equal(await call(page, 'canUndoReview', space), false)
+  await reject(page, 'undoReview', undone)
+  const reopened = await call(
+    page,
+    'saveLayout',
+    undone,
+    paneStore.applyCommand(undone, { type: 'restore', tab: added.id }),
+  )
+  assert.deepEqual(byKind(reopened, 'chat'), added)
+  assert.deepEqual((await call(page, 'loadContents', space))[added.id], draft)
+})
+
+test('review transactions roll back open panes, edited content, and undo on a storage failure', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const base = await start(page, 'document')
+  const doc = await call(
+    page,
+    'saveContent',
+    space,
+    content(byKind(base, 'document'), { text: 'Committed draft.' }),
+  )
+  const commands = [{ type: 'split', pane: activeProject(base).focus, axis: 'row', kind: 'chat' }]
+  const edits = [edit(doc, 'Must roll back.')]
+  const failed = await page.evaluate(
+    async ({ base, commands, edits, doc }) => {
+      const original = IDBObjectStore.prototype.put
+      let called = false
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === 'undo') {
+          called = true
+          throw new DOMException('Injected undo write failure', 'QuotaExceededError')
+        }
+        return original.apply(this, args)
+      }
+      try {
+        const rejected = await paneStore.applyReview(base, commands, edits, [doc]).then(
+          () => false,
+          () => true,
+        )
+        return { called, rejected }
+      } finally {
+        IDBObjectStore.prototype.put = original
+      }
+    },
+    { base, commands, edits, doc },
+  )
+  assert.deepEqual(failed, { called: true, rejected: true })
+  assert.deepEqual(await call(page, 'loadLayout', space), base)
+  assert.deepEqual(await call(page, 'loadContents', space), { [doc.tab]: doc })
+  assert.equal(await call(page, 'canUndoReview', space), false)
+
+  const applied = await call(page, 'applyReview', base, commands, [edit(doc, 'Approved edit.')], [doc])
+  const split = activeProject(applied).root.id
+  const resized = await saveCommand(page, applied, { type: 'resize', split, ratio: 0.65 })
+  assert.equal(await call(page, 'canUndoReview', space), false)
+  const newerLayout = await saveCommand(page, resized, { type: 'resize', split, ratio: 0.5 })
+  assert.equal(await call(page, 'canUndoReview', space), false)
+  await reject(page, 'undoReview', applied)
+  await reject(page, 'undoReview', newerLayout)
+  assert.deepEqual(await call(page, 'loadLayout', space), newerLayout)
+  const currentDoc = (await call(page, 'loadContents', space))[doc.tab]
+  const latestReview = await call(
+    page,
+    'applyReview',
+    newerLayout,
+    [],
+    [edit(currentDoc, 'Another reviewed edit.')],
+    [currentDoc],
+  )
+  const latestDoc = (await call(page, 'loadContents', space))[doc.tab]
+  const later = await call(page, 'saveContent', space, { ...latestDoc, text: 'Newer direct edit.' })
+  const inspected = await saveCommand(page, latestReview, { type: 'sidebar' })
+  assert.equal(await call(page, 'canUndoReview', space), false)
+  assert.equal((await reject(page, 'undoReview', inspected)).name, 'StaleContentError')
+  assert.deepEqual(await call(page, 'loadContents', space), { [doc.tab]: later })
+  assert.deepEqual(await call(page, 'loadLayout', space), inspected)
+})

@@ -1,0 +1,702 @@
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Columns2,
+  ExternalLink,
+  FileText,
+  Globe,
+  LayoutDashboard,
+  LayoutGrid,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Rows2,
+  Sparkles,
+  SquareCode,
+  Workflow,
+  X,
+} from 'lucide-react'
+import { panes as allPanes } from './layout'
+import type { Command, Kind, Layout, Node, Pane, Project, Split, Tab } from './model'
+import './frame.css'
+
+type Props = {
+  layout: Layout
+  dispatch: (command: Command) => void
+  render: (tab: Tab, active: boolean) => ReactNode
+  popout: (tab: Tab) => void
+  exit: () => void
+  review: () => void
+  spaceMenu?: ReactNode
+  utilities?: ReactNode
+}
+type NameRequest = { type: 'project' } | { type: 'rename'; tab: Tab }
+type PaneAction = { label: string; run: () => void }
+const tabKinds = [
+  ['chat', 'Chat', MessageSquare],
+  ['document', 'Document', FileText],
+  ['browser', 'Browser', Globe],
+  ['dashboard', 'Dashboard', LayoutDashboard],
+  ['app', 'App', LayoutGrid],
+  ['coding', 'Coding', SquareCode],
+  ['connected', 'Connected workspace', Workflow],
+] as const satisfies readonly (readonly [Kind, string, typeof MessageSquare])[]
+const tabType = 'application/x-relay-pane-tab'
+
+function contains(node: Node, pane: string): boolean {
+  return node.type === 'pane' ? node.id === pane : contains(node.first, pane) || contains(node.second, pane)
+}
+
+function tabIcon(kind: Kind) {
+  return tabKinds.find(([value]) => value === kind)?.[2] ?? LayoutGrid
+}
+
+function NameDialog({
+  request,
+  close,
+  dispatch,
+}: {
+  request: NameRequest
+  close: () => void
+  dispatch: Props['dispatch']
+}) {
+  const [name, setName] = useState(request.type === 'rename' ? request.tab.title : '')
+  const box = useRef<HTMLDialogElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const title = request.type === 'rename' ? 'Rename tab' : 'New project'
+  useLayoutEffect(() => {
+    const dialog = box.current!
+    dialog.showModal()
+    input.current?.select()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog
+      ref={box}
+      className="pane-name-dialog"
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault()
+        close()
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          const value = name.trim()
+          if (!value) return
+          dispatch(
+            request.type === 'rename'
+              ? { type: 'rename', tab: request.tab.id, title: value }
+              : { type: 'project', name: value },
+          )
+          close()
+        }}
+      >
+        <h2>{title}</h2>
+        <label>
+          {request.type === 'rename' ? 'Tab name' : 'Project name'}
+          <input ref={input} value={name} onChange={(event) => setName(event.target.value)} required />
+        </label>
+        <div className="pane-name-actions">
+          <button type="button" className="btn" onClick={close}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!name.trim()}>
+            {request.type === 'rename' ? 'Rename' : 'Create project'}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  )
+}
+
+function ActionMenu({ label, icon, actions }: { label: string; icon: ReactNode; actions: PaneAction[] }) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  function close() {
+    setOpen(false)
+    trigger.current?.focus()
+  }
+  return (
+    <div
+      className="pane-action-menu"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation()
+          close()
+        }
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {icon}
+      </button>
+      {open && (
+        <div className="pane-action-list" role="group" aria-label={label}>
+          {actions.map(({ label, run }) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => {
+                close()
+                run()
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Sidebar({
+  layout,
+  project,
+  panes,
+  dispatch,
+  create,
+}: {
+  layout: Layout
+  project: Project
+  panes: Pane[]
+  dispatch: Props['dispatch']
+  create: () => void
+}) {
+  return (
+    <aside className="pane-sidebar" aria-label="Projects and open tabs" hidden={layout.collapsed}>
+      <nav aria-label="Projects">
+        <div className="pane-sidebar-heading">
+          <h2>Projects</h2>
+          <button type="button" aria-label="New project" title="New project" onClick={create}>
+            <Plus size={15} />
+          </button>
+        </div>
+        {layout.projects.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-current={item.id === project.id ? 'page' : undefined}
+            onClick={() => dispatch({ type: 'switch', project: item.id })}
+          >
+            <LayoutGrid size={15} aria-hidden="true" />
+            <span>{item.name}</span>
+          </button>
+        ))}
+      </nav>
+      <nav aria-label="Open tabs">
+        <div className="pane-sidebar-heading">
+          <h2>Open tabs</h2>
+        </div>
+        {panes.flatMap((pane, index) =>
+          pane.tabs.map((tab) => {
+            const Icon = tabIcon(tab.kind)
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={project.focus === pane.id && pane.active === tab.id ? 'true' : undefined}
+                onClick={() => dispatch({ type: 'activate', tab: tab.id })}
+              >
+                <Icon size={15} aria-hidden="true" />
+                <span>{tab.title}</span>
+                {panes.length > 1 && (
+                  <small aria-hidden="true" title={'Pane ' + (index + 1)}>
+                    {index + 1}
+                  </small>
+                )}
+              </button>
+            )
+          }),
+        )}
+      </nav>
+      {!!project.parked.length && (
+        <nav aria-label="Closed tabs">
+          <div className="pane-sidebar-heading">
+            <h2>Closed tabs</h2>
+          </div>
+          {project.parked.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-label={'Restore ' + tab.title}
+              onClick={() => dispatch({ type: 'restore', tab: tab.id })}
+            >
+              <span>{tab.title}</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </button>
+          ))}
+        </nav>
+      )}
+    </aside>
+  )
+}
+
+type TreeProps = Pick<Props, 'dispatch' | 'render' | 'popout'> & {
+  project: Project
+  panes: Pane[]
+  rename: (tab: Tab) => void
+}
+
+// Keep the React parent and portal destination stable when a split replaces the
+// pane's DOM. A hidden tool stays mounted off the document until it is closed.
+function ToolPortal({
+  tab,
+  visible,
+  render,
+  work,
+  resume,
+}: Pick<Props, 'render'> & {
+  tab: Tab
+  visible: boolean
+  work: RefObject<HTMLDivElement | null>
+  resume: RefObject<HTMLElement | null>
+}) {
+  const [host] = useState(() => {
+    const element = document.createElement('div')
+    element.className = 'pane-frame-tool-host'
+    return element
+  })
+  const [opened, setOpened] = useState(false)
+  useLayoutEffect(() => {
+    if (!visible) {
+      host.remove()
+      return
+    }
+    const slot = work.current?.querySelector<HTMLElement>(`[data-tool-slot="${tab.id}"]`)
+    if (!slot || slot === host.parentElement) return
+    if (host.isConnected && 'moveBefore' in slot && typeof slot.moveBefore === 'function')
+      slot.moveBefore(host, null)
+    else slot.append(host)
+    // Mount only after first attachment so tools can measure their contents
+    // and unvisited dashboards don't start requests.
+    if (!opened) setOpened(true)
+    const target = resume.current
+    if (target && host.contains(target) && document.activeElement === document.body)
+      target.focus({ preventScroll: true })
+  })
+  useLayoutEffect(
+    () => () => {
+      if (host.contains(resume.current)) resume.current = null
+      host.remove()
+    },
+    [host, resume],
+  )
+  return opened && createPortal(render(tab, visible), host)
+}
+
+function TabPane({ pane, project, panes, dispatch, render, popout, rename }: TreeProps & { pane: Pane }) {
+  const active = pane.tabs.find((tab) => tab.id === pane.active)
+  const focused = pane.id === project.focus
+  const visible = !project.maximized || project.maximized === pane.id
+  const name = 'Pane ' + (panes.indexOf(pane) + 1)
+  const add = tabKinds.map(([kind, label]) => ({
+    label,
+    run: () => dispatch({ type: 'add', pane: pane.id, kind }),
+  }))
+  const move = active
+    ? panes.flatMap((target, index) =>
+        target === pane
+          ? []
+          : [
+              {
+                label: `Move to pane ${index + 1} · ${target.tabs.find((tab) => tab.id === target.active)?.title ?? 'Empty pane'}`,
+                run: () => dispatch({ type: 'move', tab: active.id, pane: target.id }),
+              },
+            ],
+      )
+    : []
+  const actions =
+    active && active.kind !== 'workspace'
+      ? [{ label: 'Rename tab', run: () => rename(active) }, ...move]
+      : move
+
+  return (
+    <section
+      className="pane-frame-pane"
+      aria-label={name}
+      data-frame-pane={pane.id}
+      data-focused={focused || undefined}
+      hidden={!visible}
+    >
+      <div className="pane-frame-toolbar">
+        <div className="pane-frame-tabs" role="tablist" aria-label={name + ' tabs'}>
+          {pane.tabs.map((tab, index) => {
+            const Icon = tabIcon(tab.kind)
+            const selected = tab.id === pane.active
+            return (
+              <div
+                key={tab.id}
+                className="pane-frame-tab"
+                role="presentation"
+                data-selected={selected || undefined}
+              >
+                <button
+                  id={'pane-tab-' + tab.id}
+                  role="tab"
+                  type="button"
+                  aria-selected={selected}
+                  aria-controls={'pane-content-' + pane.id}
+                  tabIndex={selected ? 0 : -1}
+                  title={tab.title}
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData(tabType, tab.id)
+                    event.dataTransfer.effectAllowed = 'move'
+                  }}
+                  onClick={() => dispatch({ type: 'activate', tab: tab.id })}
+                  onKeyDown={(event) => {
+                    const count = pane.tabs.length
+                    const next =
+                      event.key === 'ArrowRight'
+                        ? (index + 1) % count
+                        : event.key === 'ArrowLeft'
+                          ? (index + count - 1) % count
+                          : event.key === 'Home'
+                            ? 0
+                            : event.key === 'End'
+                              ? count - 1
+                              : index
+                    if (next === index) return
+                    event.preventDefault()
+                    const target = pane.tabs[next]
+                    dispatch({ type: 'activate', tab: target.id })
+                    document.getElementById('pane-tab-' + target.id)?.focus()
+                  }}
+                >
+                  <Icon size={14} aria-hidden="true" />
+                  <span>{tab.title}</span>
+                </button>
+                {tab.kind !== 'workspace' && (
+                  <button
+                    className="pane-close-tab"
+                    type="button"
+                    aria-label={'Close ' + tab.title}
+                    title={'Close ' + tab.title}
+                    onClick={() => dispatch({ type: 'close', tab: tab.id })}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        <div className="pane-frame-tools" role="group" aria-label={name + ' controls'}>
+          <ActionMenu label="Open tab" icon={<Plus size={16} aria-hidden="true" />} actions={add} />
+          <button
+            type="button"
+            aria-label="Split right"
+            title="Split right"
+            onClick={() => dispatch({ type: 'split', pane: pane.id, axis: 'row', kind: 'chat' })}
+          >
+            <Columns2 size={15} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Split below"
+            title="Split below"
+            onClick={() => dispatch({ type: 'split', pane: pane.id, axis: 'column', kind: 'chat' })}
+          >
+            <Rows2 size={15} aria-hidden="true" />
+          </button>
+          {panes.length > 1 && (
+            <button
+              type="button"
+              aria-label={project.maximized ? 'Restore panes' : 'Maximize pane'}
+              title={project.maximized ? 'Restore panes' : 'Maximize pane'}
+              onClick={() => dispatch({ type: 'maximize', pane: pane.id })}
+            >
+              {project.maximized ? (
+                <Minimize2 size={15} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={15} aria-hidden="true" />
+              )}
+            </button>
+          )}
+          {active && active.kind !== 'workspace' && (
+            <button
+              type="button"
+              aria-label={'Pop out ' + active.title}
+              title="Open in a separate window"
+              onClick={() => popout(active)}
+            >
+              <ExternalLink size={15} aria-hidden="true" />
+            </button>
+          )}
+          {!!actions.length && (
+            <ActionMenu
+              label="Tab actions"
+              icon={<MoreHorizontal size={17} aria-hidden="true" />}
+              actions={actions}
+            />
+          )}
+        </div>
+      </div>
+      <div
+        className="pane-frame-content"
+        id={'pane-content-' + pane.id}
+        data-pane-id={pane.id}
+        data-tool-slot={visible && active?.kind !== 'workspace' ? active?.id : undefined}
+        role={active ? 'tabpanel' : undefined}
+        aria-labelledby={active && 'pane-tab-' + active.id}
+      >
+        {!active && <p className="pane-frame-empty">No open tabs</p>}
+        {visible && active?.kind === 'workspace' && render(active, visible)}
+      </div>
+    </section>
+  )
+}
+
+const minRatio = 0.15
+const maxRatio = 0.85
+const clampRatio = (ratio: number) => Math.max(minRatio, Math.min(maxRatio, ratio))
+
+function SplitFrame({ node, ...props }: TreeProps & { node: Split }) {
+  const [preview, setPreview] = useState<number>()
+  const start = useRef<{ pointer: number; at: number; ratio: number; span: number } | null>(null)
+  const row = node.axis === 'row'
+  const ratio = preview ?? node.ratio
+  const maximized = props.project.maximized
+  const firstVisible = !maximized || contains(node.first, maximized)
+  const secondVisible = !maximized || contains(node.second, maximized)
+  const shares = maximized ? 'minmax(0, 1fr)' : `minmax(0, ${ratio}fr) 7px minmax(0, ${1 - ratio}fr)`
+  const change = (next: number) => {
+    const value = clampRatio(next)
+    if (Math.abs(value - node.ratio) > 0.0001)
+      props.dispatch({ type: 'resize', split: node.id, ratio: value })
+  }
+  function clear() {
+    start.current = null
+    setPreview(undefined)
+  }
+  return (
+    <div
+      className="pane-frame-split"
+      data-axis={node.axis}
+      style={row ? { gridTemplateColumns: shares } : { gridTemplateRows: shares }}
+    >
+      <div id={'pane-split-first-' + node.id} className="pane-frame-branch" hidden={!firstVisible}>
+        <PaneTree node={node.first} {...props} />
+      </div>
+      {!maximized && (
+        <div
+          className="pane-frame-resize"
+          role="separator"
+          tabIndex={0}
+          aria-label={row ? 'Resize side-by-side panes' : 'Resize stacked panes'}
+          aria-controls={'pane-split-first-' + node.id}
+          aria-orientation={row ? 'vertical' : 'horizontal'}
+          aria-valuemin={15}
+          aria-valuemax={85}
+          aria-valuenow={Math.round(ratio * 100)}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || start.current) return
+            const grip = event.currentTarget
+            const area = grip.parentElement!.getBoundingClientRect()
+            const separator = grip.getBoundingClientRect()
+            const span = row ? area.width - separator.width : area.height - separator.height
+            if (span <= 0) return
+            grip.setPointerCapture(event.pointerId)
+            start.current = { pointer: event.pointerId, at: row ? event.clientX : event.clientY, ratio, span }
+          }}
+          onPointerMove={(event) => {
+            const drag = start.current
+            if (drag?.pointer === event.pointerId)
+              setPreview(
+                clampRatio(drag.ratio + ((row ? event.clientX : event.clientY) - drag.at) / drag.span),
+              )
+          }}
+          onPointerUp={(event) => {
+            const drag = start.current
+            if (drag?.pointer !== event.pointerId) return
+            change(drag.ratio + ((row ? event.clientX : event.clientY) - drag.at) / drag.span)
+            clear()
+          }}
+          onPointerCancel={clear}
+          onLostPointerCapture={clear}
+          onKeyDown={(event) => {
+            const step = event.shiftKey ? 0.1 : 0.05
+            const key = event.key
+            const next =
+              key === 'Home'
+                ? minRatio
+                : key === 'End'
+                  ? maxRatio
+                  : key === (row ? 'ArrowLeft' : 'ArrowUp')
+                    ? ratio - step
+                    : key === (row ? 'ArrowRight' : 'ArrowDown')
+                      ? ratio + step
+                      : null
+            if (next === null) return
+            event.preventDefault()
+            change(next)
+          }}
+        />
+      )}
+      <div className="pane-frame-branch" hidden={!secondVisible}>
+        <PaneTree node={node.second} {...props} />
+      </div>
+    </div>
+  )
+}
+
+function PaneTree({ node, ...props }: TreeProps & { node: Node }) {
+  return node.type === 'pane' ? <TabPane pane={node} {...props} /> : <SplitFrame node={node} {...props} />
+}
+
+export default function PaneFrame({
+  layout,
+  dispatch,
+  render,
+  popout,
+  exit,
+  review,
+  utilities,
+  spaceMenu,
+}: Props) {
+  const project = layout.projects.find(({ id }) => id === layout.current)
+  const [naming, setNaming] = useState<NameRequest>()
+  const work = useRef<HTMLDivElement>(null)
+  const resume = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    function remember(event: FocusEvent) {
+      const target = event.target
+      resume.current =
+        target instanceof HTMLElement &&
+        work.current?.contains(target) &&
+        target.closest('.pane-frame-tool-host')
+          ? target
+          : null
+    }
+    document.addEventListener('focusin', remember)
+    return () => document.removeEventListener('focusin', remember)
+  }, [])
+  if (!project) return null
+  const panes = allPanes(project.root)
+  const paneAt = (target: EventTarget) =>
+    target instanceof Element
+      ? target.closest<HTMLElement>('[data-frame-pane]')?.dataset.framePane
+      : undefined
+  function focus(target: EventTarget) {
+    const pane = paneAt(target)
+    if (pane && project?.focus !== pane) dispatch({ type: 'focus', pane })
+  }
+  // Portal events bubble to the frame, bypassing their physical pane in React.
+  return (
+    <div
+      className="pane-frame"
+      data-sidebar-collapsed={layout.collapsed || undefined}
+      onFocusCapture={(event) => {
+        if (resume.current !== event.target) focus(event.target)
+      }}
+      onPointerDown={(event) => {
+        if (!(event.target as Element).closest('button, input, textarea, select, a')) focus(event.target)
+      }}
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes(tabType) && paneAt(event.target)) {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+        }
+      }}
+      onDrop={(event) => {
+        const pane = paneAt(event.target)
+        const tab = event.dataTransfer.getData(tabType)
+        if (
+          !pane ||
+          !tab ||
+          !panes.some((owner) => owner.id !== pane && owner.tabs.some((item) => item.id === tab))
+        )
+          return
+        event.preventDefault()
+        dispatch({ type: 'move', tab, pane })
+      }}
+    >
+      <div className="pane-frame-top">
+        <button
+          type="button"
+          className="pane-sidebar-toggle"
+          aria-label={layout.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={layout.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!layout.collapsed}
+          onClick={() => dispatch({ type: 'sidebar' })}
+        >
+          {layout.collapsed ? (
+            <PanelLeftOpen size={18} aria-hidden="true" />
+          ) : (
+            <PanelLeftClose size={18} aria-hidden="true" />
+          )}
+        </button>
+        {spaceMenu}
+        <strong>{project.name}</strong>
+        <div className="pane-frame-top-actions">
+          {utilities}
+          <button type="button" className="btn" onClick={review}>
+            <Sparkles size={15} aria-hidden="true" />
+            Ask across panes
+          </button>
+          <button type="button" className="btn" onClick={exit}>
+            <ArrowLeft size={15} aria-hidden="true" />
+            Return to workspace
+          </button>
+        </div>
+      </div>
+      <Sidebar
+        layout={layout}
+        project={project}
+        panes={panes}
+        dispatch={dispatch}
+        create={() => setNaming({ type: 'project' })}
+      />
+      <div className="pane-frame-work" key={project.id} ref={work}>
+        <PaneTree
+          node={project.root}
+          project={project}
+          panes={panes}
+          dispatch={dispatch}
+          render={render}
+          popout={popout}
+          rename={(tab) => setNaming({ type: 'rename', tab })}
+        />
+      </div>
+      {layout.projects.flatMap((owner) =>
+        allPanes(owner.root).flatMap((pane) =>
+          pane.tabs.map((tab) =>
+            tab.kind === 'workspace' ? null : (
+              <ToolPortal
+                key={tab.id}
+                work={work}
+                resume={resume}
+                render={render}
+                tab={tab}
+                visible={
+                  owner === project &&
+                  tab.id === pane.active &&
+                  (!owner.maximized || owner.maximized === pane.id)
+                }
+              />
+            ),
+          ),
+        ),
+      )}
+      {naming && <NameDialog request={naming} dispatch={dispatch} close={() => setNaming(undefined)} />}
+    </div>
+  )
+}

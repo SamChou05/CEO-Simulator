@@ -1,0 +1,603 @@
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowUpRight, PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
+import { privateText } from '../../server/files/private.mjs'
+import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
+import { deskRequest } from '../desks/data'
+import { revisionDiff } from '../routines/revisionDiff'
+import type { Account } from '../types'
+import type { Command, Content, Edit, Kind, Message, Node, Project } from './model'
+import { useRequestDraft } from './requestDraft'
+import './review.css'
+
+type Props = {
+  space: string
+  project: Project
+  contents: Record<string, Content>
+  accounts?: Account[]
+  close: () => void
+  reveal: (tab: string, quote: string) => void
+  suspended?: boolean
+  beforeSend?: (tabs: string[]) => Promise<void>
+  approve: (commands: Command[], edits: Edit[]) => Promise<void>
+}
+
+type Source = {
+  pane: string
+  position: number
+  tab?: string
+  kind?: Kind
+  title?: string
+  revision?: number
+  text?: string
+  messages?: Message[]
+}
+type Divider = { split: string; axis: 'row' | 'column'; ratio: number; first: number[]; second: number[] }
+type Scope = { panes: Source[]; splits: Divider[] }
+type Proposal = {
+  answer: string
+  citations: { tab: string; revision: number; quote: string }[]
+  edits: Edit[]
+  commands: Command[]
+}
+type Request = { scope: Scope; maximized?: string; proposal?: Proposal }
+
+const unsafe =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cs}\p{Bidi_Control}]|:\/\/|\bwww\.|\b(?:password|token|api[_ -]?key|secret|authorization|cookie)\s*[:=]\s*\S/iu
+const blocked = (text: string) => unsafe.test(text) || privateText(text)
+const label = (s: Source) =>
+  'Pane ' + s.position + ' · ' + (s.title || (s.kind ? s.kind[0].toUpperCase() + s.kind.slice(1) : 'Empty'))
+
+function visibleSources(project: Project, contents: Props['contents']) {
+  const panes: Source[] = []
+  const splits: Divider[] = []
+  const notices = new Map<string, string>()
+  let position = 0
+  function visit(node: Node): number[] {
+    if (node.type === 'split') {
+      const first = visit(node.first)
+      const second = visit(node.second)
+      splits.push({ split: node.id, axis: node.axis, ratio: node.ratio, first, second })
+      return [...first, ...second]
+    }
+    position++
+    if (project.maximized && project.maximized !== node.id) return [position]
+    const active = node.tabs.find((tab) => tab.id === node.active)
+    const source: Source = { pane: node.id, position }
+    panes.push(source)
+    if (!active) return [position]
+    const { id, kind, title } = active
+    source.tab = id
+    source.kind = kind
+    if (kind !== 'document' && kind !== 'chat') return [position]
+    const saved = contents[id]
+    const unavailable = (reason: string) => {
+      notices.set(node.id, reason)
+      return [position]
+    }
+    if (!saved || saved.tab !== id || saved.revision < 1) return unavailable('No saved version')
+    const sensitive = 'Possible credential, URL or unsafe text'
+    if (blocked(title)) return unavailable(sensitive)
+    if (kind === 'document') {
+      if (blocked(saved.text)) return unavailable(sensitive)
+      if (saved.text.length > 47000) return unavailable('Document exceeds the sharing limit')
+      source.text = saved.text
+    } else {
+      // Only complete user/assistant exchanges. Do not copy a chat draft,
+      // references, attachments or any other properties on a saved message.
+      const messages: Message[] = []
+      for (let i = 1; i < saved.messages.length; i++) {
+        const user = saved.messages[i - 1]
+        const reply = saved.messages[i]
+        if (user.role === 'user' && reply.role === 'assistant' && user.text.trim() && reply.text.trim())
+          messages.push({ role: 'user', text: user.text }, { role: 'assistant', text: reply.text })
+      }
+      if (!messages.length) return unavailable('No completed exchanges')
+      const recent = messages.slice(-20)
+      if (recent.some(({ text }) => blocked(text))) return unavailable(sensitive)
+      if (JSON.stringify(recent).length > 47000) return unavailable('Messages exceed the sharing limit')
+      source.messages = recent
+    }
+    source.title = title
+    source.revision = saved.revision
+    return [position]
+  }
+  visit(project.root)
+  return { panes, splits, notices }
+}
+
+// A new saved version must be selected again, including when a layout-only
+// target becomes readable while the dialog is open.
+const sourceKey = (s: Source) => (s.tab ?? s.pane) + ':' + (s.revision ?? 'layout')
+
+function selectedScope(visible: Scope, checked: Set<string>, layoutOnly: boolean): Scope {
+  const selected = visible.panes.filter((s) => checked.has(sourceKey(s)))
+  const panes = layoutOnly
+    ? selected.map(({ pane, position, kind, tab }) => ({ pane, position, kind, tab }))
+    : selected
+  const positions = new Set(panes.map((s) => s.position))
+  const splits = visible.splits.filter(({ first, second }) =>
+    [...first, ...second].every((position) => positions.has(position)),
+  )
+  return { panes, splits }
+}
+
+function toggle(ids: Set<string>, id: string) {
+  const next = new Set(ids)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  return next
+}
+
+function describe(command: Command, { scope, maximized }: Request) {
+  const exact = (...keys: string[]) =>
+    Object.keys(command).length === keys.length + 1 && keys.every((key) => Object.hasOwn(command, key))
+  if (command?.type === 'resize') {
+    const split = scope.splits.find((s) => s.split === command.split)
+    if (
+      !split ||
+      !exact('split', 'ratio') ||
+      !Number.isFinite(command.ratio) ||
+      command.ratio < 0.15 ||
+      command.ratio > 0.85 ||
+      command.ratio === split.ratio
+    )
+      return
+    const groups = split.first.join(', ') + ' / ' + split.second.join(', ')
+    return (
+      'Resize panes ' +
+      groups +
+      ' · ' +
+      (split.axis === 'row' ? 'left' : 'top') +
+      ' group from ' +
+      (split.ratio * 100).toFixed(1) +
+      '% to ' +
+      (command.ratio * 100).toFixed(1) +
+      '%'
+    )
+  }
+  if (!command || typeof command !== 'object' || !('pane' in command)) return
+  const target = scope.panes.find((s) => s.pane === command.pane)
+  if (!target) return
+  const name = label(target)
+  if (command.type === 'focus' && exact('pane')) return 'Focus ' + name
+  if (command.type === 'maximize' && exact('pane'))
+    return maximized ? 'Restore all panes' : 'Maximize ' + name
+  if (command.type === 'move' && exact('pane', 'tab')) {
+    const from = scope.panes.find((s) => s.tab && s.tab === command.tab)
+    if (from && from !== target && from.kind !== 'workspace')
+      return 'Move the tab from ' + label(from) + ' to ' + name
+  }
+  if (
+    (command.type === 'add' || command.type === 'split') &&
+    ['chat', 'document', 'browser', 'dashboard', 'app', 'coding', 'connected'].includes(command.kind)
+  ) {
+    if (command.type === 'add' && exact('pane', 'kind'))
+      return 'Open a new ' + command.kind + ' tab in ' + name
+    if (command.type === 'split' && exact('pane', 'axis', 'kind') && ['row', 'column'].includes(command.axis))
+      return 'Open a new ' + command.kind + (command.axis === 'row' ? ' to the right of ' : ' below ') + name
+  }
+}
+
+// Bind every action and citation back to the snapshot in the preview before
+// allowing an approval. No arbitrary Command objects cross this boundary.
+function verify(result: Proposal, request: Request) {
+  if (
+    typeof result?.answer !== 'string' ||
+    !result.answer.trim() ||
+    result.answer.length > 8000 ||
+    blocked(result.answer) ||
+    Object.keys(result).length !== 4 ||
+    !Array.isArray(result.commands) ||
+    result.commands.length > 8 ||
+    !result.commands.every((command) => describe(command, request)) ||
+    !Array.isArray(result.citations) ||
+    result.citations.length > 100 ||
+    !Array.isArray(result.edits) ||
+    result.edits.length > request.scope.panes.length
+  )
+    return false
+  const sources = request.scope.panes
+  const cited = new Set<string>()
+  for (const citation of result.citations) {
+    const source = sources.find((s) => s.tab && s.tab === citation?.tab)
+    if (
+      !source?.revision ||
+      source.revision !== citation.revision ||
+      Object.keys(citation).length !== 3 ||
+      typeof citation.quote !== 'string' ||
+      citation.quote.length > 240 ||
+      !citation.quote.trim() ||
+      !(
+        source.text?.includes(citation.quote) || source.messages?.some((m) => m.text.includes(citation.quote))
+      )
+    )
+      return false
+    cited.add(citation.tab)
+  }
+  const edited = new Set<string>()
+  for (const edit of result.edits) {
+    const source = sources.find((s) => s.tab && s.tab === edit?.tab)
+    if (
+      !source?.revision ||
+      source.kind !== 'document' ||
+      source.revision !== edit.revision ||
+      source.text !== edit.before ||
+      (edit.before.trim() && !cited.has(edit.tab)) ||
+      typeof edit.after !== 'string' ||
+      edit.after.length > 48000 ||
+      !edit.after.trim() ||
+      blocked(edit.after) ||
+      edit.after === edit.before ||
+      edited.has(edit.tab) ||
+      Object.keys(edit).length !== 4
+    )
+      return false
+    edited.add(edit.tab)
+  }
+  return true
+}
+
+function Comparison({ before, after }: Edit) {
+  const changes = useMemo(() => revisionDiff(before, after), [before, after])
+  return (
+    <div className="pr-comparison">
+      <div>
+        Before
+        <pre tabIndex={0}>
+          {changes.map(({ kind, text }, i) =>
+            kind === 'remove' ? <del key={i}>{text}</del> : kind === 'same' ? text : null,
+          )}
+        </pre>
+      </div>
+      <div>
+        After
+        <pre tabIndex={0}>
+          {changes.map(({ kind, text }, i) =>
+            kind === 'add' ? <ins key={i}>{text}</ins> : kind === 'same' ? text : null,
+          )}
+        </pre>
+      </div>
+    </div>
+  )
+}
+
+function Review({
+  space,
+  project,
+  contents,
+  accounts,
+  close,
+  reveal,
+  approve,
+  suspended,
+  beforeSend,
+}: Props) {
+  const account = useDesignAccount(space, accounts)
+  const box = useRef<HTMLDialogElement>(null)
+  const question = useRef<HTMLTextAreaElement>(null)
+  const job = useRef<AbortController | null>(null)
+  const committing = useRef(false)
+  const { prompt, write, copies, discard, failure, sent } = useRequestDraft(space, project.id, blocked)
+  const [selected, select] = useState(new Set<string>())
+  const [layoutOnly, setLayoutOnly] = useState(false)
+  const [request, setRequest] = useState<Request>()
+  const [accepted, accept] = useState(new Set<string>())
+  const [applying, setApplying] = useState(false)
+  const [error, fail] = useState('')
+  const visible = useMemo(() => visibleSources(project, contents), [project, contents])
+  const scope = useMemo(() => selectedScope(visible, selected, layoutOnly), [visible, selected, layoutOnly])
+  const proposal = request?.proposal
+  const stale =
+    request &&
+    (request.maximized !== project.maximized || JSON.stringify(request.scope) !== JSON.stringify(scope))
+  const asking = !!request && !proposal
+  const problem =
+    account.problem ||
+    (blocked(prompt)
+      ? 'Remove credentials, URLs or unsafe characters. This request stays in memory only.'
+      : JSON.stringify(scope).length > 48000
+        ? 'Choose fewer panes to stay within 48,000 characters.'
+        : '')
+  const canAsk = !request && !!prompt.trim() && scope.panes.length > 0 && !problem
+  useLayoutEffect(() => {
+    const dialog = box.current!
+    if (suspended) return
+    dialog.showModal()
+    question.current?.focus()
+    return () => {
+      dialog.close()
+    }
+  }, [suspended])
+  useLayoutEffect(() => () => job.current?.abort(), [])
+
+  function reset() {
+    job.current?.abort()
+    job.current = null
+    setRequest(undefined)
+    accept(new Set())
+    fail('')
+  }
+
+  async function ask() {
+    if (!canAsk || job.current || committing.current) return
+    const controller = new AbortController()
+    job.current = controller
+    const snapshot = { scope, maximized: project.maximized }
+    setRequest(snapshot)
+    fail('')
+    try {
+      if (beforeSend) await beforeSend(scope.panes.flatMap((s) => (s.tab && s.revision ? [s.tab] : [])))
+      if (controller.signal.aborted) return
+      const { result } = await deskRequest(
+        '/pane-assist',
+        {
+          account: account.account,
+          prompt: prompt.trim(),
+          ...scope,
+        },
+        controller.signal,
+      )
+      if (controller.signal.aborted) return
+      if (!verify(result, snapshot)) throw Error('The proposal did not match the selected panes. Ask again.')
+      sent()
+      setRequest({ ...snapshot, proposal: result })
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setRequest(undefined)
+        fail(cause instanceof Error ? cause.message : 'Could not reach Relay.')
+      }
+    } finally {
+      if (job.current === controller) job.current = null
+    }
+  }
+
+  async function apply() {
+    if (!proposal || stale || !accepted.size || committing.current) return
+    committing.current = true
+    setApplying(true)
+    fail('')
+    try {
+      await approve(
+        proposal.commands.filter((_, i) => accepted.has(String(i))),
+        proposal.edits.filter((edit) => accepted.has(edit.tab)),
+      )
+      close()
+    } catch (cause) {
+      fail(cause instanceof Error ? cause.message : 'Could not apply the selection.')
+    } finally {
+      committing.current = false
+      setApplying(false)
+    }
+  }
+
+  const sourceName = (tab: string) => label(request!.scope.panes.find((s) => s.tab === tab)!)
+  const all = scope.panes.length === visible.panes.length
+  const choice = (id: string, title: string) => (
+    <label>
+      <input
+        type="checkbox"
+        disabled={applying || stale}
+        checked={accepted.has(id)}
+        onChange={() => accept(toggle(accepted, id))}
+      />
+      {title}
+    </label>
+  )
+  return createPortal(
+    <dialog
+      ref={box}
+      className="pane-review"
+      aria-label="Ask across panes"
+      onKeyDown={(e) => e.stopPropagation()}
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!committing.current && !(failure && prompt)) close()
+      }}
+    >
+      <div className="pr-title">
+        <PanelsTopLeft size={19} aria-hidden="true" />
+        <h2>Ask across panes</h2>
+        <small>{project.name}</small>
+        <button
+          type="button"
+          aria-label="Close pane review"
+          disabled={applying || (failure && !!prompt)}
+          onClick={close}
+        >
+          <X size={18} />
+        </button>
+      </div>
+      {!proposal && !asking && (
+        <div className="pr-body">
+          {!!copies.length && (
+            <details className="pr-requests">
+              <summary>Unfinished requests ({copies.length})</summary>
+              {copies.map((copy) => (
+                <div key={copy.key}>
+                  <p>{copy.text}</p>
+                  <button
+                    className="btn"
+                    disabled={!!prompt}
+                    onClick={() => {
+                      if (write(copy.text)) {
+                        discard(copy)
+                        question.current?.focus()
+                      }
+                    }}
+                  >
+                    Resume request
+                  </button>
+                  <button className="btn" onClick={() => discard(copy)}>
+                    Discard request
+                  </button>
+                </div>
+              ))}
+            </details>
+          )}
+          {failure && (
+            <p role="alert">Storage is unavailable. Copy your request and clear the text before closing.</p>
+          )}
+          <textarea
+            ref={question}
+            aria-label="Ask across panes"
+            rows={3}
+            maxLength={4000}
+            placeholder="Compare the plans, update a document or rearrange these panes…"
+            value={prompt}
+            onChange={(e) => write(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                void ask()
+              }
+            }}
+          />
+          <p>
+            Choose active tabs in this project. Codex receives your question, selected layout details and the
+            saved text shown below. Hidden tabs, unsent chat drafts and external pages stay private.
+          </p>
+          <label>
+            <input type="checkbox" checked={layoutOnly} onChange={(e) => setLayoutOnly(e.target.checked)} />
+            Share layout only
+          </label>
+          <section aria-label="Panes to share" className="pr-scope">
+            <label>
+              <input
+                type="checkbox"
+                checked={all}
+                aria-label="All panes"
+                onChange={() => select(new Set(all ? [] : visible.panes.map(sourceKey)))}
+              />
+              All panes{' '}
+              <small>
+                {scope.panes.length} of {visible.panes.length} visible
+              </small>
+            </label>
+            {visible.panes.map((s) => {
+              const id = sourceKey(s)
+              return (
+                <div key={id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={selected.has(id)}
+                      aria-label={'Include ' + label(s)}
+                      onChange={() => select(toggle(selected, id))}
+                    />
+                    <span>
+                      {label(s)}
+                      <small>
+                        {layoutOnly
+                          ? 'Title and content excluded'
+                          : s.revision
+                            ? (s.messages ? 'Last ' + s.messages.length + ' messages' : 'Saved document') +
+                              ' · Version ' +
+                              s.revision
+                            : 'Layout only · ' + (visible.notices.get(s.pane) ?? 'Content unavailable')}
+                      </small>
+                    </span>
+                  </label>
+                  {!layoutOnly && selected.has(id) && s.revision && (
+                    <pre tabIndex={0}>
+                      {s.messages
+                        ? s.messages
+                            .map((m) => (m.role === 'user' ? 'You' : 'Assistant') + '\n' + m.text)
+                            .join('\n\n')
+                        : s.text}
+                    </pre>
+                  )}
+                </div>
+              )
+            })}
+          </section>
+          <details>
+            <summary>Preview data for Codex</summary>
+            <pre tabIndex={0}>{JSON.stringify({ prompt: prompt.trim(), ...scope }, null, 2)}</pre>
+          </details>
+        </div>
+      )}
+      {request && (
+        <div className="pr-body" key="review">
+          <p className="pr-question">{prompt}</p>
+          <small>{request.scope.panes.map(label).join(' · ')}</small>
+          {asking && <p role="status">Waiting for Codex…</p>}
+          {proposal && (
+            <>
+              <p className="pr-answer">{proposal.answer}</p>
+              {!!proposal.citations.length && (
+                <section aria-label="Citations" className="pr-citations">
+                  {proposal.citations.map(({ tab, quote }, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      disabled={applying || stale}
+                      onClick={() => reveal(tab, quote)}
+                    >
+                      {sourceName(tab)} <ArrowUpRight size={13} />
+                      <q>{quote}</q>
+                    </button>
+                  ))}
+                </section>
+              )}
+              {(!!proposal.commands.length || !!proposal.edits.length) && (
+                <>
+                  <h3>Review proposed changes</h3>
+                  {proposal.commands.map((command, i) => (
+                    <div key={i}>{choice(String(i), describe(command, request)!)}</div>
+                  ))}
+                  {proposal.edits.map((edit) => (
+                    <div key={edit.tab}>
+                      {choice(edit.tab, 'Update ' + sourceName(edit.tab))}
+                      <Comparison {...edit} />
+                    </div>
+                  ))}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {(error || (!request && problem) || (proposal && stale)) && (
+        <p role="alert">
+          {error ||
+            (proposal && stale
+              ? 'The selected panes changed. Ask again to review the latest versions.'
+              : problem)}
+        </p>
+      )}
+      <div className="pr-actions">
+        {request ? (
+          <>
+            <button type="button" className="btn" disabled={applying} onClick={reset}>
+              {asking ? 'Stop' : 'Back to request'}
+            </button>
+            {proposal && (!!proposal.commands.length || !!proposal.edits.length) && (
+              <button
+                type="button"
+                className="btn primary"
+                disabled={applying || stale || !accepted.size}
+                onClick={() => void apply()}
+              >
+                {applying ? 'Applying…' : 'Apply selected'}
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <DesignAccount selection={account} />
+            {!account.multiple && <small>Codex · {account.label}</small>}
+            <button type="button" className="btn primary" disabled={!canAsk} onClick={() => void ask()}>
+              <SendHorizontal size={15} /> Ask Relay
+            </button>
+          </>
+        )}
+      </div>
+    </dialog>,
+    document.body,
+  )
+}
+
+export default function PaneReview(props: Props) {
+  return <Review key={props.space + ':' + props.project.id} {...props} />
+}

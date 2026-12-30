@@ -69,6 +69,9 @@ export async function chatProject(t, configure = () => {}) {
   }, state)
   await page.addStyleTag({ content: output('.css') })
   await page.addScriptTag({ content: output('.js') })
+  // The injected script schedules React's first commit. A keyboard shortcut
+  // sent before the project mounts cannot reach its handlers.
+  await page.locator('.app').waitFor({ state: 'visible' })
   const publish = () => page.evaluate((s) => window.publish(s), state)
   const button = (name) => page.getByRole('button', { name, exact: true })
   return { page, p, ari, scout, first, second, actions, errors, publish, button }

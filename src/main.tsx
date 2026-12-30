@@ -1,6 +1,8 @@
 import { SpriteRoster } from './SpriteRoster'
 import { FrontendSurface } from './frontends/Surface'
 import { Activity } from 'react'
+import WorkspaceSlot from './panes/WorkspaceSlot'
+import { OpenPanes, usePaneMode } from './panes/entry'
 import { Switcher } from './desks/Switcher'
 import { initialDestination, rememberDesk } from './desks/data'
 import type { Destination } from './desks/types'
@@ -169,8 +171,12 @@ function rememberedLocation(key: 'relay:project' | 'relay:view') {
   }
 }
 
+const PaneShell = onDemand(() => import('./panes/Shell'), 'Opening panes…')
+const Popout = onDemand(async () => ({ default: (await import('./panes/Shell')).Popout }), 'Opening tab…')
+
 function App() {
   const [destination, setDestination] = useState(initialDestination)
+  const mode = usePaneMode(destination)
   const coding = destination === 'coding'
   const [visitedDesks, markVisited] = useState(!coding)
   function selectDesk(next: Destination) {
@@ -350,7 +356,6 @@ function App() {
     es.onerror = () => setDisconnected(true)
     const clock = setInterval(() => update((x) => x + 1), 20000)
     const resize = () => {
-      setWidth(window.innerWidth)
       setSidebarOverlay(false)
       setFeedOverlay(false)
     }
@@ -374,7 +379,7 @@ function App() {
     jump(project, { kind: 'issue', id: issue.id })
   })
   const history = useActivityHistory(all, page === 'activity' && !disconnected, notify)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!coding || e.defaultPrevented || e.isComposing || !s || !p) return
       if (departure.dialog) {
@@ -1901,39 +1906,64 @@ function App() {
   )
   return (
     <>
-      <Activity mode={coding ? 'visible' : 'hidden'}>
-        <DesignContext.Provider value={{ ...design, project: p, run, accounts: s.accounts, refreshSnapshot }}>
-          <DesignStyle />
-          {(!layer || layer === 'dock') && !prompts && <DesignReview banner />}
-          <SpriteRoster snapshot={s} disconnected={disconnected}>
-            {workspace}
-          </SpriteRoster>
-        </DesignContext.Provider>
-      </Activity>
-      {visitedDesks && (
-        <PanelBoundary
-          close={() => {
-            selectDesk('coding')
-            markVisited(false)
-          }}
-        >
-          <DeskHome
-            active={destination}
-            select={selectDesk}
-            projects={real}
-            revision={s.deskRevision}
-            accounts={s.accounts}
-            refreshSnapshot={refreshSnapshot}
+      {mode.enabled && (
+        <PanelBoundary key={destination} close={mode.toggle}>
+          <PaneShell
+            space={destination}
             customSpaces={s.customSpaces}
-            disconnected={disconnected}
-            decision={(project, id) => {
-              selectDesk('coding')
-              jump(project, { kind: 'issue', id })
+            refreshSnapshot={refreshSnapshot}
+            switchSpace={(space) => {
+              mode.remember(space, true)
+              selectDesk(space)
+            }}
+            accounts={s.accounts}
+            exit={mode.toggle}
+            navigate={(next) => {
+              if (next === destination) mode.toggle()
+              else selectDesk(next)
             }}
           />
         </PanelBoundary>
       )}
+      <OpenPanes.Provider value={mode.enabled ? undefined : mode.toggle}>
+        <WorkspaceSlot enabled={mode.enabled} onWidth={setWidth}>
+          <Activity mode={coding ? 'visible' : 'hidden'}>
+            <DesignContext.Provider
+              value={{ ...design, project: p, run, accounts: s.accounts, refreshSnapshot }}
+            >
+              <DesignStyle />
+              {(!layer || layer === 'dock') && !prompts && <DesignReview banner />}
+              <SpriteRoster snapshot={s} disconnected={disconnected}>
+                {workspace}
+              </SpriteRoster>
+            </DesignContext.Provider>
+          </Activity>
+          {visitedDesks && (
+            <PanelBoundary
+              close={() => {
+                selectDesk('coding')
+                markVisited(false)
+              }}
+            >
+              <DeskHome
+                active={destination}
+                select={selectDesk}
+                projects={real}
+                revision={s.deskRevision}
+                accounts={s.accounts}
+                refreshSnapshot={refreshSnapshot}
+                customSpaces={s.customSpaces}
+                disconnected={disconnected}
+                decision={(project, id) => {
+                  selectDesk('coding')
+                  jump(project, { kind: 'issue', id })
+                }}
+              />
+            </PanelBoundary>
+          )}
+        </WorkspaceSlot>
+      </OpenPanes.Provider>
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(location.hash.startsWith('#pane/') ? <Popout /> : <App />)

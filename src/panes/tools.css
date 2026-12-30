@@ -1,0 +1,203 @@
+.pane-tool {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: clamp(12px, 2vw, 24px);
+  color: var(--ink);
+  overflow: auto;
+}
+
+.pane-tool :is(h2, h3, h4, p, ol, ul, dl, dd) {
+  margin: 0;
+}
+
+.pane-tool :is(h2, h3, h4, p, li) {
+  overflow-wrap: anywhere;
+}
+
+.pane-tool h4 {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pane-tool .pane-tool-note,
+.pane-tool-message {
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pane-tool [role='alert'] {
+  color: var(--danger, light-dark(#98283a, #ffadba));
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pane-tool textarea,
+.pane-tool input {
+  width: 100%;
+  min-width: 0;
+  line-height: 1.55;
+}
+
+.pane-tool .btn {
+  min-height: 34px;
+  white-space: normal;
+  text-decoration: none;
+}
+
+.pane-tool .pane-tool-actions,
+.pane-tool .pane-tool-heading {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pane-tool .pane-tool-heading {
+  justify-content: space-between;
+}
+
+.pane-tool-document textarea {
+  flex: 1 1 auto;
+  min-height: 100px;
+  resize: none;
+}
+
+.pane-tool-chat {
+  overflow: hidden;
+}
+
+.pane-tool-chat .pane-tool-transcript {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  list-style: none;
+  padding: 1px;
+  overflow: auto;
+}
+
+.pane-tool-chat .pane-tool-transcript li {
+  display: grid;
+  gap: 5px;
+  width: fit-content;
+  max-width: min(100%, 68ch);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.pane-tool-chat .pane-tool-transcript li[data-role='user'] {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.pane-tool-chat .pane-tool-transcript strong {
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.pane-tool-chat .pane-tool-transcript p {
+  white-space: pre-wrap;
+}
+
+.pane-tool-chat .pane-tool-compose,
+.pane-tool .pane-tool-fields {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pane-tool-chat .pane-tool-compose {
+  max-height: 100%;
+  overflow: auto;
+  padding: 3px;
+  margin: -3px;
+}
+
+.pane-tool-chat .pane-tool-compose textarea {
+  resize: vertical;
+  min-height: 54px;
+  max-height: 150px;
+}
+
+.pane-tool .pane-tool-actions select {
+  max-width: 100%;
+  min-height: 34px;
+  padding: 4px 8px;
+}
+
+.pane-tool .pane-tool-fields {
+  max-width: 610px;
+}
+
+.pane-tool .pane-tool-fields label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pane-tool .pane-tool-url {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 9px 12px;
+  overflow-wrap: anywhere;
+}
+
+.pane-tool .pane-tool-url span {
+  color: var(--secondary);
+}
+
+.pane-tool .pane-tool-summary {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 12px;
+}
+
+.pane-tool .pane-tool-summary dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+  gap: 8px;
+}
+
+.pane-tool .pane-tool-summary dl div {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.pane-tool .pane-tool-summary dt {
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.pane-tool .pane-tool-summary dd {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.pane-tool .pane-tool-summary ul {
+  padding-inline-start: 17px;
+  line-height: 1.65;
+}

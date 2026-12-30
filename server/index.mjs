@@ -4,6 +4,7 @@ import { deskRecovery } from './component-api-store.mjs'
 import { routineSpaces, routineStore } from './routine-store.mjs'
 import { automations } from './automations.mjs'
 import { routineAssistant } from './routine-assistant.mjs'
+import { paneAssistant } from './pane-assistant.mjs'
 import { linkedAssistant } from './linked-assistant.mjs'
 import { deskAssistant } from './desk-assistant.mjs'
 import { readDesks, writeDesk, deskRevision } from './desk-store.mjs'
@@ -128,6 +129,7 @@ async function api(req, res, path) {
     path === '/api/desks/routines' ||
     path === '/api/desks/automations' ||
     path === '/api/desks/routine-assist' ||
+    path === '/api/desks/pane-assist' ||
     path === '/api/desks/linked-assist' ||
     path === '/api/desks/assist'
   const designing = path === '/api/workspace-design'
@@ -224,6 +226,11 @@ async function api(req, res, path) {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
       return json(res, 200, { result: await askRoutine(body, controller.signal) })
+    }
+    if (path === '/api/desks/pane-assist') {
+      const controller = new AbortController()
+      res.once('close', () => controller.abort())
+      return json(res, 200, { result: await askPanes(body, controller.signal) })
     }
     if (path === '/api/desks/linked-assist') {
       const controller = new AbortController()
@@ -340,6 +347,7 @@ const subscriptions = providerConnections({
 const askDesk = deskAssistant(workspace)
 const askRoutine = routineAssistant(workspace)
 const automatic = automations(store.db, askRoutine)
+const askPanes = paneAssistant(workspace)
 const askLinked = linkedAssistant(workspace)
 const generateDesign = workspaceDesigner(workspace)
 const terminals = mountTerminals(

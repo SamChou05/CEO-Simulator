@@ -11,7 +11,7 @@ import { relayServer } from './helpers/relay-server.mjs'
 const run = promisify(execFile)
 
 test(
-  'Mac Window menu reuses two independent Relay pages after close',
+  'Mac Window menu retains both workspaces and opens independent draft-safe pane windows',
   {
     skip: process.platform !== 'darwin',
   },
@@ -37,10 +37,7 @@ test(
       source,
       swift
         .replace('@main\n', '')
-        .replace(
-          'let configuration = WKWebViewConfiguration()',
-          '$&\n    configuration.websiteDataStore = testStore',
-        ) +
+        .replace('let configuration = WKWebViewConfiguration()', '$&\n    configureTestPage(configuration)') +
         '\n' +
         check,
     )
@@ -54,5 +51,6 @@ test(
       env: { ...relay.env, CFFIXED_USER_HOME: relay.home },
     })
     assert.match(stdout, /Second window retained/)
+    assert.match(stdout, /Pane windows validated routes/)
   },
 )

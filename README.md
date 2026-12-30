@@ -190,6 +190,17 @@ For an optional live check after building, `node scripts/live-relay-chat.mjs --l
 
 To try a long selection, `node scripts/live-chat-source.mjs --live` uses two Default Codex turns with a synthetic shift roster. It checks the answer and the proposed workspace. Add `--build` to generate an app in the disposable workspace with up to three additional turns and test session recovery.
 
+## Work in panes
+
+Choose **Open panes** in the workspace list. In Coding, open **Switch workspace** first. You can also press Command-Shift-Backslash or Ctrl-Shift-Backslash. Use the workspace menu at the top to move between workspaces, then choose a project in the sidebar. **Return to workspace** opens the original full view. The project and tabs stay saved on this device.
+
+- Use **Split right** or **Split below** and **Open tab**. Drag a tab onto another pane or use **Tab actions** to move or rename it. Drag a divider or focus it and use the arrow keys. Maximize a pane to focus on it. **Pop out** opens the same tab in a separate window.
+- **Layouts** saves an arrangement for the current project. Restoring a layout keeps the latest text. Tabs added afterward are available in **Closed tabs**. If two windows edit the same version, check **Recovery** and copy the work you need before discarding anything.
+- In **Ask across panes**, select **All panes** or individual visible panes and preview the request. Codex can use selected saved documents and up to ten recent completed chat exchanges per chat. Layout-only sharing omits their text. A restored question needs a new selection. Web links, the original workspace and dashboards supply layout information only.
+- Follow a citation to the source, then choose **Resume review**. Check individual edits or layout changes and apply the selection. **Undo changes** restores the last review when the layout structure and edited versions still match. It survives a reload. Manual layout edits or subsequent edits to the same documents can make undo unavailable.
+
+Browser and connected-app tabs save links for external opening. They do not read the page or sign you into a service. Coding and App tabs link to the corresponding workspace tools.
+
 ## Work with a linked plan
 
 On **Today**, choose **Import a plan**. Choose **Try a sample plan** or drop in CSV, Markdown and plain text files together. Review the mapping and source lines, then choose **Create workspace**. Cancel leaves no project. Import works offline, copies up to 100 records and 100,000 characters of UTF-8 text, and leaves the originals alone.

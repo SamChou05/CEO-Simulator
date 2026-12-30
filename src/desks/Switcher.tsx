@@ -1,5 +1,6 @@
 import {
   Settings2,
+  Columns2,
   Plus,
   PanelsTopLeft,
   CalendarCheck2,
@@ -9,7 +10,8 @@ import {
   CodeXml,
   ListChecks,
 } from 'lucide-react'
-import { useRef, useState, useEffect, useLayoutEffect } from 'react'
+import { OpenPanes } from '../panes/entry'
+import { useContext, useRef, useState, useEffect, useLayoutEffect } from 'react'
 import { deskRequest } from './data'
 import { onDemand } from '../onDemand'
 import { PanelBoundary } from '../PanelBoundary'
@@ -51,6 +53,7 @@ export function Destinations({
   customSpaces = [],
   refreshSnapshot,
 }: Navigation & { active: Destination }) {
+  const openPanes = useContext(OpenPanes)
   const current = useDestinationFocus(active)
   const [tools, manage] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -105,6 +108,14 @@ export function Destinations({
           {d === active && <Check size={15} />}
         </button>
       ))}
+      {openPanes && (
+        <button type="button" onClick={openPanes} title="Open panes (⌘⇧\ or Ctrl+Shift+\)">
+          <span className="space-icon">
+            <Columns2 size={16} />
+          </span>
+          Open panes
+        </button>
+      )}
       {adding ? (
         <form
           className="space-create"

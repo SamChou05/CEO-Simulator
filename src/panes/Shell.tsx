@@ -1,0 +1,472 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { RotateCcw } from 'lucide-react'
+import SpaceMenu from './SpaceMenu'
+import type { CustomSpace, Destination } from '../desks/types'
+import type { Account, Snapshot } from '../types'
+import { applyReview, canUndoReview, loadContents, undoReview } from './contents'
+import { applyCommand, loadLayout, panes, saveLayout } from './layout'
+import type { Command, Content, Edit, Layout, Tab } from './model'
+import PaneFrame from './PaneFrame'
+import Arrangements from './Arrangements'
+import { protectWork } from '../protectWork'
+import PaneReview from './PaneReview'
+import Tool from './Tool'
+import { usePaneContents } from './usePaneContents'
+import './shell.css'
+
+type Props = {
+  space: Destination
+  accounts?: Account[]
+  exit: () => void
+  navigate: (space: Destination) => void
+  detached?: string
+  refreshSnapshot?: () => Promise<boolean>
+  customSpaces?: CustomSpace[]
+  switchSpace?: (space: Destination) => void
+}
+
+function windowHandler(action: 'openPane' | 'closePane') {
+  return (
+    window as Window & {
+      webkit?: {
+        messageHandlers?: Partial<
+          Record<'openPane' | 'closePane', { postMessage: (request: { space: string; tab: string }) => void }>
+        >
+      }
+    }
+  ).webkit?.messageHandlers?.[action]
+}
+function openWindow(space: string, tab: Tab) {
+  const bridge = windowHandler('openPane')
+  if (bridge) bridge.postMessage({ space, tab: tab.id })
+  else window.open('#pane/' + space + '/' + tab.id, '_blank', 'noopener')
+}
+
+function showQuote(tab: string, quote: string) {
+  const host = document.querySelector('[data-tool-slot="' + tab + '"]')
+  const editor = host?.querySelector('textarea[aria-label="Document text"]')
+  if (editor instanceof HTMLTextAreaElement) {
+    const start = editor.value.indexOf(quote)
+    if (start < 0) return
+    editor.focus()
+    editor.setSelectionRange(start, start + quote.length)
+    return
+  }
+  for (const paragraph of host?.querySelectorAll('.pane-tool-transcript p') ?? []) {
+    const node = paragraph.firstChild
+    if (!node || node.nodeType !== Node.TEXT_NODE) continue
+    const at = node.textContent?.indexOf(quote) ?? -1
+    if (at < 0) continue
+    const range = new Range()
+    range.setStart(node, at)
+    range.setEnd(node, at + quote.length)
+    window.getSelection()?.removeAllRanges()
+    window.getSelection()?.addRange(range)
+    paragraph.scrollIntoView({ block: 'center' })
+    return
+  }
+}
+
+function Recovery({
+  copies,
+  discard,
+  close,
+}: {
+  copies: (ReturnType<typeof usePaneContents>['copies'][number] & { title: string })[]
+  discard: (key: string) => void
+  close: () => void
+}) {
+  const box = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = box.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog className="pane-recovery" aria-label="Pane recovery" ref={box} onCancel={close}>
+      <h2>Pane recovery</h2>
+      <p>Copy any work you need before discarding a local copy. Saved versions stay in their tabs.</p>
+      {copies.map(({ key, content, title }) => (
+        <section key={key}>
+          <h3>{title}</h3>
+          <textarea
+            aria-label="Local copy"
+            readOnly
+            rows={7}
+            value={[...content.messages.map((m) => m.text), content.url, content.text]
+              .filter(Boolean)
+              .join('\n\n')}
+          />
+          <button className="btn" onClick={() => discard(key)}>
+            Discard local copy
+          </button>
+        </section>
+      ))}
+      <button className="btn primary" onClick={close}>
+        Done
+      </button>
+    </dialog>
+  )
+}
+
+const reason = (error: unknown) => (error instanceof Error ? error.message : 'Could not save this change.')
+export default function Shell({
+  space,
+  accounts,
+  exit,
+  navigate,
+  detached,
+  customSpaces,
+  refreshSnapshot,
+  switchSpace,
+}: Props) {
+  const session = usePaneContents(space)
+  const [layout, display] = useState<Layout>()
+  const current = useRef<Layout | undefined>(undefined)
+  const [canUndo, setUndo] = useState(false)
+  const [review, setReview] = useState<'closed' | 'open' | 'source'>('closed')
+  const [recovery, showRecovery] = useState(false)
+  const [error, fail] = useState('')
+  const [working, work] = useState(false)
+  const channel = useRef<BroadcastChannel | undefined>(undefined)
+  const [pending, setPending] = useState(0)
+  const chain = useRef(Promise.resolve())
+  const applying = useRef(false)
+  const expected = useRef<Content[]>([])
+
+  const accept = useCallback((next: Layout) => {
+    if (current.current && current.current.revision >= next.revision) return
+    if (current.current?.current !== next.current) setReview('closed')
+    current.current = next
+    display(next)
+  }, [])
+  const refresh = useCallback(async () => {
+    try {
+      accept(await loadLayout(space))
+    } catch (error) {
+      fail(reason(error))
+    }
+  }, [space, accept])
+  useEffect(() => {
+    function changed() {
+      void refresh()
+      void session.refresh()
+    }
+    try {
+      channel.current = new BroadcastChannel('relay:pane-layout:' + space)
+      channel.current.onmessage = changed
+    } catch {}
+    window.addEventListener('focus', changed)
+    void refresh()
+    return () => {
+      channel.current?.close()
+      channel.current = undefined
+      window.removeEventListener('focus', changed)
+    }
+  }, [space, refresh, session.refresh])
+  useEffect(() => {
+    if (!layout || detached || session.dirty) return
+    let active = true
+    void canUndoReview(space)
+      .then((value) => {
+        if (active) setUndo(value)
+      })
+      .catch(() => {
+        if (active) setUndo(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [space, layout, session.contents, session.dirty, detached])
+
+  function saved(next: Layout) {
+    accept(next)
+    channel.current?.postMessage(next.revision)
+  }
+  const dispatch = useCallback(
+    (command: Command) => {
+      if (applying.current || detached) return
+      const owner = current.current?.current
+      const protect = protectWork()
+      protect(true)
+      setPending((count) => count + 1)
+      chain.current = chain.current
+        .then(async () => {
+          const base = current.current
+          if (!base || base.current !== owner) return
+          const next = applyCommand(base, command)
+          if (next === base) {
+            if (['project', 'rename', 'split', 'add'].includes(command.type))
+              fail('This change could not be saved. Check the name or number of panes and tabs.')
+            return
+          }
+          const result = await saveLayout(base, next)
+          accept(result)
+          channel.current?.postMessage(result.revision)
+        })
+        .catch(async (cause) => {
+          fail(reason(cause))
+          await refresh()
+        })
+        .finally(() => {
+          protect(false)
+          setPending((count) => count - 1)
+        })
+    },
+    [accept, refresh, detached],
+  )
+  useEffect(() => {
+    if (detached) return
+    const host = document.querySelector('[data-workspace-host]')
+    function focusWorkspace() {
+      const base = current.current
+      const owner = base?.projects.find((p) => p.id === base.current)
+      if (!owner) return
+      const pane = panes(owner.root).find((p) =>
+        p.tabs.some((t) => t.kind === 'workspace' && t.id === p.active),
+      )
+      if (pane && owner.focus !== pane.id) dispatch({ type: 'focus', pane: pane.id })
+    }
+    host?.addEventListener('pointerdown', focusWorkspace, true)
+    host?.addEventListener('focusin', focusWorkspace)
+    return () => {
+      host?.removeEventListener('pointerdown', focusWorkspace, true)
+      host?.removeEventListener('focusin', focusWorkspace)
+    }
+  }, [dispatch, detached])
+
+  async function beforeSend(ids: string[]) {
+    await chain.current
+    const [fresh, rows] = await Promise.all([loadLayout(space), loadContents(space)])
+    const selected = ids.map((id) => session.contents[id])
+    if (
+      !session.settled() ||
+      !layout ||
+      layout.revision !== fresh.revision ||
+      selected.some((c) => !c || c.revision !== rows[c.tab]?.revision)
+    ) {
+      accept(fresh)
+      await session.refresh()
+      throw Error('A pane changed. Check the current sources and try again.')
+    }
+    expected.current = selected
+  }
+  async function commit(changes?: { commands: Command[]; edits: Edit[] } | { restore: Layout }) {
+    if (applying.current || !layout) throw Error('A change is in progress.')
+    const protect = protectWork()
+    protect(true)
+    applying.current = true
+    work(true)
+    try {
+      await chain.current
+      if (!session.settled() || current.current !== layout)
+        throw Error('Wait for pane changes to save and review again.')
+      const next = changes
+        ? 'restore' in changes
+          ? await saveLayout(layout, changes.restore)
+          : await applyReview(layout, changes.commands, changes.edits, expected.current)
+        : await undoReview(layout)
+      saved(next)
+      await session.refresh()
+      setReview('closed')
+      fail('')
+    } catch (cause) {
+      await Promise.all([refresh(), session.refresh()])
+      throw cause
+    } finally {
+      protect(false)
+      applying.current = false
+      work(false)
+    }
+  }
+  const status = error || session.failure
+  const copies = session.copies.flatMap((copy) => {
+    if (!layout || (detached && copy.content.tab !== detached)) return []
+    for (const p of layout.projects) {
+      const tab = [...panes(p.root).flatMap((pane) => pane.tabs), ...p.parked].find(
+        (t) => t.id === copy.content.tab,
+      )
+      if (tab)
+        return detached || layout.current === p.id ? [{ ...copy, title: p.name + ' · ' + tab.title }] : []
+    }
+    return detached ? [] : [{ ...copy, title: 'Unassigned local draft' }]
+  })
+  const utilities = (
+    <>
+      {(session.dirty || pending > 0 || working) && !status && (
+        <span className="pane-saving" role="status">
+          Saving…
+        </span>
+      )}
+      {layout && !detached && <Arrangements layout={layout} restore={(restore) => commit({ restore })} />}
+      {copies.length > 0 && (
+        <button className="btn" onClick={() => showRecovery(true)}>
+          Recovery ({copies.length})
+        </button>
+      )}
+      {canUndo && (
+        <button
+          className="btn"
+          disabled={working || session.dirty}
+          onClick={() => void commit().catch((e) => fail(reason(e)))}
+        >
+          <RotateCcw size={14} />
+          Undo changes
+        </button>
+      )}
+      {review === 'source' && (
+        <button className="btn primary" onClick={() => setReview('open')}>
+          Resume review
+        </button>
+      )}
+    </>
+  )
+  function render(tab: Tab) {
+    if (tab.kind === 'workspace') return <div data-workspace-slot="" />
+    return (
+      <Tool
+        space={space}
+        tab={tab}
+        accounts={accounts}
+        navigate={navigate}
+        content={session.contents[tab.id] ?? { tab: tab.id, revision: 0, text: '', url: '', messages: [] }}
+        change={(patch) => session.change(tab.id, patch)}
+      />
+    )
+  }
+  const project = layout?.projects.find((p) => p.id === layout.current)
+  const target =
+    detached &&
+    layout?.projects
+      .flatMap((p) => panes(p.root).flatMap((pane) => pane.tabs))
+      .find((t) => t.id === detached && t.kind !== 'workspace')
+  return (
+    <div className="pane-shell" onKeyDown={(event) => event.stopPropagation()}>
+      {status && (
+        <div className="pane-alert" role="alert">
+          {status}
+          <button
+            className="btn"
+            onClick={() => {
+              fail('')
+              void refresh()
+              session.retry()
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {recovery && <Recovery discard={session.discard} copies={copies} close={() => showRecovery(false)} />}
+      {!layout || !project || !session.ready ? (
+        <div className="pane-opening">
+          <p>{!status && 'Opening panes…'}</p>
+          <button className="btn" onClick={exit}>
+            Return to workspace
+          </button>
+        </div>
+      ) : detached ? (
+        <div className="pane-detached">
+          <header>
+            <strong>{target ? target.title : 'Tab closed'}</strong>
+            {utilities}
+            <button className="btn" onClick={exit}>
+              Close window
+            </button>
+          </header>
+          {target ? render(target) : <p>Restore this tab in the workspace to keep editing.</p>}
+        </div>
+      ) : (
+        <>
+          <PaneFrame
+            spaceMenu={
+              switchSpace &&
+              refreshSnapshot && (
+                <SpaceMenu
+                  active={space}
+                  select={switchSpace}
+                  customSpaces={customSpaces}
+                  refreshSnapshot={refreshSnapshot}
+                />
+              )
+            }
+            layout={layout}
+            dispatch={dispatch}
+            render={render}
+            exit={exit}
+            popout={(tab) => openWindow(space, tab)}
+            utilities={utilities}
+            review={() => {
+              if (!session.settled()) fail('Save or recover your edits before sharing panes.')
+              else setReview('open')
+            }}
+          />
+          {review !== 'closed' && (
+            <PaneReview
+              space={space}
+              project={project}
+              accounts={accounts}
+              contents={session.settled() ? session.contents : {}}
+              suspended={review === 'source'}
+              close={() => setReview('closed')}
+              beforeSend={beforeSend}
+              reveal={(tab, quote) => {
+                setReview('source')
+                requestAnimationFrame(() => showQuote(tab, quote))
+              }}
+              approve={(commands, edits) => commit({ commands, edits })}
+            />
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+export function Popout() {
+  const [snapshot, set] = useState<Snapshot>()
+  const [error, fail] = useState(false)
+  const route = /^#pane\/(today|operations|content|coding|custom-[a-f0-9-]{36})\/([0-9a-f-]{36})$/.exec(
+    location.hash,
+  )
+  const space = route?.[1] as Destination
+  useEffect(() => {
+    const es = new EventSource('/api/events')
+    es.onmessage = (event) => {
+      try {
+        const next = JSON.parse(event.data)
+        if (!Array.isArray(next.projects)) throw Error()
+        set(next)
+        fail(false)
+      } catch {
+        fail(true)
+      }
+    }
+    es.onerror = () => fail(true)
+    return () => es.close()
+  }, [])
+  if (
+    !route ||
+    (snapshot && space.startsWith('custom-') && !snapshot.customSpaces?.some((w) => w.id === space))
+  )
+    return <p role="alert">This workspace is unavailable.</p>
+  if (!snapshot) return <p role="status">{error ? 'Waiting for Relay to reconnect…' : 'Opening tab…'}</p>
+  return (
+    <Shell
+      space={space}
+      accounts={snapshot.accounts}
+      detached={route[2]}
+      exit={() => {
+        const bridge = windowHandler('closePane')
+        if (bridge) bridge.postMessage({ space, tab: route[2] })
+        else window.close()
+      }}
+      navigate={(next) => {
+        if (!document.querySelector('.pane-alert,.pane-saving')) {
+          sessionStorage.setItem('relay:desk', next)
+          location.replace(location.pathname)
+        }
+      }}
+    />
+  )
+}

@@ -1,0 +1,345 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+
+const origin = 'http://127.0.0.1:23373'
+const button = (root, name) => root.getByRole('button', { name, exact: true })
+const click = (root, name) => button(root, name).click()
+const tab = (root, name) => root.getByRole('tab', { name, exact: true })
+const pane = (page, number) => page.getByRole('region', { name: 'Pane ' + number, exact: true })
+const active = (page) => page.evaluate(() => window.activeLayout())
+const commands = (page) => page.evaluate(() => window.paneCommands)
+
+async function bundle() {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const { outputFiles } = await build({
+    absWorkingDir: root,
+    bundle: true,
+    write: false,
+    format: 'iife',
+    outdir: 'memory',
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    stdin: {
+      loader: 'tsx',
+      resolveDir: root,
+      contents: `
+        import { createRoot } from 'react-dom/client'
+        import PaneFrame from './src/panes/PaneFrame'
+        import Tool from './src/panes/Tool'
+        import { applyCommand, freshLayout, panes } from './src/panes/layout'
+        const root = createRoot(document.getElementById('root'))
+        let layout = freshLayout('today')
+        window.paneCommands = []
+        window.paneActions = []
+        window.contents = {}
+        window.activeLayout = () => {
+          const current = layout.projects.find(project => project.id === layout.current)
+          return { ...current, panes: panes(current.root), collapsed: layout.collapsed }
+        }
+        window.dispatch = command => {
+          window.paneCommands.push(command)
+          layout = applyCommand(layout, command)
+          draw()
+        }
+        function render(tab, visible) {
+          if (tab.kind === 'workspace') return <div data-workspace-slot="" data-content-visible={visible} />
+          const content = window.contents[tab.id] ?? {tab:tab.id,revision:0,text:'',messages:[],url:''}
+          return <Tool tab={tab} space={layout.space} content={content}
+            navigate={() => {}}
+            change={patch => {
+              window.contents[tab.id] = {...content,...patch,revision:content.revision+1}
+              draw()
+            }}
+          />
+        }
+        function draw() {
+          root.render(<PaneFrame layout={layout} dispatch={window.dispatch}
+            render={render}
+            utilities={<><span role="status">Saved</span><button type="button"
+              onClick={() => window.paneActions.push({type: 'undo'})}>Undo</button></>}
+            popout={tab => window.paneActions.push({type: 'popout', tab: tab.id})}
+            exit={() => window.paneActions.push({type: 'exit'})}
+            review={() => window.paneActions.push({type: 'review'})}
+          />)
+        }
+        draw()
+      `,
+    },
+  })
+  return {
+    '/app.js': {
+      contentType: 'text/javascript',
+      body: outputFiles.find((file) => file.path.endsWith('.js')).text,
+    },
+    '/app.css': {
+      contentType: 'text/css',
+      body: outputFiles.find((file) => file.path.endsWith('.css')).text,
+    },
+  }
+}
+
+async function fixture(t, browser, assets) {
+  const context = await browser.newContext({ viewport: { width: 1320, height: 890 } })
+  const errors = []
+  context.on('weberror', (error) => errors.push(error.error().message))
+  t.after(async () => {
+    await context.close()
+    assert.deepEqual(errors, [])
+  })
+  await context.route('**/*', (route) => {
+    const url = new URL(route.request().url())
+    if (url.origin !== origin) return route.abort()
+    if (url.pathname === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <style>html,body,#root{height:100%;margin:0} :root{--surface:#fff;--bg:#f2f4f8;--muted:#52576b;--ink:#10213b;--line:#d2d7e0;--accent:#244b85;--hover:#e1e8f0;font:14px system-ui} button{font:inherit;border:0;background:none;cursor:pointer} *{box-sizing:border-box}</style>
+      <link rel="stylesheet" href="/app.css"><div id="root"></div><script src="/app.js"></script>`,
+      })
+    return assets[url.pathname] ? route.fulfill(assets[url.pathname]) : route.abort()
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(7_000)
+  await page.goto(origin)
+  await tab(page, 'Workspace').waitFor()
+  return page
+}
+
+test('pane frame controls work with the layout reducer in offline Chromium', async (t) => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const assets = await bundle()
+
+  await t.test(
+    'opens, renames, restores and switches tabs and projects without duplicating the workspace',
+    async (t) => {
+      const page = await fixture(t, browser, assets)
+      assert.equal(await button(page, 'Close Workspace').count(), 0)
+      assert.equal(await button(page, 'Pop out Workspace').count(), 0)
+      const open = async (name) => {
+        await click(pane(page, 1), 'Open tab')
+        await click(pane(page, 1).getByRole('group', { name: 'Open tab', exact: true }), name)
+      }
+      await open('Chat')
+      await tab(page, 'Chat').waitFor()
+      const opened = (await active(page)).panes[0].tabs.find(({ kind }) => kind === 'chat')
+      await click(pane(page, 1), 'Tab actions')
+      await click(pane(page, 1), 'Rename tab')
+      const rename = page.getByRole('dialog', { name: 'Rename tab', exact: true })
+      await rename.getByRole('textbox', { name: 'Tab name', exact: true }).fill('Launch notes')
+      await click(rename, 'Rename')
+      await tab(page, 'Launch notes').waitFor()
+      await open('Document')
+      await tab(page, 'Document').press('ArrowLeft')
+      assert.equal(await tab(page, 'Launch notes').getAttribute('aria-selected'), 'true')
+      assert.equal(await tab(page, 'Launch notes').evaluate((node) => document.activeElement === node), true)
+      assert.equal(
+        await pane(page, 1).getByRole('tabpanel').getAttribute('data-pane-id'),
+        (await active(page)).focus,
+      )
+      await click(page, 'Pop out Launch notes')
+      await click(page, 'Undo')
+      await click(page, 'Ask across panes')
+      await click(page, 'Return to workspace')
+      assert.deepEqual(await page.evaluate(() => window.paneActions), [
+        { type: 'popout', tab: opened.id },
+        { type: 'undo' },
+        { type: 'review' },
+        { type: 'exit' },
+      ])
+
+      await click(page, 'Close Launch notes')
+      await tab(page, 'Launch notes').waitFor({ state: 'hidden' })
+      assert.equal((await active(page)).parked[0].id, opened.id)
+      await click(page.getByRole('navigation', { name: 'Closed tabs', exact: true }), 'Restore Launch notes')
+      await tab(page, 'Launch notes').waitFor()
+      assert.deepEqual(
+        (await active(page)).panes[0].tabs.find(({ id }) => id === opened.id),
+        { ...opened, title: 'Launch notes' },
+      )
+
+      await click(page, 'Collapse sidebar')
+      assert.equal(await page.getByRole('navigation', { name: 'Projects', exact: true }).count(), 0)
+      await click(page, 'Expand sidebar')
+      await click(page, 'New project')
+      const create = page.getByRole('dialog', { name: 'New project', exact: true })
+      await create.getByRole('textbox', { name: 'Project name', exact: true }).fill('Release review')
+      await click(create, 'Create project')
+      await tab(page, 'Chat').waitFor()
+      assert.equal((await active(page)).name, 'Release review')
+      assert.equal(await tab(page, 'Workspace').count(), 0)
+      assert.equal(await tab(page, 'Launch notes').count(), 0)
+      await click(page.getByRole('navigation', { name: 'Projects', exact: true }), 'Main')
+      await tab(page, 'Launch notes').waitFor()
+      assert.equal(await tab(page, 'Workspace').count(), 1)
+    },
+  )
+
+  await t.test('splits, resizes with pointer and keyboard, moves tabs, and maximizes a pane', async (t) => {
+    const page = await fixture(t, browser, assets)
+    await click(pane(page, 1), 'Split right')
+    const vertical = page.getByRole('separator', { name: 'Resize side-by-side panes', exact: true })
+    await vertical.waitFor()
+    assert.equal(await vertical.getAttribute('aria-orientation'), 'vertical')
+    const grip = await vertical.boundingBox()
+    const x = grip.x + grip.width / 2
+    const y = grip.y + grip.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 120, y, { steps: 3 })
+    assert.ok(Number(await vertical.getAttribute('aria-valuenow')) > 50)
+    assert.equal((await commands(page)).filter(({ type }) => type === 'resize').length, 0)
+    await page.mouse.up()
+    assert.equal((await commands(page)).filter(({ type }) => type === 'resize').length, 1)
+    assert.ok((await active(page)).root.ratio > 0.5)
+    await vertical.press('End')
+    assert.equal(await vertical.getAttribute('aria-valuenow'), '85')
+    await vertical.press('Home')
+    assert.equal(await vertical.getAttribute('aria-valuenow'), '15')
+    await vertical.press('ArrowRight')
+    assert.equal(await vertical.getAttribute('aria-valuenow'), '20')
+
+    await click(pane(page, 2), 'Split below')
+    const horizontal = page.getByRole('separator', { name: 'Resize stacked panes', exact: true })
+    await horizontal.press('ArrowDown')
+    assert.equal(await horizontal.getAttribute('aria-valuenow'), '55')
+    assert.equal(await horizontal.getAttribute('aria-orientation'), 'horizontal')
+    const { panes } = await active(page)
+    const mover = panes[2].tabs[0]
+    assert.notEqual(mover.threadId, panes[1].tabs[0].threadId)
+    await click(pane(page, 3), 'Tab actions')
+    await click(pane(page, 3), 'Move to pane 1 · Workspace')
+    assert.deepEqual((await active(page)).panes[0].tabs.at(-1), mover)
+    assert.equal((await active(page)).panes.length, 2)
+
+    await tab(pane(page, 1), 'Chat').dragTo(pane(page, 2).getByRole('tabpanel'))
+    assert.deepEqual((await active(page)).panes[1].tabs.at(-1), mover)
+    await click(pane(page, 2), 'Maximize pane')
+    assert.equal(await pane(page, 1).count(), 0)
+    assert.equal(await pane(page, 2).count(), 1)
+    assert.equal(await page.locator('[data-workspace-slot]').count(), 0)
+    await click(pane(page, 2), 'Restore panes')
+    await tab(pane(page, 1), 'Workspace').waitFor()
+    assert.equal(
+      await page
+        .locator(`[data-pane-id="${panes[0].id}"] [data-content-visible]`)
+        .getAttribute('data-content-visible'),
+      'true',
+    )
+  })
+
+  await t.test(
+    'preserves focus and a pending chat across splits, moves, hidden tabs and projects',
+    async (t) => {
+      const page = await fixture(t, browser, assets)
+      const reply = Promise.withResolvers()
+      t.after(() => reply.resolve())
+      const prompts = []
+      await page.route('**/api/desks/routine-assist', async (route) => {
+        prompts.push(route.request().postDataJSON().prompt)
+        await reply.promise
+        await route.fulfill({ json: { result: { text: 'Reply for Main' } } })
+      })
+      const send = (command) => page.evaluate((command) => window.dispatch(command), command)
+      await click(pane(page, 1), 'Split right')
+      const main = await active(page)
+      const chat = main.panes[1].active
+      const message = page.getByRole('textbox', { name: 'Message', exact: true })
+      await message.fill('First question')
+      await click(pane(page, 2), 'Send')
+      await button(page, 'Cancel request').waitFor()
+      await message.fill('Keep this draft')
+      await message.evaluate((node) => {
+        window.editor = node
+        node.setSelectionRange(2, 7)
+      })
+      async function retained() {
+        await message.waitFor()
+        assert.deepEqual(
+          await message.evaluate((node) => [
+            node === window.editor,
+            node === document.activeElement,
+            node.selectionStart,
+            node.selectionEnd,
+            node.value,
+          ]),
+          [true, true, 2, 7, 'Keep this draft'],
+        )
+      }
+      await send({ type: 'split', pane: main.panes[1].id, axis: 'column', kind: 'document' })
+      await tab(page, 'Document').waitFor()
+      await retained()
+      const third = (await active(page)).panes[2]
+      await send({ type: 'maximize', pane: third.id })
+      await message.waitFor({ state: 'detached' })
+      await send({ type: 'maximize', pane: third.id })
+      await retained()
+      await send({ type: 'move', tab: chat, pane: third.id })
+      await tab(pane(page, 2), 'Document').waitFor()
+      await retained()
+      await send({ type: 'activate', tab: third.active })
+      await message.waitFor({ state: 'detached' })
+      await send({ type: 'activate', tab: chat })
+      await retained()
+      await send({ type: 'project', name: 'Separate project' })
+      await tab(page, 'Workspace').waitFor({ state: 'detached' })
+      assert.equal(await page.locator('[data-workspace-slot]').count(), 0)
+      assert.equal(await message.inputValue(), '')
+      await message.fill('Second project draft')
+      reply.resolve()
+      await page.waitForFunction((id) => window.contents[id]?.messages.length === 2, chat)
+      assert.equal(await page.getByText('Reply for Main').count(), 0)
+      assert.equal(await message.inputValue(), 'Second project draft')
+      assert.equal(await message.evaluate((node) => node === document.activeElement), true)
+      await click(page.getByRole('navigation', { name: 'Projects' }), 'Main')
+      await page.getByText('Reply for Main', { exact: true }).waitFor()
+      assert.equal(await message.inputValue(), 'Keep this draft')
+      assert.equal(await message.evaluate((node) => node === window.editor), true)
+      assert.equal(await page.locator('[data-workspace-slot]').count(), 1)
+      assert.deepEqual(prompts, ['First question'])
+    },
+  )
+
+  await t.test('retains unsaved tool state and isolates focus without moveBefore', async (t) => {
+    const page = await fixture(t, browser, assets)
+    await page.evaluate(() => {
+      Element.prototype.moveBefore = undefined
+    })
+    await click(pane(page, 1), 'Open tab')
+    await click(pane(page, 1), 'Browser')
+    await click(pane(page, 1), 'Split right')
+    const address = page.getByRole('textbox', { name: 'Website URL' })
+    await address.fill('https://example.invalid/main')
+    const current = await active(page)
+    assert.equal(current.focus, current.panes[0].id)
+    await address.evaluate((node) => {
+      window.address = node
+      node.setSelectionRange(8, 15)
+      const [from, to] = window.activeLayout().panes
+      window.dispatch({ type: 'move', tab: from.active, pane: to.id })
+    })
+    await tab(pane(page, 2), 'Browser').waitFor()
+    assert.deepEqual(
+      await address.evaluate((node) => [
+        node === window.address,
+        node === document.activeElement,
+        node.selectionStart,
+        node.selectionEnd,
+      ]),
+      [true, true, 8, 15],
+    )
+    await tab(page, 'Chat').click()
+    await address.waitFor({ state: 'detached' })
+    await tab(page, 'Chat').press('ArrowRight')
+    assert.equal(await address.inputValue(), 'https://example.invalid/main')
+    assert.equal(await tab(page, 'Browser').evaluate((node) => node === document.activeElement), true)
+    assert.equal(await page.locator('.pane-frame-tool-host').count(), 1)
+    await click(pane(page, 2), 'Close Browser')
+    await address.waitFor({ state: 'detached' })
+    assert.equal(await page.getByRole('textbox', { name: 'Message' }).count(), 1)
+  })
+})

@@ -1,0 +1,628 @@
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type FormEvent,
+  type MouseEvent,
+} from 'react'
+import { ArrowUpRight, Copy, ExternalLink, RefreshCw, Send } from 'lucide-react'
+import { deskRequest } from '../desks/data'
+import { deskNames, stageNames, type Destination, type DeskItem, type Space } from '../desks/types'
+import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
+import { chatRequest } from '../routines/chatRequest'
+import type { Exchange } from '../routines/chatStore'
+import type { Account } from '../types'
+import type { Content, Message, Tab } from './model'
+import './tools.css'
+
+type ToolProps = {
+  space: string
+  tab: Tab
+  content: Content
+  change: (patch: Partial<Pick<Content, 'text' | 'url' | 'messages'>>) => void
+  accounts?: Account[]
+  navigate: (space: Destination) => void
+}
+
+const promptLimit = 4000
+const replyLimit = 8000
+const documentLimit = 100_000
+const messageLimit = 1000
+const workspaceId = /^custom-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const credentials =
+  /^(?:token|(?:access|refresh|id|oauth)[_-]?token|api[_-]?key|password|client[_-]?secret|credential|x-amz-signature)$/i
+
+export default function Tool(props: ToolProps) {
+  if (props.content.tab !== props.tab.id)
+    return (
+      <p className="pane-tool pane-tool-message" role="status">
+        Opening tab…
+      </p>
+    )
+  return (
+    <ToolView
+      key={JSON.stringify([props.space, props.tab.id, props.tab.threadId, props.tab.kind])}
+      {...props}
+    />
+  )
+}
+
+// Native maxLength can silently truncate a paste. Reject the whole edit so
+// the user can split it up without replacing any existing selection.
+function Editor({
+  limit,
+  edit,
+  ...props
+}: ComponentProps<'textarea'> & {
+  limit: number
+  edit: (value: string) => void
+}) {
+  const [overflow, warn] = useState(false)
+  return (
+    <>
+      <textarea
+        {...props}
+        onPaste={(event) => {
+          const { value, selectionStart, selectionEnd } = event.currentTarget
+          const pasted = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n')
+          if (value.length - (selectionEnd - selectionStart) + pasted.length > limit) {
+            event.preventDefault()
+            warn(true)
+          }
+        }}
+        onChange={(event) => {
+          const value = event.target.value
+          warn(value.length > limit)
+          if (value.length <= limit) edit(value)
+        }}
+      />
+      {overflow && (
+        <p role="alert">
+          That edit exceeds the {limit.toLocaleString()} character limit. Your existing text is unchanged.
+        </p>
+      )}
+    </>
+  )
+}
+
+function ToolView(props: ToolProps) {
+  const { space, tab, content, change, navigate } = props
+  switch (tab.kind) {
+    case 'document':
+      return (
+        <section className="pane-tool pane-tool-document" aria-label="Document">
+          <Editor
+            aria-label="Document text"
+            placeholder="Start writing…"
+            limit={documentLimit}
+            value={content.text}
+            edit={(text) => change({ text })}
+          />
+        </section>
+      )
+    case 'chat':
+      return <PaneChat {...props} />
+    case 'browser':
+    case 'connected':
+      return <Bookmark content={content} change={change} connected={tab.kind === 'connected'} />
+    case 'dashboard':
+      return <Dashboard space={space} navigate={navigate} />
+    case 'coding':
+    case 'app':
+      return <Launcher coding={tab.kind === 'coding'} space={space} navigate={navigate} />
+    case 'workspace':
+      return null
+  }
+}
+
+function messageText(value: unknown, limit: number): value is string {
+  return (
+    typeof value === 'string' && !!value.trim() && value.length <= limit && !/[\0\ud800-\udfff]/u.test(value)
+  )
+}
+
+function recentTurns(messages: Message[]) {
+  const turns: Exchange[] = []
+  for (let i = messages.length - 1; i > 0 && turns.length < 6; i--) {
+    const answer = messages[i]
+    if (answer.role !== 'assistant') continue
+    const question = messages[--i]
+    if (
+      question.role !== 'user' ||
+      !messageText(question.text, promptLimit) ||
+      !messageText(answer.text, replyLimit)
+    )
+      break
+    turns.unshift({
+      prompt: question.text,
+      reply: { text: answer.text, kind: 'answer', name: '', fields: [], instructions: '' },
+    })
+  }
+  return turns
+}
+
+function retrying(messages: Message[], prompt: string) {
+  const last = messages.at(-1)
+  return last?.role === 'user' && last.text === prompt
+}
+
+function hasRoom(messages: Message[], prompt: string) {
+  return messages.length + (retrying(messages, prompt) ? 1 : 2) <= messageLimit
+}
+
+function PaneChat({ space, tab, content, change, accounts }: ToolProps) {
+  const id = useId()
+  const selection = useDesignAccount(space, accounts)
+  const latest = useRef({ content, change })
+  const job = useRef<{ controller: AbortController; edited: boolean } | null>(null)
+  const compose = useRef<HTMLTextAreaElement>(null)
+  const transcript = useRef<HTMLOListElement>(null)
+  const [busy, setBusy] = useState<false | 'waiting' | 'drafting'>(false)
+  const full = !hasRoom(content.messages, content.text)
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+
+  useLayoutEffect(() => {
+    latest.current = { content, change }
+  }, [content, change])
+
+  useLayoutEffect(() => () => job.current?.controller.abort(), [])
+
+  useLayoutEffect(() => {
+    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight
+  }, [content.messages.length])
+
+  async function send(event: FormEvent) {
+    event.preventDefault()
+    const { tab: owner, text: prompt, messages } = latest.current.content
+    if (
+      owner !== tab.id ||
+      selection.problem ||
+      job.current ||
+      !messageText(prompt, promptLimit) ||
+      !hasRoom(messages, prompt)
+    )
+      return
+    const controller = new AbortController()
+    const request = { controller, edited: false }
+    job.current = request
+    setBusy('waiting')
+    setError('')
+    setStatus('')
+    try {
+      const body = chatRequest(
+        { id: tab.threadId ?? tab.id, updated: 0, draft: prompt, turns: recentTurns(messages) },
+        selection.account,
+      )
+      // Persist the prompt before the network wait. A canceled or interrupted
+      // request remains an unanswered message, excluded from future context.
+      const submitted: Message[] = retrying(messages, prompt)
+        ? messages
+        : [...messages, { role: 'user', text: prompt }]
+      if (submitted !== messages) change({ messages: submitted })
+      const { result } = await deskRequest('/routine-assist', body, controller.signal)
+      if (controller.signal.aborted) return
+      if (!messageText(result?.text, replyLimit)) throw new Error('Codex returned no readable answer.')
+      const current = latest.current
+      if (current.content.tab !== owner) return
+      if (JSON.stringify(current.content.messages) !== JSON.stringify(submitted)) {
+        throw new Error(
+          'This conversation changed while Codex was answering. Review the latest messages before sending again.',
+        )
+      }
+      current.change({
+        messages: [...submitted, { role: 'assistant', text: result.text }],
+        ...(!request.edited && current.content.text === prompt ? { text: '' } : {}),
+      })
+      setStatus('Answer received.')
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setError(error instanceof Error ? error.message : 'Could not reach Codex.')
+    } finally {
+      if (job.current === request) {
+        job.current = null
+        if (!controller.signal.aborted) setBusy(false)
+      }
+    }
+  }
+
+  function cancel(event: MouseEvent<HTMLButtonElement>) {
+    // Completing cancellation replaces this control with a submit button.
+    event.preventDefault()
+    job.current?.controller.abort()
+    job.current = null
+    setBusy(false)
+    setStatus('Request canceled. Your message remains in this chat.')
+    compose.current?.focus()
+  }
+
+  return (
+    <section className="pane-tool pane-tool-chat" aria-label="Relay chat">
+      <ol className="pane-tool-transcript" aria-label="Chat messages" ref={transcript}>
+        {content.messages.map(({ role, text }, index) => (
+          <li key={index} data-role={role}>
+            <strong>{role === 'user' ? 'You' : 'Relay'}</strong>
+            <p>{text}</p>
+            {role === 'user' &&
+              content.messages[index + 1]?.role !== 'assistant' &&
+              !(busy && index === content.messages.length - 1) && <small>No reply received</small>}
+          </li>
+        ))}
+      </ol>
+      <form className="pane-tool-compose" aria-label="Send a chat message" onSubmit={send}>
+        <Editor
+          ref={compose}
+          rows={3}
+          aria-label="Message"
+          aria-describedby={id + '-chat-scope'}
+          placeholder="Message Relay…"
+          limit={promptLimit}
+          value={busy === 'waiting' && retrying(content.messages, content.text) ? '' : content.text}
+          edit={(text) => {
+            if (job.current) {
+              job.current.edited = true
+              setBusy('drafting')
+            }
+            change({ text })
+          }}
+        />
+        <p id={id + '-chat-scope'} className="pane-tool-note">
+          Sending shares this message and up to six exchanges from this chat with Codex.
+        </p>
+        <div className="pane-tool-actions">
+          <DesignAccount selection={selection} disabled={!!busy} />
+          {busy ? (
+            <button key="cancel" className="btn" type="button" onClick={cancel}>
+              Cancel request
+            </button>
+          ) : (
+            <button
+              key="send"
+              className="btn primary"
+              type="submit"
+              disabled={full || !!selection.problem || !messageText(content.text, promptLimit)}
+            >
+              <Send size={14} aria-hidden="true" /> Send
+            </button>
+          )}
+        </div>
+        {!busy && full && (
+          <p role="alert">
+            This chat has no room for another exchange. Open a new chat to continue. Your draft stays here.
+          </p>
+        )}
+        {selection.problem && <p className="pane-tool-note">{selection.problem} · Codex account</p>}
+        {error && <p role="alert">{error}</p>}
+        {(busy || status) && (
+          <p className="pane-tool-note" role="status">
+            {busy ? 'Waiting for Codex…' : status}
+          </p>
+        )}
+      </form>
+    </section>
+  )
+}
+
+function externalAddress(value: string) {
+  const text = value.trim()
+  if (!/^https?:\/\//i.test(text) || /[\p{Cc}\\]/u.test(text)) return
+  try {
+    const url = new URL(text)
+    if (!url.hostname || url.username || url.password) return
+    const fragment = new URLSearchParams(url.hash.slice(1))
+    if ([...url.searchParams.keys(), ...fragment.keys()].some((key) => credentials.test(key))) return
+    return url
+  } catch {}
+}
+
+function Bookmark({
+  content,
+  change,
+  connected,
+}: Pick<ToolProps, 'content' | 'change'> & { connected: boolean }) {
+  const id = useId()
+  const addressInput = useRef<HTMLInputElement>(null)
+  const [edit, setEdit] = useState<string>()
+  const [copyStatus, setCopyStatus] = useState('')
+  const address = edit ?? content.url
+  const destination = externalAddress(address)
+  const saved = externalAddress(content.url)
+  const bookmark = destination && !destination.search && !destination.hash ? destination.href : undefined
+  const savedAddress = saved && !saved.search && !saved.hash ? saved.href : undefined
+  const native = !!(window as Window & { webkit?: { messageHandlers?: { saveDraft?: object } } }).webkit
+    ?.messageHandlers?.saveDraft
+
+  function selectAddress() {
+    addressInput.current?.focus()
+    addressInput.current?.select()
+  }
+
+  async function copyLink() {
+    if (!destination) return
+    if (native) {
+      selectAddress()
+      try {
+        if (document.execCommand('copy')) {
+          setCopyStatus('Link copied.')
+          return
+        }
+      } catch {}
+    }
+    try {
+      await navigator.clipboard.writeText(destination.href)
+      setCopyStatus('Link copied.')
+    } catch {
+      selectAddress()
+      setCopyStatus('Link selected. Use your keyboard copy shortcut.')
+    }
+  }
+
+  return (
+    <section
+      className="pane-tool pane-tool-card"
+      aria-label={connected ? 'Connected app link' : 'Browser bookmark'}
+    >
+      <h2>{connected ? 'Connected app' : 'Browser'}</h2>
+      <p className="pane-tool-note">
+        {connected
+          ? 'Open a link to your app. Sign in, read and edit in your browser.'
+          : 'Preview the address and open it in your browser.'}
+      </p>
+      {native && (
+        <p className="pane-tool-note">In Relay for Mac, copy the link and paste it into your browser.</p>
+      )}
+      <form
+        className="pane-tool-fields"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!bookmark || bookmark === savedAddress) return
+          change({ url: bookmark })
+          setEdit(undefined)
+        }}
+      >
+        <label htmlFor={id}>{connected ? 'App URL' : 'Website URL'}</label>
+        <input
+          ref={addressInput}
+          id={id}
+          type="text"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          value={address}
+          placeholder="https://"
+          onChange={(event) => {
+            setEdit(event.target.value)
+            setCopyStatus('')
+          }}
+        />
+        {destination ? (
+          <div className="pane-tool-url">
+            <strong>{destination.host}</strong>
+            <span dir="ltr">{destination.pathname}</span>
+          </div>
+        ) : address.trim() ? (
+          <p className="pane-tool-note">Enter an HTTP or HTTPS address without embedded credentials.</p>
+        ) : null}
+        {destination && !bookmark && (
+          <p className="pane-tool-note">Bookmarks use addresses without queries or fragments.</p>
+        )}
+        <div className="pane-tool-actions">
+          {destination && !native && (
+            <a className="btn primary" href={destination.href} target="_blank" rel="noopener noreferrer">
+              Open in browser <ExternalLink size={14} aria-hidden="true" />
+            </a>
+          )}
+          {destination && (
+            <button className={native ? 'btn primary' : 'btn'} type="button" onClick={copyLink}>
+              <Copy size={14} aria-hidden="true" /> Copy link
+            </button>
+          )}
+          <button className="btn" type="submit" disabled={!bookmark || bookmark === savedAddress}>
+            {bookmark && bookmark === savedAddress ? 'Bookmarked' : 'Save bookmark'}
+          </button>
+          {savedAddress && (
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                change({ url: '' })
+                setEdit(undefined)
+                setCopyStatus('')
+              }}
+            >
+              Remove bookmark
+            </button>
+          )}
+        </div>
+        {copyStatus && (
+          <p className="pane-tool-note" role="status">
+            {copyStatus}
+          </p>
+        )}
+      </form>
+    </section>
+  )
+}
+
+type Summary = { title: string; counts: [string, number][]; recent: { id: string; title: string }[] }
+
+function recentRecords(items: unknown[]) {
+  return items
+    .filter(
+      (item): item is Pick<DeskItem, 'id' | 'title'> =>
+        !!item &&
+        typeof item === 'object' &&
+        'id' in item &&
+        typeof item.id === 'string' &&
+        'title' in item &&
+        typeof item.title === 'string',
+    )
+    .slice(0, 5)
+    .map(({ id, title }) => ({ id, title }))
+}
+
+function deskSummary(space: Space, items: unknown): Summary {
+  if (!Array.isArray(items)) throw Error('Dashboard data is unavailable.')
+  const current = (items as DeskItem[]).filter(
+    (item) => item && !item.archived && typeof item.title === 'string',
+  )
+  return {
+    title: deskNames[space],
+    counts: Object.entries(stageNames[space]).map(([id, name]) => [
+      name,
+      current.filter(({ stage }) => stage === id).length,
+    ]),
+    recent: recentRecords(current.sort((a, b) => b.updatedAt - a.updatedAt)),
+  }
+}
+
+async function readDashboard(space: string, signal: AbortSignal): Promise<Summary[]> {
+  if (workspaceId.test(space)) {
+    const { result } = await deskRequest('/routines', { action: 'open', space }, signal)
+    if (!result) return []
+    if (!Array.isArray(result.entries) || typeof result.routine?.name !== 'string')
+      throw Error('Dashboard data is unavailable.')
+    return [
+      {
+        title: result.routine.name,
+        counts: [['Saved entries', result.entries.length]],
+        recent: recentRecords(result.entries),
+      },
+    ]
+  }
+  const data = await deskRequest('', undefined, signal)
+  if (space === 'content' || space === 'operations') return [deskSummary(space, data[space])]
+  return [deskSummary('content', data.content), deskSummary('operations', data.operations)]
+}
+
+function Dashboard({ space, navigate }: Pick<ToolProps, 'space' | 'navigate'>) {
+  const supported =
+    space === 'today' || space === 'content' || space === 'operations' || workspaceId.test(space)
+  const [attempt, retry] = useState(0)
+  const [summaries, setSummaries] = useState<Summary[]>()
+  const [loading, setLoading] = useState(supported)
+  const [error, setError] = useState(false)
+
+  useEffect(() => {
+    if (!supported) return
+    const job = new AbortController()
+    setLoading(true)
+    setError(false)
+    void readDashboard(space, job.signal)
+      .then((rows) => {
+        if (!job.signal.aborted) setSummaries(rows)
+      })
+      .catch(() => {
+        if (!job.signal.aborted) setError(true)
+      })
+      .finally(() => {
+        if (!job.signal.aborted) setLoading(false)
+      })
+    return () => job.abort()
+  }, [space, supported, attempt])
+
+  return (
+    <section className="pane-tool pane-tool-card" aria-label="Workspace dashboard">
+      <header className="pane-tool-heading">
+        <h2>Workspace dashboard</h2>
+        {supported && (
+          <button className="btn" type="button" disabled={loading} onClick={() => retry((n) => n + 1)}>
+            <RefreshCw size={14} aria-hidden="true" /> Refresh dashboard
+          </button>
+        )}
+      </header>
+      {!supported && (
+        <>
+          <p className="pane-tool-note">View project activity in Coding.</p>
+          <LaunchButton space="coding" navigate={navigate} />
+        </>
+      )}
+      {loading && (
+        <p className="pane-tool-note" role="status">
+          Loading saved activity…
+        </p>
+      )}
+      {error && (
+        <p role="alert">
+          {summaries ? 'Refresh failed. Showing the last loaded activity.' : 'Could not load saved activity.'}
+        </p>
+      )}
+      {summaries?.length === 0 && (
+        <p className="pane-tool-note">This workspace has no routine entries to summarize.</p>
+      )}
+      {summaries?.map(({ title, counts, recent }) => (
+        <section key={title} className="pane-tool-summary" aria-label={title}>
+          <h3>{title}</h3>
+          <dl>
+            {counts.map(([name, count]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{count}</dd>
+              </div>
+            ))}
+          </dl>
+          {!!recent.length && (
+            <>
+              <h4>Recent records</h4>
+              <ul>
+                {recent.map((item) => (
+                  <li key={item.id}>{item.title}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      ))}
+    </section>
+  )
+}
+
+function LaunchButton({
+  space,
+  navigate,
+  label,
+}: {
+  space: Destination
+  navigate: ToolProps['navigate']
+  label?: string
+}) {
+  return (
+    <button className="btn" type="button" onClick={() => navigate(space)}>
+      {label ?? 'Open ' + deskNames[space as keyof typeof deskNames]}
+      <ArrowUpRight size={14} aria-hidden="true" />
+    </button>
+  )
+}
+
+function Launcher({ coding, space, navigate }: Pick<ToolProps, 'space' | 'navigate'> & { coding: boolean }) {
+  return (
+    <section
+      className="pane-tool pane-tool-card"
+      aria-label={coding ? 'Coding launcher' : 'Relay app launcher'}
+    >
+      <h2>{coding ? 'Coding' : 'Relay apps'}</h2>
+      <p className="pane-tool-note">
+        {coding
+          ? 'Open Coding for your projects, agents and terminals.'
+          : 'Open a Relay workspace to use its apps and tools.'}
+      </p>
+      <div className="pane-tool-actions">
+        {coding ? (
+          <LaunchButton space="coding" navigate={navigate} />
+        ) : (
+          <>
+            <LaunchButton space="today" navigate={navigate} />
+            <LaunchButton space="content" navigate={navigate} />
+            <LaunchButton space="operations" navigate={navigate} />
+            {workspaceId.test(space) && (
+              <LaunchButton space={space as Destination} label="Open this workspace" navigate={navigate} />
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  )
+}

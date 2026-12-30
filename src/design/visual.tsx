@@ -85,7 +85,10 @@ function deskRoot(space: string) {
   return document.querySelector('.desk-home[data-design-space="' + CSS.escape(space) + '"]')
 }
 export function captureWorkspace(space?: string) {
-  const app = space === undefined ? document.querySelector('#root > .app') : deskRoot(space)
+  const app =
+    space === undefined
+      ? document.querySelector('#root > .app, [data-workspace-host] > .app')
+      : deskRoot(space)
   if (!app) return
   const selectors =
     space === undefined

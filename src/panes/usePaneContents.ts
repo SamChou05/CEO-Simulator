@@ -1,0 +1,313 @@
+import { useMemo, useSyncExternalStore } from 'react'
+import { protectWork } from '../protectWork'
+import { loadContents, saveContent } from './contents'
+import type { Content } from './model'
+
+type Patch = Partial<Pick<Content, 'text' | 'url' | 'messages'>>
+type Copy = { key: string; content: Content }
+type Pending = Copy & { backupKey?: string; failure: string }
+type Snapshot = {
+  contents: Record<string, Content>
+  ready: boolean
+  dirty: boolean
+  failure: string
+  copies: Copy[]
+}
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const sessions = new Map<string, ReturnType<typeof createSession>>()
+
+function readCopy(raw: string | null): Content | undefined {
+  if (!raw) return
+  try {
+    const content = JSON.parse(raw)
+    if (
+      typeof content?.tab === 'string' &&
+      uuid.test(content.tab) &&
+      Number.isSafeInteger(content.revision) &&
+      content.revision >= 0 &&
+      typeof content.text === 'string' &&
+      typeof content.url === 'string' &&
+      Array.isArray(content.messages) &&
+      content.messages.every(
+        (message: Content['messages'][number]) =>
+          (message?.role === 'user' || message?.role === 'assistant') && typeof message.text === 'string',
+      )
+    )
+      return content
+  } catch {}
+}
+
+function createSession(space: string) {
+  const prefix = 'relay:pane-content:v1:' + space + ':'
+  const protect = protectWork()
+  const listeners = new Set<() => void>()
+  const pending = new Map<string, Pending>()
+  const writing = new Set<string>()
+  const saved: Record<string, Content> = {}
+  let channel: BroadcastChannel | undefined
+  let snapshot: Snapshot = { contents: {}, ready: false, dirty: false, failure: '', copies: [] }
+  let recovery: Copy[] = []
+  let readFailure = ''
+  let recoveryFailure = ''
+  let loading: Promise<void> | undefined
+  let refreshAgain = false
+
+  function releaseIfIdle() {
+    if (listeners.size || pending.size) return
+    window.removeEventListener('storage', onStorage)
+    if (sessions.get(space) === session) sessions.delete(space)
+  }
+
+  function publish() {
+    const contents = { ...saved }
+    const copies = recovery.slice()
+    let failure = readFailure || recoveryFailure
+    for (const { content, key, backupKey, failure: problem } of pending.values()) {
+      contents[content.tab] = content
+      if (problem) copies.push({ key, content })
+      if (key !== backupKey)
+        failure =
+          'Recovery storage is unavailable. Keep this window open until your edits save.' +
+          (problem ? ' ' + problem : '')
+      else failure ||= problem
+    }
+    const dirty = !!pending.size
+    snapshot = { contents, ready: snapshot.ready, dirty, failure, copies }
+    protect(dirty)
+    releaseIfIdle()
+    listeners.forEach((listener) => listener())
+  }
+
+  function readRecovery() {
+    const copies: Copy[] = []
+    const own = new Set([...pending.values()].map(({ backupKey }) => backupKey))
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i)
+        if (!key?.startsWith(prefix) || !uuid.test(key.slice(prefix.length)) || own.has(key)) continue
+        const content = readCopy(localStorage.getItem(key))
+        if (!content) continue
+        // A crash may have interrupted cleanup after the transaction committed.
+        const row = saved[content.tab]
+        if (
+          row &&
+          row.revision > content.revision &&
+          row.text === content.text &&
+          row.url === content.url &&
+          JSON.stringify(row.messages) === JSON.stringify(content.messages)
+        )
+          continue
+        copies.push({ key, content })
+      }
+      recovery = copies
+      recoveryFailure = ''
+    } catch {
+      recoveryFailure = 'Could not check for local recovery copies.'
+    }
+  }
+
+  async function load() {
+    do {
+      refreshAgain = false
+      try {
+        const rows = await loadContents(space)
+        for (const [tab, row] of Object.entries(rows)) {
+          if (!saved[tab] || row.revision > saved[tab].revision) saved[tab] = row
+        }
+        snapshot = { ...snapshot, ready: true }
+        readFailure = ''
+      } catch {
+        readFailure = 'Could not load pane contents. Retry to check the saved versions.'
+      }
+      readRecovery()
+      publish()
+    } while (refreshAgain)
+    loading = undefined
+  }
+
+  function refresh() {
+    if (loading) refreshAgain = true
+    else loading = load()
+    return loading
+  }
+
+  function announce() {
+    try {
+      const sender = channel ?? new BroadcastChannel('relay:pane-content:v1')
+      sender.postMessage(space)
+      if (!channel) sender.close()
+    } catch {
+      // Focus also refreshes the authoritative IndexedDB snapshot.
+    }
+  }
+
+  function onStorage(event: StorageEvent) {
+    if (event.newValue !== null || !event.key?.startsWith(prefix)) return
+    for (const draft of pending.values()) {
+      if (draft.backupKey !== event.key) continue
+      // Another window can discard its recovery item while this one still
+      // has the draft open. Keep protecting the live editor's current text.
+      draft.backupKey = undefined
+      draft.key = prefix + crypto.randomUUID()
+      backup(draft)
+      publish()
+      return
+    }
+    if (recovery.some((copy) => copy.key === event.key)) {
+      recovery = recovery.filter((copy) => copy.key !== event.key)
+      publish()
+    }
+  }
+
+  function remove(key: string) {
+    try {
+      localStorage.removeItem(key)
+      return true
+    } catch {
+      recoveryFailure = 'Could not remove a local recovery copy.'
+      return false
+    }
+  }
+
+  function backup(draft: Pending) {
+    // A recovery key is immutable. Even a stale discard from another window
+    // can only remove the exact draft that window saw.
+    if (draft.key === draft.backupKey) return
+    try {
+      localStorage.setItem(draft.key, JSON.stringify(draft.content))
+      if (draft.backupKey) remove(draft.backupKey)
+      draft.backupKey = draft.key
+    } catch {
+      // Keep the last durable version until its replacement is safe.
+    }
+  }
+
+  async function flush(tab: string) {
+    if (writing.has(tab)) return
+    writing.add(tab)
+    try {
+      while (pending.has(tab)) {
+        const submitted = pending.get(tab)!
+        let result: Content
+        try {
+          result = await saveContent(space, submitted.content)
+        } catch (error) {
+          const conflict = error instanceof Error && error.name === 'StaleContentError'
+          // Load the winning version before offering to discard the local edit.
+          if (conflict) await refresh()
+          const latest = pending.get(tab)!
+          if (!conflict && latest !== submitted) continue
+          latest.failure = conflict
+            ? 'Another window changed this tab. Copy your edits before discarding the local copy to see the saved version.'
+            : 'Could not save pane edits. Retry or copy your work before discarding it.'
+          backup(latest)
+          break
+        }
+        if (!saved[tab] || result.revision > saved[tab].revision) saved[tab] = result
+        const latest = pending.get(tab)!
+        if (latest === submitted) {
+          if (latest.backupKey) remove(latest.backupKey)
+          pending.delete(tab)
+        } else {
+          // Only our own successful write advances a queued edit's base.
+          latest.content = { ...latest.content, revision: result.revision }
+        }
+      }
+    } finally {
+      writing.delete(tab)
+      publish()
+      announce()
+    }
+  }
+
+  function change(tab: string, patch: Patch) {
+    if (!uuid.test(tab)) return
+    const prior = pending.get(tab)
+    const base = prior?.content ?? saved[tab] ?? { tab, revision: 0, text: '', url: '', messages: [] }
+    const content = {
+      tab,
+      revision: base.revision,
+      text: patch.text ?? base.text,
+      url: patch.url ?? base.url,
+      messages: patch.messages ? structuredClone(patch.messages) : base.messages,
+    }
+    const draft = { key: prefix + crypto.randomUUID(), content, backupKey: prior?.backupKey, failure: '' }
+    backup(draft)
+    pending.set(tab, draft)
+    publish()
+    void flush(tab)
+  }
+
+  function retry() {
+    for (const [tab, draft] of pending) {
+      if (writing.has(tab)) continue
+      draft.failure = ''
+      backup(draft)
+      void flush(tab)
+    }
+    publish()
+    void refresh()
+  }
+
+  function discard(key: string) {
+    const copy = snapshot.copies.find((item) => item.key === key)
+    if (!copy) return
+    const tab = copy.content.tab
+    const local = pending.get(tab)
+    if (local?.key === key) {
+      if (writing.has(tab)) return
+      if (!local.backupKey || remove(local.backupKey)) pending.delete(tab)
+    } else if (remove(key)) {
+      recovery = recovery.filter((item) => item.key !== key)
+    }
+    publish()
+    announce()
+    void refresh()
+  }
+
+  function subscribe(listener: () => void) {
+    listeners.add(listener)
+    if (listeners.size === 1) {
+      sessions.set(space, session)
+      try {
+        channel = new BroadcastChannel('relay:pane-content:v1')
+        channel.onmessage = ({ data }) => {
+          if (data === space) void refresh()
+        }
+      } catch {}
+      window.addEventListener('focus', refresh)
+      window.addEventListener('pageshow', refresh)
+      window.addEventListener('storage', onStorage)
+      void refresh()
+    }
+    return () => {
+      listeners.delete(listener)
+      if (listeners.size) return
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('pageshow', refresh)
+      channel?.close()
+      channel = undefined
+      // Pending writes, including memory-only failures, outlive their renderer.
+      releaseIfIdle()
+    }
+  }
+
+  const session = {
+    subscribe,
+    snapshot: () => snapshot,
+    refresh,
+    retry,
+    change,
+    discard,
+    settled: () => snapshot.ready && !pending.size && !readFailure,
+  }
+  return session
+}
+
+export function usePaneContents(space: string) {
+  const session = useMemo(() => sessions.get(space) ?? createSession(space), [space])
+  const snapshot = useSyncExternalStore(session.subscribe, session.snapshot)
+  const { change, refresh, retry, discard, settled } = session
+  return { ...snapshot, change, refresh, retry, discard, settled }
+}

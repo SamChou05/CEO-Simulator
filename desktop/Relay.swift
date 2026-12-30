@@ -12,9 +12,13 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 {
   private static let minimumContentSize = NSSize(width: 840, height: 560)
   private static let saveDraftMessage = "saveDraft"
+  private static let openPaneMessage = "openPane"
+  private static let closePaneMessage = "closePane"
   private var window: NSWindow!
   private var secondWindow: NSWindow?
-  private var windows: [NSWindow] { [window, secondWindow].compactMap { $0 } }
+  private var paneWindows: [String: NSWindow] = [:]
+  private var paneCloseChecks: [String: RelayQuitCheck] = [:]
+  private var windows: [NSWindow] { [window, secondWindow].compactMap { $0 } + paneWindows.values }
   private var browsers: [WKWebView] { windows.compactMap { $0.contentView as? WKWebView } }
   private var server: RelayServer?
   private var installation: RelayInstallation?
@@ -91,7 +95,7 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
       contentRect: NSRect(x: 0, y: 0, width: 1320, height: 820),
       styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered, defer: false)
-    // Closing either window keeps its page available, including local drafts.
+    // Keep both workspace pages alive when hidden. Pane windows are released in windowWillClose.
     workspace.isReleasedWhenClosed = false
     workspace.delegate = self
     workspace.collectionBehavior.insert(.fullScreenPrimary)
@@ -108,8 +112,12 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 
   private func loadWorkspace(in window: NSWindow, route: String) {
     let configuration = WKWebViewConfiguration()
-    configuration.userContentController.addScriptMessageHandler(
-      self, contentWorld: .page, name: Self.saveDraftMessage)
+    let handlers = window === self.window || window === secondWindow
+      ? [Self.saveDraftMessage, Self.openPaneMessage] : [Self.closePaneMessage]
+    for name in handlers {
+      configuration.userContentController.addScriptMessageHandler(
+        self, contentWorld: .page, name: name)
+    }
     let view = WKWebView(frame: window.contentView!.bounds, configuration: configuration)
     view.navigationDelegate = self
     view.uiDelegate = self
@@ -133,11 +141,81 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     show(other)
   }
 
-  private func trustsFileFrame(_ frame: WKFrameInfo, in view: WKWebView) -> Bool {
+  private static func paneRoute(_ body: Any) -> String? {
+    let uuid = #"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"#
+    guard let request = body as? [String: String], request.count == 2,
+      let space = request["space"], let tab = request["tab"],
+      space.range(of: #"\A(today|coding|content|operations|custom-\#(uuid))\z"#, options: .regularExpression) != nil,
+      tab.range(of: #"\A\#(uuid)\z"#, options: [.regularExpression, .caseInsensitive]) != nil
+    else { return nil }
+    return "#pane/\(space)/\(tab)"
+  }
+
+  private func showPane(_ route: String, from owner: NSWindow) {
+    if let pane = paneWindows[route] {
+      paneCloseChecks.removeValue(forKey: route)?.cancel()
+      show(pane)
+      return
+    }
+    let pane = makeWindow(title: "Relay — Pane")
+    paneWindows[route] = pane
+    pane.setFrame(owner.frame.offsetBy(dx: 28, dy: -28), display: false)
+    pane.setFrameAutosaveName("Relay Pane " + route)
+    fit(pane)
+    loadWorkspace(in: pane, route: route)
+    show(pane)
+  }
+
+  private func paneRoute(for owner: NSWindow) -> String? {
+    paneWindows.first { $0.value === owner }?.key
+  }
+
+  private func workspaceRoute(for owner: NSWindow) -> String {
+    paneRoute(for: owner) ?? (owner === window ? "#start" : "#personal")
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    guard let route = paneRoute(for: sender), let browser = sender.contentView as? WKWebView
+    else { return true }
+    guard !quitting, paneCloseChecks[route] == nil else { return false }
+    let check = RelayQuitCheck()
+    paneCloseChecks[route] = check
+    check.check(browser) { [weak self, weak sender, weak browser] saved in
+      guard let self else { return }
+      paneCloseChecks.removeValue(forKey: route)
+      guard !quitting, let sender, let browser, sender.contentView === browser else { return }
+      if saved {
+        sender.close()
+      } else {
+        let alert = NSAlert()
+        alert.messageText = "This pane has unsaved changes"
+        alert.informativeText = "Relay couldn’t confirm your changes were saved. Check your draft before closing."
+        alert.beginSheetModal(for: sender)
+      }
+    }
+    return false
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    guard let pane = notification.object as? NSWindow, let route = paneRoute(for: pane) else { return }
+    paneCloseChecks.removeValue(forKey: route)?.cancel()
+    // The tab may reopen before AppKit releases its previous window.
+    pane.setFrameAutosaveName("")
+    if let browser = pane.contentView as? WKWebView { detach(browser) }
+    pane.contentView = nil
+    paneWindows.removeValue(forKey: route)
+  }
+
+  private func trustsFrame(_ frame: WKFrameInfo, in view: WKWebView, pane: String? = nil) -> Bool {
     guard !failed, !quitting, let server, server.ready, server.running, !server.stopping,
-      let owner = view.window, windows.contains(where: { $0 === owner }),
-      owner.contentView === view, owner.isVisible, RelayOrigin.accepts(view.url)
+      let owner = view.window, owner.contentView === view, owner.isVisible, RelayOrigin.accepts(view.url)
     else { return false }
+    if let pane {
+      guard owner === paneWindows[pane], view.url?.absoluteString == RelayOrigin.url.absoluteString + pane
+      else { return false }
+    } else if owner !== window && owner !== secondWindow {
+      return false
+    }
     let origin = frame.securityOrigin
     return RelayOrigin.acceptsFrame(
       frame.request.url, main: frame.isMainFrame, scheme: origin.protocol, host: origin.host,
@@ -148,7 +226,7 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
   ) {
-    guard trustsFileFrame(frame, in: webView), !parameters.allowsDirectories,
+    guard trustsFrame(frame, in: webView), !parameters.allowsDirectories,
       let window = webView.window, filePanel == nil, window.attachedSheet == nil
     else {
       completionHandler(nil)
@@ -170,7 +248,7 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
       filePanel = nil
       defer { panelOwner = nil }
       guard response == .OK, let webView, panelOwner === webView,
-        trustsFileFrame(frame, in: webView), !panel.urls.isEmpty,
+        trustsFrame(frame, in: webView), !panel.urls.isEmpty,
         parameters.allowsMultipleSelection || panel.urls.count == 1,
         panel.urls.allSatisfy({ url in
           guard url.isFileURL,
@@ -190,8 +268,27 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     _ controller: WKUserContentController, didReceive message: WKScriptMessage,
     replyHandler: @escaping @MainActor (Any?, String?) -> Void
   ) {
+    if message.name == Self.openPaneMessage || message.name == Self.closePaneMessage {
+      let closing = message.name == Self.closePaneMessage
+      guard let view = message.webView, controller === view.configuration.userContentController,
+        let route = Self.paneRoute(message.body), let owner = view.window,
+        trustsFrame(message.frameInfo, in: view, pane: closing ? route : nil),
+        !closing || (owner.attachedSheet == nil && paneCloseChecks[route] == nil)
+      else {
+        replyHandler(false, nil)
+        return
+      }
+      // Acknowledgement accepts the request. Both close controls still wait for pending writes.
+      replyHandler(true, nil)
+      if closing {
+        owner.performClose(nil)
+      } else {
+        showPane(route, from: owner)
+      }
+      return
+    }
     guard message.name == Self.saveDraftMessage, let view = message.webView,
-      controller === view.configuration.userContentController, trustsFileFrame(message.frameInfo, in: view)
+      controller === view.configuration.userContentController, trustsFrame(message.frameInfo, in: view)
     else {
       replyHandler(nil, "This page cannot export a draft.")
       return
@@ -223,7 +320,7 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
       }
       filePanel = nil
       defer { panelOwner = nil }
-      guard let view, panelOwner === view, trustsFileFrame(frame, in: view) else {
+      guard let view, panelOwner === view, trustsFrame(frame, in: view) else {
         replyHandler(nil, "The workspace changed before saving the copy.")
         return
       }
@@ -306,8 +403,10 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     browser.navigationDelegate = nil
     browser.uiDelegate = nil
     browser.stopLoading()
-    browser.configuration.userContentController.removeScriptMessageHandler(
-      forName: Self.saveDraftMessage, contentWorld: .page)
+    for name in [Self.saveDraftMessage, Self.openPaneMessage, Self.closePaneMessage] {
+      browser.configuration.userContentController.removeScriptMessageHandler(
+        forName: name, contentWorld: .page)
+    }
   }
 
   private func workspaceFailed(_ browser: WKWebView, _ message: String) {
@@ -328,7 +427,7 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     alert.beginSheetModal(for: owner) { [weak self, weak owner] choice in
       guard let self, let owner, !quitting, server?.running == true else { return }
       if choice == .alertFirstButtonReturn {
-        loadWorkspace(in: owner, route: owner === window ? "#start" : "#personal")
+        loadWorkspace(in: owner, route: workspaceRoute(for: owner))
       } else {
         owner.close()
       }
@@ -337,6 +436,8 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 
   private func serverExited() {
     quitCheck.cancel()
+    for check in paneCloseChecks.values { check.cancel() }
+    paneCloseChecks.removeAll()
     filePanel?.cancel(nil)
     for browser in browsers { detach(browser) }
     for owner in windows { owner.contentView = nil }
@@ -434,7 +535,7 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 
   private func show(_ window: NSWindow) {
     if !(window.contentView is WKWebView), window.attachedSheet == nil, server?.ready == true {
-      loadWorkspace(in: window, route: window === self.window ? "#start" : "#personal")
+      loadWorkspace(in: window, route: workspaceRoute(for: window))
     }
     if window.isMiniaturized { window.deminiaturize(nil) }
     window.makeKeyAndOrderFront(nil)
