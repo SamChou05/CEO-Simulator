@@ -76,7 +76,7 @@ Relay compares the email in memory when Codex reports account information. For a
 
 All clients run as the same OS user. Separate profiles keep conversations and request routing distinct. Agents on one checkout still share files and can communicate through Relay. Use **New isolated Git worktree** for independent edits. See [Git review and isolation](#git-review-and-isolation).
 
-In Today and the workspace designer, choose a Codex account for each workspace in this window. The last explicit choice is the starting preference for new windows. Changing it leaves other open windows on their chosen accounts. When several profiles have the same name, check the ID beside the name.
+In Today and the workspace designer, choose a Codex account for each workspace in this window. The last explicit choice is the starting preference for new windows. Changing it leaves other open windows on their chosen accounts. When several profiles have the same name, check the ID beside the name. If a selected profile disappears or signs out, reconnect it or choose another account to generate a design. You can still edit and preview local code.
 
 These Codex account checks used separate CLI processes with scripted local responses. Two signed-in subscriptions remain unverified.
 

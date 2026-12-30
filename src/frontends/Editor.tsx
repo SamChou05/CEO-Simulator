@@ -36,6 +36,8 @@ function WorkspaceEditor({
   const recoveryBlocked = !!(design.recovery || design.invalid)
   const personal = space?.startsWith('custom-')
   const selection = useDesignAccount(space ?? 'coding', accounts)
+  const blocked = selection.multiple && !!selection.problem
+  const usingCodex = useRef(false)
   const [text, writePrompt, clearSubmitted] = useDesignerRequest(f.draftScope, 'full')
   const [error, fail] = useState('')
   const [phase, label] = useState('')
@@ -81,6 +83,13 @@ function WorkspaceEditor({
     label('')
     busy(false)
   }
+  // Stop automatic repair on a lost profile without interrupting local checks.
+  useLayoutEffect(() => {
+    if (!usingCodex.current) return
+    if (job.current) stop()
+    fail('')
+    usingCodex.current = false
+  }, [selection.account, blocked])
   function recoverCode(recovery: DesignDraft, issue = '') {
     const code = recovery.code ?? editablePreview(recovery.preview?.app)
     if (!code) {
@@ -118,9 +127,10 @@ function WorkspaceEditor({
       f.stale ||
       changed ||
       (recoveryBlocked && !manual?.recovery) ||
-      (!manual && (dirty || !request || request.length > 2400))
+      (!manual && (blocked || dirty || !request || request.length > 2400))
     )
       return
+    usingCodex.current = !manual
     const controller = new AbortController()
     const { signal } = controller
     job.current = controller
@@ -198,6 +208,7 @@ function WorkspaceEditor({
     }
   }
   function preview() {
+    usingCodex.current = false
     try {
       const app = {
         name: candidate?.name ?? 'Custom workspace',
@@ -280,7 +291,9 @@ function WorkspaceEditor({
             <button
               type="button"
               className="btn primary"
-              disabled={!text.trim() || text.trim().length > 2400 || dirty || f.stale || recoveryBlocked}
+              disabled={
+                blocked || !text.trim() || text.trim().length > 2400 || dirty || f.stale || recoveryBlocked
+              }
               onClick={() => void run()}
             >
               {personal ? (candidate ? 'Update preview' : 'Build preview') : 'Build frontend'}
@@ -288,6 +301,12 @@ function WorkspaceEditor({
           )}
         </div>
       </div>
+      {blocked && (
+        <p role="status">
+          {selection.problem}. Reconnect in Settings or choose another Codex account. You can still preview
+          code locally.
+        </p>
+      )}
       <p role="status">
         {phase ||
           (personal

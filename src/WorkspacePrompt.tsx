@@ -100,6 +100,8 @@ function ToolsPrompt({
   const layout = ctx?.layoutDraft
   const codeDesign = layout?.code?.design ?? ctx?.design
   const selection = useDesignAccount(ctx?.space ?? 'coding', ctx?.accounts)
+  const blocked = selection.multiple && !!selection.problem
+  const usingCodex = useRef(false)
   const [phase, setPhase] = useState<GenerationPhase>()
   const reviewSetting = useLocalText('relay:review-components:v1' + (ctx?.space ? ':' + ctx.space : ''))
   const auto = reviewSetting.text !== 'off'
@@ -122,10 +124,18 @@ function ToolsPrompt({
     },
     [prompt],
   )
+  // An old account's failure or automatic repair must not follow a new selection.
+  useLayoutEffect(() => {
+    if (!usingCodex.current) return
+    if (job.current) cancel()
+    setError(rejected?.reason ?? '')
+    usingCodex.current = false
+  }, [selection.account, blocked])
   async function generate(edited?: Design, repair = false, resume = false) {
     if (
       !ctx ||
       ctx.stale ||
+      (!edited && !resume && blocked) ||
       busy ||
       job.current ||
       (layout?.recovery && !resume) ||
@@ -133,6 +143,7 @@ function ToolsPrompt({
       (!edited && !repair && !resume && (dirtyCode || !request.trim() || request.length > 2400))
     )
       return
+    usingCodex.current = !edited && !resume
     const controller = new AbortController()
     job.current = controller
     setPhase(edited || resume ? 'checking' : 'generating')
@@ -267,7 +278,13 @@ function ToolsPrompt({
               className="btn primary"
               title="Generate with Codex (⌘/Ctrl + Enter)"
               disabled={
-                dirtyCode || request.length > 2400 || !request.trim() || !ctx || ctx.stale || layout?.recovery
+                blocked ||
+                dirtyCode ||
+                request.length > 2400 ||
+                !request.trim() ||
+                !ctx ||
+                ctx.stale ||
+                layout?.recovery
               }
               onClick={() => void generate()}
             >
@@ -277,7 +294,12 @@ function ToolsPrompt({
           )}
         </div>
       </div>
-      {selection.multiple && selection.problem && <p role="status">{selection.problem}</p>}
+      {blocked && (
+        <p role="status">
+          {selection.problem}. Reconnect in Settings or choose another Codex account. You can still preview
+          code locally.
+        </p>
+      )}
       <label className="design-options">
         <input
           type="checkbox"
@@ -333,7 +355,7 @@ function ToolsPrompt({
         <button
           className="link"
           type="button"
-          disabled={ctx?.stale}
+          disabled={blocked || ctx?.stale}
           title="Send the failed design and validation message to Codex"
           onClick={() => void generate(undefined, true)}
         >
