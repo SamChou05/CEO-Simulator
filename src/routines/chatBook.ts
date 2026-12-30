@@ -4,9 +4,10 @@ import { deskRequest } from '../desks/data'
 import { deleteChat, listChats, writeChat, type Chat, type ChatSource, type DraftVersion } from './chatStore'
 
 // Keep requests and writes attached to their conversation while a different
-// thread or workspace is on screen. Only the selected ID goes in tab storage.
+// thread or workspace is on screen. Tab storage holds only a chat ID and reply index.
 type Thread = {
   chat: Chat
+  editor?: number | 'file'
   saved?: Chat
   saving?: boolean
   removing?: boolean
@@ -46,17 +47,33 @@ function changed() {
 }
 function remember() {
   try {
-    if (current) sessionStorage.setItem(pointer, current.chat.id)
-    else sessionStorage.removeItem(pointer)
+    if (current) {
+      const suffix = typeof current.editor === 'number' ? ':' + current.editor : ''
+      sessionStorage.setItem(pointer, current.chat.id + suffix)
+    } else sessionStorage.removeItem(pointer)
   } catch {}
 }
-function select(thread?: Thread) {
+function select(thread?: Thread, turn?: number) {
   if (thread?.removing) return
   threads = threads.filter((t) => t.chat.updated || t === thread)
   current = thread ?? blank()
+  current.editor = turn ?? (current.chat.file ? 'file' : undefined)
   if (!thread) threads.unshift(current)
   remember()
   changed()
+  return current
+}
+
+// Freeze the fallback edit dates before another part of an older chat changes.
+// Keep the unmodified database row for exact comparisons on the first write.
+function restored(saved: Chat): Thread {
+  const chat = { ...saved }
+  const edited = Math.min(saved.updated, 8.64e15)
+  if (chat.file && chat.file.edited === undefined) chat.file = { ...chat.file, edited }
+  if (chat.documents)
+    chat.documents = chat.documents.map((doc) => (doc.edited === undefined ? { ...doc, edited } : doc))
+  if ((chat.draft || chat.source) && chat.messageUpdated === undefined) chat.messageUpdated = edited
+  return { chat, saved }
 }
 
 async function refresh() {
@@ -71,18 +88,20 @@ async function refresh() {
     unavailable = false
     const keep = threads.filter((t) => t === current || t.job || t.saving || t.removing || t.temporary)
     const ids = new Set(keep.map((t) => t.chat.id))
-    threads = [...keep, ...rows.filter((row) => !ids.has(row.id)).map((chat) => ({ chat, saved: chat }))]
+    threads = [...keep, ...rows.filter((row) => !ids.has(row.id)).map(restored)]
   } catch {
     if (ticket !== loading) return
     unavailable = true
   }
   if (!ready) {
     ready = true
-    let id: string | null = null
+    let location: string[] = []
     try {
-      id = sessionStorage.getItem(pointer)
+      location = sessionStorage.getItem(pointer)?.split(':') ?? []
     } catch {}
-    select(threads.find((t) => t.chat.id === id))
+    const thread = threads.find((t) => t.chat.id === location[0])
+    const doc = thread?.chat.documents?.find((d) => String(d.turn) === location[1])
+    select(thread, doc?.turn)
   } else changed()
 }
 
@@ -110,8 +129,17 @@ async function save(t: Thread) {
     changed()
   }
 }
-function update(t: Thread, patch: Partial<Pick<Chat, 'draft' | 'turns' | 'documents' | 'file' | 'source'>>) {
-  t.chat = { ...t.chat, ...patch, updated: Math.max(Date.now(), t.chat.updated + 1) }
+function update(
+  t: Thread,
+  patch: Partial<Pick<Chat, 'draft' | 'turns' | 'documents' | 'file' | 'source'>>,
+  updated = Math.max(Date.now(), t.chat.updated + 1),
+) {
+  const chat = { ...t.chat, ...patch, updated }
+  const edited = Math.min(updated, 8.64e15)
+  if ('draft' in patch || 'source' in patch)
+    chat.messageUpdated = chat.draft || chat.source ? edited : undefined
+  if (patch.file) chat.file = { ...patch.file, edited }
+  t.chat = chat
   t.error = ''
   if (t.saving) changed()
   else void save(t)
@@ -176,6 +204,12 @@ export function useChatBook() {
     remove,
     send,
     save,
+    showEditor: (turn?: number | 'file') => {
+      if (!thread || thread !== current) return
+      thread.editor = turn
+      remember()
+      changed()
+    },
     attach: (source?: ChatSource) => {
       if (
         !thread ||
@@ -193,6 +227,7 @@ export function useChatBook() {
       const next = blank()
       threads.unshift(next)
       select(next)
+      next.editor = 'file'
       update(next, { file: { name, text, original: text } })
     },
     editDocument: (turn: number | 'file', text: string, reason?: DraftVersion['reason']) => {
@@ -223,8 +258,9 @@ export function useChatBook() {
         update(thread, { file: { ...snapshot.file, ...next } })
       } else {
         const documents = (thread.chat.documents ?? []).filter((d) => d.turn !== turn)
-        documents.push({ turn, ...next })
-        update(thread, { documents })
+        const updated = Math.max(Date.now(), thread.chat.updated + 1)
+        documents.push({ turn, ...next, edited: Math.min(updated, 8.64e15) })
+        update(thread, { documents }, updated)
       }
       return true
     },

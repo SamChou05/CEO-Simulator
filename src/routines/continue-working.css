@@ -1,0 +1,89 @@
+.continue-working {
+  margin-top: 32px;
+}
+.continue-title,
+.continue-working button {
+  display: flex;
+  align-items: center;
+}
+.continue-title {
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.continue-title button {
+  font-size: 13px;
+  gap: 3px;
+  color: var(--active);
+  padding: 6px 0 6px 6px;
+}
+.continue-title button:hover {
+  text-decoration: underline;
+}
+.continue-working > button {
+  gap: 12px;
+  width: 100%;
+  border-radius: 9px;
+  padding: 12px 8px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.continue-working > button:hover,
+.continue-working > button:focus-visible {
+  background: var(--hover);
+}
+.continue-working > button svg {
+  flex: none;
+}
+.continue-working > button > svg:first-child {
+  color: var(--active);
+}
+.continue-working strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 530;
+  letter-spacing: -0.015em;
+  margin-right: auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.continue-working time,
+.continue-working span {
+  white-space: nowrap;
+}
+.continue-working time {
+  margin-left: 0;
+  color: var(--secondary);
+  min-width: 72px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 791px) {
+  .relay-chat:has(.continue-working) {
+    padding-top: clamp(24px, 6vh, 80px);
+  }
+}
+@media (max-width: 790px) {
+  .continue-working {
+    display: none;
+  }
+}
+@media (min-width: 791px) and (max-width: 920px) {
+  .relay-chat:has(.continue-working) {
+    padding-top: 0;
+  }
+  .relay-pair .relay-mobile-history button {
+    padding-inline: 6px;
+    white-space: nowrap;
+  }
+  .relay-pair .relay-mobile-history select {
+    min-width: 0;
+    flex: 1;
+  }
+}
+@media (max-width: 790px) {
+  .relay-mobile-history .drafts-shortcut {
+    display: none;
+  }
+}

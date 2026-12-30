@@ -1,9 +1,18 @@
 import { FileText, MessageSquare, Search } from 'lucide-react'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from './chatStore'
+import { DraftIcon, draftKind } from './ContinueWorking'
+import type { ResumableDraft } from './resumeDrafts'
 import './chat-search.css'
 
-type Props = { chats: Chat[]; active: string; open: (id: string, turn?: number) => void; close: () => void }
+type Props = {
+  chats: Chat[]
+  drafts?: ResumableDraft[]
+  active: string
+  open: (id: string, target?: ResumableDraft['target']) => void
+  close: () => void
+}
+type Result = { key: string; chat: Chat; draft?: ResumableDraft; snippet?: ReturnType<typeof context> }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const singleLine = (value: string) => value.trim().replace(/\s+/g, ' ')
@@ -48,7 +57,7 @@ function context(chat: Chat, query?: RegExp) {
   }
 }
 
-export function ChatSearch({ chats, active, open, close }: Props) {
+export function ChatSearch({ chats, drafts, active, open, close }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -56,18 +65,34 @@ export function ChatSearch({ chats, active, open, close }: Props) {
   const [query, setQuery] = useState('')
   const [selected, select] = useState<string>()
   const term = singleLine(query)
-  const results = useMemo(() => {
+  const results = useMemo<Result[]>(() => {
     const pattern = term ? new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu') : undefined
+    if (drafts) {
+      const byId = new Map(chats.map((chat) => [chat.id, chat]))
+      return drafts.flatMap((draft) => {
+        const chat = byId.get(draft.chatId)
+        if (!chat) return []
+        const target = draft.target
+        const title =
+          typeof target === 'number'
+            ? chat.turns[target].prompt
+            : (chat.file?.name ?? chat.turns[0]?.prompt ?? draft.title)
+        const snippet =
+          excerpt(draft.text, 'Draft', pattern) ??
+          (pattern && excerpt(title, target === 'file' ? 'File' : 'Message', pattern))
+        return pattern && !snippet ? [] : [{ key: draft.id, chat, draft, snippet }]
+      })
+    }
     return [...chats]
       .sort((a, b) => b.updated - a.updated)
       .flatMap((chat) => {
         const snippet = context(chat, pattern)
-        return pattern && !snippet ? [] : [{ chat, snippet }]
+        return pattern && !snippet ? [] : [{ key: chat.id, chat, snippet }]
       })
-  }, [chats, term])
-  const highlight = selected ?? results[0]?.chat.id
-  const index = results.findIndex(({ chat }) => chat.id === highlight)
-  const matched = results[index]?.chat.id
+  }, [chats, drafts, term])
+  const highlight = selected ?? results[0]?.key
+  const index = results.findIndex(({ key }) => key === highlight)
+  const matched = results[index]?.key
 
   useLayoutEffect(() => {
     const modal = dialog.current!
@@ -79,16 +104,19 @@ export function ChatSearch({ chats, active, open, close }: Props) {
     list.current?.children[index]?.scrollIntoView({ block: 'nearest' })
   }, [index, term, matched])
 
-  function choose(chatId: string) {
-    const snippet = results.find(({ chat }) => chat.id === chatId)?.snippet
-    open(chatId, snippet && 'turn' in snippet && typeof snippet.turn === 'number' ? snippet.turn : undefined)
+  function choose(key: string) {
+    const result = results.find((item) => item.key === key)
+    if (!result) return
+    const { chat, draft, snippet } = result
+    const turn = snippet && 'turn' in snippet && typeof snippet.turn === 'number' ? snippet.turn : undefined
+    open(chat.id, draft?.target ?? turn)
   }
 
   return (
     <dialog
       ref={dialog}
       className="chat-search"
-      aria-label="Search chats"
+      aria-label={drafts ? 'Drafts' : 'Search chats'}
       onCancel={(event) => {
         event.preventDefault()
         close()
@@ -104,14 +132,14 @@ export function ChatSearch({ chats, active, open, close }: Props) {
           <input
             ref={input}
             role="combobox"
-            aria-label="Search chats"
+            aria-label={drafts ? 'Search drafts' : 'Search chats'}
             aria-controls={id}
             aria-expanded={results.length > 0}
             aria-autocomplete="list"
             aria-activedescendant={matched ? `${id}-${matched}` : undefined}
             autoComplete="off"
             spellCheck={false}
-            placeholder="Search messages and drafts"
+            placeholder={drafts ? 'Search drafts by title or text' : 'Search messages and drafts'}
             maxLength={8000}
             value={query}
             onChange={(event) => {
@@ -131,11 +159,16 @@ export function ChatSearch({ chats, active, open, close }: Props) {
                     : index < 1
                       ? results.length - 1
                       : index - 1
-                select(results[next].chat.id)
+                select(results[next].key)
               }
             }}
           />
-          <button type="button" className="chat-search-close" aria-label="Close chat search" onClick={close}>
+          <button
+            type="button"
+            className="chat-search-close"
+            aria-label={drafts ? 'Close drafts' : 'Close chat search'}
+            onClick={close}
+          >
             <kbd aria-hidden="true">Esc</kbd>
           </button>
         </div>
@@ -147,29 +180,43 @@ export function ChatSearch({ chats, active, open, close }: Props) {
           aria-label="Search results"
           hidden={!results.length}
         >
-          {results.map(({ chat, snippet }) => {
-            const date = new Date(chat.updated)
+          {results.map(({ key, chat, draft, snippet }) => {
+            const date = new Date(draft?.updated ?? chat.updated)
             const title =
-              singleLine(chat.file?.name ?? chat.turns[0]?.prompt ?? chat.draft) || 'Untitled chat'
+              draft?.title ||
+              singleLine(chat.file?.name ?? chat.turns[0]?.prompt ?? chat.draft) ||
+              'Untitled chat'
             return (
               <button
-                key={chat.id}
-                id={`${id}-${chat.id}`}
+                key={key}
+                id={`${id}-${key}`}
                 role="option"
                 type="button"
                 tabIndex={-1}
-                aria-selected={chat.id === matched}
-                aria-current={chat.id === active ? 'page' : undefined}
-                onClick={() => choose(chat.id)}
+                aria-selected={key === matched}
+                aria-current={!draft && chat.id === active ? 'page' : undefined}
+                onClick={() => choose(key)}
               >
                 <span className="chat-search-icon" aria-hidden="true">
-                  {chat.file ? <FileText size={16} /> : <MessageSquare size={16} />}
+                  {draft ? (
+                    <DraftIcon {...draft} />
+                  ) : chat.file ? (
+                    <FileText size={16} />
+                  ) : (
+                    <MessageSquare size={16} />
+                  )}
                 </span>
                 <span className="chat-search-copy">
                   <span className="chat-search-title">
                     <strong dir="auto">{title.length > 90 ? title.slice(0, 90) + '…' : title}</strong>
-                    {chat.id === active && <small>Current</small>}
-                    {(!!chat.draft.trim() || !!chat.source) && (
+                    {!draft && chat.id === active && <small>Current</small>}
+                    {draft && (
+                      <small>
+                        {draftKind(draft)}
+                        {draft.attached ? ' · Attachment' : ''}
+                      </small>
+                    )}
+                    {!draft && (!!chat.draft.trim() || !!chat.source) && (
                       <small className="chat-search-draft">Draft</small>
                     )}
                   </span>
@@ -193,13 +240,20 @@ export function ChatSearch({ chats, active, open, close }: Props) {
         </div>
         {!results.length && (
           <p className="chat-search-empty" role="status">
-            {chats.length ? 'No matching chats.' : 'No chats yet.'}
+            {drafts
+              ? drafts.length
+                ? 'No matching drafts.'
+                : 'No drafts yet.'
+              : chats.length
+                ? 'No matching chats.'
+                : 'No chats yet.'}
           </p>
         )}
         {results.length > 0 && (
           <div className="chat-search-footer">
             <span role="status">
-              {results.length} {results.length === 1 ? 'chat' : 'chats'}
+              {results.length}{' '}
+              {drafts ? (results.length === 1 ? 'draft' : 'drafts') : results.length === 1 ? 'chat' : 'chats'}
             </span>
             <span>
               <kbd aria-hidden="true">↑ ↓</kbd> Move <kbd aria-hidden="true">↵</kbd> Open
