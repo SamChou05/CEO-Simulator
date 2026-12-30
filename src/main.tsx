@@ -1,3 +1,4 @@
+import { FrontendSurface } from './frontends/Surface'
 import { Activity } from 'react'
 import { Switcher } from './desks/Switcher'
 import { initialDestination, rememberDesk } from './desks/data'
@@ -230,6 +231,7 @@ function App() {
   const all = real.length ? real : projects
   const due = useScheduledReviews(all)
   const local = isProjectPage(page)
+  const showFrontend = !!design.frontend.preview || (!!design.frontend.active && page === 'office')
   const available = local ? projects : all
   const p = available.find((v) => v.id === selected) || all[0]
   // Keep the initial project selected if a later snapshot reorders the list.
@@ -1649,7 +1651,7 @@ function App() {
             )}
           </div>
         </header>
-        <DesignSlot location="workspace" />
+        {!showFrontend && <DesignSlot location="workspace" />}
         {local &&
           !focusMode &&
           !!prefs.projectViews[p.id]?.shortcuts?.length &&
@@ -1752,90 +1754,95 @@ function App() {
           />
         )}
         {!first.eligible && first.draft && assignment}
-        <div className="desk-space">
-          {page === 'office' ? (
-            <Office
-              accounts={turnAccounts(s)}
-              starter={starter}
-              key={p.id}
-              reveal={
-                desk?.project === p.id ? { worker: desk.worker, done: () => setDesk(undefined) } : undefined
-              }
-              p={p}
-              open={go}
-              act={act}
-              ui={ui}
-              scope={scope}
-              focusMode={focusMode}
-              toggleFocus={() => setFocusMode(!focusMode)}
-            />
-          ) : page === 'map' ? (
-            <PanelBoundary close={() => nav('office', undefined, true)}>
-              <TeamMap
-                act={act}
-                onLayouts={() => open({ kind: 'settings', tab: 'layouts' })}
-                projectConflict={unique(projects, p.id) !== p}
-                request={mapRequest}
-                onRequestHandled={(found) => {
-                  setMapRequest(undefined)
-                  if (!found)
-                    notify(
-                      mapRequest && 'showMission' in mapRequest
-                        ? 'This mission is no longer available on the Map.'
-                        : mapRequest && 'showTask' in mapRequest
-                          ? 'This task is no longer available on the Map.'
-                          : 'This connection is no longer available on the Map.',
-                    )
-                }}
+        {showFrontend && (
+          <FrontendSurface edit={() => run('workspace')} installed={() => page !== 'office' && nav('office')} />
+        )}
+        <Activity mode={showFrontend ? 'hidden' : 'visible'}>
+          <div className="desk-space">
+            {page === 'office' ? (
+              <Office
                 accounts={turnAccounts(s)}
-                key={mapVisitKey(p, scope)}
+                starter={starter}
+                key={p.id}
+                reveal={
+                  desk?.project === p.id ? { worker: desk.worker, done: () => setDesk(undefined) } : undefined
+                }
                 p={p}
                 open={go}
+                act={act}
+                ui={ui}
                 scope={scope}
-                starter={starter}
-                motion={prefs.motion}
+                focusMode={focusMode}
+                toggleFocus={() => setFocusMode(!focusMode)}
               />
-            </PanelBoundary>
-          ) : (
-            <Work
-              snapshot={s}
-              starter={starter}
-              capacity={s.workspaceCapacity}
-              act={act}
-              due={due}
-              ui={ui}
-              scope={scope}
-              requested={requested}
-              key={page === 'list' ? page + p.id : page}
-              page={page}
-              projects={all}
-              p={p}
-              nav={nav}
-              go={go}
-              history={history}
-            />
-          )}
-          {showFeed && overlayOnly ? (
-            <div
-              className="feed-shade"
-              role="dialog"
-              aria-label="Activity"
-              aria-modal="true"
-              tabIndex={-1}
-              data-active-layer="feed"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setFeedOverlay(false)
-              }}
-            >
-              <button className="icon-btn" aria-label="Close activity" onClick={() => setFeedOverlay(false)}>
-                <X size={18} />
-              </button>
-              <Feed p={p} go={go} nav={nav} privacy={privacy} />
-            </div>
-          ) : (
-            showFeed && <Feed p={p} go={go} nav={nav} privacy={privacy} />
-          )}
-        </div>
+            ) : page === 'map' ? (
+              <PanelBoundary close={() => nav('office', undefined, true)}>
+                <TeamMap
+                  act={act}
+                  onLayouts={() => open({ kind: 'settings', tab: 'layouts' })}
+                  projectConflict={unique(projects, p.id) !== p}
+                  request={mapRequest}
+                  onRequestHandled={(found) => {
+                    setMapRequest(undefined)
+                    if (!found)
+                      notify(
+                        mapRequest && 'showMission' in mapRequest
+                          ? 'This mission is no longer available on the Map.'
+                          : mapRequest && 'showTask' in mapRequest
+                            ? 'This task is no longer available on the Map.'
+                            : 'This connection is no longer available on the Map.',
+                      )
+                  }}
+                  accounts={turnAccounts(s)}
+                  key={mapVisitKey(p, scope)}
+                  p={p}
+                  open={go}
+                  scope={scope}
+                  starter={starter}
+                  motion={prefs.motion}
+                />
+              </PanelBoundary>
+            ) : (
+              <Work
+                snapshot={s}
+                starter={starter}
+                capacity={s.workspaceCapacity}
+                act={act}
+                due={due}
+                ui={ui}
+                scope={scope}
+                requested={requested}
+                key={page === 'list' ? page + p.id : page}
+                page={page}
+                projects={all}
+                p={p}
+                nav={nav}
+                go={go}
+                history={history}
+              />
+            )}
+            {showFeed && overlayOnly ? (
+              <div
+                className="feed-shade"
+                role="dialog"
+                aria-label="Activity"
+                aria-modal="true"
+                tabIndex={-1}
+                data-active-layer="feed"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setFeedOverlay(false)
+                }}
+              >
+                <button className="icon-btn" aria-label="Close activity" onClick={() => setFeedOverlay(false)}>
+                  <X size={18} />
+                </button>
+                <Feed p={p} go={go} nav={nav} privacy={privacy} />
+              </div>
+            ) : (
+              showFeed && <Feed p={p} go={go} nav={nav} privacy={privacy} />
+            )}
+          </div>
+        </Activity>
         {terminal.view && terminal.fits && (
           <PanelBoundary key={terminal.view.id} close={terminal.close}>
             <TerminalPanel

@@ -1,26 +1,63 @@
+import './frontends/frontend.css'
 import { useDesignAccount, DesignAccount } from './design/DesignAccount'
 import { generateDesign, type Failure, type GenerationPhase } from './design/generate'
 import { DesignCode, ComponentAccess } from './design/DesignCode'
 import { useLocalText } from './localDrafts'
 import { DesignHistory, DesignReview, useDesign, type Design } from './design/WorkspaceDesign'
-import { useRef, useLayoutEffect, useState } from 'react'
+import { lazy, Suspense, useRef, useLayoutEffect, useState } from 'react'
 import { Sparkles, ArrowRight, RotateCcw } from 'lucide-react'
 import type { WorkspacePrefs, Prefs } from './preferences'
 import { navigation, interfaceFonts, corners } from './workspaceAppearance'
 import { workspacePrompt } from './parseWorkspacePrompt'
 import './workspace-prompt.css'
 
-export function WorkspacePrompt({
-  ui,
-  prompt,
-  onBusy,
-  close,
-}: {
+const FullEditor = lazy(() => import('./frontends/Editor'))
+type PromptProps = {
   ui?: WorkspacePrefs
   prompt?: { text: string }
   onBusy?: (busy: boolean) => void
   close: () => void
-}) {
+}
+export function WorkspacePrompt(props: PromptProps) {
+  const ctx = useDesign()
+  const [full, setFull] = useState(!!ctx?.frontend?.active || /^full(?:\s|$)/i.test(props.prompt?.text ?? ''))
+  const [working, setWorking] = useState(false)
+  useLayoutEffect(() => props.onBusy?.(working), [working, props.onBusy])
+  useLayoutEffect(() => {
+    if (props.prompt?.text) setFull(/^full(?:\s|$)/i.test(props.prompt.text))
+  }, [props.prompt])
+  if (!ctx?.frontend) return <ToolsPrompt {...props} />
+  return (
+    <>
+      <div className="front-mode" role="group" aria-label="Customization scope">
+        <button
+          type="button"
+          disabled={working || !!ctx.frontend.preview}
+          aria-pressed={!full}
+          onClick={() => setFull(false)}
+        >
+          Tools & layout
+        </button>
+        <button
+          type="button"
+          disabled={working || !!ctx.preview}
+          aria-pressed={full}
+          onClick={() => setFull(true)}
+        >
+          Full workspace
+        </button>
+      </div>
+      {full ? (
+        <Suspense fallback={<p role="status">Opening editor…</p>}>
+          <FullEditor prompt={props.prompt} close={props.close} busy={setWorking} />
+        </Suspense>
+      ) : (
+        <ToolsPrompt {...props} onBusy={setWorking} />
+      )}
+    </>
+  )
+}
+function ToolsPrompt({ ui, prompt, onBusy, close }: PromptProps) {
   const ctx = useDesign()
   const selection = useDesignAccount(ctx?.space ?? 'coding', ctx?.accounts)
   const [phase, setPhase] = useState<GenerationPhase>()

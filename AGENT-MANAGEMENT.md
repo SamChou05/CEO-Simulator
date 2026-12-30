@@ -23,6 +23,7 @@ Give the developer one reviewed result per goal. Prioritize the [next release](R
 
 ## P0 · Visual setup and workspace customization
 
+- [x] **Replace a workspace’s main area with editable TSX.** The [live Codex trial](scripts/live-frontend.mjs) built a two-page writing studio and generated a session counter in one turn. Production Chromium verified denial, approved writes, restart and recovery. [Offline checks](test/full-frontend-host.mjs) cover hand-written TSX, rapid edits, isolation, version rollback and invalid code.
 - [x] **Draw and inspect a workflow.** [Offline Chromium with paused SQLite](test/workflow-builder-browser.test.mjs) covers drag, keyboard and touch, result and code requirements, undo, cross-tab changes and the exact plan submitted. [Bounded revision plans](test/mission-review-starter-browser.test.mjs) let the developer choose one or two rounds.
 - [x] **Preview several conditional routes before activating them.** [Offline branch checks](test/branch-builder-browser.test.mjs) match a sample title, preserve existing rules and retry the same reviewed request after a lost response.
 - [x] **Watch the exchange in place.** Offline Chromium checks [live markers](test/map-activity-packets-browser.test.mjs), [message bubbles and linked replies](test/map-message-bubbles-browser.test.mjs), [reported code](test/map-desk-code-browser.test.mjs) and [file references and check outcomes at replay time](test/map-replay-evidence-browser.test.mjs).

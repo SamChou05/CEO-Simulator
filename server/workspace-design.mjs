@@ -1,3 +1,5 @@
+import { validFrontend } from './frontend-spec.mjs'
+import { frontendInstructions } from './frontend-prompt.mjs'
 import { hasSpace } from './desk-spaces.mjs'
 import { apiResources } from './component-api-spec.mjs'
 import { readOnlyTurn } from './read-only-turn.mjs'
@@ -25,13 +27,25 @@ const object = (properties) => ({
 const list = (items) => ({ type: 'array', items })
 const choice = (options) => ({ type: 'string', enum: options })
 const string = { type: 'string' }
-function schemaFor(space) {
+function schemaFor(space, frontend) {
   const operations = space ? ['api'] : operationKinds
   const resources = !space
-    ? apiResources.filter((r) => r !== 'records')
+    ? apiResources.filter((r) => r !== 'records' && r !== 'createRecord')
     : ['content', 'operations'].includes(space)
       ? ['store', 'records']
       : ['store']
+  const apis = list(
+    object({
+      id: string,
+      description: string,
+      inputs: list(object({ name: string, type: choice(['string', 'number', 'boolean']) })),
+      resources: list(choice(resources)),
+      files: list(string),
+      source: string,
+      tests: list(object({ input: string, expect: string })),
+    }),
+  )
+  if (frontend) return object({ name: string, summary: string, source: string, apis })
   return object({
     name: string,
     summary: string,
@@ -56,17 +70,7 @@ function schemaFor(space) {
         location: choice(locations),
         source: string,
         permissions: list(choice(operations)),
-        apis: list(
-          object({
-            id: string,
-            description: string,
-            inputs: list(object({ name: string, type: choice(['string', 'number', 'boolean']) })),
-            resources: list(choice(resources)),
-            files: list(string),
-            source: string,
-            tests: list(object({ input: string, expect: string })),
-          }),
-        ),
+        apis,
         checks: list(
           object({ id: string, value: string, expect: string, operation: choice(['', ...operations]) }),
         ),
@@ -191,7 +195,7 @@ const tooLarge = () =>
   new InvalidDesignOutput(
     'The generated design is too large. Ask for a smaller component or remove an existing one.',
   )
-function result(turn, answer, review, space) {
+function result(turn, answer, review, space, frontend) {
   if (turn.status === 'failed' && /429|rate limit|usage limit/i.test(turn.error?.message ?? ''))
     throw failed('Codex reached a request limit. Your prompt is still here. Try again later.')
   if (turn.status !== 'completed') throw failed()
@@ -199,8 +203,9 @@ function result(turn, answer, review, space) {
     turn.items?.findLast((item) => item.type === 'agentMessage' && item.phase !== 'commentary')?.text ??
     answer
   if (typeof last !== 'string') throw invalid()
+  const limit = frontend ? 120000 : designLimits.total
   // Accept whitespace in pretty-printed JSON while bounding the parse.
-  if (last.length > designLimits.total * 2) throw tooLarge()
+  if (last.length > limit * 2) throw tooLarge()
   let design
   try {
     design = JSON.parse(last)
@@ -223,7 +228,7 @@ function result(turn, answer, review, space) {
       design.components.some((item) => item?.source?.length > designLimits.source))
   )
     throw tooLarge()
-  if (!validDesign(design, space)) throw invalid()
+  if (!(frontend ? validFrontend : validDesign)(design, space)) throw invalid()
   return design
 }
 
@@ -231,13 +236,14 @@ export function workspaceDesigner(workspace) {
   const busy = new Set()
   return async function design(body, signal) {
     const space = body?.space
+    const frontend = body?.frontend === true
     if (space !== undefined && !hasSpace(workspace.store.db, space)) throw new Error('Unknown workspace.')
     if (
       !body ||
       typeof body.request !== 'string' ||
       !body.request.trim() ||
       body.request.length > 2400 ||
-      (body.previous != null && !validDesign(body.previous, space))
+      (body.previous != null && !(frontend ? validFrontend : validDesign)(body.previous, space))
     )
       throw new Error('Check the design prompt and try again.')
     const review = body.review === true
@@ -259,17 +265,17 @@ export function workspaceDesigner(workspace) {
         failed,
         account: body.account,
         baseInstructions:
-          instructions(space) +
+          (frontend ? frontendInstructions(space) : instructions(space)) +
           '\n' +
           (body.layout ? 'The first image shows the current workspace. ' : '') +
           (body.candidate ? 'The last image shows a synthetic component render. ' : '') +
           guidance +
           comparison,
-        outputSchema: review ? reviewSchema : schemaFor(space),
+        outputSchema: review ? reviewSchema : schemaFor(space, frontend),
         payload: { request: body.request.trim(), previous: body.previous ?? null },
         attachments,
       })
-      return result(turn, answer, review, space)
+      return result(turn, answer, review, space, frontend)
     } finally {
       busy.delete(space)
     }

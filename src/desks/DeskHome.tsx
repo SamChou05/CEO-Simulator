@@ -1,3 +1,4 @@
+import { FrontendSurface } from '../frontends/Surface'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { Archive, ArrowRight, CalendarDays, Columns3, List, Plus, RotateCcw, Hammer, X } from 'lucide-react'
 import {
@@ -141,6 +142,7 @@ function Today({
 }
 
 type AreaProps = {
+  replaced: boolean
   header: (controls?: ReactNode) => ReactNode
   build: (text: string) => boolean
   space: Space
@@ -150,7 +152,7 @@ type AreaProps = {
   consume: () => void
   save: ReturnType<typeof useDeskData>['save']
 }
-function Area({ header, build, space, active, items, target, consume, save }: AreaProps) {
+function Area({ replaced, header, build, space, active, items, target, consume, save }: AreaProps) {
   const [draft, write, temporary] = useSession<Draft | null>('relay:desk-editor:' + space, null, (d) =>
     validDraft(d, space),
   )
@@ -239,7 +241,7 @@ function Area({ header, build, space, active, items, target, consume, save }: Ar
   return (
     <div className="desk-area" hidden={!active}>
       {header(
-        !item && (
+        !replaced && !item && (
           <>
             {!archive && layout.saved}
             {!archive && layout.custom}
@@ -260,7 +262,7 @@ function Area({ header, build, space, active, items, target, consume, save }: Ar
           </>
         ),
       )}
-      {active && (
+      {active && !replaced && (
         <>
           <div className="desk-body">
             {error && (
@@ -480,27 +482,29 @@ function Area({ header, build, space, active, items, target, consume, save }: Ar
           </div>
         </>
       )}
-      {active && (
+      {active && !replaced && (
         <>
           <DesignSlot location="chat" />
           <DesignSlot location="abovePrompt" />
         </>
       )}
-      <DeskAssistant
-        build={build}
-        space={space}
-        item={item}
-        disabled={busy}
-        onView={(v) => {
-          toggleArchive(false)
-          layout.customize(v)
-        }}
-        onDraft={(v) => {
-          if (!item) return create(v)
-          change({ body: v.body })
-          keepBody(item.body)
-        }}
-      />
+      {!replaced && (
+        <DeskAssistant
+          build={build}
+          space={space}
+          item={item}
+          disabled={busy}
+          onView={(v) => {
+            toggleArchive(false)
+            layout.customize(v)
+          }}
+          onDraft={(v) => {
+            if (!item) return create(v)
+            change({ body: v.body })
+            keepBody(item.body)
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -531,7 +535,7 @@ function SpaceHome({
 }) {
   const visible = space === active
   const design = useWorkspaceDesign(space)
-  const empty = space.startsWith('custom-') && !design.design
+  const empty = space.startsWith('custom-') && !design.design && !design.frontend.active
   const [prompt, show] = useState<{ text: string } | undefined>(empty ? { text: '' } : undefined)
   const [builder, expand] = useState(empty)
   const [generating, setGenerating] = useState(false)
@@ -597,7 +601,11 @@ function SpaceHome({
         {visible && (
           <>
             {!builder && <DesignReview />}
-            <DesignSlot location="workspace" />
+            {design.frontend.active ? (
+              <FrontendSurface edit={() => build('full')} />
+            ) : (
+              <DesignSlot location="workspace" />
+            )}
           </>
         )}
       </>
@@ -608,7 +616,7 @@ function SpaceHome({
       <div className="desk-home" data-design-space={space} hidden={!visible}>
         {visible && (
           <>
-            <DesignStyle />
+            {!design.frontend.active && <DesignStyle />}
             <aside className="desk-side" aria-label="Workspace switcher">
               <div className="brand">
                 <img src="/relay.svg" width={30} alt="" />
@@ -620,7 +628,7 @@ function SpaceHome({
                 refreshSnapshot={refreshSnapshot}
                 customSpaces={customSpaces}
               />
-              <DesignSlot location="sidebar" />
+              {!design.frontend.active && <DesignSlot location="sidebar" />}
             </aside>
           </>
         )}
@@ -633,7 +641,7 @@ function SpaceHome({
           {!hasItems && header()}
           {visible && (
             <>
-              {blank && !design.design && !builder && (
+              {blank && !design.frontend.active && !design.design && !builder && (
                 <div className="desk-quiet">
                   <h2>{name}</h2>
                   <button className="btn primary" onClick={() => build('')}>
@@ -654,7 +662,7 @@ function SpaceHome({
                   Opening workspace…
                 </p>
               )}
-              {data && space === 'today' && (
+              {!design.frontend.active && data && space === 'today' && (
                 <Today
                   data={data}
                   projects={projects}
@@ -663,7 +671,7 @@ function SpaceHome({
                   open={open}
                 />
               )}
-              {!hasItems && (
+              {!design.frontend.active && !hasItems && (
                 <>
                   <DesignSlot location="chat" />
                   <DesignSlot location="abovePrompt" />
@@ -673,6 +681,7 @@ function SpaceHome({
           )}
           {data && hasItems && (
             <Area
+              replaced={!!design.frontend.active}
               space={space}
               active={visible}
               items={data[space]}

@@ -1,7 +1,9 @@
+import { frontendPlugin } from './scripts/frontend-plugin.mjs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), frontendPlugin()],
+  worker: { format: 'es', plugins: () => [frontendPlugin()] },
   server: { cors: false, fs: { strict: true } },
   build: {
     rollupOptions: {

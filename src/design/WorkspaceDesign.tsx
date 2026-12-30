@@ -1,3 +1,4 @@
+import { useFrontend } from '../frontends/useFrontend'
 import {
   createContext,
   useContext,
@@ -60,6 +61,7 @@ function read(raw: string, space?: string): Stored {
 
 type Status = 'pending' | 'error'
 export function useWorkspaceDesign(space?: string) {
+  const frontend = useFrontend(space)
   const storage = 'relay:interface:v1' + (space === undefined ? '' : ':' + space)
   const local = useLocalText(storage)
   const saved = useMemo(() => read(local.text, space), [local.text, space])
@@ -117,6 +119,7 @@ export function useWorkspaceDesign(space?: string) {
     })
   }
   return {
+    frontend,
     design,
     preview,
     stale,

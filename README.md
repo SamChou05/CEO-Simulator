@@ -165,6 +165,16 @@ Use **Customize** to save a named view on this device with a layout, stage, date
 
 **Ask Codex** sends your prompt and workspace type, plus the open editor’s title and text when present. Follow-ups can include the last reply for the same unchanged document. The composer shows what will be included. Review the result and save it explicitly. These turns run in a temporary read-only folder without tools.
 
+### Replace the workspace frontend
+
+Choose **Build with Codex → Full workspace**, or enter `/ui full` followed by a request in Coding Quick search. Try “Make a writing studio with Dashboard and Help pages. Give me a Log session button that saves and shows the session count.” Coding uses the Office area for the new UI. Other workspaces use their main area. Navigation, account controls, permission dialogs and recovery remain in Relay.
+
+**Build frontend** sends your request and current source, including API definitions, to your selected Codex profile. Relay checks the initial render and handler tests locally and may request repairs, up to three turns in total. **Frontend code** also accepts hand-written TSX and API definitions without a provider. Define `function Workspace({call, result})` with React in scope. Use synchronous hooks, native controls and inline styles. The isolated renderer has no DOM, imports, timers or network access. See the [supported elements and styles](src/frontends/protocol.ts) and [API contract](server/frontend-prompt.mjs).
+
+Use **View preview** to try the controls. **Keep frontend** installs the code in this browser. A button can request one declared API action per click after installation. Relay asks for approval each time. Approved handlers can use scoped storage, read project resources in Coding or summarize active records in Content and Operations. Session state resets when the renderer closes. **Edit frontend** offers five prior versions. Restoring code leaves API data intact. **Use built-in view** returns to Relay and preserves the saved frontend.
+
+After `npm run build`, run [the offline browser checks](test/full-frontend-host.mjs) with `node --test test/full-frontend-host.mjs`. The [live studio trial](scripts/live-frontend.mjs) uses the Default Codex subscription and a disposable database with `npm run trial:frontend:live -- --live`.
+
 ### Build tools in any workspace
 
 Choose **New workspace** and enter a name to start with a blank canvas. In Content, Operations, Today and custom workspaces, **Build with Codex** or **Cmd/Ctrl+K** opens the builder. Content and Operations also accept `/ui` in their assistant. In Coding, use `/ui` in chat or Quick search. Review the prompt, choose **Generate with Codex**, try the preview and choose **Keep design**. Reopen the builder to inspect code, refine the tool, undo a change or restore one of five previous versions.

@@ -1,0 +1,82 @@
+.front-mode,
+.front-bar,
+.front-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.front-mode {
+  margin-bottom: 10px;
+  gap: 4px;
+}
+.front-mode button {
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-weight: 550;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.front-mode [aria-pressed='true'] {
+  color: var(--active);
+  background: var(--tint);
+}
+.front-bar {
+  background: var(--surface);
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.front-bar strong {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.front-actions {
+  margin: 12px 0;
+}
+.front-surface {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  isolation: isolate;
+}
+.desk-stage .front-surface {
+  min-height: clamp(370px, 72dvh, 1000px);
+}
+.front-canvas {
+  contain: strict;
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+.front-surface p[role],
+.front-surface span[role] {
+  padding: 14px;
+}
+.front-editor fieldset {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  border: none;
+}
+.front-editor fieldset textarea {
+  display: block;
+  width: 100%;
+  font:
+    12px/1.45 ui-monospace,
+    monospace;
+  resize: vertical;
+  margin-top: 6px;
+}
+.front-editor p {
+  color: var(--secondary);
+  line-height: 1.5;
+  font-size: 12px;
+}
+.front-editor [role='alert'] {
+  color: light-dark(#a52e27, #fdaba3);
+}
