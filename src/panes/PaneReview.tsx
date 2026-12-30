@@ -4,7 +4,7 @@ import { PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
 import { blockedPaneText as blocked } from '../../server/pane-sharing.mjs'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { deskRequest } from '../desks/data'
-import { revisionDiff } from '../routines/revisionDiff'
+import TextComparison from '../TextComparison'
 import type { Account } from '../types'
 import type { Command, Content, Edit, Kind, Message, Node, Project } from './model'
 import { useRequestDraft } from './requestDraft'
@@ -234,57 +234,6 @@ function verify(result: Proposal, request: Request) {
     edited.add(edit.tab)
   }
   return true
-}
-
-// Measure one character without changing the selection or scrolling any
-// ancestor of the comparison. An insertion at the end has no next character.
-function showOffset(box: HTMLPreElement, offset: number) {
-  const nodes = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
-  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-    const length = node.textContent!.length
-    if (offset < length) {
-      const range = document.createRange()
-      range.setStart(node, offset)
-      range.setEnd(node, offset + 1)
-      const mark = range.getBoundingClientRect()
-      box.scrollTop += mark.top - box.getBoundingClientRect().top + (mark.height - box.clientHeight) / 2
-      return
-    }
-    offset -= length
-  }
-  box.scrollTop = box.scrollHeight
-}
-
-function Comparison({ before, after }: Edit) {
-  const changes = useMemo(() => revisionDiff(before, after), [before, after])
-  const comparison = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    // Use the same boundary even when one side has no highlight there or
-    // a large rewrite exhausts the word comparison budget.
-    let offset = 0
-    while (offset < before.length && before[offset] === after[offset]) offset++
-    for (const box of comparison.current!.querySelectorAll('pre')) showOffset(box, offset)
-  }, [before, after])
-  return (
-    <div className="pr-comparison" ref={comparison}>
-      <div>
-        Before
-        <pre role="group" aria-label="Before" tabIndex={0}>
-          {changes.map(({ kind, text }, i) =>
-            kind === 'remove' ? <del key={i}>{text}</del> : kind === 'same' ? text : null,
-          )}
-        </pre>
-      </div>
-      <div>
-        After
-        <pre role="group" aria-label="After" tabIndex={0}>
-          {changes.map(({ kind, text }, i) =>
-            kind === 'add' ? <ins key={i}>{text}</ins> : kind === 'same' ? text : null,
-          )}
-        </pre>
-      </div>
-    </div>
-  )
 }
 
 function Review({
@@ -726,7 +675,7 @@ function Review({
                   {proposal.edits.map((edit) => (
                     <div key={edit.tab}>
                       {choice(edit.tab, 'Update ' + sourceName(edit.tab))}
-                      <Comparison {...edit} />
+                      <TextComparison before={edit.before} after={edit.after} />
                     </div>
                   ))}
                 </>

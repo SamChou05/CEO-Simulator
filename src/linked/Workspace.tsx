@@ -7,6 +7,7 @@ import { applyChanges, loadProject, undoInfo, undoLast, undoPreview } from './st
 import { editPrefix, fieldKeys, type Edit } from './edits'
 import { drafts } from './recordDraft'
 import { kinds, type Change, type Project, type View } from './model'
+import FieldComparison from './FieldComparison'
 import { recordLabels } from './recordLabels'
 import { fieldLabels } from './request'
 import Conversation from './Conversation'
@@ -23,16 +24,7 @@ function UndoField({ name, current, restore }: { name: string; current: string; 
   return (
     <div>
       <dt>{name}</dt>
-      <dd>
-        <div>
-          <small>Current</small>
-          <span dir="auto">{current || <em>Empty</em>}</span>
-        </div>
-        <div>
-          <small>After undo</small>
-          <span dir="auto">{restore || <em>Empty</em>}</span>
-        </div>
-      </dd>
+      <FieldComparison before={current} after={restore} undo />
     </div>
   )
 }

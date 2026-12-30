@@ -16,6 +16,7 @@ import {
   validPrompt,
 } from './request'
 import { quoteContext } from './quoteContext'
+import FieldComparison from './FieldComparison'
 import { recordLabels } from './recordLabels'
 import './conversation.css'
 
@@ -81,16 +82,7 @@ function FieldChanges({ item, change }: { item: Item; change: Change }) {
               {fieldLabels[field]}
               {field === 'date' && dateShift(item.date, after)}
             </dt>
-            <dd>
-              <div>
-                <small>Before</small>
-                <span>{item[field] || 'Empty'}</span>
-              </div>
-              <div>
-                <small>After</small>
-                <span>{after || 'Empty'}</span>
-              </div>
-            </dd>
+            <FieldComparison before={item[field]} after={after} />
           </div>
         )
       })}
@@ -205,6 +197,21 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
 
   const reasonId = useId()
   const actions = useRef<HTMLDivElement>(null)
+  const actionVisible = useRef(false)
+  useLayoutEffect(() => {
+    const button = actions.current?.querySelector('button')
+    if (!button) return
+    // A new warning inside a record can push the button off screen before
+    // the layout effect below has a chance to measure its position.
+    const observer = new IntersectionObserver((entries) => {
+      actionVisible.current = entries[entries.length - 1].isIntersecting
+    })
+    observer.observe(button)
+    return () => {
+      observer.disconnect()
+      actionVisible.current = false
+    }
+  }, [review])
   const target = blocked && review?.base.items.find((item) => item.id === blocked.id)
   const reason = stale
     ? 'Ask again to review the latest version before applying changes.'
@@ -217,7 +224,8 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
     const el = actions.current
     if (!el || !reason) return
     const { top, left } = el.getBoundingClientRect()
-    if (el.contains(document.elementFromPoint(left + 1, top + 1))) el.scrollIntoView({ block: 'nearest' })
+    if (actionVisible.current || el.contains(document.elementFromPoint(left + 1, top + 1)))
+      el.scrollIntoView({ block: 'nearest' })
   }, [reason])
 
   function stop() {

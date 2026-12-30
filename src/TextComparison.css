@@ -1,0 +1,38 @@
+.text-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--secondary);
+}
+
+.text-comparison pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font: inherit;
+  background: var(--subtle);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 26dvh;
+  margin-top: 4px;
+  min-height: 70px;
+}
+
+.text-comparison pre:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.text-comparison ins {
+  background: light-dark(#d9f5e6, #164534);
+  color: light-dark(#08603a, #90efb9);
+  text-underline-offset: 3px;
+}
+
+.text-comparison del {
+  background: light-dark(#fde4e3, #572930);
+  color: light-dark(#993837, #ffb8b6);
+}

@@ -262,3 +262,11 @@
 .linked-field-changes span {
   white-space: pre-wrap;
 }
+
+.linked-field-changes dd.linked-long-change {
+  display: block;
+}
+
+.linked-field-changes .text-comparison pre {
+  max-height: 17dvh;
+}

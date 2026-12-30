@@ -261,8 +261,37 @@ test('a long review explains a new blocker at Apply and reflects a peer undo of 
     await a.getByRole('checkbox', { name: new RegExp('Apply changes to ' + owner) }).check()
   }
   const apply = button(a, 'Apply selected')
+  async function comparison(root, labels, expected) {
+    const boxes = root.locator('.text-comparison pre')
+    assert.deepEqual(await boxes.allTextContents(), expected)
+    assert.deepEqual(await boxes.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label'))), labels)
+    assert.deepEqual(
+      await boxes.locator('del, ins').allTextContents(),
+      expected.map((text) => text.at(-1)),
+    )
+    for (const box of await boxes.all()) {
+      assert.ok(
+        await box.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          const mark = el.querySelector('ins, del').getBoundingClientRect()
+          return el.scrollTop > 0 && r.height < 150 && mark.top >= r.top && mark.bottom <= r.bottom
+        }),
+      )
+    }
+  }
+  const changed = long.slice(0, -1) + 'B'
+  await comparison(a.locator('.linked-proposal'), ['Before', 'After'], [long, changed])
+  for (const label of ['Before', 'After']) {
+    await a.keyboard.press('Tab')
+    assert.equal(await a.locator(':focus').getAttribute('aria-label'), label)
+  }
   await a.keyboard.press('Tab')
   assert.ok(await apply.evaluate((el) => document.activeElement === el))
+  // Start near the fold. The inline warning alone will displace the button.
+  await apply.evaluate((el) => {
+    const scroller = el.closest('.lk-aside')
+    scroller.scrollTop += el.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom + 4
+  })
   await row(b, 'Maya').click()
   await notes(b).fill('Unfinished hall edit')
   await saved(b)
@@ -288,6 +317,7 @@ test('a long review explains a new blocker at Apply and reflects a peer undo of 
   await undo(b).click()
   await preview(b).waitFor()
   assert.equal(await preview(b).getByRole('heading').count(), 2)
+  await comparison(preview(b), ['Current', 'After undo'], [changed, long])
   await confirm(b).click()
   await row(a, 'Maya').getByText('2027-05-01').waitFor()
   await row(a, 'Otis').getByText('2027-05-02').waitFor()

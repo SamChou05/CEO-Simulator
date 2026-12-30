@@ -356,7 +356,7 @@ test('offline Chromium previews exact scoped data and applies only checked edits
   assert.deepEqual(routes, [{ provider: 'codex', accountId: 'release' }])
   assert.ok(await page.locator('.pr-question').evaluate((el) => el.scrollHeight <= el.clientHeight + 1))
   assert.ok(await apply.isDisabled())
-  assert.deepEqual(await page.locator('.pr-comparison pre').allTextContents(), [
+  assert.deepEqual(await page.locator('.text-comparison pre').allTextContents(), [
     plan.text,
     edit.after,
     draft.text,

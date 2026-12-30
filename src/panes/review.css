@@ -180,35 +180,6 @@
   gap: 8px;
 }
 
-.pr-comparison {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: 10px;
-  margin-top: 8px;
-  color: var(--secondary);
-}
-
-.pr-comparison pre {
-  margin-top: 4px;
-  min-height: 70px;
-}
-
-.pr-comparison pre:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.pr-comparison ins {
-  background: light-dark(#d9f5e6, #164534);
-  color: light-dark(#08603a, #90efb9);
-  text-underline-offset: 3px;
-}
-
-.pr-comparison del {
-  background: light-dark(#fde4e3, #572930);
-  color: light-dark(#993837, #ffb8b6);
-}
-
 .pane-review [role='alert'] {
   padding: 0 22px 12px;
   color: light-dark(#a93832, #ffb8b6);

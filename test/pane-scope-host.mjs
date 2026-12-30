@@ -293,7 +293,7 @@ test('long pane comparisons show the first change in both boxes without moving f
   const { page, dialog, ask, apply } = await fixture(t, { before, after })
   await page.setViewportSize({ width: 840, height: 560 })
   await ask.click()
-  const boxes = dialog.locator('.pr-comparison pre')
+  const boxes = dialog.locator('.text-comparison pre')
   await boxes.first().waitFor()
   assert.deepEqual(await boxes.allTextContents(), [before, after])
   assert.deepEqual(await boxes.first().locator('del').allTextContents(), ['Friday', 'four'])
@@ -337,7 +337,7 @@ test('a one-sided insertion aligns the other pane with the gap instead of a late
   const after = prefix + 'Security briefing.\n' + suffix + 'Close Monday.'
   const { dialog, ask } = await fixture(t, { before, after })
   await ask.click()
-  const boxes = dialog.locator('.pr-comparison pre')
+  const boxes = dialog.locator('.text-comparison pre')
   await boxes.first().waitFor()
   const [left, right] = await boxes.evaluateAll((els) => els.map((el) => el.scrollTop))
   assert.ok(left > 0 && Math.abs(left - right) < 25)
