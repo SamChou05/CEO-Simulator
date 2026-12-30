@@ -230,6 +230,13 @@
   }
 }
 @media (max-height: 650px) {
+  /* Leave room for the mode, send button and feedback below two long fields. */
+  .first-composer:has(.first-criteria) textarea {
+    max-height: 17dvh;
+  }
+  .work .first-assignment:has(.first-criteria) {
+    margin-block-start: 12px;
+  }
   .first-office {
     padding-block: 8px;
     inset-block-end: 54px;

@@ -128,7 +128,13 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
       ...(draft.mode ? { mode: draft.mode } : draft.review !== undefined && { review: draft.review }),
       ...(draft.expected?.trim() && { expected: draft.expected.trim() }),
     }
-    const pending: Draft = { ...request, status: 'sending', target }
+    // Normalize the outgoing criteria only. A lost reply must keep the original formatting for retry.
+    const pending: Draft = {
+      ...request,
+      ...(request.expected && { expected: draft.expected }),
+      status: 'sending',
+      target,
+    }
     cache.set(id, pending)
     const claim = copies.save(pending, draft)
     refresh()

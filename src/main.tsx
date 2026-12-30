@@ -474,8 +474,8 @@ function App() {
           notify('Confirmation status unknown. Check the selected tasks before trying again.')
           throw e
         }
-        // The specialist review handles rejections inline without showing checkout paths.
-        const inline = type === 'worker' && !!data?.specialistFor
+        // First assignments and specialist reviews explain errors beside the controls.
+        const inline = type === 'startFirstTask' || (type === 'worker' && !!data?.specialistFor)
         if (!inline && !localReads.has(type) && type !== 'retryStorage') notify((e as Error).message, owner)
         throw e
       }

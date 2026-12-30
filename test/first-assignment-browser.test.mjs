@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright'
+import { start } from './helpers/team-project.mjs'
 import { relayServer } from './helpers/relay-server.mjs'
 import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 
@@ -158,3 +159,104 @@ test(
     }
   },
 )
+
+test('a long first assignment keeps the Build and review limit in sight in both compact views', async (t) => {
+  const app = await start(t)
+  if (!app) return
+  const { page, form, assignment, expected, button, actions, errors } = app
+  await page.setViewportSize({ width: 840, height: 560 })
+  const goal =
+    'Review the returns screen.\n' +
+    'Check the mobile layout with an unavailable original order and an archived receipt.\n'.repeat(57)
+  const checks = 'The note should be visible and the later order should remain unchanged.\n'.repeat(22)
+  const mode = form.getByRole('combobox', { name: 'Assignment mode' })
+  await assignment.fill(goal)
+  await button('Add expected result', form).press('Enter')
+  await expected.fill(checks)
+  await page.evaluate(() => document.fonts.ready)
+  for (const view of ['Office', 'List']) {
+    if (view === 'List') await button(view).press('Enter')
+    await expected.focus()
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Tab')
+    assert.ok(await mode.evaluate((el) => document.activeElement === el))
+    await page.keyboard.press('b')
+    const warning = form.getByRole('alert').filter({ hasText: '4,000 characters' })
+    await warning.waitFor()
+    assert.ok(await button('Queue pair', form).isDisabled())
+    for (const item of [mode, warning]) {
+      assert.ok(
+        await item.evaluate((el) => {
+          const rect = el.getBoundingClientRect()
+          return el.contains(
+            document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
+          )
+        }),
+        view + ' should show the selected mode and the reason submission is blocked',
+      )
+    }
+    assert.ok(await mode.evaluate((el) => document.activeElement === el))
+    await mode.selectOption('solo')
+    assert.ok(await button('Queue task', form).isEnabled())
+    assert.equal(await assignment.inputValue(), goal)
+    assert.equal(await expected.inputValue(), checks)
+  }
+  assert.deepEqual(actions, [])
+  assert.deepEqual(errors, [])
+})
+
+test('compact submission failures stay visible beside Retry and preserve both draft fields', async (t) => {
+  const app = await start(t)
+  if (!app) return
+  const { page, form, assignment, expected, button, errors } = app
+  await page.setViewportSize({ width: 840, height: 560 })
+  const message = 'Could not create the assignment. Check the checkout and try again.'
+  const attempts = []
+  await page.route('**/api/action', (route) => {
+    const body = route.request().postDataJSON()
+    if (body.type !== 'startFirstTask') return route.fallback()
+    attempts.push(body)
+    if (attempts.length === 1) return route.fulfill({ status: 400, json: { error: message } })
+    return route.abort()
+  })
+  const prompt = 'Check archived receipts on the returns screen.\n'.repeat(80)
+  const criteria = 'The archived order should stay unchanged.\n'.repeat(30)
+  await assignment.fill(prompt)
+  await button('Add expected result', form).click()
+  await expected.fill(criteria)
+  await assignment.focus()
+  await assignment.evaluate((el) => el.setSelectionRange(32, 58, 'backward'))
+  for (const [text, action] of [
+    [message, 'Queue task'],
+    [/Delivery unconfirmed/, 'Retry'],
+  ]) {
+    await page.keyboard.press('Control+Enter')
+    const notice = form.getByRole('status').filter({ hasText: text })
+    await notice.waitFor()
+    assert.equal(await page.locator('.toast').count(), 0)
+    for (const control of [notice, button(action, form)]) {
+      assert.ok(
+        await control.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        }),
+      )
+    }
+    assert.deepEqual(
+      await assignment.evaluate((el) => [el === document.activeElement, el.selectionStart, el.selectionEnd]),
+      [true, 32, 58],
+    )
+    assert.equal(await assignment.inputValue(), prompt)
+    assert.equal(await expected.inputValue(), criteria)
+  }
+  assert.equal(attempts.length, 2)
+  await button('Retry', form).click()
+  await form
+    .getByRole('status')
+    .filter({ hasText: /Delivery unconfirmed/ })
+    .waitFor()
+  assert.equal(attempts.length, 3)
+  assert.deepEqual(attempts[2], attempts[1])
+  assert.equal(await expected.inputValue(), criteria)
+  assert.deepEqual(errors, [])
+})
