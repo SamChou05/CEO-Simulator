@@ -79,13 +79,7 @@ function claim(key: string) {
   })
 }
 
-function backup(
-  scope: string,
-  project: string,
-  issue: string,
-  existing?: Copy & { multiple: boolean },
-  unlock?: () => void,
-) {
+function backup(scope: string, project: string, issue: string, existing?: Copy, unlock?: () => void) {
   let storageKey = existing?.key
   const protect = protectWork()
   let status: Status = existing ? 'saved' : 'saving'
@@ -150,7 +144,7 @@ function backup(
 
   return {
     state: () => status,
-    multiple: existing?.multiple,
+    key: () => storageKey,
     leave() {
       if (writing || !persisted || status !== 'saved' || !release) return false
       release()
@@ -187,11 +181,7 @@ export function clearFeedback(scope: string) {
 
 // Inspect a closed window's copy only after acquiring its lock. Reject stale
 // lists, changed results, expired copies and any edit made during the read.
-async function restore(
-  scope: string,
-  copy: Copy & { multiple: boolean },
-  accept: (text: string, expires: number) => boolean,
-) {
+async function restore(scope: string, copy: Copy, accept: (text: string, expires: number) => boolean) {
   const release = await claim(copy.key)
   let kept = false
   try {
@@ -359,12 +349,16 @@ export function useFeedbackRecovery(
   const [options, setOptions] = useState<Copy[]>([])
   const [problem, report] = useState('')
   const [attempt, refresh] = useState(0)
+  // A fresh edit can coexist with an older, unclaimed copy. Check for
+  // alternatives on opening or switching drafts, not on every write.
+  const current = backups.get(scope)
   useEffect(() => {
-    if (!scope || !empty || status) {
+    if (!scope || (!empty && !current)) {
       setOptions([])
       report('')
       return
     }
+    if (current) report('')
     let active = true
     let timer: number
     const reload = () => refresh((n) => n + 1)
@@ -376,7 +370,7 @@ export function useFeedbackRecovery(
         if (first) timer = window.setTimeout(reload, Math.max(1, first.expires - Date.now()))
       })
       .catch(() => {
-        if (active) report('Could not check for saved feedback.')
+        if (active && !current) report('Could not check for saved feedback.')
       })
     window.addEventListener('focus', reload)
     return () => {
@@ -384,14 +378,14 @@ export function useFeedbackRecovery(
       clearTimeout(timer)
       window.removeEventListener('focus', reload)
     }
-  }, [scope, empty, status, attempt])
+  }, [scope, empty, current, attempt])
 
   async function resume(copy: Copy) {
     if (restoring.current || !unchanged()) return false
     restoring.current = true
     try {
       if (
-        await restore(scope, { ...copy, multiple: options.length > 1 }, (text, expires) => {
+        await restore(scope, copy, (text, expires) => {
           if (!unchanged()) return false
           accept(text, expires)
           return true
@@ -414,15 +408,14 @@ export function useFeedbackRecovery(
     if (status) retryStorage()
     else refresh((n) => n + 1)
   }
-  const current = backups.get(scope)
   return {
     status,
-    options,
+    options: current ? [] : options,
     resume,
     problem,
     retry,
     leave:
-      status === 'saved' && current?.multiple
+      status === 'saved' && current && options.some((row) => row.key !== current.key())
         ? () => backups.get(scope) === current && current.leave()
         : undefined,
   }

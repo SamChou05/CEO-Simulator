@@ -635,6 +635,34 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     return { ...ui, text, saved, restore }
   }
 
+  await t.test('typing before restore keeps both copies reachable after a project switch', async (t) => {
+    const { page, review, feedback, button, restore, saved, text, actions } = await closedFeedback(t)
+    const newer = 'DRAFT_ONLY Inspect the April totals too.'
+    const other = 'DRAFT_ONLY Harbor feedback'
+    await feedback.fill(newer)
+    await saved.waitFor()
+    await review('Harbor')
+    await feedback.fill(other)
+    await saved.waitFor()
+    await review()
+    assert.equal(await feedback.inputValue(), newer)
+    await button('Choose another draft').press('Enter')
+    await restore.nth(1).waitFor()
+    assert.equal(await feedback.inputValue(), '')
+    await restore.last().press('Enter')
+    await saved.waitFor()
+    assert.equal(await feedback.inputValue(), text)
+    assert.deepEqual((await savedFeedback(page)).map((row) => row.text).sort(), [text, newer, other].sort())
+    assert.deepEqual(actions, [])
+    await button('Send back').press('Enter')
+    await page.getByText('Try again fixture').waitFor()
+    assert.equal(actions.length, 1)
+    const { project, id, answer, revise } = actions[0]
+    assert.deepEqual([project, id, answer, revise], ['Atlas', 'review', text, true])
+    await review('Harbor')
+    assert.equal(await feedback.inputValue(), other)
+  })
+
   // Hold only delivery of the restore read. The real transaction finishes,
   // so newer edits can commit and the original copy stays locked.
   async function delayRestore({ page, restore, feedback }) {

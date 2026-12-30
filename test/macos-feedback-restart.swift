@@ -75,9 +75,14 @@ extension Relay {
     let view = page.view
     try await page.wait("Inbox for the simulated ordinary review", """
       if (!window.restoreButtons) return false;
-      const inbox = Array.from(document.querySelectorAll('nav button')).find(el =>
-        el.textContent.trim().startsWith('Inbox') && el.getClientRects().length);
-      if (!inbox) return false;
+      const inbox = Array.from(document.querySelectorAll('nav button, button[aria-label^="Open inbox"]')).find(el =>
+        el.getClientRects().length && (el.textContent.trim().startsWith('Inbox') ||
+          el.getAttribute('aria-label')?.startsWith('Open inbox')));
+      if (!inbox) {
+        // The compact window has no Inbox shortcut once the review closes.
+        document.querySelector('button[title="Show sidebar"]')?.click();
+        return false;
+      }
       inbox.click();
       return true;
       """)
