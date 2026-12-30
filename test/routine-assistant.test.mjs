@@ -16,6 +16,20 @@ const result = {
   output:
     'The new checkout passed review. Launch is pending.\n\nDecisions needed: [add any client decisions].',
 }
+const revision = {
+  mode: 'revise',
+  prompt:
+    'Put client decisions first and rename that field. Drop the internal owner, add open risks, and stack the panels.',
+  base: { ...routine, fields: [...routine.fields, 'Internal owner'] },
+  layout: 'columns',
+  accent: 'default',
+}
+const proposal = {
+  routine: { ...routine, fields: ['Decisions for the client', 'Progress this week', 'Open risks'] },
+  sources: [1, 0, -1],
+  layout: 'stacked',
+  accent: 'default',
+}
 
 function scripted(onTurn, { account = 'default', owner = account, connected = true, sandbox } = {}) {
   const client = new EventEmitter()
@@ -122,6 +136,140 @@ test('drafts from the ordered inputs using only the selected Codex account', { t
     { type: 'text', text: JSON.stringify({ routine, inputs: draft.inputs }), text_elements: [] },
   ])
 })
+
+test(
+  'plans renames, reorders, removals and additions using base field indices',
+  { timeout: 5000 },
+  async () => {
+    const { ask, calls, routes } = scripted((send) => complete(send, proposal), { account: 'client-work' })
+    assert.deepEqual(await ask({ ...revision, account: 'client-work' }), proposal)
+    assert.deepEqual(routes, [{ accountId: 'client-work', provider: 'codex' }])
+    assert.deepEqual(
+      calls.map(({ method }) => method),
+      ['thread/start', 'turn/start', 'thread/unsubscribe'],
+    )
+    const [thread, turn] = calls.map(({ params }) => params)
+    assert.match(thread.baseInstructions, /smallest workspace revision/)
+    assert.match(thread.baseInstructions, /keep the routine instructions verbatim/)
+    assert.match(thread.baseInstructions, /Keep that index when a field is reordered or renamed/)
+    assert.match(thread.baseInstructions, /Use -1 for each genuinely new field/)
+    assert.deepEqual(turn.outputSchema.required, ['routine', 'sources', 'layout', 'accent'])
+    assert.deepEqual(turn.outputSchema.properties.routine.required, ['name', 'instructions', 'fields'])
+    assert.deepEqual(turn.outputSchema.properties.sources, { type: 'array', items: { type: 'integer' } })
+    assert.deepEqual(turn.outputSchema.properties.layout.enum, ['columns', 'stacked', 'writing-first'])
+    assert.deepEqual(turn.outputSchema.properties.accent.enum, ['default', 'teal', 'amber', 'rose', 'blue'])
+    assert.equal(turn.outputSchema.additionalProperties, false)
+    assert.deepEqual(turn.sandboxPolicy, { type: 'readOnly', networkAccess: false })
+    assert.deepEqual(turn.input, [
+      {
+        type: 'text',
+        text: JSON.stringify({
+          prompt: revision.prompt,
+          base: revision.base,
+          layout: revision.layout,
+          accent: revision.accent,
+        }),
+        text_elements: [],
+      },
+    ])
+  },
+)
+
+test(
+  'a follow-up refines the pending plan and keeps its sources relative to the base',
+  { timeout: 5000 },
+  async () => {
+    const request = {
+      ...revision,
+      previous: proposal,
+      prompt: 'Put risks first, add a Next week field, and use amber.',
+    }
+    const refinement = {
+      routine: {
+        ...proposal.routine,
+        fields: ['Open risks', 'Decisions for the client', 'Next week', 'Progress this week'],
+      },
+      sources: [-1, 1, -1, 0],
+      layout: 'stacked',
+      accent: 'amber',
+    }
+    const { ask, calls } = scripted((send) => complete(send, refinement))
+    assert.deepEqual(await ask(request), refinement)
+    const [thread, turn] = calls.map(({ params }) => params)
+    assert.match(thread.baseInstructions, /Never use a position in the previous plan as a source index/)
+    assert.match(thread.baseInstructions, /A new field kept from the previous plan still uses -1/)
+    assert.deepEqual(JSON.parse(turn.input[0].text), {
+      prompt: request.prompt,
+      base: request.base,
+      layout: request.layout,
+      accent: request.accent,
+      previous: proposal,
+    })
+    const badPreviousIndex = scripted((send) => complete(send, { ...refinement, sources: [-1, 1, -1, 3] }))
+    await assert.rejects(badPreviousIndex.ask({ ...request, previous: refinement }), /invalid routine fields/)
+  },
+)
+
+test('accepts a layout and accent change with every routine field preserved', { timeout: 5000 }, async () => {
+  const appearance = { routine: revision.base, sources: [0, 1, 2], layout: 'writing-first', accent: 'blue' }
+  const { ask } = scripted((send) => complete(send, appearance))
+  assert.deepEqual(
+    await ask({ ...revision, prompt: 'Give writing more space and use a blue accent.' }),
+    appearance,
+  )
+})
+
+test('rejects invalid revision requests before sending configuration to Codex', async () => {
+  const { ask, calls, routes } = scripted(() => assert.fail('Unexpected turn'))
+  for (const body of [
+    { ...revision, prompt: '  ' },
+    { ...revision, prompt: 'a'.repeat(4001) },
+    { ...revision, base: null },
+    { ...revision, base: { ...revision.base, fields: ['Duplicate', 'duplicate '] } },
+    { ...revision, base: { ...revision.base, entries: ['Private workspace entry'] } },
+    { ...revision, layout: 'grid' },
+    { ...revision, accent: ['blue'] },
+    { ...revision, accent: undefined },
+    { ...revision, previous: null },
+    { ...revision, inputs: ['Private field value'] },
+    { ...revision, entries: ['Private workspace entry'] },
+    { ...revision, fieldIds: ['initial-0', 'initial-1', 'initial-2'] },
+  ]) {
+    await assert.rejects(ask(body), /routine/)
+  }
+  assert.deepEqual(routes, [])
+  assert.deepEqual(calls, [])
+})
+
+test(
+  'validates previous and returned plans with identical shape and mapping rules',
+  { timeout: 5000 },
+  async () => {
+    const invalidPlans = [
+      { ...proposal, sources: [] },
+      { ...proposal, sources: [1, 1, -1] },
+      { ...proposal, sources: [1, 0, -2] },
+      { ...proposal, sources: [1, 0, 3] },
+      { ...proposal, sources: [1, '0', -1] },
+      { ...proposal, sources: [1, 0.5, -1] },
+      { ...proposal, sources: [1, null, -1] },
+      { ...proposal, sources: Array(3) },
+      { ...proposal, sources: { 0: 1, 1: 0, 2: -1 } },
+      { ...proposal, routine: { ...proposal.routine, name: 'Unsafe\u202e name' } },
+      { ...proposal, routine: { ...proposal.routine, instructions: ' ' } },
+      { ...proposal, layout: 'grid' },
+      { ...proposal, accent: 'Blue' },
+      { ...proposal, entries: ['Private workspace entry'] },
+    ]
+    const { ask, routes } = scripted(() => assert.fail('Unexpected turn'))
+    for (const previous of invalidPlans) {
+      await assert.rejects(ask({ ...revision, previous }), /Check the previous routine revision/)
+      const provider = scripted((send) => complete(send, previous))
+      await assert.rejects(provider.ask(revision), /Codex returned invalid routine fields/)
+    }
+    assert.deepEqual(routes, [])
+  },
+)
 
 test('invalid routine requests never start a provider call', async () => {
   const { ask, routes, calls } = scripted(() => assert.fail('Unexpected turn'))
