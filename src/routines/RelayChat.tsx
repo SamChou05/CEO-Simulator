@@ -184,7 +184,14 @@ export function RelayChat({
       !input.current.readOnly
     ) {
       if (returning) pendingFocus.current = current
-      else if (current.chat.updated === 0) input.current.focus({ preventScroll: true })
+      // During a workspace switch the previous slot can still have a size.
+      // Let the incoming layout choose its editor before focusing a blank chat.
+      else if (
+        current.chat.updated === 0 &&
+        (!input.current.closest('[data-workspace-host][data-slotted]') ||
+          document.querySelector('[data-frame-pane][data-focused] [data-workspace-slot]'))
+      )
+        input.current.focus({ preventScroll: true })
     }
   }, [current, visible, focusAfterSetup])
   // Move focus as the dialog closes. Waiting a frame can redirect an edit

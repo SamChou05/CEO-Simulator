@@ -747,6 +747,7 @@ export default function PaneFrame({
   const work = useRef<HTMLDivElement>(null)
   const resume = useRef<HTMLElement | null>(null)
   const pendingFocus = useRef<FocusRequest | undefined>(undefined)
+  const opening = useRef(true)
   const perform: FrameDispatch = (command, keyboard) => {
     if (
       !keyboard ||
@@ -775,6 +776,23 @@ export default function PaneFrame({
   // A matching tab in a broadcast or a later restore isn't acknowledgement of
   // this window's command. Only follow its exact committed layout.
   useLayoutEffect(() => {
+    // Resume the saved editor once, before an empty Today chat can claim
+    // the first keystroke. Never follow later focus changes from other windows.
+    if (opening.current) {
+      opening.current = false
+      if (project && document.activeElement === document.body && !document.querySelector('dialog[open]')) {
+        const pane = allPanes(project.root).find((item) => item.id === project.focus)
+        const tab = pane && visibleTab(project, pane.active)
+        if (pane && (tab?.kind === 'chat' || tab?.kind === 'document'))
+          pendingFocus.current = {
+            action: 'restore',
+            project: project.id,
+            pane: pane.id,
+            tab: tab.id,
+            saved: layout,
+          }
+      }
+    }
     const request = pendingFocus.current
     if (!request) return
     // Focusing a control can queue its own write just before activation.

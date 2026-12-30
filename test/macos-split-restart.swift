@@ -39,9 +39,17 @@ extension Relay {
     try await page.wait("compact window", "return innerWidth === 840 && innerHeight === 560 && !!document.querySelector('.relay-meta')")
     if phase == "read" {
       try await verifyDraft(route, in: 2, text: target + "x")
+      try await page.wait("relaunch keeps the selected chat ready to continue", """
+        const field = document.querySelector(selector)
+        return field && field === document.activeElement &&
+          field.selectionStart === field.value.length && field.selectionEnd === field.value.length
+        """, ["selector": message(2)])
+      try press(7, "x")
+      try await verifyDraft(route, in: 2, text: target + "xx")
+      try await page.saved()
       try await activate("Layouts", in: ".pane-frame-top")
       try await activate("Restore Opening desk", in: ".pane-arrangements")
-      try await verifyDraft(route, in: 4, text: target + "x")
+      try await verifyDraft(route, in: 4, text: target + "xx")
       try await page.wait("neighboring drafts after restoring the arrangement", """
         return document.querySelector(second)?.value === steward && document.querySelector(third)?.value === catering
         """, ["second": message(2), "third": message(3), "steward": steward, "catering": catering])
