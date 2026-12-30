@@ -20,6 +20,7 @@ import { Rich } from '../details/Rich'
 import type { Reply, Chat } from './chatStore'
 import type { SetupDraft } from './setupStore'
 import { useChatBook } from './chatBook'
+import { useMessageMemory } from '../memory/useMessageMemory'
 import { chatRequest } from './chatRequest'
 import {
   DraftIntro,
@@ -226,6 +227,7 @@ export function RelayChat({
   const pendingReply = useRef<{ count: number; scrollTop: number }>(undefined)
   const chat = current?.chat
   const waiting = !!current?.job
+  const memory = useMessageMemory('today', chat?.id ?? '', chat?.draft ?? '', selection.account)
   // The read-only composer is empty while the prompt appears in the
   // transcript. A failed or cancelled send must restore its insertion point.
   useLayoutEffect(() => {
@@ -753,7 +755,7 @@ export function RelayChat({
                   end: field.selectionEnd,
                   direction: field.selectionDirection,
                 }
-              void book.send(current, selection.account)
+              void book.send(current, selection.account, memory.take())
             }}
           >
             {chat.source && !waiting && (
@@ -821,6 +823,7 @@ export function RelayChat({
                 </span>
               )}
               <DesignAccount selection={selection} disabled={waiting} />
+              {!waiting && !!chat.draft.trim() && memory.picker}
               {chat.draft.length >= 3600 && <small>{chat.draft.length}/4000</small>}
               {waiting ? (
                 <button

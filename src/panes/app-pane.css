@@ -1,0 +1,75 @@
+.app-pane {
+  --lk-tint: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  overflow-wrap: anywhere;
+}
+
+.app-pane h2 {
+  font-size: 17px;
+}
+
+.app-pane h3 {
+  font-size: 14px;
+}
+
+.app-pane-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.app-pane-picker label {
+  display: grid;
+  gap: 5px;
+  flex: 1 1 120px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.app-pane-picker label:first-child {
+  flex-grow: 2;
+}
+
+.app-pane-picker select {
+  min-width: 0;
+  width: 100%;
+  color: var(--ink);
+}
+
+.app-pane-records {
+  container-type: inline-size;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.app-pane-records :is(.lk-item, .lk-item-main, .lk-item-main > span) {
+  min-width: 0;
+}
+
+.app-pane-history {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 13px;
+}
+
+.app-pane-history summary {
+  cursor: pointer;
+  color: var(--secondary);
+  padding-block: 5px;
+}
+
+.app-pane-history :is(.field-history, [role='status']) ~ p {
+  display: none;
+}
+
+@container (width < 310px) {
+  .app-pane-records .lk-board {
+    grid-auto-flow: row;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .app-pane-records .lk-item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    padding-inline: 4px;
+  }
+}

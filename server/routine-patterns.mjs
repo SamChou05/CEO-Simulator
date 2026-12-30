@@ -41,7 +41,7 @@ function clientGroup(inputs, positions, idPositions) {
   return { group: JSON.stringify([names, codes]), legacy }
 }
 
-function correctionPreference(correction) {
+export function correctionPreference(correction) {
   if (typeof correction !== 'string' || correction.length > 300) return ''
   // The word-only comparison for reports would turn “< 3” and “3+” into “3”.
   // Leave qualifiers intact so unsupported limits cannot imply an exact count.

@@ -33,6 +33,12 @@ export default function Records({
         type="button"
         aria-label={'Open ' + (labels.get(item.id) ?? item.title)}
         data-record-id={item.id}
+        data-pane-source={[
+          item.title,
+          ...(view.layout !== 'board' ? [item.status || '—'] : []),
+          item.owner || 'Unassigned',
+          ...(view.layout !== 'timeline' ? [item.date || 'No date'] : []),
+        ].join(' · ')}
         data-kind={item.kind}
         onClick={() => open(item.id)}
       >

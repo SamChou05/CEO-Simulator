@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Settings2,
   Columns2,
   Plus,
@@ -32,6 +33,7 @@ function useDestinationFocus(destination: Destination) {
   return ref
 }
 
+const Memory = onDemand(() => import('../memory/Memory'), 'Opening memory…')
 const WorkspaceTools = onDemand(() => import('./WorkspaceTools'), 'Opening tools…')
 const icons = { coding: CodeXml, content: Clapperboard, operations: ListChecks, today: CalendarCheck2 }
 export function SpaceIcon({ name }: { name: Destination }) {
@@ -56,6 +58,8 @@ export function Destinations({
   const openPanes = useContext(OpenPanes)
   const current = useDestinationFocus(active)
   const [tools, manage] = useState(false)
+  const [memory, showMemory] = useState(false)
+  const memoryTrigger = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   function close() {
     manage(false)
@@ -115,6 +119,21 @@ export function Destinations({
           </span>
           Open panes
         </button>
+      )}
+      <button ref={memoryTrigger} type="button" aria-haspopup="dialog" onClick={() => showMemory(true)}>
+        <span className="space-icon">
+          <BookOpen size={16} />
+        </span>
+        Memory
+      </button>
+      {memory && (
+        <Memory
+          space={active}
+          close={() => {
+            showMemory(false)
+            memoryTrigger.current?.focus()
+          }}
+        />
       )}
       {adding ? (
         <form
@@ -191,7 +210,8 @@ export function Switcher({ select, ...rest }: Navigation) {
   useEffect(() => {
     if (!open) return
     const outside = (e: Event) => {
-      if (e.target instanceof Element && e.target.closest('dialog.workspace-tools')) return
+      if (e.target instanceof Element && e.target.closest('dialog.workspace-tools,dialog.memory-dialog'))
+        return
       if (!host.current?.contains(e.target as Node)) set(false)
     }
     document.addEventListener('pointerdown', outside, true)

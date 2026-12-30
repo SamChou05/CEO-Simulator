@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { completed } from '../memory/completed'
 import { RotateCcw } from 'lucide-react'
 import SpaceMenu from './SpaceMenu'
 import type { CustomSpace, Destination } from '../desks/types'
@@ -10,6 +11,7 @@ import PaneFrame from './PaneFrame'
 import Arrangements from './Arrangements'
 import { protectWork } from '../protectWork'
 import PaneReview from './PaneReview'
+import { revealTool } from './toolSources'
 import type { Passage } from './CitationLinks'
 import { revealDocument } from './revealDocument'
 import Tool from './Tool'
@@ -45,7 +47,8 @@ function openWindow(space: string, tab: Tab) {
   else window.open('#pane/' + space + '/' + tab.id, '_blank', 'noopener')
 }
 
-function showQuote(tab: string, { text, start, end, message }: Passage) {
+function showQuote(tab: string, { text, start, end, message, snapshot }: Passage) {
+  if (snapshot) return revealTool(tab, snapshot, start, end)
   const host = document.querySelector('[data-tool-slot="' + tab + '"]')
   if (message === undefined) {
     const editor = host?.querySelector('textarea[aria-label="Document text"]')
@@ -206,7 +209,7 @@ export default function Shell({
   const [undo, setUndo] = useState<Awaited<ReturnType<typeof undoDetails>>>()
   // A second window can switch the workspace's active project. Keep an open
   // request attached to its original project until the author closes it.
-  const [review, setReview] = useState<{ project: string; suspended: boolean }>()
+  const [review, setReview] = useState<{ project: string; suspended: boolean; initialPrompt?: string }>()
   // Select the passage after the modal closes but before the user can
   // edit it. A later animation frame could steal focus or reopen a review.
   const citation = useRef<{ tab: string; passage: Passage }>(undefined)
@@ -371,6 +374,13 @@ export default function Shell({
           : await applyReview(layout, changes.commands, changes.edits, expected.current)
         : await undoReview(layout)
       saved(next)
+      if (changes && 'edits' in changes && next.revision !== layout.revision)
+        void completed(
+          space,
+          'pane',
+          next.revision,
+          changes.edits.length ? ['compare', 'review', 'revise', 'save'] : ['review', 'group', 'save'],
+        )
       await session.refresh()
       fail('')
     } catch (cause) {
@@ -485,6 +495,14 @@ export default function Shell({
         accounts={accounts}
         navigate={navigate}
         chatStore={session.chatStore}
+        usePanes={
+          detached || review
+            ? undefined
+            : (initialPrompt) => {
+                if (project && current.current?.current === project.id)
+                  setReview({ project: project.id, suspended: false, initialPrompt })
+              }
+        }
         content={session.contents[tab.id] ?? { tab: tab.id, revision: 0, text: '', url: '', messages: [] }}
         change={(patch, expected) => session.change(tab.id, patch, expected)}
       />
@@ -569,6 +587,7 @@ export default function Shell({
             <PaneReview
               space={space}
               project={reviewed}
+              initialPrompt={review.initialPrompt}
               projectChanged={reviewed.id !== project.id}
               returnToProject={() => dispatch({ type: 'switch', project: reviewed.id })}
               accounts={accounts}

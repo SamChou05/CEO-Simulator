@@ -1,3 +1,5 @@
+import type { MessageMemory } from '../memory/useMessageMemory'
+import { completed } from '../memory/completed'
 import { protectWork } from '../protectWork'
 import { useEffect, useSyncExternalStore } from 'react'
 import { chatRequest, validChatSource } from './chatRequest'
@@ -174,7 +176,19 @@ async function save(t: Thread) {
     while (t.saved !== t.chat) {
       const next = t.chat
       if (await whileIdle(t, () => writeChat(next, t.saved))) {
+        const prior = t.saved
         t.saved = next
+        if (
+          prior &&
+          ((next.file?.versions?.[0]?.reason === 'revision' &&
+            next.file.versions[0] !== prior.file?.versions?.[0]) ||
+            next.documents?.some(
+              (doc) =>
+                doc.versions?.[0]?.reason === 'revision' &&
+                doc.versions[0] !== prior.documents?.find((p) => p.turn === doc.turn)?.versions?.[0],
+            ))
+        )
+          void completed('today', 'today', next.updated, ['compare', 'review', 'revise', 'save'])
         t.temporary = false
       } else if (t.saved) {
         t.chat = { ...t.chat, id: crypto.randomUUID() }
@@ -232,7 +246,7 @@ async function remove(t: Thread) {
     changed()
   }
 }
-async function send(t: Thread, account?: string) {
+async function send(t: Thread, account?: string, memory?: MessageMemory) {
   const { draft: prompt, turns, source } = t.chat
   if (t.job || t.removing || !prompt.trim() || prompt.length > 4000) return
   const job = new AbortController()
@@ -258,7 +272,11 @@ async function send(t: Thread, account?: string) {
           throw Error('Message not sent. Open the latest version to check what changed.')
         }
       }
-      const { result: reply } = await deskRequest('/routine-assist', body, job.signal)
+      const { result: reply } = await deskRequest(
+        '/routine-assist',
+        memory ? { ...body, memory } : body,
+        job.signal,
+      )
       if (job.signal.aborted) return
       if (!reply?.text || typeof reply.text !== 'string' || !Array.isArray(reply.fields))
         throw Error('No readable response. Please try again.')

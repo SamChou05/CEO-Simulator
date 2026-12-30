@@ -5,6 +5,8 @@ import { routineHistoryRevisions, routineStore } from './routine-store.mjs'
 import { automations } from './automations.mjs'
 import { routineAssistant } from './routine-assistant.mjs'
 import { paneAssistant } from './pane-assistant.mjs'
+import { memoryService } from './memory.mjs'
+import { memoryCapture } from './memory-capture.mjs'
 import { linkedAssistant } from './linked-assistant.mjs'
 import { deskAssistant } from './desk-assistant.mjs'
 import { readDesks, writeDesk, deskRevision } from './desk-store.mjs'
@@ -123,7 +125,9 @@ async function api(req, res, path) {
   }
   const providers = path === '/api/provider-profiles'
   const claude = path === '/api/claude-profiles'
+  const memoryRoute = path === '/api/desks/memory'
   const desks =
+    memoryRoute ||
     path === '/api/desks' ||
     path === '/api/desks/spaces' ||
     path === '/api/desks/portability' ||
@@ -141,12 +145,20 @@ async function api(req, res, path) {
     (path === '/api/action' || providers || claude || designing || generated || component || desks) &&
     req.method === 'POST'
   ) {
+    if (
+      memoryRoute &&
+      (req.headers.origin !== 'http://' + req.headers.host ||
+        req.headersDistinct.host.length !== 1 ||
+        Object.keys(req.headers).some((name) => /^(?:forwarded$|x-forwarded-|tailscale-)/.test(name)))
+    )
+      return json(res, 403, { error: 'Use Memory in the local Relay workspace.' })
     if (req.headers['content-type']?.split(';')[0] !== 'application/json')
       return json(res, 415, { error: 'Expected JSON' })
     const chunks = []
     let length = 0
     for await (const chunk of req) {
       length += chunk.length
+      if (memoryRoute && length > 32 * 1024) return json(res, 413, { error: 'Memory request too large.' })
       if ((claude || providers) && length > 1024)
         return json(res, 413, { error: 'Profile request too large.' })
       if (desks && length > 448 * 1024) return json(res, 413, { error: 'Workspace request too large.' })
@@ -156,7 +168,22 @@ async function api(req, res, path) {
       if (length > 2 * 1024 * 1024) return json(res, 413, { error: 'The request exceeds 2 MB.' })
       chunks.push(chunk)
     }
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    let body
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    } catch (error) {
+      if (memoryRoute) return json(res, 400, { error: 'Check the memory request.' })
+      throw error
+    }
+    if (memoryRoute) {
+      try {
+        return json(res, 200, { result: memory.request(body) })
+      } catch (error) {
+        if (error.status === 409 || error.status === 400)
+          return json(res, error.status, { error: error.message })
+        return json(res, 500, { error: 'Memory unavailable. Refresh before trying again.' })
+      }
+    }
     if (providers) {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
@@ -180,7 +207,9 @@ async function api(req, res, path) {
     }
     if (path === '/api/desks') {
       try {
+        const previous = deskRevision(store.db)
         const result = writeDesk(store.db, body)
+        capture.desk(body.space, previous, body.requestId)
         events.publish()
         return json(res, 200, { result })
       } catch (error) {
@@ -200,7 +229,9 @@ async function api(req, res, path) {
     }
     if (path === '/api/desks/automations') {
       try {
-        return json(res, 200, { result: automatic.request(body) })
+        const result = automatic.request(body)
+        capture.automation(body, result.learning)
+        return json(res, 200, { result })
       } catch (error) {
         if ([400, 404, 409].includes(error.status))
           return json(res, error.status, { error: error.message })
@@ -209,9 +240,13 @@ async function api(req, res, path) {
     }
     if (path === '/api/desks/routines') {
       try {
+        const previous =
+          body?.action === 'save' ? routineHistoryRevisions(store.db).get(body.space) : undefined
         const result = routineStore(store.db, body)
         if (['create', 'revise', 'restore', 'save', 'remove'].includes(body.action)) events.publish()
         const historyRevision = routineHistoryRevisions(store.db).get(body.space)
+        if (body.action === 'save' && historyRevision !== previous) capture.routine(body.space, result)
+        if (body.action === 'remove') capture.forget(body.space, body.id)
         const suggested =
           body.action === 'inspect'
             ? automatic.hint(body.space, result)
@@ -258,7 +293,11 @@ async function api(req, res, path) {
         path === '/api/component-api/test'
           ? await testComponentApi(body, controller.signal)
           : await componentApi(workspace, body, controller.signal)
-      if (prior !== undefined && prior !== deskRevision(store.db)) events.publish()
+      if (prior !== undefined && prior !== deskRevision(store.db)) {
+        if (path === '/api/component-api' && body.api.resources.includes('createRecord'))
+          capture.desk(body.space, prior, 'component-create:' + body.key)
+        events.publish()
+      }
       return json(res, 200, { result })
     }
     if (path === '/api/component-origin') {
@@ -352,12 +391,14 @@ const subscriptions = providerConnections({
   addGoogle,
   reserved: otherHomes,
 })
+const memory = memoryService(store.db)
+const capture = memoryCapture(store.db, memory)
 const askDesk = deskAssistant(workspace)
-const askRoutine = routineAssistant(workspace, store.db)
+const askRoutine = routineAssistant(workspace, store.db, { memory })
 const automatic = automations(store.db, routineAssistant(workspace), (accountId) =>
   workspace.connected({ accountId, provider: 'codex' }),
 )
-const askPanes = paneAssistant(workspace)
+const askPanes = paneAssistant(workspace, { memory })
 const askLinked = linkedAssistant(workspace)
 const generateDesign = workspaceDesigner(workspace)
 const terminals = mountTerminals(

@@ -318,7 +318,12 @@
   }
   .desk-side .space-links button {
     font-size: 12px;
-    gap: 6px;
+    gap: 5px;
+    padding-inline: 5px;
+  }
+  .desk-side .space-icon {
+    width: 20px;
+    height: 20px;
   }
   .desk-side .space-links > button:first-child {
     margin: 0;

@@ -2,6 +2,7 @@ import PasteLimit from './PasteLimit'
 import { SpriteRoster } from './SpriteRoster'
 import { FrontendSurface } from './frontends/Surface'
 import { Activity } from 'react'
+import { CodingPaneContext } from './panes/codingContext'
 import WorkspaceSlot from './panes/WorkspaceSlot'
 import { OpenPanes, usePaneMode } from './panes/entry'
 import { Switcher } from './desks/Switcher'
@@ -1916,21 +1917,37 @@ function App() {
     <>
       {mode.enabled && (
         <PanelBoundary key={destination} close={mode.toggle}>
-          <PaneShell
-            space={destination}
-            customSpaces={s.customSpaces}
-            refreshSnapshot={refreshSnapshot}
-            switchSpace={(space) => {
-              mode.remember(space, true)
-              selectDesk(space)
+          <CodingPaneContext.Provider
+            value={{
+              projects: real,
+              current: p?.id,
+              disconnected,
+              open: function openProject(id) {
+                const project = real.find((item) => item.id === id)
+                if (!project || disconnected) return
+                if (departure.guard(() => openProject(id), project)) return
+                mode.remember('coding', false)
+                selectDesk('coding')
+                nav('office', project)
+              },
             }}
-            accounts={s.accounts}
-            exit={mode.toggle}
-            navigate={(next) => {
-              if (next === destination) mode.toggle()
-              else selectDesk(next)
-            }}
-          />
+          >
+            <PaneShell
+              space={destination}
+              customSpaces={s.customSpaces}
+              refreshSnapshot={refreshSnapshot}
+              switchSpace={(space) => {
+                mode.remember(space, true)
+                selectDesk(space)
+              }}
+              accounts={s.accounts}
+              exit={mode.toggle}
+              navigate={(next) => {
+                if (next === destination) mode.toggle()
+                else selectDesk(next)
+              }}
+            />
+          </CodingPaneContext.Provider>
         </PanelBoundary>
       )}
       <OpenPanes.Provider value={mode.enabled ? undefined : mode.toggle}>

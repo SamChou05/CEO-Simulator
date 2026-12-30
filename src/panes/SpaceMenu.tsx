@@ -19,7 +19,7 @@ export default function SpaceMenu({
     function outside(event: Event) {
       if (
         event.target instanceof Element &&
-        !event.target.closest('dialog.workspace-tools') &&
+        !event.target.closest('dialog.workspace-tools,dialog.memory-dialog') &&
         !host.current?.contains(event.target)
       )
         set(false)

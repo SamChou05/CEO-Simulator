@@ -736,3 +736,44 @@ test('a recovered copy survives a failed write and interrupted cleanup without a
   assert.equal(await button(edited, 'Recovery (1)').count(), 0, 'the obsolete backup stays retired')
   assert.deepEqual(requests, [])
 })
+
+test('a selected occurrence shares, cites and revises only that text, then restores the full draft', async (t) => {
+  const { page, dialog, source, ask, cite, apply, requests } = await fixture(t, { after: revised })
+  await button(dialog, 'Close pane review').click()
+  const prefix = 'EXCLUDED private address · Friday.\n🪴\n' + original + '\n'
+  const suffix = '\nEXCLUDED after the passage.'
+  const editor = doc(page, 2)
+  await editor.fill(prefix + original + suffix)
+  await saved(page)
+  await editor.evaluate(
+    (el, [a, b]) => {
+      el.focus()
+      el.setSelectionRange(a, b)
+    },
+    [prefix.length, prefix.length + original.length],
+  )
+  await button(page, 'Ask across panes').click()
+  await dialog.getByRole('textbox').fill('Move the selected launch to Monday.')
+  const narrow = dialog.getByRole('checkbox', { name: 'Use selected text only in Pane 2' })
+  await narrow.check()
+  await source.check()
+  await narrow.uncheck()
+  assert.ok(!(await source.isChecked()))
+  await narrow.check()
+  await source.check()
+  await ask.click()
+  await cite.click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await editor.evaluate((el) => el.selectionStart), prefix.length)
+  assert.equal(requests[0].panes[0].text, original)
+  assert.equal(requests[0].panes[0].selection, true)
+  assert.doesNotMatch(JSON.stringify(requests), /EXCLUDED|HIDDEN/)
+  await button(page, 'Resume review').click()
+  await dialog.getByRole('checkbox', { name: /Update Pane 2.*selected text only/ }).check()
+  await apply.click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await editor.inputValue(), prefix + revised + suffix)
+  await page.reload()
+  await button(page, 'Undo changes').click()
+  await poll(async () => (await editor.inputValue()) === prefix + original + suffix, 'whole draft after undo')
+})

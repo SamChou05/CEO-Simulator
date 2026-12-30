@@ -9,6 +9,8 @@ import {
   type MouseEvent,
 } from 'react'
 import { ArrowUpRight, Copy, ExternalLink, RefreshCw, Send } from 'lucide-react'
+import { onDemand } from '../onDemand'
+import { useMessageMemory } from '../memory/useMessageMemory'
 import { deskRequest } from '../desks/data'
 import { deskNames, stageNames, type Destination, type DeskItem, type Space } from '../desks/types'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
@@ -30,9 +32,12 @@ type ToolProps = {
   ) => boolean | void
   chatStore?: ReturnType<typeof usePaneContents>['chatStore']
   accounts?: Account[]
+  usePanes?: (text: string) => void
   navigate: (space: Destination) => void
 }
 
+const AppPane = onDemand(() => import('./AppPane'), 'Opening app…')
+const CodingPane = onDemand(() => import('./CodingPane'), 'Opening Coding…')
 const promptLimit = 4000
 const replyLimit = 8000
 const documentLimit = 100_000
@@ -117,8 +122,9 @@ function ToolView(props: ToolProps) {
     case 'dashboard':
       return <Dashboard space={space} navigate={navigate} />
     case 'coding':
+      return <CodingPane tabId={tab.id} navigate={navigate} />
     case 'app':
-      return <Launcher coding={tab.kind === 'coding'} space={space} navigate={navigate} />
+      return <AppPane space={space} tabId={tab.id} accounts={props.accounts} navigate={navigate} />
     case 'workspace':
       return null
   }
@@ -163,9 +169,10 @@ function hasRoom(messages: Message[], prompt: string) {
   return messages.length + (retrying(messages, prompt) ? 1 : 2) <= messageLimit
 }
 
-function PaneChat({ space, tab, content, change, accounts, chatStore }: ToolProps) {
+function PaneChat({ space, tab, content, change, accounts, chatStore, usePanes: openScope }: ToolProps) {
   const id = useId()
   const selection = useDesignAccount(space, accounts)
+  const memory = useMessageMemory(space, tab.id, content.text, selection.account)
   const latest = useRef({ content, change })
   const job = useChatJob(space, tab, chatStore?.refresh)
   const compose = useRef<HTMLTextAreaElement>(null)
@@ -205,6 +212,7 @@ function PaneChat({ space, tab, content, change, accounts, chatStore }: ToolProp
         { id: tab.threadId ?? tab.id, updated: 0, draft: prompt, turns: recentTurns(messages) },
         selection.account,
       )
+      const remembered = memory.take()
       // Send is about to unmount. Hand the keyboard back now, before the
       // storage checks, so typing replaces the prompt while it is still visible.
       compose.current?.focus()
@@ -231,7 +239,11 @@ function PaneChat({ space, tab, content, change, accounts, chatStore }: ToolProp
           if (signal.aborted) return
           if (chatStore && (!saved || !sameMessages(saved.messages, submitted)))
             throw new Error('The saved conversation changed. Check the chat and try again.')
-          const { result } = await deskRequest('/routine-assist', body, signal)
+          const { result } = await deskRequest(
+            '/routine-assist',
+            remembered ? { ...body, memory: remembered } : body,
+            signal,
+          )
           if (signal.aborted) return
           if (!messageText(result?.text, replyLimit)) throw new Error('Codex returned no readable answer.')
           const current = chatStore ? await chatStore.checkpoint(owner) : latest.current.content
@@ -323,6 +335,21 @@ function PaneChat({ space, tab, content, change, accounts, chatStore }: ToolProp
             >
               <Send size={14} aria-hidden="true" /> Send
             </button>
+          )}
+          {!busy && !job.remote && (
+            <>
+              {openScope && (
+                <button
+                  type="button"
+                  className="btn"
+                  title="Copy your draft into Ask across panes and choose what to share"
+                  onClick={() => openScope(content.text)}
+                >
+                  Use panes
+                </button>
+              )}
+              {content.text.trim() && memory.picker}
+            </>
           )}
         </div>
         {!busy && full && (
@@ -636,7 +663,7 @@ function Dashboard({ space, navigate }: Pick<ToolProps, 'space' | 'navigate'>) {
           <h3>{title}</h3>
           <dl>
             {counts.map(([name, count]) => (
-              <div key={name}>
+              <div key={name} tabIndex={-1} data-pane-source={title + ' · ' + name + ' · ' + count}>
                 <dt>{name}</dt>
                 <dd>{count}</dd>
               </div>
@@ -672,35 +699,5 @@ function LaunchButton({
       {label ?? 'Open ' + deskNames[space as keyof typeof deskNames]}
       <ArrowUpRight size={14} aria-hidden="true" />
     </button>
-  )
-}
-
-function Launcher({ coding, space, navigate }: Pick<ToolProps, 'space' | 'navigate'> & { coding: boolean }) {
-  return (
-    <section
-      className="pane-tool pane-tool-card"
-      aria-label={coding ? 'Coding launcher' : 'Relay app launcher'}
-    >
-      <h2>{coding ? 'Coding' : 'Relay apps'}</h2>
-      <p className="pane-tool-note">
-        {coding
-          ? 'Open Coding for your projects, agents and terminals.'
-          : 'Open a Relay workspace to use its apps and tools.'}
-      </p>
-      <div className="pane-tool-actions">
-        {coding ? (
-          <LaunchButton space="coding" navigate={navigate} />
-        ) : (
-          <>
-            <LaunchButton space="today" navigate={navigate} />
-            <LaunchButton space="content" navigate={navigate} />
-            <LaunchButton space="operations" navigate={navigate} />
-            {workspaceId.test(space) && (
-              <LaunchButton space={space as Destination} label="Open this workspace" navigate={navigate} />
-            )}
-          </>
-        )}
-      </div>
-    </section>
   )
 }

@@ -505,3 +505,20 @@
   background: color-mix(in srgb, var(--accent) 24%, transparent);
   color: var(--ink);
 }
+
+.relay-toolbar .memory-recall-trigger,
+.relay-toolbar button[aria-label='Remove selected memories'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  min-height: 28px;
+  height: 28px;
+  margin: 0;
+  padding-inline: 7px;
+  background: var(--surface);
+  color: var(--secondary);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+}

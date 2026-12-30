@@ -87,6 +87,17 @@
   font-weight: 580;
 }
 
+.pr-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pr-options label {
+  margin-inline-end: auto;
+}
+
 .pane-review input[type='checkbox'] {
   margin: 0;
   flex: none;

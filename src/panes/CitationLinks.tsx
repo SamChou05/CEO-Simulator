@@ -16,7 +16,13 @@ export function sharedMessages(messages: Message[]) {
   return recent
 }
 
-export type Passage = { text: string; start: number; end: number; message?: number }
+export type Passage = {
+  text: string
+  start: number
+  end: number
+  message?: number
+  snapshot?: import('./toolSources').Snapshot
+}
 type Props = {
   source: { text?: string; messages?: Message[] }
   title: string

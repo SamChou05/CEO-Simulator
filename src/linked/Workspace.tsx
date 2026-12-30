@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Columns3, CalendarDays, LayoutList, Undo2 } from 'lucide-react'
 import type { Account } from '../types'
+import { completed } from '../memory/completed'
 import { displayId } from '../records'
 import { applyChanges, loadProject, undoInfo, undoLast, undoPreview } from './store'
 import { editPrefix, fieldKeys, type Edit } from './edits'
@@ -16,7 +17,14 @@ import RecordEditor from './RecordEditor'
 
 const icons = { list: LayoutList, timeline: CalendarDays, board: Columns3 }
 const all: View = { name: 'All records', kinds: [...kinds], layout: 'list' }
-type Props = { initial: Project; label: string; accounts?: Account[]; close: () => void }
+type Props = {
+  initial: Project
+  initialRecordId?: string
+  backLabel?: string
+  label: string
+  accounts?: Account[]
+  close: () => void
+}
 type Undo = Awaited<ReturnType<typeof undoInfo>>
 type Preview = NonNullable<Awaited<ReturnType<typeof undoPreview>>>
 
@@ -92,7 +100,14 @@ function UndoDetails({ project, preview }: { project: Project; preview: Preview 
   )
 }
 
-export default function Workspace({ initial, label, accounts, close }: Props) {
+export default function Workspace({
+  initial,
+  initialRecordId,
+  label,
+  accounts,
+  backLabel = 'Today',
+  close,
+}: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const undoButton = useRef<HTMLButtonElement>(null)
   const cancelUndo = useRef<HTMLButtonElement>(null)
@@ -181,6 +196,8 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
   useLayoutEffect(() => {
     const el = box.current!
     el.showModal()
+    if (initialRecordId && initial.items.some((item) => item.id === initialRecordId))
+      open({ id: initialRecordId })
     return () => el.close()
   }, [])
   useEffect(() => {
@@ -283,6 +300,12 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
         throw Error('An affected record has an unfinished edit. Review it first.')
       return applyChanges(base, changes, nextViews)
     }, 'Selected changes applied.')
+    void completed(
+      'today',
+      'linked',
+      base.revision + 1,
+      changes.length ? ['compare', 'review', 'revise', 'save'] : ['review', 'group', 'save'],
+    )
     if (nextViews?.length) select(nextViews[0].name)
   }
   function reveal(id: string, citation?: Citation) {
@@ -305,7 +328,7 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
       <div className="lk-top">
         <button className="btn" disabled={busy} onClick={close}>
           <ArrowLeft size={15} />
-          Today
+          {backLabel}
         </button>
         <h1>{label}</h1>
         <span>{project.items.length} records</span>

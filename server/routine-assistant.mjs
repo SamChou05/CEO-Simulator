@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { withPaneMemory } from './pane-memory.mjs'
 import { readOnlyTurn } from './read-only-turn.mjs'
 import { activeRoutineVersion } from './routine-store.mjs'
 
@@ -173,7 +174,7 @@ function revisionRequest(body) {
 }
 
 function chatRequest(body) {
-  if (!hasFields(body, ['mode', 'prompt', 'history'], ['account', 'source']))
+  if (!hasFields(body, ['mode', 'prompt', 'history'], ['account', 'source', 'memory']))
     throw new Error('Check the Relay chat request.')
   const { prompt, history, source } = body
   if (!text(prompt, 4000) || !prompt.trim()) throw new Error('Enter a message up to 4,000 characters.')
@@ -279,7 +280,7 @@ const responseMessages = {
   rewrite: ['a draft rewrite', 'an invalid draft replacement'],
 }
 
-export function routineAssistant(workspace, db) {
+export function routineAssistant(workspace, db, { memory } = {}) {
   return async function ask(body, signal) {
     const { validResult, ...request } = turnRequest(body, db)
     const rewrite = body.mode === 'rewrite'
@@ -291,7 +292,7 @@ export function routineAssistant(workspace, db) {
       new Error(`Could not generate ${description}. ${hint}`)
     if (signal?.aborted) throw failed('Generation was cancelled.')
     const { turn, answer } = await readOnlyTurn(workspace, signal, {
-      ...request,
+      ...(body.mode === 'chat' ? withPaneMemory(request, body, memory) : request),
       account: body.account,
       failed,
     })

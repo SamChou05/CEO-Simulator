@@ -459,3 +459,23 @@ test('offline Chromium previews exact scoped data and applies only checked edits
   })
   assert.deepEqual(errors, [])
 })
+
+test('read-only pane snapshots support citations and reject edits and private fields', async () => {
+  for (const kind of ['app', 'dashboard', 'coding']) {
+    const source = { ...plan, kind }
+    const body = { ...request, panes: [source, chat] }
+    const answer = { ...proposal, edits: [] }
+    assert.deepEqual(await scripted(answer).ask(body), answer)
+    await assert.rejects(scripted(proposal).ask(body), /unsupported changes/)
+    for (const fields of [
+      { url: 'private' },
+      { text: 'https://example.invalid' },
+      { selection: true },
+      { notes: 'private' },
+    ])
+      await assert.rejects(
+        scripted(answer).ask({ ...request, panes: [{ ...source, ...fields }, chat] }),
+        /Check/,
+      )
+  }
+})

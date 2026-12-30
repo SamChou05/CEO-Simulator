@@ -4,15 +4,26 @@ import { PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
 import { blockedPaneText as blocked, keepsPaneTargets } from '../../server/pane-sharing.mjs'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { deskRequest } from '../desks/data'
+import Recall, { currentMemories } from '../memory/Recall'
+import type { Item as MemoryItem } from '../memory/model'
 import TextComparison from '../TextComparison'
 import type { Account } from '../types'
 import type { Command, Content, Edit, Kind, Message, Node, Project } from './model'
+import {
+  documentSelections,
+  documentEdit,
+  originalPassage,
+  selectedText,
+  type Selection,
+} from './documentScope'
+import { captureTool, currentTools, toolLabel, type Snapshot } from './toolSources'
 import { useRequestDraft } from './requestDraft'
 import { CitationLinks, sharedMessages, type Passage } from './CitationLinks'
 import './review.css'
 
 type Props = {
   space: string
+  initialPrompt?: string
   project: Project
   // Undefined while saves are pending. Never preview or send unsaved content.
   contents: Record<string, Content> | undefined
@@ -39,6 +50,7 @@ type Source = {
   revision?: number
   text?: string
   messages?: Message[]
+  selection?: true
 }
 type Divider = { split: string; axis: 'row' | 'column'; ratio: number; first: number[]; second: number[] }
 type Scope = { panes: Source[]; splits: Divider[] }
@@ -48,12 +60,22 @@ type Proposal = {
   edits: Edit[]
   commands: Command[]
 }
-type Request = { scope: Scope; maximized?: string; proposal?: Proposal; outdated?: boolean }
+type Request = {
+  scope: Scope
+  maximized?: string
+  proposal?: Proposal
+  outdated?: boolean
+  memory?: string[]
+}
 
 const label = (s: Source) =>
   'Pane ' + s.position + ' · ' + (s.title || (s.kind ? s.kind[0].toUpperCase() + s.kind.slice(1) : 'Empty'))
 
-function visibleSources(project: Project, contents: Record<string, Content>) {
+function visibleSources(
+  project: Project,
+  contents: Record<string, Content>,
+  excerpts: Map<string, Selection>,
+) {
   const panes: Source[] = []
   const splits: Divider[] = []
   const notices = new Map<string, string>()
@@ -84,9 +106,14 @@ function visibleSources(project: Project, contents: Record<string, Content>) {
     const sensitive = 'Possible credential, URL or unsafe text'
     if (blocked(title)) return unavailable(sensitive)
     if (kind === 'document') {
-      if (blocked(saved.text)) return unavailable(sensitive)
-      if (saved.text.length > 47000) return unavailable('Document exceeds the sharing limit')
-      source.text = saved.text
+      const excerpt = excerpts.get(id)
+      if (excerpt && (excerpt.revision !== saved.revision || excerpt.text !== saved.text))
+        return unavailable('Selection changed. Select the passage and reopen this request.')
+      const text = excerpt ? selectedText(excerpt) : saved.text
+      if (blocked(text)) return unavailable(sensitive)
+      if (text.length > 47000) return unavailable('Document exceeds the sharing limit')
+      if (excerpt) source.selection = true
+      source.text = text
     } else {
       // Only complete user/assistant exchanges. Do not copy a chat draft,
       // references, attachments or any other properties on a saved message.
@@ -108,11 +135,21 @@ function visibleSources(project: Project, contents: Record<string, Content>) {
 // target becomes readable while the dialog is open.
 const sourceKey = (s: Source) => JSON.stringify([s.pane, s.position, s.tab, s.revision, s.title])
 
-function selectedScope(visible: Scope, checked: Set<string>, layoutOnly: boolean): Scope {
+function selectedScope(
+  visible: Scope,
+  checked: Set<string>,
+  layoutOnly: boolean,
+  snapshots: Map<string, Snapshot>,
+): Scope {
   const selected = visible.panes.filter((s) => checked.has(sourceKey(s)))
   const panes = layoutOnly
     ? selected.map(({ pane, position, kind, tab }) => ({ pane, position, kind, tab }))
-    : selected
+    : selected.map((source) => {
+        const snapshot = source.tab && snapshots.get(source.tab)
+        if (!snapshot || snapshot.kind !== source.kind) return source
+        const { title, text, revision } = snapshot
+        return { ...source, title, text, revision }
+      })
   const positions = new Set(panes.map((s) => s.position))
   const splits = visible.splits.filter(({ first, second }) =>
     [...first, ...second].every((position) => positions.has(position)),
@@ -247,6 +284,7 @@ function verify(result: Proposal, request: Request) {
 
 function Review({
   space,
+  initialPrompt,
   project,
   contents,
   accounts,
@@ -270,16 +308,37 @@ function Review({
     project.id,
     blocked,
   )
+  const incoming = useRef(initialPrompt)
+  useLayoutEffect(() => {
+    if (!incoming.current) return
+    write(incoming.current)
+    incoming.current = undefined
+  }, [write])
   const [confirmDiscard, confirm] = useState(false)
   const [selected, select] = useState(new Set<string>())
+  const [memories, setMemories] = useState<MemoryItem[]>([])
   const [needsSelection, remind] = useState(false)
   const [layoutOnly, setLayoutOnly] = useState(false)
   const [request, setRequest] = useState<Request>()
   const [accepted, accept] = useState(new Set<string>())
   const [applying, setApplying] = useState(false)
   const [error, fail] = useState('')
-  const visible = useMemo(() => visibleSources(project, contents ?? {}), [project, contents])
-  const scope = useMemo(() => selectedScope(visible, selected, layoutOnly), [visible, selected, layoutOnly])
+  const [selections] = useState(() => documentSelections(contents ?? {}))
+  const [excerpts, setExcerpts] = useState(() => new Map<string, Selection>())
+  const visible = useMemo(
+    () => visibleSources(project, contents ?? {}, excerpts),
+    [project, contents, excerpts],
+  )
+  const [snapshots, setSnapshots] = useState(new Map<string, Snapshot>())
+  const scope = useMemo(
+    () => selectedScope(visible, selected, layoutOnly, snapshots),
+    [visible, selected, layoutOnly, snapshots],
+  )
+  const preview = {
+    prompt: prompt.trim(),
+    ...scope,
+    ...(memories.length && { memory: memories.map((item) => item.text) }),
+  }
   const proposal = request?.proposal
   const stale =
     request &&
@@ -324,6 +383,10 @@ function Review({
   const interrupted = !!(proposal && stale && !applying)
   const reselect = projectChanged || lostSource || interrupted
   useLayoutEffect(() => {
+    setSnapshots((current) => (current.size ? new Map() : current))
+    setMemories((current) => (current.length ? [] : current))
+  }, [account.account, layoutOnly, reselect])
+  useLayoutEffect(() => {
     if (reselect) {
       select(new Set())
       accept(new Set())
@@ -331,6 +394,12 @@ function Review({
     }
   }, [reselect])
   function choose(next: Set<string>) {
+    setSnapshots(
+      (current) =>
+        new Map(
+          [...current].filter(([tab]) => visible.panes.some((s) => s.tab === tab && next.has(sourceKey(s)))),
+        ),
+    )
     select(next)
     remind(false)
   }
@@ -390,9 +459,13 @@ function Review({
       ids,
       (active, rows) => {
         if (active.id !== project.id || active.maximized !== snapshot.maximized) return false
-        const latest = visibleSources(active, rows)
+        const latest = visibleSources(active, rows, excerpts)
         const keys = new Set(latest.panes.filter((s) => targets.has(s.pane)).map(sourceKey))
-        return JSON.stringify(selectedScope(latest, keys, layoutOnly)) === JSON.stringify(snapshot.scope)
+        return (
+          currentTools(snapshots) &&
+          JSON.stringify(selectedScope(latest, keys, layoutOnly, snapshots)) ===
+            JSON.stringify(snapshot.scope)
+        )
       },
       signal,
     )
@@ -411,7 +484,11 @@ function Review({
         setRequest({ ...request, outdated: true })
         return
       }
-      if (passage.message === undefined) reveal(tab, passage)
+      const excerpt = excerpts.get(tab)
+      const snapshot = snapshots.get(tab)
+      if (snapshot) reveal(tab, { ...passage, snapshot })
+      else if (passage.message === undefined)
+        reveal(tab, excerpt ? originalPassage(excerpt, passage) : passage)
       else {
         // Map the index in the sent subset back to the same saved transcript.
         const row = sharedMessages(contents[tab].messages)[passage.message]
@@ -433,13 +510,21 @@ function Review({
     confirm(false)
     const controller = new AbortController()
     job.current = controller
-    const snapshot = { scope, maximized: project.maximized }
+    const snapshot = { scope, maximized: project.maximized, memory: preview.memory }
     setRequest(snapshot)
+    // A selection approves one submission only. Stopping, retrying or
+    // returning to this prompt always requires an explicit new choice.
+    setMemories([])
     fail('')
     try {
+      if (memories.length) {
+        const valid = await currentMemories(space, prompt, memories, controller.signal).catch(() => false)
+        if (controller.signal.aborted) return
+        if (!valid) throw Error('Couldn’t verify the selected memories. Review them again before asking.')
+      }
       if (!(await current(snapshot, controller.signal))) {
         if (controller.signal.aborted) return
-        select(new Set())
+        choose(new Set())
         remind(true)
         throw Error('A pane changed. Check the current sources and try again.')
       }
@@ -450,6 +535,9 @@ function Review({
           account: account.account,
           prompt: prompt.trim(),
           ...scope,
+          ...(memories.length && {
+            memory: { space, items: memories.map(({ id, revision, text }) => ({ id, revision, text })) },
+          }),
         },
         controller.signal,
       )
@@ -475,9 +563,15 @@ function Review({
     setApplying(true)
     fail('')
     try {
+      if (request && snapshots.size && !(await current(request, new AbortController().signal))) {
+        setRequest({ ...request, outdated: true })
+        return
+      }
       await approve(
         proposal.commands.filter((_, i) => accepted.has(String(i))),
-        proposal.edits.filter((edit) => accepted.has(edit.tab)),
+        proposal.edits
+          .filter((edit) => accepted.has(edit.tab))
+          .map((edit) => documentEdit(excerpts.get(edit.tab), edit)),
       )
       finish()
       close()
@@ -563,6 +657,7 @@ function Review({
                     onClick={() =>
                       void recover(copy, () => {
                         choose(new Set())
+                        setMemories([])
                         accept(new Set())
                         fail('')
                         question.current?.focus()
@@ -590,6 +685,7 @@ function Review({
             value={prompt}
             onChange={(e) => {
               confirm(false)
+              setMemories([])
               write(e.target.value)
             }}
             onKeyDown={(e) => {
@@ -603,10 +699,19 @@ function Review({
             Choose active tabs in this project. Codex receives your question, selected layout details and the
             saved text shown below. Hidden tabs, unsent chat drafts and external pages stay private.
           </p>
-          <label>
-            <input type="checkbox" checked={layoutOnly} onChange={(e) => setLayoutOnly(e.target.checked)} />
-            Share layout only
-          </label>
+          <div className="pr-options">
+            <label>
+              <input type="checkbox" checked={layoutOnly} onChange={(e) => setLayoutOnly(e.target.checked)} />
+              Share layout only
+            </label>
+            <Recall
+              space={space}
+              query={prompt}
+              selected={memories}
+              onChange={setMemories}
+              disabled={layoutOnly || projectChanged}
+            />
+          </div>
           <section aria-label="Panes to share" className="pr-scope">
             <label>
               <input
@@ -623,6 +728,9 @@ function Review({
             </label>
             {visible.panes.map((s) => {
               const id = sourceKey(s)
+              const selection = s.tab && selections.get(s.tab)
+              const tool = toolLabel(s.kind)
+              const snapshot = s.tab ? snapshots.get(s.tab) : undefined
               return (
                 <div key={id}>
                   <label>
@@ -639,13 +747,71 @@ function Review({
                         {layoutOnly
                           ? 'Title and content excluded'
                           : s.revision
-                            ? (s.messages ? 'Last ' + s.messages.length + ' messages' : 'Saved document') +
+                            ? (s.messages
+                                ? 'Last ' + s.messages.length + ' messages'
+                                : s.selection
+                                  ? 'Selected passage'
+                                  : 'Saved document') +
                               ' · Version ' +
                               s.revision
-                            : 'Layout only · ' + (visible.notices.get(s.pane) ?? 'Content unavailable')}
+                            : tool
+                              ? snapshot
+                                ? 'Read-only snapshot'
+                                : 'Layout only'
+                              : 'Layout only · ' + (visible.notices.get(s.pane) ?? 'Content unavailable')}
                       </small>
                     </span>
                   </label>
+                  {!layoutOnly && selected.has(id) && tool && s.tab && s.kind && (
+                    <>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!snapshot}
+                          disabled={projectChanged || !contents}
+                          onChange={(event) => {
+                            fail('')
+                            const next = new Map(snapshots)
+                            if (event.target.checked) {
+                              const value = captureTool(s.tab!, s.kind!)
+                              if (!value)
+                                return fail(
+                                  'No shareable rows in Pane ' +
+                                    s.position +
+                                    '. Check for empty, unavailable or sensitive content.',
+                                )
+                              next.set(s.tab!, value)
+                            } else next.delete(s.tab!)
+                            setSnapshots(next)
+                          }}
+                        />
+                        Include {tool} from Pane {s.position}
+                      </label>
+                      {snapshot && <pre tabIndex={0}>{snapshot.text}</pre>}
+                    </>
+                  )}
+                  {!layoutOnly && s.tab && selection && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={excerpts.has(s.tab)}
+                        disabled={
+                          projectChanged ||
+                          !contents ||
+                          (!excerpts.has(s.tab) && selection.revision !== contents[s.tab]?.revision)
+                        }
+                        onChange={(event) => {
+                          const next = new Map(excerpts)
+                          if (event.target.checked) next.set(s.tab!, selection)
+                          else next.delete(s.tab!)
+                          setExcerpts(next)
+                          // Expanding to the full text always requires a new opt-in.
+                          if (!event.target.checked && selected.has(id)) choose(toggle(selected, id))
+                        }}
+                      />
+                      Use selected text only in Pane {s.position}
+                    </label>
+                  )}
                   {!layoutOnly && selected.has(id) && s.revision && (
                     <pre tabIndex={0}>
                       {s.messages
@@ -661,7 +827,7 @@ function Review({
           </section>
           <details>
             <summary>Preview data for Codex</summary>
-            <pre tabIndex={0}>{JSON.stringify({ prompt: prompt.trim(), ...scope }, null, 2)}</pre>
+            <pre tabIndex={0}>{JSON.stringify(preview, null, 2)}</pre>
           </details>
         </div>
       )}
@@ -676,6 +842,16 @@ function Review({
         >
           <p className="pr-question">{prompt}</p>
           <small>{request.scope.panes.map(label).join(' · ')}</small>
+          {request.memory && (
+            <details>
+              <summary>Memory included ({request.memory.length})</summary>
+              {request.memory.map((text, index) => (
+                <pre key={index} tabIndex={0}>
+                  {text}
+                </pre>
+              ))}
+            </details>
+          )}
           {asking && <p role="status">Waiting for Codex…</p>}
           {proposal && (
             <>
@@ -708,7 +884,12 @@ function Review({
                   ))}
                   {proposal.edits.map((edit) => (
                     <div key={edit.tab}>
-                      {choice(edit.tab, 'Update ' + sourceName(edit.tab))}
+                      {choice(
+                        edit.tab,
+                        'Update ' +
+                          sourceName(edit.tab) +
+                          (excerpts.has(edit.tab) ? ' · selected text only' : ''),
+                      )}
                       <TextComparison before={edit.before} after={edit.after} />
                     </div>
                   ))}
