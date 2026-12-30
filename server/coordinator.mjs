@@ -175,6 +175,7 @@ import {
   checkResume,
   dismissRetry,
 } from './queue-decisions.mjs'
+import { startModelTeam } from './providers/model-team.mjs'
 import { Subagents } from './providers/subagents.mjs'
 import { activeHelpers } from './usage/budget.mjs'
 import { AntigravityReviews } from './providers/antigravity/review.mjs'
@@ -444,7 +445,11 @@ export class Coordinator {
     this.save(p, { id: id(), at: Date.now(), worker, kind, text, ref, detail, ...(usage && { usage }) })
   }
   recover(why, account) {
-    const affected = (w) => !account || accountId(w) === account
+    // Independent text sessions validate their own connections. A native
+    // disconnect must not terminate an unrelated team. On restart the
+    // in-memory job is absent, so normal interruption recovery still applies.
+    const affected = (w) =>
+      (!account || accountId(w) === account) && !(w.run?.modelTeam && this.subagents.liveTeams.has(w.run))
     for (const [key, live] of this.requests) if (affected(live.w)) this.requests.delete(key)
     for (const p of this.projects.filter((p) => !p.demo)) {
       const workers = p.workers.filter(affected)
@@ -820,7 +825,7 @@ export class Coordinator {
         // A reply resumes its own assignment. Never steer it into another
         // task that took the slot while the original assignment was waiting.
         // Planning turns cannot act on a peer message or answer its question.
-        if (m?.resume || w.run.planning) continue
+        if (m?.resume || w.run.planning || w.run.modelTeam) continue
         if (m && w.run.turn && !w.run.stop && !w.run.steering && !w.run.finishing)
           this.steer(p, w, messageText(p, m, w.run), m).catch(() => {})
         continue
@@ -943,6 +948,7 @@ export class Coordinator {
     }
   }
   async start(p, w, t, m) {
+    if (t?.subagentGrant?.lead) return startModelTeam(this, p, w, t, m)
     const claude = w.provider === 'claude'
     if (claude && (m || !authorizedTextTask(this, w, t))) return
     const messages = deliveryBatch(p, m)
@@ -1177,6 +1183,7 @@ export class Coordinator {
   async steer(p, w, text, m, action) {
     check(w.provider !== 'claude', textOnly)
     const r = w.run
+    check(!r?.modelTeam, 'This model team only receives the submitted brief. Start a new task to change it.')
     check(!r?.planningFailure, r?.planningFailure)
     check(
       r?.turn && !r.stop && !r.steering && !r.finishing,
@@ -1230,6 +1237,7 @@ export class Coordinator {
   agent(p, w, tool, a, request, ticket) {
     check(w.provider !== 'claude', textOnly)
     check(!Object.hasOwn(a ?? {}, 'specialistFor'), 'Only a developer can approve a proposed specialist.')
+    check(!w.run?.modelTeam, 'Text teams have no access to Relay tools.')
     check(!w.run?.stop, 'This turn is stopping.')
     const planning = w.run?.planning
     check(toolEnabled(w, tool), 'This tool is disabled for this agent.')
@@ -1376,7 +1384,10 @@ export class Coordinator {
         ...(route && { model: route.model }),
         ...(noCheckout(w) && {
           type: 'worker',
-          modules: { ...defaultModules(true), tools: w.modules.tools.filter((tool) => tool !== 'web_search') },
+          modules: {
+            ...defaultModules(true),
+            tools: w.modules.tools.filter((tool) => tool !== 'web_search'),
+          },
         }),
       }
       const register = (worktree) => {
@@ -1479,7 +1490,7 @@ export class Coordinator {
     usageEnded(p, w)
     const t = r.task && task(p, r.task)
     const attempt = attemptOf(p, r)
-    if (attempt && w.provider !== 'claude' && !noCheckout(w)) {
+    if (attempt && !r.modelTeam && w.provider !== 'claude' && !noCheckout(w)) {
       const observed = this.observeCheckout(attempt.cwd)
       const after = observed instanceof Promise ? await observed : observed
       if (w.run !== r) return
@@ -1894,6 +1905,11 @@ export class Coordinator {
       throw err
     }
     this.changed()
+    if (r.modelTeam) {
+      for (const job of this.subagents.jobs)
+        if (job.parent.id === r.task && p.tasks.includes(job.parent)) job.cancel?.()
+      return
+    }
     try {
       await this.client.rpc('turn/interrupt', { threadId: w.codex, turnId: r.turn })
     } catch (err) {
@@ -1923,6 +1939,8 @@ export class Coordinator {
       'Wait for the approved checkout update before changing this assignment.',
     )
     const next = a.worker && this.pick(p, a.worker)
+    if (t.subagentGrant?.lead)
+      check(['interrupt', 'cancel'].includes(a.type), 'Start a new task to approve another model team.')
     if (t.claudePatch)
       check(
         !p.issues.some((i) => i.task === t.id && this.claudeChanges.writes.has(i.id)),
@@ -2314,7 +2332,9 @@ export class Coordinator {
       'Choose completion updates on a standalone assignment.',
     )
     check(
-      a.subagentKeys === undefined || a.type === 'task',
+      (a.subagentKeys === undefined || a.type === 'task') &&
+        (a.modelLeadKey === undefined ||
+          (a.type === 'task' && a.subagentKeys !== undefined && !isCheckRepair(a))),
       'Approve subagent models on a new lead assignment.',
     )
     if (a.type === 'confirmLogin') return this.loginReviews.confirm(a, key)

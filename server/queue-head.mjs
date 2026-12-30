@@ -34,8 +34,9 @@ export function dispatchHead(p, w, message, connected) {
       }
     }
   }
-  if (!p.demo && !connected) return
   const head = queueHead(p, w, message)
+  // A text team uses its own approved connections, independent of the native queue owner.
+  if (!p.demo && !connected && !head?.task?.subagentGrant?.lead) return
   const t = head?.task
   if (!t?.files) return head
   const other = overlapOwner(p, w, t)

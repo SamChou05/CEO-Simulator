@@ -31,6 +31,7 @@ export function codeDependencies(p, deps, value = [], existing = []) {
     const producer = p.tasks.find((t) => t.id === key)
     if (noCheckout(p.workers.find((w) => w.id === producer?.worker)))
       throw new Error('A no-checkout agent can provide a result but cannot supply code.')
+    if (producer?.subagentGrant?.lead) throw new Error('A model team can provide a text result only.')
     if (producer?.planOnly || producer?.status === 'cancelled')
       throw new Error(
         'A read-only plan or cancelled assignment cannot provide code. Choose Result available.',
@@ -47,13 +48,14 @@ export function attemptOf(p, run) {
 }
 
 export function recordAttempt(p, w, run, record, before, verified) {
-  const textOnly = w.provider === 'claude' || noCheckout(w)
+  const textOnly = !!run.modelTeam || w.provider === 'claude' || noCheckout(w)
   const cwd = textOnly ? '' : w.cwd || p.cwd
   const peers = textOnly
     ? []
     : p.workers.filter(
         (other) =>
           other !== w &&
+          !other.run?.modelTeam &&
           !noCheckout(other) &&
           other.provider !== 'claude' &&
           !other.archived &&
@@ -64,7 +66,7 @@ export function recordAttempt(p, w, run, record, before, verified) {
     worker: w.id,
     cwd,
     ...(textOnly && {
-      ...(noCheckout(w) ? { noCheckout: true } : { provider: 'claude' }),
+      ...(run.modelTeam || noCheckout(w) ? { noCheckout: true } : { provider: 'claude' }),
       after: { error: 'No checkout for a text assignment.' },
     }),
     shared: !textOnly && (!w.cwd || peers.length > 0),

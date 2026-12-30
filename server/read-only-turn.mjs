@@ -9,7 +9,7 @@ import { input } from './codex.mjs'
 export async function readOnlyTurn(
   workspace,
   signal,
-  { baseInstructions, outputSchema, payload, attachments = [], failed, account = 'default' },
+  { baseInstructions, outputSchema, payload, attachments = [], failed, account = 'default', selection },
 ) {
   if (typeof account !== 'string' || !accountPattern.test(account))
     throw new Error('Choose a valid Codex account.')
@@ -37,6 +37,20 @@ export async function readOnlyTurn(
   const early = []
   const observe = ({ method, params: q }) => {
     if (done || stopped || !threadId || q?.threadId !== threadId) return
+    if (selection) {
+      // Some CLI releases expose built-in planning or interaction tools even
+      // with the shell, MCP, app, skill and plugin surfaces disabled.
+      if (method === 'model/rerouted' || method === 'turn/plan/updated') return stop()
+      if (method === 'rawResponseItem/completed' && !['message', 'reasoning'].includes(q.item?.type))
+        return stop()
+      if (['item/started', 'item/completed'].includes(method) && !plainItem(q.item)) return stop()
+      if (
+        method === 'turn/completed' &&
+        q.turn?.items != null &&
+        (!Array.isArray(q.turn.items) || q.turn.items.some((item) => !plainItem(item)))
+      )
+        return stop()
+    }
     if (!['item/completed', 'turn/completed', 'thread/closed'].includes(method)) return
     if (!turnId) {
       if (early.length < 32) early.push({ method, params: q })
@@ -55,6 +69,12 @@ export async function readOnlyTurn(
       done = true
       finished.resolve(q.turn)
     }
+  }
+  function plainItem(item) {
+    return ['userMessage', 'agentMessage', 'reasoning'].includes(item?.type)
+  }
+  function refuse(packet) {
+    if (threadId && packet.params?.threadId === threadId) stop()
   }
   function stop(error = failed()) {
     stopped ??= error
@@ -75,14 +95,24 @@ export async function readOnlyTurn(
   events.on('offline', disconnect)
   events.on('accountChanged', disconnect)
   events.on('event', observe)
+  if (selection) events.on('request', refuse)
   try {
-    cwd = await mkdtemp(join(tmpdir(), 'relay-design-'))
+    cwd = selection?.cwd ?? (await mkdtemp(join(tmpdir(), 'relay-design-')))
     check()
     const started = await client
       .rpc('thread/start', {
         cwd,
         // The user's pinned CLI model may not belong to the signed-in account.
-        ...(client.accountDefault ? { model: client.accountDefault } : {}),
+        ...(selection
+          ? {
+              model: selection.model,
+              allowProviderModelFallback: false,
+              runtimeWorkspaceRoots: [],
+              experimentalRawEvents: true,
+            }
+          : client.accountDefault
+            ? { model: client.accountDefault }
+            : {}),
         ephemeral: true,
         selectedCapabilityRoots: [],
         dynamicTools: [],
@@ -97,6 +127,13 @@ export async function readOnlyTurn(
           'features.apps': false,
           'features.plugins': false,
           'features.hooks': false,
+          ...(selection && {
+            'features.memories': false,
+            'features.skill_search': false,
+            'features.skip_host_skill_discovery': true,
+            'features.unified_exec': false,
+            ...(selection.effort && { model_reasoning_effort: selection.effort }),
+          }),
           web_search: 'disabled',
           mcp_servers: {},
           project_doc_max_bytes: 0,
@@ -118,10 +155,28 @@ export async function readOnlyTurn(
       throw failed(
         'Codex did not confirm a temporary read-only thread. Check the CLI version and permissions.',
       )
+    if (
+      selection &&
+      (started.model !== selection.model ||
+        started.modelProvider !== 'openai' ||
+        (started.thread.modelProvider != null && started.thread.modelProvider !== 'openai') ||
+        started.cwd !== cwd ||
+        started.thread.cwd !== cwd ||
+        started.runtimeWorkspaceRoots?.length ||
+        started.instructionSources?.length ||
+        (selection.effort && started.reasoningEffort != null && selection.effort !== started.reasoningEffort))
+    )
+      throw failed()
     // The CLI can have a pinned effort for a different model. Use the
     // selected account's advertised default for interactive design turns.
     const model = client.models?.find((entry) => entry.id === client.accountDefault)
-    const effort = model?.efforts?.includes(model.defaultEffort) ? model.defaultEffort : undefined
+    const effort = selection
+      ? selection.effort
+      : model?.efforts?.includes(model.defaultEffort)
+        ? model.defaultEffort
+        : undefined
+    selection?.confirm()
+    check()
     const response = await client
       .rpc('turn/start', {
         threadId,
@@ -129,6 +184,7 @@ export async function readOnlyTurn(
         approvalPolicy: 'never',
         sandboxPolicy: { type: 'readOnly', networkAccess: false },
         outputSchema,
+        ...(selection && { model: selection.model }),
         ...(effort && { effort }),
         input: [...input(JSON.stringify(payload)), ...attachments],
       })
@@ -145,6 +201,7 @@ export async function readOnlyTurn(
   } finally {
     clearTimeout(timer)
     events.off('event', observe)
+    if (selection) events.off('request', refuse)
     events.off('offline', disconnect)
     events.off('accountChanged', disconnect)
     signal?.removeEventListener('abort', cancel)
@@ -152,6 +209,6 @@ export async function readOnlyTurn(
       if (turnId && !done) void client.rpc('turn/interrupt', { threadId, turnId }).catch(() => {})
       void client.rpc('thread/unsubscribe', { threadId }).catch(() => {})
     }
-    if (cwd) await rm(cwd, { recursive: true, force: true }).catch(() => {})
+    if (cwd && !selection?.cwd) await rm(cwd, { recursive: true, force: true }).catch(() => {})
   }
 }

@@ -43,6 +43,41 @@ async function fake() {
     if (id === undefined) continue
     const reply = (result) => send({ id, result })
     if (provider === 'codex') {
+      if (method === 'thread/start') {
+        if (
+          !params.ephemeral ||
+          params.model !== model ||
+          params.environments.length ||
+          params.dynamicTools.length ||
+          params.sandbox !== 'read-only'
+        )
+          process.exit(5)
+        reply({
+          model,
+          modelProvider: 'openai',
+          cwd: params.cwd,
+          thread: { id: 'scratch', cwd: params.cwd, ephemeral: true },
+          sandbox: { type: 'readOnly', networkAccess: false },
+          approvalPolicy: 'never',
+        })
+        continue
+      }
+      if (method === 'turn/start') {
+        if (
+          params.threadId !== 'scratch' ||
+          params.model !== model ||
+          !params.input[0].text.includes('Verify team calculation')
+        )
+          process.exit(6)
+        const turn = {
+          id: 'scratch-turn',
+          status: 'completed',
+          items: [{ id: 'answer', type: 'agentMessage', text: 'Codex checked 703' }],
+        }
+        reply({ turn: { id: turn.id } })
+        send({ method: 'turn/completed', params: { threadId: 'scratch', turn } })
+        continue
+      }
       reply(
         {
           'account/read': {
@@ -65,14 +100,25 @@ async function fake() {
     if (method === 'session/set_config_option') reply({ configOptions })
     if (method === 'session/prompt') {
       if (params.prompt[0].text.includes('PRIVATE') || fs.readdirSync('.').length) process.exit(4)
-      fs.writeFileSync(account + '/sent', 'sent', { flag: 'wx' })
+      const prompt = params.prompt[0].text
+      const team = prompt.includes('Verify team calculation')
+      fs.writeFileSync(
+        account + (team ? (prompt.includes('Give the final') ? '/final' : '/team') : '/sent'),
+        'sent',
+        { flag: 'wx' },
+      )
+      let text = 'Confirmed by ' + provider
+      if (team && prompt.includes('Lead this text-only'))
+        text = '{"requests":[{"route":1,"goal":"Verify team calculation"}]}'
+      if (team && prompt.includes('Give the final') && prompt.includes('Codex checked 703'))
+        text = 'Reviewed by ' + provider
       send({
         method: 'session/update',
         params: {
           sessionId,
           update: {
             sessionUpdate: 'agent_message_chunk',
-            content: { type: 'text', text: 'Confirmed by ' + provider },
+            content: { type: 'text', text },
           },
         },
       })
@@ -223,6 +269,30 @@ test(
     assert.equal(requests.length, rows.length + 1)
     assert.equal(task.attempts.length, 1)
     assert.ok(!existsSync(join(relay.home, '.relay', 'acp', 'grok', 'work', 'sent')))
+    // Reverse direction. The selected lead receives only the task. The named
+    // Codex account must answer in a fresh ephemeral thread, never Luna's.
+    await page.keyboard.press('Escape')
+    await button(page, 'Open Luna conversation').click()
+    await dialog.getByTitle('New task', { exact: true }).click()
+    await dialog.locator('[name=title]').fill('Verify team calculation')
+    const lead = hasSDK ? 'claude' : 'gemini'
+    await dialog
+      .getByLabel('Lead model', { exact: true })
+      .selectOption(approved[rows.findIndex(([, p]) => p === lead)])
+    await page.locator('summary').filter({ hasText: 'Subagent models' }).click()
+    await page.getByRole('group', { name: 'Codex · studio' }).getByRole('checkbox').check()
+    await click('Assign task')
+    await poll(async () => {
+      const team = (await current()).tasks.find((t) => t.title === 'Verify team calculation')
+      assert.notEqual(team?.status, 'failed', JSON.stringify(team))
+      return team?.result === 'Reviewed by ' + lead
+    }, 'reverse model team')
+    const team = (await current()).tasks.find((t) => t.title === 'Verify team calculation')
+    assert.equal(team.subagentGrant.lead.provider, lead)
+    assert.equal(team.subagents[0].account, 'studio')
+    assert.equal(team.attempts[0].cwd, '')
+    assert.equal(team.subagents[0].result, 'Codex checked 703')
+    assert.equal(requests.length, rows.length + 1)
     await relay.restart(page)
     await poll(
       async () =>

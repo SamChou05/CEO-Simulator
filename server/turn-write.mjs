@@ -91,7 +91,14 @@ export function saveDispatch(c, p, w, submission) {
         }
       }
       if (skippedDeferred !== undefined) attempt.skippedDeferred = skippedDeferred
-      if (task && w.provider !== 'claude' && w.codex && !attempt.planning && !attempt.deferred) {
+      if (
+        task &&
+        !w.run.modelTeam &&
+        w.provider !== 'claude' &&
+        w.codex &&
+        !attempt.planning &&
+        !attempt.deferred
+      ) {
         attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
         // A dropped omission can leave identical text. Only bind a plain
         // note supplied as such, never a simplified dispatch projection.

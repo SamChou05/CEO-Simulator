@@ -17,10 +17,10 @@ const setup = {
 }
 const purposes = {
   codex: 'ChatGPT sign-in · Lead or checkout worker',
-  gemini: 'Antigravity CLI · Gemini text helper',
+  gemini: 'Antigravity CLI · Gemini text lead or helper',
   claude: 'Interactive terminal · Reviewed handoff',
-  copilot: 'Copilot CLI · Text helper · Preview',
-  grok: 'Grok CLI · Text helper · Preview',
+  copilot: 'Copilot CLI · Text lead or helper · Preview',
+  grok: 'Grok CLI · Text lead or helper · Preview',
 }
 async function request(body: object, signal: AbortSignal) {
   const response = await fetch('/api/provider-profiles', {
@@ -92,8 +92,9 @@ export function ProviderHub({
     <section className="provider-hub" aria-label="Provider subscriptions">
       <h3>Subscriptions</h3>
       <p>
-        Connect an account here, then approve models in <strong>New task → Subagent models</strong>. Only the
-        models you select are added to the lead’s choices for that task.
+        Connect an account, then open <strong>New task</strong> on a team lead. Choose a{' '}
+        <strong>Lead model</strong> for a text task and approve helpers in <strong>Subagent models</strong>.
+        Keep the current agent settings for checkout work.
       </p>
       <div className="provider-list">
         {providers.map((provider) => {
@@ -112,7 +113,7 @@ export function ProviderHub({
                   <strong>{title}</strong>
                   <small>
                     {claude && rows.some((row) => row.personal)
-                      ? 'Terminal · Reviewed handoff · Personal text helper'
+                      ? 'Terminal · Reviewed handoff · Personal text lead or helper'
                       : purposes[provider]}
                   </small>
                 </div>
@@ -211,7 +212,9 @@ export function ProviderHub({
                     <div className="provider-fill">
                       <bdi>{row.account}</bdi> · {row.state}
                       {claude && (
-                        <small>{row.personal ? 'Personal text helper' : 'Configured API worker'}</small>
+                        <small>
+                          {row.personal ? 'Personal text lead or helper' : 'Configured API worker'}
+                        </small>
                       )}
                       {ready && (
                         <details>

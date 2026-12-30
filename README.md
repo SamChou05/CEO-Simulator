@@ -33,12 +33,14 @@ Open **Settings → Connection → Subscriptions** on the Relay host. Install th
 | Subscription | Role in Relay | Setup |
 | --- | --- | --- |
 | ChatGPT through Codex | Lead or checkout worker | Keep the default login or add named ChatGPT accounts. |
-| Claude Code | Interactive terminal and reviewed handoff, plus automatic text helpers with the optional personal SDK | [Sign in](#use-multiple-claude-subscriptions) and check [personal helper availability](#try-a-personal-claude-text-helper). |
-| Google through Antigravity | Gemini text helper | Install [agy](https://antigravity.google/docs/getting-started/?tab=cli). |
+| Claude Code | Interactive terminal and reviewed handoff, plus text leads and helpers with the optional personal SDK | [Sign in](#use-multiple-claude-subscriptions) and check [personal helper availability](#try-a-personal-claude-text-helper). |
+| Google through Antigravity | Gemini text lead or helper | Install [agy](https://antigravity.google/docs/getting-started/?tab=cli). |
 | GitHub Copilot · preview | Text helper | Install [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) with [ACP](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server). |
-| Grok Build · preview | Text helper | Install the [Grok CLI](https://docs.grok.com/build/overview) with [ACP](https://docs.grok.com/build/cli/headless-scripting). |
+| Grok Build · preview | Text lead or helper | Install the [Grok CLI](https://docs.grok.com/build/overview) with [ACP](https://docs.grok.com/build/cli/headless-scripting). |
 
-Choose a local Codex lead such as Astra, open **New task → Subagent models**, and review which accounts and models can receive the brief. Search by account, provider or model. Leave at least one free slot under **Settings → Project → Team size limit**. For example, ask the lead to compare independent reviews from two selected providers and explain any disagreement. Inspect the sent briefs and returned reports on the task. [Delegation rules and data sharing](#let-a-lead-choose-subagent-models) apply.
+For checkout work, keep **Lead model** on **Current agent settings**. Choose a local Codex lead such as Astra, open **New task → Subagent models**, and review which accounts and models can receive the brief. Search by account, provider or model. Leave at least one free slot under **Settings → Project → Team size limit**. For example, ask the lead to compare independent reviews from two selected providers and explain any disagreement. Inspect the sent briefs and returned reports on the task. [Delegation rules and data sharing](#let-a-lead-choose-subagent-models) apply.
+
+For text tasks, [choose any connected model as lead](#choose-a-lead-for-a-text-task). Any of the five providers can supply both leads and helpers.
 
 A profile label identifies a local folder. Check the intended account and subscription limits with the provider. Relay cannot establish remote identity or billing from ACP. Copilot and Grok use separate native logins, a fresh temporary folder for each consultation and restricted tool settings. Relay rejects tool requests and incomplete replies. **Disconnect** removes the selected preview profile from Relay and invalidates its model choices. The CLI login remains on disk. New task approvals are required after a host restart.
 
@@ -102,6 +104,17 @@ After you sign in, the [local SDK experiment](server/providers/claude/INTEGRATIO
 3. In Astra’s **New task**, enable **All signed-in models** or choose individual Claude models under **Subagent models**. Leave the manual handoff unchecked. Try “Ask one approved Claude helper for the product of 37 and 19 and verify its answer.” Inspect the sent brief and reply on the task.
 
 To limit discovery to particular profiles, start with `npm run start:claude -- personal work` or set `RELAY_PERSONAL_CLAUDE=personal,work`. Set `RELAY_PERSONAL_CLAUDE=` to disable subscription helpers. Restarting the host invalidates old task approvals.
+
+### Choose a lead for a text task
+
+1. Open **New task** on a local team lead. Keep **Automatic delegation** on **Project rules**. In **Lead model**, select a ready subscription model. The existing agent keeps its usual account for future tasks.
+2. In **Subagent models**, approve one or more other models or use **All signed-in models** for this task. Models on the same account can work together. Personal Claude models require the [optional SDK](#try-a-personal-claude-text-helper). Copilot and Grok are previews.
+3. Enter a self-contained goal and any context. For example, choose Claude as lead, approve a Codex model, then ask “Have Codex check the arithmetic in this estimate and explain any discrepancies.” The selected lead receives the goal, context, expected result and approved model and account labels. Helpers see only the briefs the lead writes. The same lead receives the reports and writes the answer in Relay.
+4. Inspect the lead, sent briefs and replies on the task. A direct answer uses one provider call. Delegating uses a planning call, one to three helper calls and a final call. Allow at least three starts, two concurrent turns and one open team slot. Independent accounts can run together when capacity permits.
+
+This mode is text only. It provides no checkout, tools or native thread history, including when Codex participates. The lead may answer directly. Helpers cannot delegate further. Approval expires on restart or a login change. If interrupted or unsuccessful, check the receipts before creating a new task. Relay does not switch providers or resend the brief automatically.
+
+The [routing tests](test/model-team.test.mjs) simulate all 20 cross-provider directions. The [browser trial](test/provider-hub-host.mjs) uses scripted replies and disposable accounts. Live mixed-subscription results, latency and quota remain unverified.
 
 ### Let a lead choose subagent models
 

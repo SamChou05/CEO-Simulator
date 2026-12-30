@@ -121,6 +121,11 @@ export function dismissRetry(c, live, a) {
 export function resolveQueueIssue(c, live, w, issue, a, answer, verified) {
   if (a[phoneConfirmation])
     check(verified && a[phoneConfirmation](), 'The paired review has expired. Inspect the result again.')
+  if (issue.task && task(live, issue.task).subagentGrant?.lead)
+    check(
+      issue.kind === 'review' ? !a.revise && answer === 'Accept result' : answer === 'Dismiss',
+      'Start a new task to approve another model team.',
+    )
   if (w.provider === 'claude') {
     check(
       (issue.kind === 'review' && !a.revise && answer === 'Accept result') ||

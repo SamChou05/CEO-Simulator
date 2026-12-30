@@ -316,7 +316,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   if (panel.id && !t) return <Missing />
   const activeStop =
     t && p.issues.find((i) => !i.closed && i.stop?.active && i.task === t.id && i.worker === t.worker)?.id
-  if (edit && (!t || owner?.provider !== 'claude')) {
+  if (edit && !t?.subagentGrant?.lead && (!t || owner?.provider !== 'claude')) {
     const editor = <TaskForm task={t} parent={parent} people={people} checkout={checkout} form={form} />
     if (!t) return editor
     // Another tab can discover activity after the user begins an owner edit.
@@ -423,7 +423,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   const boundRecipient =
     !!t.moveCommit || !!t.handoff || t.evidence?.kind === 'handoff' || repair || fixedRepair
   const paused = !!pausedMove(p, t)
-  const canReassign = !boundRecipient && destinations.some((w) => w.id !== t.worker)
+  const canReassign = !t.subagentGrant?.lead && !boundRecipient && destinations.some((w) => w.id !== t.worker)
   const heldDestination = changedLogins.values().next().value
   const moving = review?.intent === 'move' && !changed && !boundRecipient
   // The destination selector creates a new review. Keep the choice through
@@ -449,7 +449,13 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
     : undefined
   const cancel = review?.intent === 'cancel' && !changed
 
-  const editable = !fixedRepair && owner?.provider !== 'claude' && !checking && !active(t) && !done(t)
+  const editable =
+    !t.subagentGrant?.lead &&
+    !fixedRepair &&
+    owner?.provider !== 'claude' &&
+    !checking &&
+    !active(t) &&
+    !done(t)
   const receipt =
     t.status === 'completed' &&
     p.issues.find(
@@ -989,7 +995,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
             ) : (
               <div className="rd-inline rd-wrap">
                 {!moving && resume.panel}
-                {!moving && <ResumeSharing task={t} />}
+                {!moving && !t.subagentGrant?.lead && <ResumeSharing task={t} />}
                 {(canReassign || moving) && (
                   <button
                     className={paused && !moving ? 'rd-primary rd-mini' : 'rd-btn rd-mini'}
@@ -1027,7 +1033,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
                     Complete demo task
                   </button>
                 )}
-                {!moving && ['failed', 'interrupted'].includes(t.status) && (
+                {!moving && !t.subagentGrant?.lead && ['failed', 'interrupted'].includes(t.status) && (
                   <button
                     className={paused ? 'rd-btn rd-mini' : 'rd-primary rd-mini'}
                     disabled={actionsBlocked || resume.blocked}

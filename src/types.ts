@@ -197,7 +197,7 @@ export type SubagentAccount = Pick<SubagentRoute, 'provider' | 'account'> & {
 }
 export type Task = {
   claudeHandoff?: true
-  subagentGrant?: { worker: string; version: string; routes: SubagentRoute[] }
+  subagentGrant?: { worker: string; version: string; routes: SubagentRoute[]; lead?: SubagentRoute }
   subagents?: (SubagentRoute & {
     id: string
     name: string

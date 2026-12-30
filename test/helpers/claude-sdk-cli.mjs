@@ -90,6 +90,15 @@ export async function scripted() {
         session_id,
         message: { model, content: [{ type: 'text', text: 'hidden intermediate' }] },
       })
+      const prompt = JSON.stringify(msg.message.content)
+      let result = '703'
+      if (prompt.includes('Verify team calculation')) {
+        if (prompt.includes('PRIVATE')) process.exit(4)
+        if (prompt.includes('Lead this text-only'))
+          result = '{"requests":[{"route":1,"goal":"Verify team calculation"}]}'
+        if (prompt.includes('Give the final') && prompt.includes('Codex checked 703'))
+          result = 'Reviewed by claude'
+      }
       log({
         type: 'result',
         subtype: 'success',
@@ -97,7 +106,7 @@ export async function scripted() {
         is_error: false,
         num_turns: 1,
         stop_reason: 'end_turn',
-        result: '703',
+        result,
         permission_denials: [],
       })
     }

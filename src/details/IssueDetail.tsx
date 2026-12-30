@@ -652,8 +652,12 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
                   ' “Wait without excerpt” still requires success and omits the excerpt for this attempt only.'}
               </p>
             )}
-            {resume.panel}
-            {!overlap && t && t.worker === i.worker && <ResumeSharing task={t} />}
+            {t?.subagentGrant?.lead ? (
+              <span className="rd-muted">Start a new task to approve another model team.</span>
+            ) : (
+              resume.panel
+            )}
+            {!overlap && t && !t.subagentGrant?.lead && t.worker === i.worker && <ResumeSharing task={t} />}
             {i.stop && !checkingOrActive && (
               <p className="rd-muted" style={{ flexBasis: '100%' }}>
                 Dismiss and Resume can both start queued work for {name(p, i.worker)}.
@@ -669,14 +673,16 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
             >
               {overlap ? 'Proceed anyway' : 'Dismiss'}
             </button>
-            <button
-              className={paused ? 'rd-btn rd-fill' : 'rd-primary rd-fill'}
-              disabled={busy || checkingOrActive || resume.blocked}
-              aria-describedby={overlap ? waitHint : undefined}
-              onClick={() => resolve(overlap ? 'Wait' : 'Resume')}
-            >
-              {overlap ? 'Wait for task' : paused ? 'Resume with original agent' : 'Resume'}
-            </button>
+            {!t?.subagentGrant?.lead && (
+              <button
+                className={paused ? 'rd-btn rd-fill' : 'rd-primary rd-fill'}
+                disabled={busy || checkingOrActive || resume.blocked}
+                aria-describedby={overlap ? waitHint : undefined}
+                onClick={() => resolve(overlap ? 'Wait' : 'Resume')}
+              >
+                {overlap ? 'Wait for task' : paused ? 'Resume with original agent' : 'Resume'}
+              </button>
+            )}
             {/* A new assignment or conflict must not inherit keyboard focus from the old action. */}
             {omitRequest && (
               <button
@@ -708,7 +714,8 @@ function ReviewFeedback({
 }: Pick<IssueProps, 'i' | 'scope' | 'accepted'> & { recovered: boolean }) {
   const { p, busy } = usePanel()
   const feedback = useReviewDraft(scope, i, accepted)
-  const textOnly = p.workers.some((w) => w.id === i.worker && w.provider === 'claude')
+  const team = p.tasks.some((t) => t.id === i.task && t.subagentGrant?.lead)
+  const textOnly = team || p.workers.some((w) => w.id === i.worker && w.provider === 'claude')
   const hint = useId()
   const [reviewedReply, setReviewedReply] = useState<string>()
   const [acknowledged, setAcknowledged] = useState('')
@@ -737,7 +744,9 @@ function ReviewFeedback({
       )}
       {textOnly ? (
         <span className="rd-muted">
-          Claude supports acceptance only. Start a new assignment for follow-up work.
+          {team
+            ? 'Start a new task to approve another model team.'
+            : 'Claude supports acceptance only. Start a new assignment for follow-up work.'}
         </span>
       ) : (
         <label className="rd-field">

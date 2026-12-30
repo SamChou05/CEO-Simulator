@@ -1,3 +1,5 @@
+import { codexText } from './codex-text.mjs'
+import { authorizeModelTeam } from './model-team.mjs'
 import { randomUUID } from 'node:crypto'
 import { constants, openSync, fstatSync, readFileSync, closeSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -63,6 +65,7 @@ export class Subagents {
     this.google = gemini.map((profile) => ({ profile, models: [], state: 'Checking' }))
     this.claude = new Map(claude.map(({ id, helper, helperModels }) => [id, { helper, helperModels }]))
     this.jobs = new Set()
+    this.liveTeams = new WeakSet()
   }
   recover(p) {
     let changed = false
@@ -269,6 +272,7 @@ export class Subagents {
       stale,
     )
     const routes = this.resolve(keys)
+    const lead = a.modelLeadKey === undefined ? undefined : authorizeModelTeam(this, p, w, t, a, routes)
     check(
       !t.checkAfterDelegation || routes.every((x) => x.provider === 'codex'),
       'A check before review requires checkout workers. Remove text-only subagents.',
@@ -276,6 +280,7 @@ export class Subagents {
     t.subagentGrant = {
       worker: w.id,
       version: assignmentVersion(t),
+      ...(lead && { lead }),
       routes: routes.map(({ accountId, ...row }) => row),
     }
   }
@@ -293,6 +298,7 @@ export class Subagents {
     return this.resolve([key])[0]
   }
   async answer(route, prompt, job, confirm) {
+    if (route.provider === 'codex') return codexText(this.c, route, prompt, job, confirm)
     const entry = Array.from(this.connectedHelpers.values()).find(
       ({ row, provider }) => provider === route.provider && row.id === route.accountId,
     )
@@ -353,7 +359,10 @@ export class Subagents {
   async consult(p, w, t, route, a, ticket, authorize) {
     const c = this.c
     const run = w.run
-    check(ticket?.requests.size && !this.closing && !p.paused && !c.runtimeWrites.hold(p), stopped)
+    // Text leads reserve directly against the running assignment. Only native
+    // tool calls need a separate RPC replay receipt.
+    const live = () => (ticket ? ticket.requests.size : run?.modelTeam)
+    check(live() && !this.closing && !p.paused && !c.runtimeWrites.hold(p), stopped)
     check(
       Object.keys(a).every((k) => ['route', 'goal', 'context', 'expected', 'role', 'to'].includes(k)),
       'Text subagents take a goal and optional context, role and expected result. No files or dependencies.',
@@ -382,7 +391,7 @@ export class Subagents {
     const { accountId, ...selection } = route
     const id = randomUUID()
     const row = { id, ...selection, name, ...input, at: Date.now(), status: 'running' }
-    const call = { signature: ticket.signature, response: toolResult(stopped, false) }
+    const call = ticket && { signature: ticket.signature, response: toolResult(stopped, false) }
     const root = 'task:' + t.id
     const prior = p.usage.roots[root]
     const bucket = {
@@ -395,12 +404,12 @@ export class Subagents {
     const draft = {
       ...p,
       tasks: p.tasks.map((x) => (x === t ? { ...t, subagents } : x)),
-      calls: { ...p.calls, [ticket.op]: call },
+      ...(ticket && { calls: { ...p.calls, [ticket.op]: call } }),
       usage: { ...p.usage, roots: { ...p.usage.roots, [root]: bucket } },
     }
     saveDraft(c, p, draft)
     t.subagents = subagents
-    p.calls[ticket.op] = call
+    if (ticket) p.calls[ticket.op] = call
     p.usage.roots[root] = bucket
     const job = { parent: t, name, key: route.key }
     this.jobs.add(job)
@@ -408,7 +417,7 @@ export class Subagents {
       !this.closing &&
       !p.paused &&
       !c.runtimeWrites.hold(p) &&
-      ticket.requests.size &&
+      live() &&
       w.run === run &&
       !run.stop &&
       run.leadGrant &&
@@ -437,10 +446,10 @@ export class Subagents {
         check(validText(text, 32000) && text.trim(), failure)
         row.status = 'completed'
         row.result = text
-        call.response = toolResult({ subagent: id, worker: name, ...selection, answer: text })
+        if (call) call.response = toolResult({ subagent: id, worker: name, ...selection, answer: text })
       } catch {
         row.status = valid() ? 'failed' : 'interrupted'
-        call.response = toolResult(row.status === 'failed' ? failure : stopped, false)
+        if (call) call.response = toolResult(row.status === 'failed' ? failure : stopped, false)
       } finally {
         clearInterval(timer)
         this.jobs.delete(job)
@@ -450,6 +459,7 @@ export class Subagents {
       }
     })()
     await job.done
+    if (!ticket) return row
   }
   async close() {
     this.closing = true

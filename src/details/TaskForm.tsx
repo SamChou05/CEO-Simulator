@@ -2,7 +2,7 @@ import { noCheckout } from '../../server/agent-modules.mjs'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Link2, ListChecks, Plus } from 'lucide-react'
 import { codexStatus } from '../codexStatus'
-import { SubagentPicker, useSubagents } from './Subagents'
+import { LeadModel, SubagentPicker, useSubagents } from './Subagents'
 import { Avatar } from '../Avatar'
 import { decisionBlocks } from '../../server/decision-gates.mjs'
 import { recipientKey } from '../../server/delegation-target.mjs'
@@ -282,6 +282,23 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     policy.slots,
     !!form.claudeHandoff,
   )
+  const team = !!helpers.modelLeadKey
+  const teamConflict =
+    team &&
+    [
+      checkout && 'checkout',
+      turnCeiling != null && turnCeiling < 3 && 'a turn ceiling below three',
+      content.files.trim() && 'file scope',
+      (form.requireCheck || check?.checked) && 'required checks',
+      form.claudeHandoff && 'Claude Code handoff',
+      (form.deps.length || form.codeDeps.length) && 'prerequisites',
+      (form.evidence || form.fileEvidence) && 'references',
+      linkedDraft && 'GitHub link',
+      form.decisionRefs.length && 'required decisions',
+      form.completionUpdate?.mode === 'once' && 'one-time update',
+    ]
+      .filter(Boolean)
+      .join(', ')
   const copied = useCopiedDirection(form, !p.demo && !t && !delegating && !!panel.task, assigned)
   const needsLead = form.planOnly && !assigned?.lead
   const blankGoal = !!content.title && !content.title.trim()
@@ -315,6 +332,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     !form.planOnly &&
     !form.delegate &&
     !form.claudeHandoff &&
+    !team &&
     !helpers.keys.length &&
     !('delegation' in policy.fields) &&
     form.completionUpdate?.mode !== 'once' &&
@@ -326,6 +344,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     !!content.title.trim()
   const mission =
     !form.claudeHandoff &&
+    !team &&
     !helpers.keys.length &&
     standalone &&
     !uncertainProject &&
@@ -356,6 +375,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     (repair && (assigned.id !== t.worker || !content.expected.trim())) ||
     needsLead ||
     helpers.blocked ||
+    !!teamConflict ||
     policy.blocked ||
     copied.blocked ||
     scopePending ||
@@ -415,7 +435,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       return
     }
     const writtenContext = value(fields, 'context')
-    const context = delegationContext(writtenContext, policy.canAsk && fields.has('delegate'))
+    const context = delegationContext(writtenContext, !team && policy.canAsk && fields.has('delegate'))
     const data = {
       worker,
       title: value(fields, 'title'),
@@ -441,6 +461,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       ...(linkedDraft && githubOwner !== undefined && { expectedGitHubOwner: githubOwner }),
       ...policy.fields,
       ...(canHandoff && form.claudeHandoff && { claudeHandoff: true }),
+      ...(helpers.modelLeadKey && { modelLeadKey: helpers.modelLeadKey }),
       ...(helpers.keys.length && { subagentKeys: helpers.keys }),
       ...(check?.checked && { checkAfterDelegation: true }),
       review: fixedReview || fields.has('review'),
@@ -668,6 +689,12 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </span>
                 )}
               </label>
+              <LeadModel picker={helpers} />
+              {teamConflict && (
+                <span role="alert" className="rd-warn">
+                  Remove incompatible options ({teamConflict}) or switch back to the current agent settings.
+                </span>
+              )}
               {suggestAgent && assigned && (
                 <TaskSuggestion
                   people={people}
@@ -772,7 +799,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 />
               )}
               {continuation.panel}
-              {queueNotice && (
+              {!team && queueNotice && (
                 <div className="rd-inline rd-wrap rd-muted" role="status">
                   {queueNotice}
                   <button
@@ -789,7 +816,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   This assignment will wait until {assigned.name}’s queue resumes.
                 </span>
               )}
-              {!p.demo && !parent && (form.planOnly || (!t && assigned?.lead)) && (
+              {!team && !p.demo && !parent && (form.planOnly || (!t && assigned?.lead)) && (
                 <div className="rd-stack rd-tight">
                   <label className="rd-check">
                     <input
@@ -814,7 +841,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   )}
                 </div>
               )}
-              {incoming}
+              {!team && incoming}
               {assigned && !changedRecipient && !textOnly && !form.planOnly && !t?.proposal && !locked && (
                 <TaskUpdates
                   key={assigned.id}
@@ -825,7 +852,9 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   review={fixedReview || content.review}
                 />
               )}
-              <LeadPolicy form={form} task={t} assigned={assigned} policy={policy} check={check} />
+              {(!team || check?.checked || form.policy.limit) && (
+                <LeadPolicy form={form} task={t} assigned={assigned} policy={policy} check={check} />
+              )}
               {!t &&
                 !p.demo &&
                 !parent &&
@@ -861,7 +890,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                     </div>
                   </div>
                 )}
-              {canHandoff && (
+              {canHandoff && (!team || form.claudeHandoff) && (
                 <label className="rd-check">
                   <input
                     type="checkbox"
@@ -883,7 +912,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
               {canSetCeiling && (
                 <TaskCeiling text={form.turnCeiling} change={(turnCeiling) => form.update({ turnCeiling })} />
               )}
-              {github && (
+              {github && (!team || form.linked) && (
                 <label className="rd-check">
                   <input
                     type="checkbox"
@@ -900,7 +929,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
               )}
               {githubAssignment.notice}
               {watchReview.notice}
-              {picker.control}
+              {(!team || picker.pending) && picker.control}
             </fieldset>
             <ReferenceEditor
               findingStatus={finding}
@@ -934,7 +963,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   name="expected"
                   required={repair}
                   placeholder={
-                    textOnly || detached
+                    team || textOnly || detached
                       ? 'What should the answer include?'
                       : 'Verified changes and a summary'
                   }
@@ -942,7 +971,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   onChange={(e) => setContent({ ...content, expected: e.target.value })}
                 />
               </label>
-              {((!textOnly && !detached) || content.files) && (
+              {((!team && !textOnly && !detached) || content.files) && (
                 <label className="rd-field">
                   File scope
                   <input
@@ -985,7 +1014,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                       : 'Ask me to review the result before marking this task complete'}
                 </span>
               </label>
-              {!p.demo && ((!textOnly && !detached) || form.requireCheck) && (
+              {!p.demo && ((!team && !textOnly && !detached) || form.requireCheck) && (
                 <>
                   <label className="rd-check">
                     <input
@@ -1020,13 +1049,15 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   if it still applies.
                 </span>
               )}
-              <DecisionChooser
-                key={'decisions:' + form.assignmentVersion}
-                p={p}
-                selected={form.decisionRefs}
-                reselectCurrent={!t && !delegating}
-                onChange={(decisionRefs) => form.update({ decisionRefs })}
-              />
+              {(!team || form.decisionRefs.length > 0) && (
+                <DecisionChooser
+                  key={'decisions:' + form.assignmentVersion}
+                  p={p}
+                  selected={form.decisionRefs}
+                  reselectCurrent={!t && !delegating}
+                  onChange={(decisionRefs) => form.update({ decisionRefs })}
+                />
+              )}
               {unavailable.map(({ id, title, reason }) => (
                 <div className="rd-box rd-stack rd-tight" key={id} role="alert">
                   <strong>Prerequisite unavailable</strong>
@@ -1050,7 +1081,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   A selected prerequisite cannot provide code. Choose Result available to continue.
                 </span>
               )}
-              {dependencies.length > 0 && (!textOnly || form.deps.length > 0) && (
+              {dependencies.length > 0 && ((!team && !textOnly) || form.deps.length > 0) && (
                 <details className="rd-deps" open={!!form.deps.length}>
                   <summary>
                     <Link2 size={15} />
