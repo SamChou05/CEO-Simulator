@@ -146,6 +146,7 @@ export function RelayChat({
   // mounted and its insertion point intact until a different thread is chosen.
   const editorKey = useMemo(() => current?.chat.id, [current])
   const lastFocus = useRef<HTMLElement | null>(null)
+  const restoreAfterSearch = useRef(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const pendingFocus = useRef<typeof current>(undefined)
   // Chat storage opens asynchronously. Only offer initial focus once, and
@@ -221,9 +222,16 @@ export function RelayChat({
     find(mode)
   }
   function closeSearch() {
+    restoreAfterSearch.current = true
     find(undefined)
-    requestAnimationFrame(() => lastFocus.current?.focus())
   }
+  useLayoutEffect(() => {
+    if (search || !restoreAfterSearch.current) return
+    restoreAfterSearch.current = false
+    // The dialog normally returns focus itself. Fill in a missing target
+    // synchronously, before Tab can move on to the next draft.
+    if (visible && document.activeElement === document.body) lastFocus.current?.focus()
+  }, [search, visible])
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (

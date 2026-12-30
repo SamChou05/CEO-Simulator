@@ -136,9 +136,29 @@ test('split panes keep drafts accessible independently of the desktop width', as
     await discoverable(page)
   }
   await button(recent(page), 'All drafts').press('Enter')
+  // Hold one frame so Tab always lands between Escape and any delayed focus
+  // callback. The next frame must not move focus back to the search button.
+  await page.evaluate(() => {
+    const schedule = window.requestAnimationFrame
+    const held = []
+    window.requestAnimationFrame = (callback) => held.push(callback)
+    window.releaseFrame = () => {
+      window.requestAnimationFrame = schedule
+      for (const callback of held) callback(performance.now())
+    }
+  })
   await page.getByRole('combobox', { name: 'Search drafts' }).press('Escape')
-  await page.waitForFunction(() => document.activeElement?.textContent.trim() === 'All drafts')
+  await page.waitForFunction(() => document.activeElement?.textContent.trim() === 'All drafts', null, {
+    polling: 10,
+  })
   await page.keyboard.press('Tab')
+  await page.evaluate(() => window.releaseFrame())
+  assert.ok(
+    await recent(page)
+      .locator(':scope > button')
+      .first()
+      .evaluate((el) => el === document.activeElement),
+  )
   await page.keyboard.press('Enter')
   assert.equal(await field(page).inputValue(), message)
   assert.ok(await field(page).evaluate((el) => el === document.activeElement))
