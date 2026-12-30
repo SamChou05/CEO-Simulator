@@ -150,6 +150,10 @@ function recentTurns(messages: Message[]) {
   return turns
 }
 
+function sameMessages(a: Message[], b: Message[]) {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
 function retrying(messages: Message[], prompt: string) {
   const last = messages.at(-1)
   return last?.role === 'user' && last.text === prompt
@@ -196,7 +200,6 @@ function PaneChat({ space, tab, content, change, accounts, chatStore }: ToolProp
       return
     setError('')
     setStatus('')
-    const same = (a: Message[], b: Message[]) => JSON.stringify(a) === JSON.stringify(b)
     try {
       const body = chatRequest(
         { id: tab.threadId ?? tab.id, updated: 0, draft: prompt, turns: recentTurns(messages) },
@@ -206,30 +209,34 @@ function PaneChat({ space, tab, content, change, accounts, chatStore }: ToolProp
       // storage checks, so typing replaces the prompt while it is still visible.
       compose.current?.focus()
       compose.current?.select()
-      await job.run(async (request) => {
+      const submitted: Message[] = retrying(messages, prompt)
+        ? messages
+        : [...messages, { role: 'user', text: prompt }]
+      await job.run(submitted, async (request) => {
         const { signal } = request.controller
         const release = chatStore?.retain()
         try {
           const prior = chatStore ? await chatStore.checkpoint(owner) : latest.current.content
           if (signal.aborted) return
-          if (!prior || (!request.edited && prior.text !== prompt) || !same(prior.messages, messages))
+          if (
+            !prior ||
+            (!request.edited && prior.text !== prompt) ||
+            !sameMessages(prior.messages, request.edited ? submitted : messages)
+          )
             throw new Error('This chat changed. Review the message before sending again.')
-          const submitted: Message[] = retrying(messages, prompt)
-            ? messages
-            : [...messages, { role: 'user', text: prompt }]
-          if (submitted !== messages) latest.current.change({ messages: submitted })
+          if (!request.edited && submitted !== messages) latest.current.change({ messages: submitted })
           job.waiting()
           // Do not contact the provider until the submitted prompt is durable.
           const saved = chatStore ? await chatStore.checkpoint(owner) : undefined
           if (signal.aborted) return
-          if (chatStore && (!saved || !same(saved.messages, submitted)))
+          if (chatStore && (!saved || !sameMessages(saved.messages, submitted)))
             throw new Error('The saved conversation changed. Check the chat and try again.')
           const { result } = await deskRequest('/routine-assist', body, signal)
           if (signal.aborted) return
           if (!messageText(result?.text, replyLimit)) throw new Error('Codex returned no readable answer.')
           const current = chatStore ? await chatStore.checkpoint(owner) : latest.current.content
           if (signal.aborted) return
-          if (!current || current.tab !== owner || !same(current.messages, submitted)) {
+          if (!current || current.tab !== owner || !sameMessages(current.messages, submitted)) {
             throw new Error(
               'This conversation changed while Codex was answering. Review the latest messages before sending again.',
             )
@@ -286,7 +293,15 @@ function PaneChat({ space, tab, content, change, accounts, chatStore }: ToolProp
           limit={promptLimit}
           value={busy === 'waiting' && retrying(content.messages, content.text) ? '' : content.text}
           edit={(text) => {
-            job.edit()
+            const outgoing = job.edit()
+            // During the initial check the selected prompt is still only a draft.
+            // Save it with its replacement so even an immediate cancel keeps both.
+            if (
+              outgoing &&
+              sameMessages(outgoing, [...content.messages, { role: 'user', text: content.text }]) &&
+              change({ text, messages: outgoing }, content) !== false
+            )
+              return
             change({ text })
           }}
         />

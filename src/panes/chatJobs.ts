@@ -1,10 +1,11 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import type { Layout, Tab } from './model'
+import type { Layout, Message, Tab } from './model'
 
 const channelName = 'relay:pane-chat'
 const keyFor = (space: string, tab: Tab) => channelName + JSON.stringify([space, tab.id, tab.threadId])
 type Job = {
   controller: AbortController
+  submitted: Message[]
   edited: boolean
   state: 'starting' | 'waiting' | 'drafting'
 }
@@ -118,13 +119,13 @@ export function useChatJob(space: string, tab: Tab, reload?: Reload) {
     () => jobs.get(key)?.state ?? (remote.has(key) || syncing.has(key) ? 'remote' : undefined),
   )
 
-  async function run(request: (job: Job) => Promise<void>) {
+  async function run(submitted: Message[], request: (job: Job) => Promise<void>) {
     if (jobs.has(key) || syncing.has(key)) return
     if (!navigator.locks)
       throw new Error(
         'Relay can’t check whether another window is sending. Reopen this chat in the desktop app.',
       )
-    const job: Job = { controller: new AbortController(), edited: false, state: 'starting' }
+    const job: Job = { controller: new AbortController(), submitted, edited: false, state: 'starting' }
     jobs.set(key, job)
     publish()
     try {
@@ -159,9 +160,11 @@ export function useChatJob(space: string, tab: Tab, reload?: Reload) {
     edit() {
       const job = jobs.get(key)
       if (!job) return
+      const starting = job.state === 'starting'
       job.edited = true
       job.state = 'drafting'
       publish()
+      if (starting) return job.submitted
     },
   }
 }

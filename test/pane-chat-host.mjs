@@ -297,3 +297,75 @@ test('typing immediately after keyboard Send survives a move and an interrupted 
   assert.equal(await message(2).inputValue(), other)
   assert.deepEqual(calls.slice(1), [{ mode: 'chat', prompt: followUp + rest, history: [] }])
 })
+
+test('canceling during the initial chat check keeps the prompt and the next draft through reload', async (t) => {
+  const relay = relayServer('pane-chat-early-cancel', { built: true })
+  const browser = await chromium.launch()
+  t.after(() => relay.cleanup(browser))
+  const url = await relay.start()
+  const page = await browser.newPage({ viewport: { width: 840, height: 560 } })
+  page.setDefaultTimeout(6000)
+  const calls = []
+  await page.route('**/*', (route) => {
+    const target = new URL(route.request().url())
+    if (target.origin !== url) return route.abort()
+    if (target.pathname !== '/api/desks/routine-assist') return route.continue()
+    calls.push(route.request().postDataJSON())
+    return route.fulfill({ json: { result: { text: 'Review on Thursday.' } } })
+  })
+  await page.goto(url + '/#personal')
+  await button(page, 'Open panes').click()
+  await button(page, 'Split right').click()
+  const pane = page.getByRole('region', { name: 'Pane 2', exact: true })
+  const message = pane.getByRole('textbox', { name: 'Message', exact: true })
+  const transcript = pane.getByRole('list', { name: 'Chat messages' })
+  const prompt = 'Review Cedar before we book?\n  Check dates first.  '
+  const draft = 'Wait for Jo to confirm.'
+  await message.fill(prompt)
+  await page.locator('.pane-saving').waitFor({ state: 'hidden' })
+  // Pause only the first IndexedDB open for Send. Subsequent typing still
+  // commits to the real store before that initial check can finish.
+  async function startAndType(text) {
+    await page.evaluate(() => {
+      const open = indexedDB.open
+      indexedDB.open = function (...args) {
+        const request = open.apply(this, args)
+        if (args[0] === 'relay-panes') {
+          indexedDB.open = open
+          request.addEventListener(
+            'success',
+            (event) => {
+              event.stopImmediatePropagation()
+              window.resumeCheck = () => request.onsuccess(event)
+            },
+            { once: true },
+          )
+        }
+        return request
+      }
+    })
+    await button(pane, 'Send').press('Enter')
+    await page.waitForFunction(() => !!window.resumeCheck)
+    await page.keyboard.type(text)
+    await page.locator('.pane-saving').waitFor({ state: 'hidden' })
+  }
+  await startAndType(draft)
+  await button(pane, 'Cancel request').press('Enter')
+  await page.evaluate(() => window.resumeCheck())
+  await pane.getByText(/Request canceled/).waitFor()
+  await page.reload()
+  await message.waitFor()
+  assert.equal(await message.inputValue(), draft)
+  assert.deepEqual(await transcript.locator('li p').allTextContents(), [prompt])
+  assert.equal(await transcript.getByText('No reply received').count(), 1)
+  assert.deepEqual(calls, [])
+  // Repeat the same timing without canceling. Send only the selected draft,
+  // once, and keep the next edit out of the request.
+  const next = '  Local note for Priya.'
+  await startAndType(next)
+  await page.evaluate(() => window.resumeCheck())
+  await transcript.getByText('Review on Thursday.').waitFor()
+  assert.equal(await message.inputValue(), next)
+  assert.deepEqual(calls, [{ mode: 'chat', prompt: draft, history: [] }])
+  assert.deepEqual(await transcript.locator('li p').allTextContents(), [prompt, draft, 'Review on Thursday.'])
+})
