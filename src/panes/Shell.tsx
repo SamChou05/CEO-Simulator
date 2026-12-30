@@ -256,6 +256,8 @@ export default function Shell({
     }
     expected.current = selected
   }
+  // PaneReview closes its own successful approval. Undo and layout restore
+  // can run while a different review is paused on a citation.
   async function commit(changes?: { commands: Command[]; edits: Edit[] } | { restore: Layout }) {
     if (applying.current || !layout) throw Error('A change is in progress.')
     const protect = protectWork()
@@ -273,7 +275,6 @@ export default function Shell({
         : await undoReview(layout)
       saved(next)
       await session.refresh()
-      setReview(undefined)
       fail('')
     } catch (cause) {
       await Promise.all([refresh(), session.refresh()])
@@ -423,7 +424,7 @@ export default function Shell({
               projectChanged={reviewed.id !== project.id}
               returnToProject={() => dispatch({ type: 'switch', project: reviewed.id })}
               accounts={accounts}
-              contents={session.settled() ? session.contents : {}}
+              contents={settled ? session.contents : undefined}
               suspended={review.suspended}
               close={() => setReview(undefined)}
               beforeSend={beforeSend}

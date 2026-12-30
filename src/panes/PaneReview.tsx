@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
 import { blockedPaneText as blocked } from '../../server/pane-sharing.mjs'
@@ -13,7 +13,8 @@ import './review.css'
 type Props = {
   space: string
   project: Project
-  contents: Record<string, Content>
+  // Undefined while saves are pending. Never preview or send unsaved content.
+  contents: Record<string, Content> | undefined
   accounts?: Account[]
   close: () => void
   reveal: (tab: string, quote: string) => void
@@ -47,7 +48,7 @@ type Request = { scope: Scope; maximized?: string; proposal?: Proposal }
 const label = (s: Source) =>
   'Pane ' + s.position + ' · ' + (s.title || (s.kind ? s.kind[0].toUpperCase() + s.kind.slice(1) : 'Empty'))
 
-function visibleSources(project: Project, contents: Props['contents']) {
+function visibleSources(project: Project, contents: Record<string, Content>) {
   const panes: Source[] = []
   const splits: Divider[] = []
   const notices = new Map<string, string>()
@@ -288,14 +289,15 @@ function Review({
   const [accepted, accept] = useState(new Set<string>())
   const [applying, setApplying] = useState(false)
   const [error, fail] = useState('')
-  const visible = useMemo(() => visibleSources(project, contents), [project, contents])
+  const visible = useMemo(() => visibleSources(project, contents ?? {}), [project, contents])
   const scope = useMemo(() => selectedScope(visible, selected, layoutOnly), [visible, selected, layoutOnly])
   const proposal = request?.proposal
   const stale =
     request &&
     (projectChanged ||
       request.maximized !== project.maximized ||
-      JSON.stringify(request.scope) !== JSON.stringify(scope))
+      (!!contents && JSON.stringify(request.scope) !== JSON.stringify(scope)))
+  const locked = applying || !contents || stale
   const asking = !!request && !proposal
   const problem =
     account.problem ||
@@ -310,22 +312,34 @@ function Review({
     if (unsaved || (proposal && stale && !write(prompt))) confirm(true)
     else close()
   }
-  // A stale source key can silently turn a multi-document question into a
-  // layout-only request. Reconfirm the whole set instead of sending a subset.
-  const lostSource = scope.panes.length !== selected.size
+  // A save in an excluded pane also pauses the snapshot. Only reconfirm
+  // the set when a saved source is actually missing or has a new revision.
+  const lostSource = !!contents && scope.panes.length !== selected.size
+  // Undo can invalidate a paused proposal without ever showing the dialog's
+  // close control. Keep the request recoverable, with no approval attached.
+  const interrupted = !!(suspended && proposal && stale)
+  const reselect = projectChanged || lostSource || interrupted
+  const saveRequest = useEffectEvent(() => write(prompt))
   useLayoutEffect(() => {
-    if (projectChanged || lostSource) {
+    if (interrupted) saveRequest()
+    if (reselect) {
       select(new Set())
       accept(new Set())
       remind(true)
     }
-  }, [projectChanged, lostSource])
+  }, [reselect, interrupted])
   function choose(next: Set<string>) {
     select(next)
     remind(false)
   }
   const canAsk =
-    !projectChanged && !lostSource && !request && !!prompt.trim() && scope.panes.length > 0 && !problem
+    !!contents &&
+    !projectChanged &&
+    !lostSource &&
+    !request &&
+    !!prompt.trim() &&
+    scope.panes.length > 0 &&
+    !problem
   useLayoutEffect(() => {
     const dialog = box.current!
     if (suspended) return
@@ -384,7 +398,7 @@ function Review({
   }
 
   async function apply() {
-    if (!proposal || stale || !accepted.size || committing.current) return
+    if (!proposal || locked || !accepted.size || committing.current) return
     committing.current = true
     setApplying(true)
     fail('')
@@ -408,7 +422,7 @@ function Review({
     <label>
       <input
         type="checkbox"
-        disabled={applying || stale}
+        disabled={locked}
         checked={accepted.has(id)}
         onChange={() => accept(toggle(accepted, id))}
       />
@@ -539,7 +553,7 @@ function Review({
             <label>
               <input
                 type="checkbox"
-                disabled={projectChanged}
+                disabled={projectChanged || !contents}
                 checked={all}
                 aria-label="All panes"
                 onChange={() => choose(new Set(all ? [] : visible.panes.map(sourceKey)))}
@@ -556,7 +570,7 @@ function Review({
                   <label>
                     <input
                       type="checkbox"
-                      disabled={projectChanged}
+                      disabled={projectChanged || !contents}
                       checked={selected.has(id)}
                       aria-label={'Include ' + label(s)}
                       onChange={() => choose(toggle(selected, id))}
@@ -604,12 +618,7 @@ function Review({
               {!!proposal.citations.length && (
                 <section aria-label="Citations" className="pr-citations">
                   {proposal.citations.map(({ tab, quote }, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      disabled={applying || stale}
-                      onClick={() => reveal(tab, quote)}
-                    >
+                    <button key={i} type="button" disabled={locked} onClick={() => reveal(tab, quote)}>
                       {sourceName(tab)} <ArrowUpRight size={13} />
                       <q>{quote}</q>
                     </button>
@@ -634,7 +643,12 @@ function Review({
           )}
         </div>
       )}
-      {needsSelection && !request && !projectChanged && (
+      {!contents && !projectChanged && (
+        <p role="status" className="pr-reselect">
+          Save or recover your pane edits before continuing.
+        </p>
+      )}
+      {contents && needsSelection && !request && !projectChanged && (
         <p role="status" className="pr-reselect">
           The panes changed. Select the sources again before asking.
         </p>
@@ -657,7 +671,7 @@ function Review({
               <button
                 type="button"
                 className="btn primary"
-                disabled={applying || stale || !accepted.size}
+                disabled={locked || !accepted.size}
                 onClick={() => void apply()}
               >
                 {applying ? 'Applying…' : 'Apply selected'}

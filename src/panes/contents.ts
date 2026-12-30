@@ -439,14 +439,38 @@ function matchesReview(batch: UndoBatch, current: Layout) {
   return current.current === batch.applied.current && sameStructure(batch.applied, current)
 }
 
-function restoredLayout(previous: Layout, current: Layout) {
+// Restore the reviewed structure, then carry over navigation that changed
+// since approval. A split or move can put a tab outside its restored pane.
+function keepNavigation(restored: Project, applied: Project, current: Project) {
+  const before = new Map(panes(applied.root).map((pane) => [pane.id, pane.active]))
+  const targets = new Map(panes(restored.root).map((pane) => [pane.id, pane]))
+  for (const { id, active } of panes(current.root)) {
+    const target = targets.get(id)
+    if (target && active !== before.get(id) && target.tabs.some((tab) => tab.id === active))
+      target.active = active
+  }
+  // Focus and maximize travel together so undo cannot hide the focused pane.
+  if (
+    (current.focus !== applied.focus || current.maximized !== applied.maximized) &&
+    targets.has(current.focus)
+  ) {
+    restored.focus = current.focus
+    if (current.maximized && targets.has(current.maximized)) restored.maximized = current.maximized
+    else delete restored.maximized
+  }
+}
+
+function restoredLayout(previous: Layout, current: Layout, applied = current) {
   const priorTabs = allTabs(previous)
   const priorProjects = new Set(previous.projects.map(({ id }) => id))
-  const projects = previous.projects.map((project) => {
+  const projects = structuredClone(previous.projects)
+  for (const project of projects) {
     const latest = current.projects.find(({ id }) => id === project.id)
-    const added = latest ? projectTabs(latest).filter(({ id }) => !priorTabs.has(id)) : []
-    return added.length ? { ...project, parked: [...project.parked, ...added] } : project
-  })
+    const reviewed = applied.projects.find(({ id }) => id === project.id)
+    if (!latest || !reviewed) continue
+    keepNavigation(project, reviewed, latest)
+    project.parked.push(...projectTabs(latest).filter(({ id }) => !priorTabs.has(id)))
+  }
   // A new tab may have a draft in a window that has not saved yet. Keep its ID recoverable.
   for (const project of current.projects) {
     if (priorProjects.has(project.id)) continue
@@ -458,7 +482,8 @@ function restoredLayout(previous: Layout, current: Layout) {
       parked: projectTabs(project),
     })
   }
-  const restored = { ...previous, projects, revision: nextRevision(current.revision) }
+  const collapsed = current.collapsed === applied.collapsed ? previous.collapsed : current.collapsed
+  const restored = { ...previous, projects, collapsed, revision: nextRevision(current.revision) }
   if (!validLayout(restored, current.space))
     throw new Error('The pane layout can no longer be restored safely.')
   return restored
@@ -485,7 +510,7 @@ export async function undoReview(base: Layout): Promise<Layout> {
           const restored =
             batch.applied === null
               ? { ...current, revision: nextRevision(current.revision) }
-              : restoredLayout(batch.previous, current)
+              : restoredLayout(batch.previous, current, batch.applied)
           for (const { tab, revision, before } of batch.edits) {
             contentStore.put({ ...values.get(tab)!, revision: nextRevision(revision), text: before }, [
               space,

@@ -340,3 +340,104 @@ test('review transactions roll back open panes, edited content, and undo on a st
   assert.deepEqual(await call(page, 'loadContents', space), { [doc.tab]: later })
   assert.deepEqual(await call(page, 'loadLayout', space), inspected)
 })
+
+test('resize undo preserves navigation in every project and the unsent chat across reload', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const main = await start(page, 'document')
+  const other = await saveCommand(page, main, { type: 'project', name: 'Separate client' })
+  const chat = byKind(other, 'chat')
+  const opened = await saveCommand(page, other, {
+    type: 'add',
+    pane: activeProject(other).focus,
+    kind: 'document',
+  })
+  const back = await saveCommand(page, opened, { type: 'switch', project: main.current })
+  const first = activeProject(back).focus
+  const two = await saveCommand(page, back, { type: 'split', pane: first, axis: 'row', kind: 'document' })
+  const base = await saveCommand(page, two, {
+    type: 'split',
+    pane: activeProject(two).focus,
+    axis: 'column',
+    kind: 'chat',
+  })
+  const split = activeProject(base).root.second
+  const applied = await call(
+    page,
+    'applyReview',
+    base,
+    [{ type: 'resize', split: split.id, ratio: 0.66 }],
+    [],
+    [],
+  )
+  assert.equal(activeProject(applied).root.second.ratio, 0.66)
+  const switched = await saveCommand(page, applied, { type: 'switch', project: other.current })
+  const selected = await saveCommand(page, switched, { type: 'activate', tab: chat.id })
+  const draft = await call(page, 'saveContent', space, content(chat, { text: 'Unsent follow-up' }))
+  assert.equal(await call(page, 'canUndoReview', space), false)
+  const returned = await saveCommand(page, selected, { type: 'switch', project: main.current })
+  const collapsed = await saveCommand(page, returned, { type: 'sidebar' })
+  const current = await saveCommand(page, collapsed, { type: 'activate', tab: byKind(base, 'workspace').id })
+  const reopened = await open(context)
+  assert.equal(await call(reopened, 'canUndoReview', space), true)
+  assert.equal((await reject(page, 'undoReview', applied)).name, 'StaleLayoutError')
+  const expected = structuredClone(current)
+  activeProject(expected).root.second.ratio = split.ratio
+  expected.revision++
+  assert.deepEqual(await call(reopened, 'undoReview', current), expected)
+  const latest = await open(context)
+  assert.deepEqual(await call(latest, 'loadLayout', space), expected)
+  assert.deepEqual((await call(latest, 'loadContents', space))[chat.id], draft)
+  assert.equal(await call(latest, 'canUndoReview', space), false)
+})
+
+test('layout undo reverts reviewed navigation but keeps later choices on surviving panes', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const main = await start(page, 'document', 'chat')
+  const first = activeProject(main).focus
+  const split = await saveCommand(page, main, { type: 'split', pane: first, axis: 'row', kind: 'dashboard' })
+  const second = activeProject(split).focus
+  const base = await saveCommand(page, split, { type: 'maximize', pane: second })
+  const commands = [{ type: 'sidebar' }, { type: 'activate', tab: byKind(base, 'document').id }]
+  const reviewed = await call(page, 'applyReview', base, commands, [], [])
+  assert.equal(activeProject(reviewed).maximized, undefined)
+  assert.equal(activeProject(reviewed).focus, first)
+  const undone = await call(page, 'undoReview', reviewed)
+  assert.deepEqual(undone, { ...base, revision: reviewed.revision + 1 })
+  const again = await call(page, 'applyReview', undone, commands, [], [])
+  const selected = await saveCommand(page, again, { type: 'activate', tab: byKind(again, 'workspace').id })
+  const latest = await saveCommand(page, selected, { type: 'maximize', pane: first })
+  const restored = await call(page, 'undoReview', latest)
+  assert.deepEqual(restored, { ...latest, collapsed: base.collapsed, revision: latest.revision + 1 })
+})
+
+test('undo falls back to a surviving pane when the newly selected tab and maximized pane are removed', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const base = await start(page, 'document')
+  const pane = activeProject(base).focus
+  const applied = await call(
+    page,
+    'applyReview',
+    base,
+    [
+      { type: 'add', pane, kind: 'chat' },
+      { type: 'activate', tab: byKind(base, 'workspace').id },
+      { type: 'split', pane, axis: 'row', kind: 'dashboard' },
+    ],
+    [],
+    [],
+  )
+  const chat = byKind(applied, 'chat')
+  const selected = await saveCommand(page, applied, { type: 'activate', tab: chat.id })
+  const current = await saveCommand(page, selected, { type: 'maximize', pane: activeProject(applied).focus })
+  const restored = await call(page, 'undoReview', current)
+  assert.deepEqual(activeProject(restored), {
+    ...activeProject(base),
+    parked: [chat, byKind(applied, 'dashboard')],
+  })
+})
