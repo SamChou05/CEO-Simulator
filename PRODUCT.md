@@ -473,11 +473,52 @@ The earlier version tried to start a fourth turn after a reviewer sent a message
 
 Only receipt 1 and search 2 passed on the first attempt with both versions. Each version took 18 calls on those two jobs. Updated delegation used 267,436 tokens versus 275,395 (2.9% fewer). Cached input fell from 221,189 to 205,874 and output from 5,498 to 4,507. Uncached input rose from 48,708 to 57,055 (17.1%). The clearest difference was finishing within the turn limit. Each updated run made just one Relay call to assign the work.
 
-For these small tasks, solo work used fewer calls and tokens than delegation and passed the same grader. It lacked independent lead review. Two tasks with one engineer cannot establish typical savings or the value of parallel engineering. Larger changes should measure defects found during review and allow follow-ups to complete. The separate inline-provider instruction is covered by an [offline test](test/delegation-guidance.test.mjs) and was outside the live trials.
+For these small tasks, solo work used fewer calls and tokens than delegation and passed the same grader. It lacked independent lead review. Two tasks with one engineer cannot establish typical savings or the value of parallel engineering. The [four-file trials](#solo-and-parallel-coding-time) add a second engineer and allow up to two follow-ups. The separate inline-provider instruction is covered by an [offline test](test/delegation-guidance.test.mjs) and was outside the live trials.
 
 The [run records](scripts/multifile/results.jsonl) retain attempts in execution order. Use `node scripts/multifile/report.mjs` to audit pairings and totals offline. A shell command, patch or Relay invocation counts once even if it performs several operations. Cached tokens are part of input. No dollar amounts were available.
 
 To repeat, use the same trial script, grader, source fixtures, CLI, model and effort on each server version. Run `node scripts/live-coding.mjs --live usage-delegated` and `node scripts/live-coding.mjs --live files-delegated` on each version. Use `usage-solo` and `files-solo` on the updated server for the solo comparison. Two rounds use up to 28 live turns before retries. Compare workload hashes across modes and fixture hashes within each mode.
+
+### Solo and parallel coding time
+
+We compared three ways to implement the same four-file feature. **Solo** gave both parts to one engineer. **Direct parallel** gave two engineers one part each, with disjoint pairs of files in the same disposable Git checkout. **Lead-managed** added a read-only lead who assigned the work through Relay and reviewed the result. The [live runner](scripts/live-parallel.mjs) used Codex CLI 0.151.0 with `gpt-5.6-luna` at low reasoning effort and a frozen server snapshot. Each attempt started with fresh threads and an in-memory project.
+
+- The [inbox task](scripts/parallel/inbox.mjs) added authorized receipt batches and a privacy-preserving summary with latency measurements. The two engineers owned validation and receipts, and aggregation and display. The grader ran five visible tests and four held-out tests.
+- The [search task](scripts/parallel/search.mjs) added configurable result limits and compact previews. One engineer owned search and pagination. The other owned Unicode-safe excerpts and viewer reconstruction. The grader ran four visible tests and four held-out tests.
+
+These were edits to copies of Relay modules, including the working checkout’s completion text formatter. The benchmark features stayed in the disposable repositories. [Inbox](test/parallel-inbox.test.mjs) and [search](test/parallel-search.test.mjs) controls verify offline that each engineer can pass their own checks independently and that both contributions are needed for the combined tests.
+
+The clock starts at assignment dispatch and ends after independent grading. It includes thread startup, tools, coordination and any lead review. It excludes fixture setup, account connection, worker registration and pauses between attempts. We measured concurrent Codex turns from start and completion events, excluding the lead. This measures overlapping work windows, including waiting for tools and provider responses. The main solo and direct parallel trials had no internal delays. After rate limits interrupted lead review, we enabled a 90-second pause before review for the two second-round lead retries only. Their elapsed times include that pause.
+
+We reversed the order of the three modes for each task in the second round. Workload hashes bind the sources, requirements and tests across modes. To verify a result, Relay must complete the expected assignments, change all four designated files, preserve tests and other sources, pass all three suites, and reconcile provider counters with worker and attempt totals. Parallel work also requires overlapping engineer turns. Lead review requires both automatic reports, an unchanged submission, diff inspection and a passing test command. Each unsuccessful job gets at most one fresh retry with unchanged requirements. Only same-task, same-round first attempts that passed on both sides enter the matched comparison.
+
+| Verified first attempts on both sides | Solo | Direct parallel |
+| --- | ---: | ---: |
+| Dispatch through verification | 164.171 s | 129.026 s |
+| Reported tokens | 251,773 | 550,520 |
+| Uncached input | 52,807 | 84,880 |
+| Cached input | 191,712 | 455,453 |
+| Output including reasoning | 7,254 | 10,187 |
+| Tool calls | 18 | 38 |
+
+Across the three matched pairs, direct parallel work took 35.145 seconds less (21.4%) and used 298,747 more tokens (118.7%). Uncached input rose 60.7%. Each parallel run finished sooner. The engineers’ turns overlapped for 116.940 seconds in total. They still made 13 Relay tool calls between them, including peer messages, acknowledgements and roster checks. The solo runs had no Relay calls. The provider supplied no dollar prices.
+
+| Feature and round | Solo seconds / tokens | Direct parallel seconds / tokens | Engineer overlap |
+| --- | ---: | ---: | ---: |
+| Inbox 1 | 49.555 / 86,131 | 43.044 / 138,571 | 32.808 s |
+| Search 1 | 55.438 / 73,835 | 40.391 / 194,367 | 39.118 s |
+| Search 2 | 59.178 / 91,807 | 45.591 / 217,582 | 45.014 s |
+| Inbox 2 | 95.770 / 141,187 | Rate-limited twice | Unknown |
+
+Solo verified all four scheduled jobs using 259.941 seconds and 392,960 tokens. Direct parallel verified three of four. The second inbox pair is excluded from both columns of the matched totals. Its two parallel attempts stopped before any tool calls after 2.051 and 2.440 seconds. No token readings were available. This was the slowest solo run, so comparing all solo time to only three completed parallel jobs would exaggerate the benefit.
+
+The four lead-managed jobs took eight attempts. Five attempts hit provider rate limits. Three reached independent grading and failed held-out tests after passing visible checks. The first inbox attempt passed two of four held-out checks. The paced search retry passed three of four. The paced inbox retry passed two of four and threw two errors in `receiptSummary` on invalid inputs. That attempt’s `heldOutLog` preserves counts and errors from the test output because the grader stopped on an exception. No lead-managed run qualified for a speed comparison. We observed 1,043,142 tokens across the eight attempts with five incomplete readings. Exact all-attempt token use and dollar savings are unknown.
+
+The [17 attempt records](scripts/parallel/results.jsonl) include 40 turn starts. The comparison measures how quickly agents execute predefined assignments. It excludes human planning time, waiting for space on the shared account and setup between runs. Two feature requests and three matched pairs are too few to predict typical performance.
+
+Run `node scripts/parallel/report.mjs` for an [offline audit](scripts/parallel/report.mjs) of the [recorded runs](scripts/parallel/results.jsonl). [Negative controls](test/parallel-report.test.mjs) reject mismatched sources, timelines, counters and grades. The live command is `node scripts/live-parallel.mjs --live inbox parallel`. Choose `inbox` or `search` and one of `solo`, `parallel` or `lead`. The modes plan one, two and four live turns respectively and allow up to two extra turns for follow-ups. For the paced lead retry add `--pace-review`.
+
+Use direct parallel work for clearly separable changes when saving elapsed time justifies the additional context. Compare more repositories and measure review findings under stable provider capacity before estimating typical savings.
 
 ## Automated coordination trial
 
