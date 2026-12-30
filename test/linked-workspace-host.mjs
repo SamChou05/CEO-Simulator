@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright'
 import { relayServer } from './helpers/relay-server.mjs'
@@ -6,6 +7,132 @@ import { walkthrough } from './helpers/linked-walkthrough.mjs'
 
 test('linked views share records, protect other windows and undo selected changes after restart', () =>
   walkthrough())
+
+test('same-name plans keep distinct picker and workspace labels through filtering, imports and restart', async (t) => {
+  const relay = relayServer('linked-labels', { built: true })
+  const url = await relay.start()
+  let context
+  const errors = []
+  t.after(async () => {
+    await relay.cleanup(context)
+    assert.deepEqual(errors, [])
+  })
+  let page
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const picker = () => page.getByRole('combobox', { name: 'Open linked workspace' })
+  const labels = () =>
+    picker()
+      .locator('option:enabled')
+      .evaluateAll((options) => options.map((option) => [option.value, option.label]))
+  const workspace = () => page.locator('dialog.linked-workspace[open]')
+  const notes = () => page.getByRole('textbox', { name: 'Notes', exact: true })
+  async function launch() {
+    context = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
+      viewport: { width: 840, height: 560 },
+      env: relay.env,
+    })
+    context.setDefaultTimeout(6000)
+    context.on('weberror', (e) => errors.push(e.error().message))
+    await context.route('**/*', (route) => {
+      const target = new URL(route.request().url())
+      if (target.origin === url && !target.pathname.includes('assist')) return route.continue()
+      errors.push(target.pathname)
+      return route.abort()
+    })
+    page = context.pages()[0]
+    await page.goto(url + '/#start')
+    await button('Import a plan').waitFor()
+  }
+  const name = 'Friday event plan'
+  const first = '90000000-aaaa-4555-aaaa-ffffffffffff'
+  const second = 'e0000000-aaaa-4555-aaaa-ffffffffffff'
+  const third = '10000000-aaaa-4555-aaaa-ffffffffffff'
+  async function create(id, client, title = name) {
+    await button('Import a plan').click()
+    await page.getByLabel('Choose plan files').setInputFiles({
+      name: 'Private stock.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('title,body\nConfirm delivery,' + client + ' private stock count'),
+    })
+    await page.getByText('Import preview', { exact: true }).waitFor()
+    await page.getByRole('textbox', { name: 'Workspace name' }).fill(title)
+    // Control only the project's UUID to force insertion order and a short-code collision.
+    await page.evaluate((id) => {
+      const original = crypto.randomUUID
+      crypto.randomUUID = () => {
+        crypto.randomUUID = original
+        return id
+      }
+    }, id)
+    await button('Create workspace').click()
+    const heading = await workspace().locator('h1').innerText()
+    if (client) {
+      await button('Open Confirm delivery').press('Enter')
+      assert.equal(await notes().inputValue(), client + ' private stock count')
+      await notes().fill(client + ' unfinished edit')
+      await page.getByText('Draft on this device', { exact: true }).waitFor()
+      await button('Close record').press('Enter')
+    }
+    await workspace().getByRole('button', { name: 'Today' }).press('Enter')
+    await picker().waitFor()
+    return heading
+  }
+  await launch()
+  assert.equal(await create(first, 'Harbour'), name)
+  assert.deepEqual(await labels(), [[first, name]])
+  const secondHeading = await create(second, 'Hilltop')
+  const pair = await labels()
+  const [a, b] = pair.map(([, label]) => label)
+  assert.equal(secondHeading, b)
+  assert.notEqual(a, b)
+  for (const label of [a, b]) assert.match(label, /^[A-Z0-9]{4} · Friday event plan$/)
+  await create(third, '')
+  const single = '70000000-aaaa-4555-aaaa-ffffffffffff'
+  await create(single, '', 'April')
+  const before = await labels()
+  assert.deepEqual(
+    before.map(([id]) => id),
+    [single, third, first, second],
+  )
+  assert.equal(before[0][1], 'April')
+  assert.deepEqual(before.slice(2), pair)
+  await context.close()
+  await relay.stop()
+  await relay.start()
+  await launch()
+  assert.deepEqual(await labels(), before)
+  assert.doesNotMatch(await picker().ariaSnapshot(), /private|Harbour|Hilltop|delivery|unfinished/i)
+  for (const [label, client] of [
+    [a, 'Harbour'],
+    [b, 'Hilltop'],
+  ]) {
+    await picker().press(label[0].toLowerCase())
+    const dialog = page.getByRole('dialog', { name: label, exact: true })
+    await dialog.waitFor()
+    await button('Updates').press('Enter')
+    await dialog.getByText('No matching records in this view.').waitFor()
+    assert.equal(await dialog.locator('h1').innerText(), label)
+    await dialog.locator('.lk-edits button').press('Enter')
+    assert.equal(await notes().inputValue(), client + ' unfinished edit')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await picker().waitFor()
+  }
+  // Exactly 36^4 less than the first UUID. Both short codes must extend.
+  const clash = '90000000-aaaa-4555-aaaa-ffffffe65eff'
+  await create(clash, '')
+  const after = new Map(await labels())
+  assert.equal(new Set(after.values()).size, after.size)
+  assert.equal(after.get(second), b)
+  assert.ok(![...after.values()].includes(a))
+  // Using an existing label as a literal import name cannot steal it either.
+  const literal = '20000000-aaaa-4555-aaaa-ffffffffffff'
+  assert.notEqual(await create(literal, '', b), b)
+  assert.equal(new Map(await labels()).get(second), b)
+  await picker().selectOption({ label: after.get(first) })
+  await workspace().locator('.lk-edits button').press('Enter')
+  assert.equal(await notes().inputValue(), 'Harbour unfinished edit')
+})
 
 test('launch import surfaces failed saves, draft recovery and stale undo on a short laptop screen', async (t) => {
   const relay = relayServer('launch-recovery', { built: true })

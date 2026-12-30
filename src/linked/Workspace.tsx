@@ -12,10 +12,10 @@ import RecordEditor from './RecordEditor'
 
 const icons = { list: LayoutList, timeline: CalendarDays, board: Columns3 }
 const all: View = { name: 'All records', kinds: [...kinds], layout: 'list' }
-type Props = { initial: Project; accounts?: Account[]; close: () => void }
+type Props = { initial: Project; label: string; accounts?: Account[]; close: () => void }
 type Undo = Awaited<ReturnType<typeof undoInfo>>
 
-export default function Workspace({ initial, accounts, close }: Props) {
+export default function Workspace({ initial, label, accounts, close }: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const undoButton = useRef<HTMLButtonElement>(null)
   const cancelUndo = useRef<HTMLButtonElement>(null)
@@ -171,7 +171,7 @@ export default function Workspace({ initial, accounts, close }: Props) {
     <dialog
       className="linked-workspace"
       ref={box}
-      aria-label={project.name}
+      aria-label={label}
       onKeyDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       onCancel={(e) => {
@@ -184,7 +184,7 @@ export default function Workspace({ initial, accounts, close }: Props) {
           <ArrowLeft size={15} />
           Today
         </button>
-        <h1>{project.name}</h1>
+        <h1>{label}</h1>
         <span>{project.items.length} records</span>
         <button
           ref={undoButton}

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { FileUp } from 'lucide-react'
 import { onDemand } from '../onDemand'
 import type { Account } from '../types'
 import type { Project } from './model'
-import { createProject, listProjects } from './store'
+import { planLabels } from './planLabels'
+import { createProject, listProjects, projectOrder } from './store'
 import './workspace.css'
 
 const ImportPlan = onDemand(() => import('./ImportPlan'), 'Opening import…')
@@ -14,6 +15,7 @@ export default function LinkedLauncher({ accounts }: { accounts?: Account[] }) {
   const [importing, show] = useState(false)
   const [active, open] = useState<Project>()
   const [error, fail] = useState(false)
+  const labels = useMemo(() => planLabels(projects), [projects])
   useEffect(() => {
     let ticket = 0
     function refresh() {
@@ -53,7 +55,7 @@ export default function LinkedLauncher({ accounts }: { accounts?: Account[] }) {
           </option>
           {projects.map((p) => (
             <option value={p.id} key={p.id}>
-              {p.name}
+              {labels.get(p.id) ?? p.name}
             </option>
           ))}
         </select>
@@ -72,13 +74,20 @@ export default function LinkedLauncher({ accounts }: { accounts?: Account[] }) {
           close={() => show(false)}
           create={async (name, items) => {
             const project = await createProject(name, items)
+            setProjects((list) => [...list.filter((p) => p.id !== project.id), project].sort(projectOrder))
             show(false)
             open(project)
           }}
         />
       )}
       {active && (
-        <Workspace key={active.id} initial={active} accounts={accounts} close={() => open(undefined)} />
+        <Workspace
+          key={active.id}
+          initial={active}
+          label={labels.get(active.id) ?? active.name}
+          accounts={accounts}
+          close={() => open(undefined)}
+        />
       )}
     </>
   )

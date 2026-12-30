@@ -306,14 +306,15 @@ function sameViews(a: View[], b: View[]) {
   )
 }
 
+export function projectOrder(a: Project, b: Project) {
+  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+}
+
 export async function listProjects(): Promise<Project[]> {
   return transact(
     'readonly',
     (store) => store.getAll(),
-    (rows) =>
-      rows
-        .map((row) => saved(row).project)
-        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+    (rows) => rows.map((row) => saved(row).project).sort(projectOrder),
   )
 }
 
