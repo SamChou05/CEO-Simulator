@@ -37,7 +37,7 @@ export type Command =
   | { type: 'move'; tab: string; pane: string }
   | { type: 'resize'; split: string; ratio: number }
   | { type: 'maximize'; pane: string }
-  | { type: 'rename'; tab: string; title: string }
+  | { type: 'rename'; tab: string; title: string; expectedTitle?: string }
 
 export type Message = { role: 'user' | 'assistant'; text: string }
 export type Content = { tab: string; revision: number; text: string; url: string; messages: Message[] }

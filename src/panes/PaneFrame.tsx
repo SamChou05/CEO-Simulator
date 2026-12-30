@@ -22,7 +22,14 @@ import {
   Workflow,
   X,
 } from 'lucide-react'
-import { panes as allPanes, nameProblem, projectNameKey, projectNameLimit, tabTitleLimit } from './layout'
+import {
+  panes as allPanes,
+  nameProblem,
+  projectNameKey,
+  projectNameLimit,
+  tabTitleLimit,
+  visibleTab,
+} from './layout'
 import type { Command, Kind, Layout, Node, Pane, Project, Split, Tab } from './model'
 import './frame.css'
 
@@ -36,7 +43,7 @@ type Props = {
   spaceMenu?: ReactNode
   utilities?: ReactNode
 }
-type NameRequest = { type: 'project' } | { type: 'rename'; tab: Tab }
+type NameRequest = { type: 'project' } | { type: 'rename'; tab: Tab; project: string }
 type PaneAction = { label: string; run: () => void }
 const tabKinds = [
   ['chat', 'Chat', MessageSquare],
@@ -60,20 +67,34 @@ function tabIcon(kind: Kind) {
 function NameDialog({
   request,
   layout,
+  project,
   close,
   dispatch,
 }: {
   request: NameRequest
   layout: Layout
+  project: Project
   close: () => void
   dispatch: Props['dispatch']
 }) {
   const [name, setName] = useState(request.type === 'rename' ? request.tab.title : '')
   const [attempted, setAttempted] = useState(false)
+  const [submitted, setSubmitted] = useState<string>()
   const description = useId()
   const value = name.trim()
   const limit = request.type === 'rename' ? tabTitleLimit : projectNameLimit
   const problem = attempted || value.length > limit ? nameProblem(layout, request.type, value) : ''
+  const current =
+    request.type === 'rename' && project.id === request.project
+      ? visibleTab(project, request.tab.id)
+      : undefined
+  const hidden = request.type === 'rename' && !current
+  const changed = request.type === 'rename' && current && current.title !== request.tab.title
+  const conflict = hidden
+    ? 'This tab is no longer visible. Show it in the other window to retry, or copy your name before closing.'
+    : changed
+      ? `This tab is now named “${current.title}”. Choose Replace name to use your entry instead.`
+      : ''
   const box = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const title = request.type === 'rename' ? 'Rename tab' : 'New project'
@@ -83,6 +104,26 @@ function NameDialog({
     input.current?.select()
     return () => dialog.close()
   }, [])
+  // Dispatch queues the write. Keep the entry through a rejected or stale save.
+  useLayoutEffect(() => {
+    if (submitted && current?.title === submitted) close()
+  }, [submitted, current, close])
+
+  function submit(replace: boolean) {
+    if (nameProblem(layout, request.type, value) || hidden || (changed && !replace)) {
+      setAttempted(true)
+      input.current?.focus()
+      return
+    }
+    if (request.type === 'project') {
+      dispatch({ type: 'project', name: value })
+      return close()
+    }
+    if (!current || value === current.title) return close()
+    setSubmitted(value)
+    dispatch({ type: 'rename', tab: current.id, title: value, expectedTitle: current.title })
+  }
+
   return (
     <dialog
       ref={box}
@@ -97,18 +138,7 @@ function NameDialog({
         noValidate
         onSubmit={(event) => {
           event.preventDefault()
-          if (nameProblem(layout, request.type, value)) {
-            setAttempted(true)
-            input.current?.focus()
-            return
-          }
-          if (request.type === 'rename' && value === request.tab.title) return close()
-          dispatch(
-            request.type === 'rename'
-              ? { type: 'rename', tab: request.tab.id, title: value }
-              : { type: 'project', name: value },
-          )
-          close()
+          submit(false)
         }}
       >
         <h2>{title}</h2>
@@ -117,20 +147,35 @@ function NameDialog({
           <input
             ref={input}
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setSubmitted(undefined)
+              setName(event.target.value)
+            }}
             required
             aria-invalid={!!problem}
             aria-describedby={description}
           />
         </label>
-        <p id={description} role={problem ? 'alert' : undefined}>
-          {problem || `Up to ${limit} characters.`}
+        <p
+          id={description}
+          role={problem || conflict ? 'alert' : undefined}
+          style={{ overflowWrap: 'anywhere' }}
+        >
+          {problem || conflict || `Up to ${limit} characters.`}
         </p>
         <div className="pane-name-actions">
           <button type="button" className="btn" onClick={close}>
             Cancel
           </button>
-          <button className="btn primary">{request.type === 'rename' ? 'Rename' : 'Create project'}</button>
+          {changed ? (
+            <button key={current.title} type="button" className="btn primary" onClick={() => submit(true)}>
+              Replace name
+            </button>
+          ) : (
+            <button className="btn primary" disabled={hidden}>
+              {request.type === 'rename' ? 'Rename' : 'Create project'}
+            </button>
+          )}
         </div>
       </form>
     </dialog>
@@ -800,7 +845,7 @@ export default function PaneFrame({
           dispatch={dispatch}
           render={render}
           popout={popout}
-          rename={(tab) => setNaming({ type: 'rename', tab })}
+          rename={(tab) => setNaming({ type: 'rename', tab, project: project.id })}
         />
       </div>
       {layout.projects.flatMap((owner) =>
@@ -824,7 +869,13 @@ export default function PaneFrame({
         ),
       )}
       {naming && (
-        <NameDialog request={naming} layout={layout} dispatch={dispatch} close={() => setNaming(undefined)} />
+        <NameDialog
+          request={naming}
+          layout={layout}
+          project={project}
+          dispatch={dispatch}
+          close={() => setNaming(undefined)}
+        />
       )}
     </div>
   )

@@ -207,6 +207,60 @@ test('named pane layouts on this device in offline Chromium', async (t) => {
   )
 
   await t.test(
+    'keeps a pending rename across a competing layout restore until the newer title is reviewed',
+    async (t) => {
+      const launch = await harness(t, await browser.newContext({ offline: true }))
+      const left = await launch()
+      await open(left)
+      await save(left, 'Calls')
+      await click(left, 'Close layouts')
+      await left.evaluate(() => change({ type: 'add', pane: layout.projects[0].focus, kind: 'document' }))
+      const id = (await state(left)).projects[0].root.active
+      await open(left)
+      await save(left, 'Review')
+      await click(left, 'Close layouts')
+      const right = await launch()
+      await click(left, 'Tab actions')
+      await click(left, 'Rename tab')
+      const field = left.getByRole('textbox', { name: 'Tab name' })
+      await field.fill('Tuesday copy')
+      await click(right, 'Tab actions')
+      await click(right, 'Rename tab')
+      await right.getByRole('textbox', { name: 'Tab name' }).fill('Approved Wednesday')
+      await click(right, 'Rename')
+      await right.getByRole('tab', { name: 'Approved Wednesday' }).waitFor()
+      await open(right)
+      await restore(right, 'Calls')
+      // Refresh the same mounted frame as the shell does on a broadcast.
+      await left.evaluate(() => window.mount('today'))
+      await left
+        .getByRole('alert')
+        .filter({ hasText: /no longer visible/ })
+        .waitFor()
+      await field.press('Enter')
+      assert.equal(await field.inputValue(), 'Tuesday copy')
+      assert.ok(await button(left, 'Rename').isDisabled())
+      assert.deepEqual((await state(left)).projects[0].parked, [
+        { id, kind: 'document', title: 'Approved Wednesday' },
+      ])
+      await open(right)
+      await restore(right, 'Review')
+      await left.evaluate(() => window.mount('today'))
+      await button(left, 'Replace name').waitFor()
+      assert.match(await left.getByRole('alert').innerText(), /Approved Wednesday/)
+      await field.press('Enter')
+      assert.equal(await field.inputValue(), 'Tuesday copy')
+      assert.deepEqual(await state(left), await state(right))
+      await button(left, 'Replace name').press('Enter')
+      await field.waitFor({ state: 'detached' })
+      await right.evaluate(() => window.mount('today'))
+      const current = (await state(right)).projects[0].root
+      assert.equal(current.active, id)
+      assert.equal(current.tabs.find((tab) => tab.id === id).title, 'Tuesday copy')
+    },
+  )
+
+  await t.test(
     'handles failed writes, stale windows, duplicate names and concurrent capacity without overwrites',
     async (t) => {
       const launch = await harness(t, await browser.newContext({ offline: true }))

@@ -46,6 +46,10 @@ async function bundle() {
         }
         window.dispatch = command => {
           window.paneCommands.push(command)
+          if (window.beforeRename && command.type === 'rename') {
+            layout = applyCommand(layout, window.beforeRename)
+            delete window.beforeRename
+          }
           layout = applyCommand(layout, command)
           draw()
         }
@@ -227,6 +231,56 @@ test('pane frame controls work with the layout reducer in offline Chromium', asy
     await box.waitFor({ state: 'detached' })
     assert.equal(await create.evaluate((node) => document.activeElement === node), true)
     assert.equal((await commands(page)).filter((c) => c.type === 'project').length, 1)
+  })
+
+  await t.test('rechecks title and visibility when a queued rename runs', async (t) => {
+    const page = await fixture(t, browser, assets)
+    await click(page, 'Split right')
+    const [first, second] = (await active(page)).panes
+    const id = second.active
+    await click(pane(page, 2), 'Tab actions')
+    await click(page, 'Rename tab')
+    const field = page.getByRole('textbox', { name: 'Tab name' })
+    await field.fill('My pending name')
+    const interleave = (action) =>
+      page.evaluate((action) => {
+        window.beforeRename = action
+      }, action)
+    const original = (await active(page)).id
+    await interleave({ type: 'project', name: 'Other project' })
+    await field.press('Enter')
+    await page.getByRole('alert').waitFor()
+    assert.equal((await active(page)).panes[0].tabs[0].title, 'Chat')
+    assert.equal(await field.inputValue(), 'My pending name')
+    await page.evaluate((project) => window.dispatch({ type: 'switch', project }), original)
+    await page.getByRole('alert').waitFor({ state: 'detached' })
+    await interleave({ type: 'maximize', pane: first.id })
+    await field.press('Enter')
+    await page
+      .getByRole('alert')
+      .filter({ hasText: /no longer visible/ })
+      .waitFor()
+    assert.equal((await active(page)).panes[1].tabs[0].title, 'Chat')
+    assert.equal(await field.inputValue(), 'My pending name')
+    await page.evaluate((tab) => window.dispatch({ type: 'activate', tab }), id)
+    await page.getByRole('alert').waitFor({ state: 'detached' })
+    await interleave({ type: 'rename', tab: id, title: 'Latest name' })
+    await button(page, 'Rename').press('Enter')
+    await button(page, 'Replace name').waitFor()
+    await page.keyboard.press('Enter')
+    assert.equal((await active(page)).panes[1].tabs[0].title, 'Latest name')
+    assert.equal(await field.inputValue(), 'My pending name')
+    await interleave({ type: 'close', tab: id })
+    await button(page, 'Replace name').press('Enter')
+    await page
+      .getByRole('alert')
+      .filter({ hasText: /no longer visible/ })
+      .waitFor()
+    assert.equal((await active(page)).parked[0].title, 'Latest name')
+    assert.equal(await field.inputValue(), 'My pending name')
+    await field.press('Escape')
+    await click(page, 'Restore Latest name')
+    await tab(page, 'Latest name').waitFor()
   })
 
   await t.test('distinguishes older projects with matching names without touching either chat', async (t) => {

@@ -247,6 +247,12 @@ export function panes(node: Node): Pane[] {
   return result
 }
 
+export function visibleTab(project: Project, tab: string) {
+  return panes(project.root)
+    .find((pane) => pane.active === tab && (!project.maximized || project.maximized === pane.id))
+    ?.tabs.find((item) => item.id === tab)
+}
+
 const commandKeys = {
   project: ['name'],
   switch: ['project'],
@@ -268,7 +274,8 @@ function validCommand(value: unknown): value is Command {
   const type = property(value, 'type')?.value
   if (typeof type !== 'string' || !Object.hasOwn(commandKeys, type)) return false
   const keys = commandKeys[type as keyof typeof commandKeys]
-  if (!shape(value, ['type', ...keys], type === 'add' ? ['title'] : [])) return false
+  const optional = type === 'add' ? ['title'] : type === 'rename' ? ['expectedTitle'] : []
+  if (!shape(value, ['type', ...keys], optional)) return false
   switch (type) {
     case 'project':
       return label(value.name, projectNameLimit)
@@ -294,7 +301,11 @@ function validCommand(value: unknown): value is Command {
     case 'resize':
       return id(value.split) && typeof value.ratio === 'number' && Number.isFinite(value.ratio)
     case 'rename':
-      return id(value.tab) && label(value.title, tabTitleLimit)
+      return (
+        id(value.tab) &&
+        label(value.title, tabTitleLimit) &&
+        (value.expectedTitle === undefined || label(value.expectedTitle, tabTitleLimit))
+      )
     default:
       return false
   }
@@ -419,20 +430,15 @@ function projectCommand(project: Project, command: Command): Project {
     }
     case 'rename': {
       const title = command.title.trim()
-      if (origin && tab && tab.title !== title) {
-        const root = replacePane(project.root, origin.id, (pane) => ({
-          ...pane,
-          tabs: pane.tabs.map((value) => (value.id === tab.id ? { ...value, title } : value)),
-        }))!
-        return { ...project, root }
-      }
-      const parked = project.parked.find(({ id }) => id === command.tab)
-      return parked && parked.title !== title
-        ? {
-            ...project,
-            parked: project.parked.map((value) => (value.id === parked.id ? { ...value, title } : value)),
-          }
-        : project
+      if (!origin || !tab || tab.title === title) return project
+      // A queued dialog submission may run after another window changed the layout.
+      if (command.expectedTitle !== undefined && visibleTab(project, tab.id)?.title !== command.expectedTitle)
+        return project
+      const root = replacePane(project.root, origin.id, (pane) => ({
+        ...pane,
+        tabs: pane.tabs.map((value) => (value.id === tab.id ? { ...value, title } : value)),
+      }))!
+      return { ...project, root }
     }
     default:
       return project
