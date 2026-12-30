@@ -320,6 +320,33 @@ function readTargets(
   }
 }
 
+// Read the layout and just the requested active sources in one snapshot.
+// A moved or parked tab must never cause a read in another project.
+export async function loadReviewSources(
+  space: string,
+  ids: string[],
+): Promise<{ layout: Layout; rows: Record<string, Content> }> {
+  if (!validSpace(space) || !list(ids, tabLimit) || !ids.every(id)) throw staleLayout()
+  const requested = new Set(ids)
+  return transact([layouts, contents], 'readonly', (tx, watch, finish) => {
+    watch(tx.objectStore(layouts).get(space), (raw) => {
+      const layout = readLayout(raw, space)
+      if (!layout) throw staleLayout()
+      const project = layout.projects.find((p) => p.id === layout.current)!
+      const active = new Map<string, Kind>()
+      for (const pane of panes(project.root)) {
+        if (project.maximized && pane.id !== project.maximized) continue
+        const tab = pane.tabs.find((tab) => tab.id === pane.active)
+        if (tab && requested.has(tab.id) && (tab.kind === 'document' || tab.kind === 'chat'))
+          active.set(tab.id, tab.kind)
+      }
+      readTargets(tx.objectStore(contents), watch, space, active, new Set(active.keys()), (values) =>
+        finish({ layout, rows: Object.fromEntries(values) }),
+      )
+    })
+  })
+}
+
 export async function applyReview(
   base: Layout,
   commands: Command[],

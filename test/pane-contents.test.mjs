@@ -131,6 +131,25 @@ test('content saves compare revisions across windows and stay separate from the 
   assert.deepEqual(await call(second, 'loadLayout', space), base)
 })
 
+test('review reads only selected visible sources in the same snapshot as their layout', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const other = await open(context)
+  const layout = await start(page, 'document', 'chat')
+  const doc = byKind(layout, 'document')
+  const chat = byKind(layout, 'chat')
+  const first = await call(page, 'saveContent', space, content(doc, { text: 'Private outline' }))
+  await call(page, 'saveContent', space, content(chat, { text: 'Unsent note' }))
+  const inspect = (...ids) => call(other, 'loadReviewSources', space, ids)
+  assert.deepEqual(await inspect(doc.id), { layout, rows: {} })
+  const activated = await saveCommand(page, layout, { type: 'activate', tab: doc.id })
+  assert.deepEqual(await inspect(chat.id, doc.id), { layout: activated, rows: { [doc.id]: first } })
+  const separate = await saveCommand(page, activated, { type: 'project', name: 'Separate client' })
+  assert.deepEqual(await inspect(chat.id, doc.id), { layout: separate, rows: {} })
+  await reject(other, 'loadReviewSources', space, ['bad id'])
+})
+
 test('reviews require exact source revisions and before text, including for an unsaved document', async (t) => {
   const context = await browserContext(t)
   if (!context) return

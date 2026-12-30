@@ -21,7 +21,11 @@ type Props = {
   suspended?: boolean
   projectChanged?: boolean
   returnToProject: () => void
-  beforeSend?: (tabs: string[]) => Promise<void>
+  checkSources: (
+    tabs: string[],
+    matches: (project: Project, rows: Record<string, Content>) => boolean,
+    signal: AbortSignal,
+  ) => Promise<boolean>
   approve: (commands: Command[], edits: Edit[]) => Promise<void>
 }
 
@@ -43,7 +47,7 @@ type Proposal = {
   edits: Edit[]
   commands: Command[]
 }
-type Request = { scope: Scope; maximized?: string; proposal?: Proposal }
+type Request = { scope: Scope; maximized?: string; proposal?: Proposal; outdated?: boolean }
 
 const label = (s: Source) =>
   'Pane ' + s.position + ' · ' + (s.title || (s.kind ? s.kind[0].toUpperCase() + s.kind.slice(1) : 'Empty'))
@@ -108,7 +112,7 @@ function visibleSources(project: Project, contents: Record<string, Content>) {
 
 // A new saved version must be selected again, including when a layout-only
 // target becomes readable while the dialog is open.
-const sourceKey = (s: Source) => (s.tab ?? s.pane) + ':' + (s.revision ?? 'layout')
+const sourceKey = (s: Source) => JSON.stringify([s.pane, s.position, s.tab, s.revision, s.title])
 
 function selectedScope(visible: Scope, checked: Set<string>, layoutOnly: boolean): Scope {
   const selected = visible.panes.filter((s) => checked.has(sourceKey(s)))
@@ -273,7 +277,7 @@ function Review({
   suspended,
   projectChanged,
   returnToProject,
-  beforeSend,
+  checkSources,
 }: Props) {
   const account = useDesignAccount(space, accounts)
   const box = useRef<HTMLDialogElement>(null)
@@ -294,10 +298,12 @@ function Review({
   const proposal = request?.proposal
   const stale =
     request &&
-    (projectChanged ||
+    (request.outdated ||
+      projectChanged ||
       request.maximized !== project.maximized ||
       (!!contents && JSON.stringify(request.scope) !== JSON.stringify(scope)))
-  const locked = applying || !contents || stale
+  const [checking, setChecking] = useState(false)
+  const locked = checking || applying || !contents || stale
   const asking = !!request && !proposal
   const problem =
     account.problem ||
@@ -317,7 +323,7 @@ function Review({
   const lostSource = !!contents && scope.panes.length !== selected.size
   // Undo can invalidate a paused proposal without ever showing the dialog's
   // close control. Keep the request recoverable, with no approval attached.
-  const interrupted = !!(suspended && proposal && stale)
+  const interrupted = !!(proposal && stale && !applying)
   const reselect = projectChanged || lostSource || interrupted
   const saveRequest = useEffectEvent(() => write(prompt))
   useLayoutEffect(() => {
@@ -357,11 +363,52 @@ function Review({
       remind(true)
     }
     if (proposal) write(prompt)
+    setChecking(false)
     job.current?.abort()
     job.current = null
     setRequest(undefined)
     accept(new Set())
     fail('')
+  }
+
+  // Focus events and broadcasts may arrive late. Compare the original
+  // preview with a fresh read, without invalidating edits in excluded panes.
+  async function current(snapshot: Request, signal: AbortSignal) {
+    const targets = new Set(snapshot.scope.panes.map((s) => s.pane))
+    const ids = snapshot.scope.panes.flatMap((s) =>
+      !layoutOnly && s.tab && (s.kind === 'document' || s.kind === 'chat') ? [s.tab] : [],
+    )
+    return checkSources(
+      ids,
+      (active, rows) => {
+        if (active.id !== project.id || active.maximized !== snapshot.maximized) return false
+        const latest = visibleSources(active, rows)
+        const keys = new Set(latest.panes.filter((s) => targets.has(s.pane)).map(sourceKey))
+        return JSON.stringify(selectedScope(latest, keys, layoutOnly)) === JSON.stringify(snapshot.scope)
+      },
+      signal,
+    )
+  }
+
+  async function openSource(tab: string, quote: string) {
+    if (!request || locked || job.current || committing.current) return
+    const controller = new AbortController()
+    job.current = controller
+    setChecking(true)
+    fail('')
+    try {
+      const valid = await current(request, controller.signal)
+      if (controller.signal.aborted) return
+      if (valid) reveal(tab, quote)
+      else setRequest({ ...request, outdated: true })
+    } catch {
+      if (!controller.signal.aborted) fail('Could not check the saved panes. Try opening the source again.')
+    } finally {
+      if (job.current === controller) {
+        job.current = null
+        setChecking(false)
+      }
+    }
   }
 
   async function ask() {
@@ -372,7 +419,12 @@ function Review({
     setRequest(snapshot)
     fail('')
     try {
-      if (beforeSend) await beforeSend(scope.panes.flatMap((s) => (s.tab && s.revision ? [s.tab] : [])))
+      if (!(await current(snapshot, controller.signal))) {
+        if (controller.signal.aborted) return
+        select(new Set())
+        remind(true)
+        throw Error('A pane changed. Check the current sources and try again.')
+      }
       if (controller.signal.aborted) return
       const { result } = await deskRequest(
         '/pane-assist',
@@ -385,8 +437,10 @@ function Review({
       )
       if (controller.signal.aborted) return
       if (!verify(result, snapshot)) throw Error('The proposal did not match the selected panes. Ask again.')
-      sent()
-      setRequest({ ...snapshot, proposal: result })
+      const valid = await current(snapshot, controller.signal)
+      if (controller.signal.aborted) return
+      if (valid) sent()
+      setRequest({ ...snapshot, proposal: result, outdated: !valid })
     } catch (cause) {
       if (!controller.signal.aborted) {
         setRequest(undefined)
@@ -618,7 +672,12 @@ function Review({
               {!!proposal.citations.length && (
                 <section aria-label="Citations" className="pr-citations">
                   {proposal.citations.map(({ tab, quote }, i) => (
-                    <button key={i} type="button" disabled={locked} onClick={() => reveal(tab, quote)}>
+                    <button
+                      key={i}
+                      type="button"
+                      disabled={locked}
+                      onClick={() => void openSource(tab, quote)}
+                    >
                       {sourceName(tab)} <ArrowUpRight size={13} />
                       <q>{quote}</q>
                     </button>

@@ -285,6 +285,7 @@ test('offline Chromium previews exact scoped data and applies only checked edits
       window.applied = []
       window.renderReview = (project, contents) => root.render(<PaneReview
         space="today" accounts={accounts} project={project} contents={contents} close={() => root.render(null)}
+        checkSources={async (_, matches) => matches(project, contents)}
         reveal={tab => window.revealed = tab}
         approve={async (...args) => {
           if (window.fail) throw Error('Conflict in another window.')

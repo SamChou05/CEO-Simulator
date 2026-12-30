@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import test from 'node:test'
+import { chromium } from 'playwright'
+import { button, poll } from './helpers/loopback-host.mjs'
+import { relayServer } from './helpers/relay-server.mjs'
+
+const question = '  Review the launch.\nCheck the selected date.  '
+const original = 'The launch is on Friday.'
+const revised = 'The launch moved to Monday.'
+const pane = (page, n) => page.getByRole('region', { name: 'Pane ' + n, exact: true })
+const doc = (page, n) => pane(page, n).getByLabel('Document text', { exact: true })
+const review = (page) => page.getByRole('dialog', { name: 'Ask across panes' })
+const saved = (page) => page.locator('.pane-saving').waitFor({ state: 'hidden' })
+
+// Drop only the writer's pane notifications. Both windows still use the real
+// shared database. Avoid bringToFront, which triggers a separate focus refresh.
+async function missNotifications(other) {
+  await other.evaluate(() => {
+    const post = BroadcastChannel.prototype.postMessage
+    BroadcastChannel.prototype.postMessage = function (value) {
+      if (!this.name.startsWith('relay:pane-')) return post.call(this, value)
+    }
+  })
+}
+
+async function fixture(t, { hold = false } = {}) {
+  const relay = relayServer('pane-scope', { built: true })
+  const gate = Promise.withResolvers()
+  const requests = []
+  let context
+  t.after(async () => {
+    gate.resolve()
+    await relay.cleanup(context)
+  })
+  const url = await relay.start()
+  async function launch() {
+    context = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
+      viewport: { width: 1280, height: 800 },
+    })
+    context.setDefaultTimeout(6000)
+    await context.route('**/*', async (route) => {
+      const request = route.request()
+      if (!request.url().startsWith(url + '/')) return route.abort()
+      if (request.url() !== url + '/api/desks/pane-assist') return route.continue()
+      const body = request.postDataJSON()
+      requests.push(body)
+      const { tab, revision, text } = body.panes[0]
+      if (hold) await gate.promise
+      await route.fulfill({
+        json: {
+          result: {
+            answer: 'The launch is on Friday.',
+            citations: [{ tab, revision, quote: text }],
+            edits: [{ tab, revision, before: text, after: 'Friday launch confirmed.' }],
+            commands: [],
+          },
+        },
+      })
+    })
+    const page = context.pages()[0]
+    await page.goto(url + '/#personal')
+    return page
+  }
+  const page = await launch()
+  await button(page, 'Open panes').click()
+  await button(pane(page, 1), 'Split right').click()
+  await pane(page, 2).getByLabel('Message', { exact: true }).fill('HIDDEN unsent chat draft')
+  await saved(page)
+  for (const n of [1, 2]) {
+    await button(pane(page, n), 'Open tab').click()
+    await button(pane(page, n), 'Document').click()
+    await doc(page, n).fill(n === 1 ? 'EXCLUDED other client' : original)
+    await saved(page)
+  }
+  const other = await context.newPage()
+  await other.goto(url + '/#personal')
+  assert.equal(await doc(other, 2).inputValue(), original)
+  const dialog = review(page)
+  const source = dialog.getByRole('checkbox', { name: /Include Pane 2/ })
+  const ask = button(dialog, 'Ask Relay')
+  const cite = dialog.locator('.pr-citations button')
+  const apply = button(dialog, 'Apply selected')
+  await button(page, 'Ask across panes').click()
+  await dialog.getByRole('textbox').fill(question)
+  await source.check()
+  await dialog.getByText('Preview data for Codex').click()
+  const preview = async () => JSON.parse(await dialog.locator('details pre').textContent())
+  const selected = await preview()
+  assert.deepEqual(
+    selected.panes.map((s) => s.text),
+    [original],
+  )
+  assert.doesNotMatch(JSON.stringify(selected), /EXCLUDED|HIDDEN/)
+
+  async function missedEdit(n) {
+    await missNotifications(other)
+    await doc(other, n).fill(n === 2 ? revised : 'EXCLUDED revised private note')
+    await saved(other)
+  }
+  async function expectStale() {
+    await dialog
+      .getByRole('alert')
+      .filter({ hasText: /selected panes changed|pane changed/i })
+      .waitFor()
+    assert.equal(await dialog.locator('.pr-citations button:enabled').count(), 0)
+    assert.ok(!(await apply.count()) || (await apply.isDisabled()))
+    assert.equal(await button(page, 'Resume review').count(), 0)
+    assert.deepEqual(requests, [selected])
+    assert.equal(await doc(other, 2).inputValue(), revised)
+  }
+  async function restart() {
+    await context.close()
+    await relay.stop()
+    await relay.start()
+    const next = await launch()
+    assert.equal(await doc(next, 2).inputValue(), revised)
+    await button(next, 'Ask across panes').click()
+    const reopened = review(next)
+    await reopened.getByText('Unfinished requests (1)').click()
+    await button(reopened, 'Resume request').click()
+    assert.equal(await reopened.getByRole('textbox').inputValue(), question)
+    assert.equal(await reopened.locator('input:checked').count(), 0)
+    assert.ok(await button(reopened, 'Ask Relay').isDisabled())
+    assert.deepEqual(requests, [selected])
+  }
+  return {
+    page,
+    other,
+    dialog,
+    source,
+    ask,
+    cite,
+    apply,
+    preview,
+    selected,
+    requests,
+    release: gate.resolve,
+    missedEdit,
+    expectStale,
+    restart,
+  }
+}
+
+test('renaming a selected document in another window requires approval of its new title', async (t) => {
+  const { other, dialog, source, ask, cite, preview, selected, requests } = await fixture(t)
+  const title = 'Private client Alder merger'
+  await button(pane(other, 2), 'Tab actions').click()
+  await button(pane(other, 2), 'Rename tab').click()
+  const rename = other.getByRole('dialog', { name: 'Rename tab' })
+  await rename.getByRole('textbox', { name: 'Tab name' }).fill(title)
+  await button(rename, 'Rename').click()
+  await dialog.getByRole('checkbox', { name: 'Include Pane 2 · ' + title }).waitFor()
+  assert.equal(await source.isChecked(), false)
+  assert.deepEqual((await preview()).panes, [])
+  assert.ok(await ask.isDisabled())
+  await dialog.getByRole('textbox').press('Control+Enter')
+  assert.deepEqual(requests, [])
+  await source.check()
+  const updated = await preview()
+  assert.deepEqual(updated.panes, [{ ...selected.panes[0], title }])
+  await ask.click()
+  await cite.waitFor()
+  assert.deepEqual(requests, [updated])
+})
+
+test('a missed tab switch cannot send the now-hidden document or the newly active chat draft', async (t) => {
+  const { other, dialog, source, ask, preview, selected, requests } = await fixture(t)
+  await missNotifications(other)
+  await pane(other, 2).getByRole('tab', { name: 'Chat', exact: true }).click()
+  assert.equal(
+    await pane(other, 2).getByLabel('Message', { exact: true }).inputValue(),
+    'HIDDEN unsent chat draft',
+  )
+  await saved(other)
+  assert.deepEqual(await preview(), selected)
+  await ask.click()
+  await dialog
+    .getByRole('alert')
+    .filter({ hasText: /pane changed/i })
+    .waitFor()
+  assert.equal(await source.isChecked(), false)
+  assert.deepEqual((await preview()).panes, [])
+  assert.ok(await ask.isDisabled())
+  assert.deepEqual(requests, [])
+})
+
+test('a missed document update during the request preserves the question across a full restart', async (t) => {
+  const { page, ask, missedEdit, release, expectStale, restart } = await fixture(t, { hold: true })
+  const sent = page.waitForRequest('**/api/desks/pane-assist')
+  await ask.click()
+  await sent
+  await missedEdit(2)
+  release()
+  await expectStale()
+  await restart()
+})
+
+test('opening a citation rechecks its saved version even after missing the notification', async (t) => {
+  const { dialog, ask, cite, apply, missedEdit, expectStale } = await fixture(t)
+  await ask.click()
+  await dialog.getByRole('checkbox', { name: /Update Pane 2/ }).check()
+  assert.ok(await apply.isEnabled())
+  await missedEdit(2)
+  assert.ok(await cite.isEnabled())
+  await cite.click()
+  await expectStale()
+})
+
+test('an excluded document edit leaves the selected citation usable and the hidden chat private', async (t) => {
+  const { page, ask, cite, selected, requests, missedEdit, release } = await fixture(t, { hold: true })
+  const sent = page.waitForRequest('**/api/desks/pane-assist')
+  await ask.click()
+  await sent
+  await missedEdit(1)
+  release()
+  await cite.click()
+  await button(page, 'Resume review').waitFor()
+  const editor = doc(page, 2)
+  await poll(
+    async () =>
+      (await editor.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd))) === original,
+    'citation highlighted in the selected document',
+  )
+  assert.deepEqual(requests, [selected])
+})

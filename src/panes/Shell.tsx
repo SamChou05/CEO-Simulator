@@ -3,9 +3,9 @@ import { RotateCcw } from 'lucide-react'
 import SpaceMenu from './SpaceMenu'
 import type { CustomSpace, Destination } from '../desks/types'
 import type { Account, Snapshot } from '../types'
-import { applyReview, loadContents, undoDetails, undoReview } from './contents'
+import { applyReview, loadReviewSources, undoDetails, undoReview } from './contents'
 import { applyCommand, loadLayout, panes, saveLayout } from './layout'
-import type { Command, Content, Edit, Layout, Tab } from './model'
+import type { Command, Content, Edit, Layout, Project, Tab } from './model'
 import PaneFrame from './PaneFrame'
 import Arrangements from './Arrangements'
 import { protectWork } from '../protectWork'
@@ -243,21 +243,23 @@ export default function Shell({
     }
   }, [dispatch, detached])
 
-  async function beforeSend(ids: string[]) {
+  async function checkSources(
+    ids: string[],
+    matches: (project: Project, rows: Record<string, Content>) => boolean,
+    signal: AbortSignal,
+  ) {
     await chain.current
-    const [fresh, rows] = await Promise.all([loadLayout(space), loadContents(space)])
-    const selected = ids.map((id) => session.contents[id])
-    if (
-      !session.settled() ||
-      !layout ||
-      layout.revision !== fresh.revision ||
-      selected.some((c) => !c || c.revision !== rows[c.tab]?.revision)
-    ) {
-      accept(fresh)
+    if (signal.aborted) return false
+    const { layout: fresh, rows } = await loadReviewSources(space, ids)
+    if (signal.aborted) return false
+    const active = fresh.projects.find((p) => p.id === fresh.current)!
+    accept(fresh)
+    if (!session.settled() || !matches(active, rows)) {
       await session.refresh()
-      throw Error('A pane changed. Check the current sources and try again.')
+      return false
     }
-    expected.current = selected
+    expected.current = Object.values(rows).filter((row) => row.revision > 0)
+    return true
   }
   // PaneReview closes its own successful approval. Undo and layout restore
   // can run while a different review is paused on a citation.
@@ -431,7 +433,7 @@ export default function Shell({
               contents={settled ? session.contents : undefined}
               suspended={review.suspended}
               close={() => setReview(undefined)}
-              beforeSend={beforeSend}
+              checkSources={checkSources}
               reveal={(tab, quote) => {
                 setReview({ ...review, suspended: true })
                 requestAnimationFrame(() => showQuote(tab, quote))
