@@ -248,6 +248,30 @@ If an automatic update is still waiting for an assignment, open its receipt. **D
 
 ### Reuse a role or team
 
+In **Add agent**, choose **Code review**, **Implement** or **Write tests** for an editable starting point. These shortcuts change the role and instructions. **Code review** asks the agent to leave files unchanged. To enforce this for Codex commands, open **Skills & tools** and choose **Read-only**.
+
+- Select **Security**, **Performance** or **Accessibility**, or use **New skill** to write your own reusable instructions. Expand a skill to inspect it or save a **New version**. Choose a version beside the skill, then **Apply modules**. The selected text accompanies each assignment. Switching roles keeps these selections.
+- Choose which optional Relay tools the agent can use for searching project information, publishing findings and checking delivery receipts. These tools are separate from the command sandbox. Messaging, team roles and delegation still follow project rules.
+- **Save as role preset** keeps a draft for reuse. Once created, the thread and its forks keep the chosen skill versions, optional tools and sandbox. To change them, load the role on a new agent. Relay records a fingerprint of the modular definition on each attempt.
+
+Open **YAML** to edit the definition. **Save version** adds a snapshot in this browser, grouped by agent name. Select a saved version, paste YAML or use **Open YAML file**, then **Apply YAML**. Review the instructions, tool list and sandbox before choosing **Create agent**. The account, checkout and team permissions stay with the draft. Download a `.agent.yaml` file in the browser or use copy and paste in the macOS app. Remove private information before sharing.
+
+```yaml
+schema: 1
+harness: codex
+name: Scout
+role: Review API compatibility
+instructions: Report breaking changes with file references.
+sandbox: read-only
+tools: [relay_lookup]
+skills:
+  - name: API contracts
+    version: 1
+    instructions: Compare public signatures with the last release and give a migration example for each change.
+```
+
+Relay accepts older files with just `name` and `role`. Omitted sandbox and tool settings default to workspace write and all three optional Relay tools. Skills travel inside the file. Optional `model` and `effort` strings override inherited preferences, subject to the chosen account and project policy. The sprite keeps its base color. Its right badge indicates a recognized model family and the left gauge shows reasoning effort. Expand **Model & reasoning** to inspect the draft settings.
+
 To reuse one agent, choose **Edit agent → Save as role preset**. Review the current form, including unsaved instructions, before saving the preset. Remove anything private. This leaves the original agent unchanged. **New agent…** opens the role preview with a fresh identity. Check its name, connection and model before creation. Applying a role in **Add agent** keeps the current checkout unless you opt into the preset’s checkout setting. **Undo role** reverses the last application and keeps fields you edited afterward. Press **Cmd/Ctrl+K** and type a saved team or role name to open its preview for the current project. Check the roles and connections before creating anything.
 
 **Team templates → Capture team** saves the active roles and their unpaused connections. Use **Choose agents** to filter the roster and keep only selected agents and connections between them. Choose **Connect agents** in the template editor to pick a sender and recipient in the diagram. Edit recipients and notes under each sender. If a name or purpose needs fixing, the button beside the warning takes you to that field, even on another agent. In Preview, **Proposed connections** shows the routes before anyone is created. When reusing a team, check the new agents, their accounts, delivery timing and any report sharing. Skipping a role skips its connections. Each suggested rule stays off until you review and save it, including rules imported from JSON.

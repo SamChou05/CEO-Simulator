@@ -1,3 +1,4 @@
+import { toolEnabled } from './agent-modules.mjs'
 import { permissionRequest } from './codex-approvals.mjs'
 import { toolResult } from './codex.mjs'
 import { requestContext } from './context-tools.mjs'
@@ -61,6 +62,7 @@ export async function handleCodexRequest(c, { method, id: request, params: q }) 
       return respond(toolResult('Only relay_team is available during planning.', false))
   }
   if (method === 'item/tool/call') {
+    if (!toolEnabled(w, q.tool)) return respond(toolResult('This tool is disabled for this agent.', false))
     if (q.tool === 'relay_send') c.questionTurns.explicitReply(w.run, q.arguments?.replyTo)
     if (q.tool === 'relay_team') return requestContext(c, p, w, q, request)
     if (typeof q.callId !== 'string' || !q.callId.trim())
@@ -92,6 +94,7 @@ export async function handleCodexRequest(c, { method, id: request, params: q }) 
       questions: q.questions,
     })
   }
+  if (w.modules?.sandbox === 'read-only') return reject('This agent has a pinned read-only sandbox.')
   const permission = permissionRequest(c, w, method, q)
   if (!permission) return reject('Request unavailable in Relay')
   const requestActor = { project: p.name, name: w.name, role: w.role ?? '', checkout: checkout(p, w) }

@@ -1,3 +1,4 @@
+import { ModuleSummary } from '../teams/ModuleSummary'
 import { RoleAccountAdvice } from '../teams/RoleAccountAdvice'
 import { useMemo, useState } from 'react'
 import { ArrowLeft, Check, Library } from 'lucide-react'
@@ -8,7 +9,7 @@ import type { Project, Snapshot } from '../types'
 import { usePanel } from './context'
 import './role-picker.css'
 
-export type RoleDraft = Pick<Role, 'name' | 'role' | 'model' | 'effort' | 'instructions'>
+export type RoleDraft = Pick<Role, 'name' | 'role' | 'model' | 'effort' | 'instructions' | 'modules'>
 type RoleSelection = RoleDraft & { isolated: boolean }
 
 const defaultLabel = (accountDefault?: boolean, role?: string) =>
@@ -121,19 +122,22 @@ export function RolePicker({
       ? draft.name
       : resolveNames([{ ...member, name: member.name.replace(/[\r\n]+/g, ' ') }], p.workers)[0].name,
     role: member.role.replace(/[\r\n]+/g, ' '),
+    modules: member.modules,
     instructions: member.instructions.replace(/\r\n?/g, '\n'),
     model,
     effort,
     isolated: differs && useCheckout ? !!member.isolated : draft.isolated,
   }
-  const replacing = (['role', 'instructions', 'model', 'effort'] as const).some(
-    (key) => draft[key] && draft[key] !== values[key],
-  )
+  const replacing =
+    (!!draft.modules && JSON.stringify(draft.modules) !== JSON.stringify(values.modules)) ||
+    (['role', 'instructions', 'model', 'effort'] as const).some(
+      (key) => draft[key] && draft[key] !== values[key],
+    )
   const [confirmed, confirm] = useState('')
   const review = JSON.stringify([selected.id, values, effective, warning, accountDefault])
   const replacement = p.demo
     ? 'Replace my role and instructions.'
-    : 'Replace my role, instructions and model settings.'
+    : 'Replace my role, instructions, modules and model settings.'
   const fallback = chooseModel ? 'Apply without model settings.' : 'Use the defaults shown.'
   const needsConfirmation = replacing || !!warning
   return (
@@ -248,6 +252,7 @@ export function RolePicker({
                   <div className="rd-name">Custom instructions</div>
                   <p className="rd-copy">{values.instructions || 'None'}</p>
                 </div>
+                <ModuleSummary modules={values.modules} />
               </section>
               {differs && (
                 <label className="rd-field">

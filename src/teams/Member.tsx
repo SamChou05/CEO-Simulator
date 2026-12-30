@@ -1,3 +1,4 @@
+import { ModuleSummary } from './ModuleSummary'
 import type { ReactNode } from 'react'
 import { Crown, GitBranch } from 'lucide-react'
 import { Avatar } from '../Avatar'
@@ -71,6 +72,7 @@ export function MemberSummary({
         {(!compact || member.provider === 'claude') && member.instructions && (
           <p className="rd-copy">{member.instructions}</p>
         )}
+        <ModuleSummary modules={member.modules} />
         {member.provider === 'claude' && !p.demo ? (
           <div className="rd-inline rd-muted rd-wrap rt-runtime">
             {account}
@@ -185,6 +187,7 @@ export function MemberFields({
           onChange={(e) => patch({ role: e.target.value })}
         />
       </label>
+      <ModuleSummary modules={member.modules} />
       <label className="rd-field">
         Custom instructions
         <textarea

@@ -1,3 +1,4 @@
+import { agentInstructions, toolEnabled } from './agent-modules.mjs'
 import { handoffDirection } from './providers/claude/handoff.mjs'
 import { answerSources } from './peer-answer-source.mjs'
 import { short } from './question-title.mjs'
@@ -367,7 +368,8 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
   const automaticReports = (t?.parent || reviewing || canDelegate) && !w.run?.delivery && !w.run?.deliveries
   const asker = delivery?.kind === 'question' ? messageAuthor(p, delivery) : undefined
   const shared = 'Shared brief: ' + JSON.stringify(brief(p, required))
-  const instructions = w.instructions && 'Instructions for this worker: ' + w.instructions
+  const prompt = agentInstructions(w)
+  const instructions = prompt && 'Instructions for this worker: ' + prompt
   const identity = [
     planning &&
       'Draft a mission for developer review. This is a read-only planning turn. Do not modify files, act externally, send messages or delegate. The only allowed Relay tool is relay_team. Return only the requested JSON with one to twelve concrete stages, exact active worker IDs, success criteria and acyclic prerequisites. Use codeDeps only for prerequisites requiring committed code. The receiveDelegation setting only limits automatic delegation. You may propose any active worker for developer review. No work starts until the developer approves.',
@@ -383,7 +385,7 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
   const before = [
     handoffDirection(p, w, t),
     workerGoalContext(w),
-    planning
+    planning || w.modules?.sandbox === 'read-only'
       ? 'Inspect only the ' + locationOf(p, w) + '.'
       : 'Edit only the ' +
         locationOf(p, w) +
@@ -427,6 +429,7 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
   ]
   const after = [
     !planning &&
+      toolEnabled(w, 'relay_lookup') &&
       p.notes.length > 0 &&
       (solo
         ? 'Use relay_lookup for missing decisions or findings as needed. '
@@ -443,12 +446,18 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
         : asker?.worker && !delivery.missionQuestion
           ? 'Answer only this question. Omit private details. Relay forwards your final answer directly unless you attempt an explicit reply. After other input, a decision or approval request, reply explicitly via relay_send with replyTo instead. No automatic thanks or echoes. Check ownership via relay_team before editing.'
           : automaticReports
-            ? 'Check relay_team if ownership is unclear. Reserve relay_send for a necessary question, explicit reply (replyTo) or separate peer request. End your turn after asking. Use relay_ack only for actual messages after acting or to answer user questions. Never defer questions or replies. For uncertain delivery use relay_receipt once. Never poll or resend.'
+            ? 'Check relay_team if ownership is unclear. Reserve relay_send for a necessary question, explicit reply (replyTo) or separate peer request. End your turn after asking. Use relay_ack only for actual messages after acting or to answer user questions. Never defer questions or replies. ' +
+              (toolEnabled(w, 'relay_receipt') ? 'For uncertain delivery use relay_receipt once. ' : '') +
+              'Never poll or resend.'
             : 'Avoid edit conflicts. relay_team shows current ownership. Use relay_send for findings, questions and peer replies (replyTo). After sending a question, end your turn and await the reply. Use relay_ack after acting on messages or to answer user questions. No automatic thanks or echoes.'),
     !planning &&
       !solo &&
       !automaticReports &&
-      'Routine findings and handoffs can use defer: true for the recipient’s next assignment without starting a turn. Never defer questions or replies. For uncertain delivery, use relay_receipt (if available) with the relay_send message ID. Never poll or resend.',
+      'Routine findings and handoffs can use defer: true for the recipient’s next assignment without starting a turn. Never defer questions or replies. ' +
+        (toolEnabled(w, 'relay_receipt')
+          ? 'For uncertain delivery, use relay_receipt (if available) with the relay_send message ID. '
+          : '') +
+        'Never poll or resend.',
     !planning && 'Use relay_decide for blockers and consequential choices. Report results and verification.',
     w.imported && !planning
       ? 'If Relay tools are unavailable, invoke one operation by ending your answer with a final line starting with "RELAY_' +
@@ -461,6 +470,7 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
           : '') +
         ').'
       : '',
+    !planning && w.modules && 'Optional Relay tools enabled: ' + (w.modules.tools.join(', ') || 'none') + '.',
     required.length > 0 && 'Required project decisions for this assignment: ' + JSON.stringify(required),
   ]
   const warning =

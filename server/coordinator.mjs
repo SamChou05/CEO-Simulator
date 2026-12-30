@@ -1,3 +1,4 @@
+import { toolEnabled } from './agent-modules.mjs'
 import { handoffDirection, handoffText, handoffTitle } from './providers/claude/handoff.mjs'
 import { LoginReviews } from './accounts/login-review.mjs'
 import {
@@ -921,6 +922,10 @@ export class Coordinator {
       cwd: checkout(p, w),
       ...settings,
       ...policy,
+      ...(w.modules?.sandbox === 'read-only' && {
+        sandboxPolicy: { type: 'readOnly', networkAccess: false },
+        approvalPolicy: 'never',
+      }),
       additionalContext,
     }
     return {
@@ -1052,6 +1057,10 @@ export class Coordinator {
       if (r.deliveries) attempt.deliveries = r.deliveries
       if (t?.decisionRefs?.length) attempt.decisionRefs = t.decisionRefs.map((ref) => ({ ...ref }))
       if (w.accountId) attempt.accountId = w.accountId
+      if (w.definitionRevision) {
+        attempt.definitionRevision = w.definitionRevision
+        r.definitionRevision = w.definitionRevision
+      }
       attempt.settings = Object.freeze(settings)
       r.settings = attempt.settings
       if (w.goal?.text) {
@@ -1220,6 +1229,7 @@ export class Coordinator {
     check(!Object.hasOwn(a ?? {}, 'specialistFor'), 'Only a developer can approve a proposed specialist.')
     check(!w.run?.stop, 'This turn is stopping.')
     const planning = w.run?.planning
+    check(toolEnabled(w, tool), 'This tool is disabled for this agent.')
     check(!planning || tool === 'relay_team', 'Only relay_team is available while drafting a mission.')
     if (tool === 'relay_team') {
       check(

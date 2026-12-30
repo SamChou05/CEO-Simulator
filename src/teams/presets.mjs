@@ -1,3 +1,4 @@
+import { moduleIssue } from '../../server/agent-modules.mjs'
 import { defaultLoginChanged, loginChange } from '../work/loginChange.mjs'
 import { fixedClaudeSettings, resolveTurnSettings, roleModel } from '../../server/turn-settings.mjs'
 import { accountPattern } from '../../server/accounts/routing.mjs'
@@ -10,7 +11,7 @@ import * as firstRoles from '../../server/first-roles.mjs'
  * @typedef {import('../types').Project} Project
  * @typedef {import('../types').Snapshot} Snapshot
  * @typedef {{ name: string, role: string, instructions: string, skin: number, lead: boolean,
- *   model: string, effort: string, isolated: boolean | null }} Role
+ *   model: string, effort: string, isolated: boolean | null, modules?: import('../../server/agent-modules.mjs').AgentModules }} Role
  * @typedef {Role & { accountId?: string, provider?: Account['provider'], codexSettings?: Pick<Role, 'model' | 'effort' | 'isolated'> }} DraftRole
  * @typedef {{ from: number, to: number, note: string, titleContains?: string, includeResult: boolean, defer: boolean }} TemplateRule
  * @typedef {{ id: string, name: string, kind: 'role' | 'team', members: Role[], rules?: TemplateRule[] }} Preset
@@ -90,6 +91,7 @@ export function roleFields(source, isolated) {
     name: name.trim(),
     role: role.trim(),
     instructions: instructions.trim(),
+    ...(source.modules && { modules: structuredClone(source.modules) }),
     skin,
     lead,
     model: model.trim(),
@@ -211,6 +213,10 @@ function memberIssues(members) {
     names.add(key(m.name))
     if (typeof m.role !== 'string' || !m.role.trim())
       return { message: 'Enter a role or purpose.', field: 'role' }
+    if (m.modules !== undefined) {
+      const issue = moduleIssue(m.modules)
+      if (issue) return { message: issue }
+    }
     if (!Number.isInteger(m.skin) || m.skin < 0 || m.skin >= 256) return { message: 'Choose an avatar.' }
     if (typeof m.instructions !== 'string' || typeof m.model !== 'string' || typeof m.effort !== 'string')
       return { message: 'Instructions, model and effort must be text.' }
@@ -317,6 +323,7 @@ export function textSettings(account) {
 
 /** @param {Account} account @param {DraftRole} member @param {Project} p @param {Snapshot} [snapshot] */
 export function textProblem(account, member, p, snapshot) {
+  if (member.modules) return 'This definition needs a Codex connection for its skills and tools.'
   if (member.lead) return 'Team leads need Codex.'
   if (p.effortPolicy && p.effortPolicy !== 'off') return 'Turn off the project effort policy to use Claude.'
   if (

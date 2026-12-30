@@ -15,6 +15,7 @@ export function workerPayload(member, p) {
     name: member.name.trim(),
     role: member.role.trim(),
     instructions: member.instructions.trim(),
+    ...(member.modules && { modules: member.modules }),
     skin: member.skin,
     lead: member.lead,
     // Hold the approved lead ID across the entire batch, including worktree preparation.

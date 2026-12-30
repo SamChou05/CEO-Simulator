@@ -1,3 +1,5 @@
+import { moduleIssue } from './agent-modules.mjs'
+import { requestDigest } from './request-digest.mjs'
 import { isAbsolute } from 'node:path'
 import { accountId as storedAccount, accountPattern, belongsTo } from './accounts/routing.mjs'
 import { receivesDelegation } from './delegation-target.mjs'
@@ -209,18 +211,35 @@ export function workerFields(p, a, catalog, except) {
   const role = required(a.role, 'Responsibility')
   const skin = Number(a.skin ?? p.workers.length % 5)
   check(Number.isInteger(skin) && skin >= 0 && skin < 256, 'Choose an avatar')
+  // A native fork retains its tool registration. Never let an editor or
+  // fork escalate that registration or replace a pinned skill in place.
+  const inherited = except ?? (a.fork && uniqueWorker(p, a.fork))
+  if (a.modules !== undefined && a !== except)
+    check(
+      !inherited && a.type === 'worker' && !a.importId && !a.specialistFor && !claude,
+      'Choose modules on a new Codex agent. Existing threads keep their original modules.',
+    )
+  const modules = inherited ? inherited.modules : a.modules
+  if (modules !== undefined) {
+    const issue = moduleIssue(modules)
+    check(!issue, issue)
+  }
   const instructions = a.instructions ?? except?.instructions ?? ''
   check(typeof instructions === 'string', 'Instructions must be text')
+  const settings = preferences(a, except, catalog, p)
+  const definition = { role, instructions: instructions.trim(), ...settings }
   return {
     ...(claude && { provider: 'claude' }),
     name,
-    role,
     skin,
     lead: !!a.lead,
     // Older editors omit this field. Never overwrite a later opt-out on save.
     ...(a.receiveDelegation !== undefined && { receiveDelegation: a.receiveDelegation }),
-    ...preferences(a, except, catalog, p),
-    instructions: instructions.trim(),
+    ...definition,
+    ...(modules && {
+      modules: structuredClone(modules),
+      definitionRevision: requestDigest({ harness: 'codex', ...definition, modules }),
+    }),
   }
 }
 

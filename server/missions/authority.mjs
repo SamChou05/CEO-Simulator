@@ -39,6 +39,7 @@ export function missionVersion(p, w, catalog) {
     p.id,
     reviewedRecipient(p, w),
     w.instructions || '',
+    ...(w.definitionRevision ? [w.definitionRevision] : []),
     w.goal?.revision,
     w.goal?.text,
     turnAuthority(p, w, catalog),

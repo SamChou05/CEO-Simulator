@@ -60,6 +60,7 @@ function ownerVersion(p, w, catalog) {
     w.instructions,
     w.lead,
     w.receiveDelegation,
+    ...(w.definitionRevision ? [w.definitionRevision] : []),
     w.goal?.revision,
     w.goal?.text,
     w.cwd,

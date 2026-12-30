@@ -1,3 +1,4 @@
+import { confirmSandbox, sandboxOptions } from './agent-modules.mjs'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { checkForkHistory, options } from './codex.mjs'
@@ -163,6 +164,7 @@ export async function forkAtReply(c, p, a, fields) {
   try {
     response = await c.client.rpc('thread/fork', {
       ...options(cwd),
+      ...sandboxOptions(source),
       threadId,
       lastTurnId: turn.id,
       model: c.config(p, fields).model,
@@ -170,6 +172,7 @@ export async function forkAtReply(c, p, a, fields) {
       deferGoalContinuation: true,
     })
     current()
+    confirmSandbox(source, response)
     const child = response?.thread
     check(
       identifier(child?.id) && child.id !== threadId && !c.find(child.id).w && response.cwd === cwd,

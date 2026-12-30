@@ -47,6 +47,7 @@ import {
 import { loginChange } from '../work/loginChange.mjs'
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
+import { turnSettings } from '../TurnSettings'
 import { messageLabels } from '../peerLabels'
 import { SplitChatMenu } from './SplitChatMenu'
 import { ClaudeCode } from './ClaudeCode'
@@ -236,6 +237,8 @@ export function Thread({ w }: { w: Worker }) {
   const visit = (worker: Worker) =>
     view ? view.navigate(worker.id) : open({ kind: 'thread', id: worker.id })
   const account = threadAccount(scope, w)
+  const turn = turnSettings(w, account.next)
+  const sprite = !p.demo && !p.activityStale && (turn.active ? turn.current : turn.next)
   const { textOnly, mismatch } = account
   const codex = !textOnly && !mismatch
   const changedLogin = !p.demo && account.profile?.accountChanged === true
@@ -777,7 +780,7 @@ export function Thread({ w }: { w: Worker }) {
   return (
     <>
       <Head
-        icon={<Avatar skin={w.skin} size={39} />}
+        icon={<Avatar skin={w.skin} size={39} {...sprite} />}
         title={
           <span className="rd-inline">
             {/* Let a shared name wrap so its distinguishing suffix stays visible. */}
@@ -1162,7 +1165,7 @@ export function Thread({ w }: { w: Worker }) {
             )}
             {!chat.length && !running && !current && !queued.length && !issue && !teammate && !w.archived && (
               <div className="rd-empty">
-                <Avatar skin={w.skin} size={52} />
+                <Avatar skin={w.skin} size={52} {...sprite} />
                 {mismatch ? (
                   <h3>Relay can’t verify this thread’s account.</h3>
                 ) : textOnly ? (

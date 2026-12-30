@@ -3,6 +3,8 @@ export type Status =
 export type TurnSettings = { model?: string; effort?: string }
 export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
+  modules?: import('../server/agent-modules.mjs').AgentModules
+  definitionRevision?: string
   parentThread?: string
   imported?: boolean
   specialistFor?: { task: string; proposal: string; stage: string }

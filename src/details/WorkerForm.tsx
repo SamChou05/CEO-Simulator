@@ -27,6 +27,7 @@ import { Context, usePanel } from './context'
 import { AccountSelect, workerAccount } from './AccountSelect'
 import { submit, value, Head, Footer, Missing } from './Panel'
 import { onDemand } from '../onDemand'
+import { ModuleButton, ModulesPanel } from './AgentModules'
 import { RoleShortcuts, RoleInstructions } from './RoleBuilder'
 import { RolePicker, roleSettings, type RoleDraft } from './RolePicker'
 import { SaveRolePreset } from './SaveRolePreset'
@@ -296,6 +297,7 @@ function WorkerFields({
   const presetButton = useRef<HTMLButtonElement>(null)
   const [roleUndo, setRoleUndo] = useState<Partial<Draft>>()
   const [savingRole, setSavingRole] = useState(false)
+  const [modulesOpen, setModulesOpen] = useState(false)
   const [yaml, setYaml] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const currentLead = p.workers.find((x) => x.lead && !x.archived)
@@ -309,6 +311,7 @@ function WorkerFields({
     model: source?.model || '',
     effort: source?.effort || '',
     instructions: source?.instructions || '',
+    modules: source?.modules,
     isolated: !!p.isolated,
     lead: w?.lead || false,
     expectedLeadId: currentLead?.id ?? null,
@@ -496,6 +499,7 @@ function WorkerFields({
     // values from the reviewed draft even when no select is rendered.
     const data = {
       name: workerName.trim(),
+      ...(creating && draft.modules && { modules: draft.modules }),
       role: w ? draft.role.trim() : value(fields, 'role'),
       skin,
       lead,
@@ -565,6 +569,7 @@ function WorkerFields({
     }
     for (const key of ['role', 'instructions'] as const)
       if (draft[key] !== values[key]) undo[key] = draft[key]
+    if (JSON.stringify(draft.modules) !== JSON.stringify(values.modules)) undo.modules = draft.modules
     if (values.isolated !== undefined && draft.isolated !== values.isolated) undo.isolated = draft.isolated
     if (draft.model !== values.model || draft.effort !== values.effort) {
       undo.model = draft.model
@@ -574,12 +579,25 @@ function WorkerFields({
     setCreateDraft({
       ...draft,
       ...values,
+      modules: values.modules,
       fromPreset: true,
       ...(draft.name !== values.name && { nameEdited: !shortcut }),
     })
     setPicking(false)
     setYaml(false)
   }
+  const moduleProps = {
+    value: draft.modules,
+    revision: source?.definitionRevision,
+    change: creating
+      ? (modules: NonNullable<Draft['modules']>) => {
+          change({ modules })
+          setModulesOpen(false)
+        }
+      : undefined,
+  }
+  if (modulesOpen && (creating || source?.modules))
+    return <ModulesPanel {...moduleProps} back={() => setModulesOpen(false)} />
   if ((creating || w) && savingRole)
     return (
       <SaveRolePreset
@@ -612,7 +630,11 @@ function WorkerFields({
           forking ? (
             <GitFork size={19} />
           ) : (
-            <Avatar skin={skin} size={40} {...(!p.demo && !plan.hold && plan.settings)} />
+            <Avatar
+              skin={skin}
+              size={40}
+              {...(!p.demo && !plan.hold && !settings.warning && plan.settings)}
+            />
           )
         }
         title={
@@ -867,6 +889,7 @@ function WorkerFields({
               change={(instructions) => change({ instructions })}
             />
           )}
+          {(creating || draft.modules) && <ModuleButton {...moduleProps} open={() => setModulesOpen(true)} />}
           <AgentSettings
             creating={creating}
             plan={plan}
@@ -1011,7 +1034,9 @@ function WorkerFields({
           )}
         </div>
         <Footer
-          disabled={blocked || !workerName.trim() || (importing && !canImport)}
+          disabled={
+            blocked || !workerName.trim() || (creating && !draft.role.trim()) || (importing && !canImport)
+          }
           label={
             parent
               ? 'Create subthread'

@@ -84,6 +84,7 @@ export function checkProfileReplay(a, receipt, run) {
         (run || receipt.profileAccount === a.accountId),
       conflict,
     )
+  if (Object.hasOwn(a, 'modules')) check(hash && (run || receipt.profileModules === true), conflict)
   if (hash) check(isProfileWrite(a.type) && hash === signature(a), conflict)
   // Guard actions where an unbound receipt cannot establish the target.
   else {
@@ -102,6 +103,7 @@ export function checkProfileReplay(a, receipt, run) {
 const profileReceipt = (a, result) => ({
   result,
   profileRequest: signature(a),
+  ...(a.modules && { profileModules: true }),
   ...(a.specialistFor && { specialistRequest: specialistRequest(a) }),
   ...(a.type === 'worker' && a.accountId && { profileAccount: a.accountId }),
   ...(reviewsPolicy(a) && { profilePolicy: true }),

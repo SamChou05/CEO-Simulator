@@ -1,19 +1,22 @@
-import { isMap, isScalar, parseDocument, stringify } from 'yaml'
+import { isAlias, isMap, isScalar, parseDocument, stringify, visit } from 'yaml'
+import { defaultModules, moduleIssue } from '../../server/agent-modules.mjs'
 import { MAX_TRANSFER_BYTES } from './transfer.mjs'
 
-/** @typedef {Pick<import('./presets.mjs').Role, 'name' | 'role' | 'instructions' | 'model' | 'effort'>} Definition */
+/** @typedef {Pick<import('./presets.mjs').Role, 'name' | 'role' | 'instructions' | 'model' | 'effort' | 'modules'>} Definition */
 
-// An explicit projection keeps connection IDs, permissions, checkout paths
-// and conversation data out of files, even when passed a whole draft.
+// Do not export account, checkout, team grants, chat or provider identifiers.
 /** @param {Definition} draft */
-export function agentYaml({ name, role, instructions, model, effort }) {
+export function agentYaml({ name, role, instructions, model, effort, modules }) {
   return stringify(
     {
+      schema: 1,
+      harness: 'codex',
       name: name.trim(),
       role: role.trim(),
       model: model.trim(),
       effort: effort.trim(),
       instructions: instructions.trim().replace(/\r\n?/g, '\n'),
+      ...(modules && { sandbox: modules.sandbox, tools: modules.tools, skills: modules.skills }),
     },
     { lineWidth: 0 },
   )
@@ -26,26 +29,33 @@ export function readAgentYaml(text) {
   const doc = parseDocument(text, { resolveKnownTags: false, prettyErrors: false })
   const issue = doc.errors[0] ?? doc.warnings[0]
   if (issue) throw new Error(issue.message)
-  if (!isMap(doc.contents) || doc.contents.tag || doc.contents.anchor)
-    throw new Error('Use a single YAML mapping with a name and role.')
+  if (!isMap(doc.contents)) throw new Error('Use a single YAML mapping with a name and role.')
+  visit(doc, (_, node, path) => {
+    if (path.length > 7 || isAlias(node) || node?.tag || node?.anchor)
+      throw new Error('Use plain values without tags, anchors or aliases.')
+    if (isMap(node) && node.items.some(({ key }) => !isScalar(key) || typeof key.value !== 'string'))
+      throw new Error('Use text field names.')
+  })
+  const source = doc.toJS({ maxAliasCount: 0 })
   const fields = { name: '', role: '', model: '', effort: '', instructions: '' }
-  // Read only plain string scalars. Never resolve aliases or merge keys.
-  for (const { key, value } of doc.contents.items) {
-    if (
-      !isScalar(key) ||
-      key.tag ||
-      key.anchor ||
-      typeof key.value !== 'string' ||
-      !Object.hasOwn(fields, key.value)
-    )
-      throw new Error('Only name, role, model, effort and instructions are supported.')
-    if (!isScalar(value) || value.tag || value.anchor || typeof value.value !== 'string')
-      throw new Error('Use text for “' + key.value + '”. Quote numbers and booleans.')
-    const raw = value.value
-    if (key.value !== 'instructions' && /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(raw))
-      throw new Error('Use one line for “' + key.value + '”.')
-    fields[key.value] = raw.trim().replace(/\r\n?/g, '\n')
+  const parts = ['skills', 'tools', 'sandbox']
+  for (const [key, raw] of Object.entries(source)) {
+    if ((key === 'schema' && raw === 1) || (key === 'harness' && raw === 'codex') || parts.includes(key))
+      continue
+    if (!Object.hasOwn(fields, key))
+      throw new Error('Unknown agent field, schema or harness. Use Relay schema 1 and Codex.')
+    if (typeof raw !== 'string') throw new Error('Use text for “' + key + '”. Quote numbers and booleans.')
+    if (key !== 'instructions' && /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(raw))
+      throw new Error('Use one line for “' + key + '”.')
+    fields[key] = raw.trim().replace(/\r\n?/g, '\n')
   }
   if (!fields.name || !fields.role) throw new Error('Enter a name and role.')
-  return fields
+  // Old flat files still work. Pin the actual skill bodies, so another
+  // browser never needs to search its library by a potentially ambiguous name.
+  if (!parts.some((key) => Object.hasOwn(source, key))) return fields
+  const modules = defaultModules()
+  for (const key of parts) if (Object.hasOwn(source, key)) modules[key] = source[key]
+  const error = moduleIssue(modules)
+  if (error) throw new Error(error)
+  return { ...fields, modules }
 }

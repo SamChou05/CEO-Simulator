@@ -1,0 +1,50 @@
+.rd .rd-modules-open {
+  background: var(--rd-soft);
+  border: 1px solid var(--rd-line);
+  color: var(--rd-accent);
+  padding: 8px 12px;
+  gap: 10px;
+  align-self: stretch;
+  min-width: 0;
+}
+.rd .rd-modules-open:hover {
+  background: var(--hover);
+}
+.rd .rd-modules-open strong {
+  color: var(--rd-ink);
+  font-weight: 610;
+}
+.rd .rd-modules h3 {
+  font-size: 14px;
+}
+.rd .rd-modules .rd-check {
+  min-height: 28px;
+}
+.rd .rd-skill-row {
+  padding: 6px 8px 6px 11px;
+  border: 1px solid var(--rd-line);
+  border-radius: 9px;
+}
+.rd .rd-skill-row:has(:checked) {
+  border-color: color-mix(in srgb, var(--rd-accent) 50%, var(--rd-line));
+  background: var(--tint);
+}
+.rd .rd-skill-row strong {
+  font-weight: 570;
+}
+.rd .rd-skill-row select {
+  width: auto;
+  max-width: 42%;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.rd .rd-skill-row .rd-icon[aria-expanded='true'] {
+  transform: rotate(90deg);
+}
+.rd .rd-skill-row .rd-stack {
+  padding: 6px 8px 7px 0;
+}
+.rd .rd-modules section + section {
+  border-top: 1px solid var(--rd-line);
+  padding-top: 14px;
+}

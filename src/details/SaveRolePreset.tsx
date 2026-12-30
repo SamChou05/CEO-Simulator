@@ -1,3 +1,4 @@
+import { ModuleSummary } from '../teams/ModuleSummary'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BookmarkPlus, Check, UserRoundPlus } from 'lucide-react'
 import { Avatar } from '../Avatar'
@@ -124,7 +125,7 @@ export function SaveRolePreset({
           )}
           <section className="rd-box" aria-label="Preset contents">
             <div className="rd-inline">
-              <Avatar skin={role.skin} size={33} />
+              <Avatar skin={role.skin} size={33} model={role.model} effort={role.effort} />
               <div>
                 <strong>{role.name}</strong>
                 <p>{role.role}</p>
@@ -142,6 +143,7 @@ export function SaveRolePreset({
               <div className="rd-name">Custom instructions</div>
               <p className="rd-copy">{role.instructions || 'None'}</p>
             </div>
+            <ModuleSummary modules={role.modules} />
           </section>
           <div className="rd-stack rd-tight">
             <p className="rd-muted">

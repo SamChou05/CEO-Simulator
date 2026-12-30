@@ -33,24 +33,6 @@
 .rd .rd-agent-fields > * {
   min-width: 0;
 }
-.rd .rd-checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.rd .rd-checks button {
-  background: var(--rd-soft);
-  color: var(--rd-muted);
-  font-size: 12px;
-  padding: 5px 8px;
-  gap: 3px;
-  border-radius: 6px;
-}
-.rd .rd-checks button:hover,
-.rd .rd-checks button[aria-pressed='true'] {
-  background: var(--tint);
-  color: var(--rd-accent);
-}
 .rd .rd-agent-form .rd-box.rd-access {
   gap: 6px;
   padding: 10px 12px;
@@ -106,8 +88,5 @@
   }
   .rd .rd-agent-fields {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .rd .rd-checks button {
-    padding: 6px;
   }
 }
