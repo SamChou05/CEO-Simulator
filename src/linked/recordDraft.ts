@@ -1,8 +1,9 @@
 import { protectWork } from '../protectWork'
-import { newEdit, readEdits, replaceEdit, type Edit } from './edits'
+import { hasEdit, newEdit, readEdits, replaceEdit, type Edit } from './edits'
 import type { Fields } from './model'
 
 const pendingPrefix = 'relay:linked-record-pending:'
+const copyLock = (edit: Edit) => 'relay:linked-open:' + edit.key
 const local = new Set<{ name: string }>()
 
 // Register dirty work in the input handler, before awaiting any storage.
@@ -18,9 +19,10 @@ function reserve(project: string, item: string, update: () => void) {
   const lock = navigator.locks?.request(entry.name, { mode: 'shared' }, () => held)
   void lock?.catch(() => {})
   update()
-  return () => {
+  return (notify = true) => {
     local.delete(entry)
     release()
+    if (!notify) return
     if (lock) void lock.then(update, update)
     else update()
   }
@@ -40,7 +42,7 @@ export async function drafts(project: string) {
   return { edits, dirty: [...dirty], cleanupFailed }
 }
 
-type Phase = 'clean' | 'saving' | 'saved' | 'failed' | 'removing' | 'removeFailed'
+type Phase = 'clean' | 'saving' | 'saved' | 'unconfirmed' | 'failed' | 'removing' | 'removeFailed'
 
 export function recordDraft(project: string, item: string, initial: Edit | undefined, update: () => void) {
   const protect = protectWork()
@@ -50,18 +52,70 @@ export function recordDraft(project: string, item: string, initial: Edit | undef
   let beforeRemoval: Phase = phase
   let pending: Edit | undefined
   let writing: Promise<void> | undefined
-  let release: (() => void) | undefined
+  let release: ReturnType<typeof reserve> | undefined
+  let unpin: (() => Promise<void>) | undefined
+
+  // Several windows can open one immutable snapshot. Keep its stored text
+  // while another editor still has it open, even if broadcasts are lost.
+  function pin() {
+    if (unpin || !copy || !navigator.locks || !listeners.size || phase !== 'saved') return
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const locked = navigator.locks
+      .request(copyLock(copy), { mode: 'shared' }, () => {
+        void verify()
+        return held
+      })
+      .catch(() => {})
+    unpin = async () => {
+      release()
+      await locked
+    }
+  }
+
+  async function replace(next?: Edit) {
+    const previous = copy
+    const unlocked = unpin?.()
+    unpin = undefined
+    if (unlocked) await unlocked
+    if (!previous || !navigator.locks) return replaceEdit(previous, next)
+    // Avoid waiting for a peer to close. A simultaneous edit starts its
+    // own branch and a discard only closes this window's copy.
+    await navigator.locks.request(copyLock(previous), { ifAvailable: true }, (lock) =>
+      replaceEdit(lock ? previous : undefined, next),
+    )
+  }
+
+  // Keep the reservation while this copy is open. A peer can retire the
+  // durable key and immediately try Undo, before its notification arrives.
+  function syncReservation() {
+    if (phase !== 'clean' && (phase !== 'saved' || listeners.size)) {
+      release ??= reserve(project, item, update)
+    } else {
+      // Closing an already saved copy leaves its durable reservation in place.
+      release?.(phase !== 'saved')
+      release = undefined
+    }
+  }
 
   function setPhase(next: Phase) {
     phase = next
-    const unsafe = !['clean', 'saved'].includes(phase)
-    protect(unsafe)
-    if (unsafe) release ??= reserve(project, item, update)
-    else {
-      release?.()
-      release = undefined
+    protect(phase !== 'clean' && phase !== 'saved')
+    syncReservation()
+    if (phase === 'saved') {
+      pin()
+      update()
     }
     for (const listener of listeners) listener()
+  }
+
+  async function verify() {
+    const checked = copy
+    if (!checked || phase !== 'saved') return
+    const present = await hasEdit(project, checked).catch(() => false)
+    if (!present && listeners.size && checked === copy && phase === 'saved') setPhase('unconfirmed')
   }
 
   async function flush() {
@@ -69,7 +123,7 @@ export function recordDraft(project: string, item: string, initial: Edit | undef
       const next = pending
       pending = undefined
       try {
-        await replaceEdit(copy, next)
+        await replace(next)
         copy = next
       } catch {
         if (pending) continue
@@ -92,7 +146,7 @@ export function recordDraft(project: string, item: string, initial: Edit | undef
     if (phase !== 'removeFailed') beforeRemoval = phase
     setPhase('removing')
     try {
-      await replaceEdit(copy)
+      await replace()
       copy = undefined
       setPhase('clean')
       return true
@@ -105,14 +159,38 @@ export function recordDraft(project: string, item: string, initial: Edit | undef
   return {
     edit,
     clear,
+    async stillSaved() {
+      await verify()
+      return phase === 'saved'
+    },
     cancelRemoval() {
-      if (phase === 'removeFailed') setPhase(beforeRemoval)
+      if (phase === 'removeFailed') {
+        setPhase(beforeRemoval)
+        void verify()
+      }
     },
     current: (): Phase => phase,
     subscribe(listener: () => void) {
       listeners.add(listener)
+      syncReservation()
+      pin()
+      const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('relay:linked') : null
+      channel?.addEventListener('message', ({ data }) => {
+        if (data === 'drafts:' + project) void verify()
+      })
+      window.addEventListener('focus', verify)
+      window.addEventListener('pageshow', verify)
+      void verify()
       return () => {
         listeners.delete(listener)
+        if (!listeners.size) {
+          void unpin?.()
+          unpin = undefined
+        }
+        channel?.close()
+        window.removeEventListener('focus', verify)
+        window.removeEventListener('pageshow', verify)
+        syncReservation()
       }
     },
     async canClose() {

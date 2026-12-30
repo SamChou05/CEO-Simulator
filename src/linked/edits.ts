@@ -71,6 +71,23 @@ export async function readEdits(project: string) {
   return { edits: found.sort((a, b) => b.at - a.at), cleanupFailed }
 }
 
+// A newer draft for the same item cannot stand in for the exact copy
+// displayed by this window. Legacy edits also need the retirement check.
+export async function hasEdit(project: string, copy: Edit) {
+  if (copy.key.startsWith(editPrefix)) {
+    const { edits } = await readEdits(project)
+    return edits.some((edit) => edit.key === copy.key && edit.at === copy.at)
+  }
+  let present = false
+  await transact('readonly', (table) => {
+    const request = table.getKey(copy.key)
+    request.onsuccess = () => {
+      present = request.result === copy.key
+    }
+  })
+  return present
+}
+
 // Each edit gets a new immutable key. Two windows editing the same snapshot
 // can retire that exact snapshot without deleting each other's newer copy.
 export async function replaceEdit(previous?: Edit, next?: Edit) {

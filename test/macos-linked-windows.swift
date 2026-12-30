@@ -209,6 +209,15 @@ private func exercise(_ phase: String, origin: URL, identifier: UUID) async thro
       return record?.textContent.includes('Unfinished') && window.releaseRequests === 0;
       """, ["selector": workspace + " button[aria-label='Open \(update)']"])
 
+    try await reviewer.click(workspace + " .lk-edits button")
+    try await reviewer.rememberDraft("the reviewer opened the same draft")
+    try await reviewer.click(details + " button", named: "Discard draft")
+    try await reviewer.click(details + " button", named: "Discard changes")
+    try await reviewer.wait("the reviewer closed their copy without deleting the editor's draft", """
+      return !document.querySelector(details) &&
+        !!document.querySelector(workspace + ' .lk-edits button') && window.releaseRequests === 0
+      """, ["details": details, "workspace": workspace])
+    try await editor.expectSameDraft("the original draft remains open after the peer discard")
     try await reviewer.fill(conversation + " form textarea", prompt)
     try await reviewer.click(conversation + " input[aria-label='Include \(plan)']")
     try await reviewer.click(conversation + " input[aria-label='Include \(task)']")

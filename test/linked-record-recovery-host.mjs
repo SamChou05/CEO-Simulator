@@ -274,3 +274,125 @@ test('legacy cleanup failure cannot duplicate or resurrect an edited or discarde
   assert.equal(await copies(last).count(), 0)
   assert.deepEqual(await rows(last), [])
 })
+
+test('discarding a shared draft elsewhere keeps the open copy durable and blocks undo', async (t) => {
+  const { page, visit, restart } = await fixture(t)
+  await open(page)
+  await notes(page).fill('Saved report')
+  await saved(page)
+  await button(page, 'Save changes').click()
+  await record(page).waitFor({ state: 'hidden' })
+  const other = await visit()
+  await button(other, 'Undo last change').click()
+  await open(page)
+  const text = '  Private proof by A\n確認中。  '
+  await notes(page).fill(text)
+  await saved(page)
+  await copies(other).click()
+  assert.equal(await notes(other).inputValue(), text)
+  await other.evaluate(() => {
+    const post = BroadcastChannel.prototype.postMessage
+    BroadcastChannel.prototype.postMessage = function (value) {
+      if (!this.name.startsWith('relay:linked')) return post.call(this, value)
+    }
+  })
+  await discard(other)
+  await record(other).waitFor({ state: 'hidden' })
+  assert.deepEqual(
+    (await rows(page)).map((row) => row.values.body),
+    [text],
+  )
+  await button(other, 'Confirm undo').click()
+  await other
+    .locator('.lk-feedback')
+    .filter({ hasText: /Undo is blocked|Last change undone/ })
+    .waitFor()
+  assert.match(await other.locator('.lk-feedback').innerText(), /Undo is blocked/)
+  await saved(page)
+  assert.equal(await canQuit(page), true)
+  const next = await restart()
+  await copies(next).click()
+  assert.equal(await notes(next).inputValue(), text)
+  await discard(next)
+  await record(next).waitFor({ state: 'hidden' })
+  await button(next, 'Undo last change').click()
+  await button(next, 'Confirm undo').click()
+  await next.getByText('Last change undone.').waitFor()
+  await open(next)
+  assert.equal(await notes(next).inputValue(), 'Original text')
+})
+
+test('discard warns when the browser cannot check other windows', async (t) => {
+  const { page } = await fixture(t)
+  await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
+  await open(page)
+  await notes(page).fill('Keep the release date')
+  await saved(page)
+  await button(page, 'Discard draft').click()
+  await record(page)
+    .getByText(/can’t check whether this copy is open/)
+    .waitFor()
+  await button(page, 'Cancel').click()
+  assert.equal(await notes(page).inputValue(), 'Keep the release date')
+  assert.equal((await rows(page)).length, 1)
+})
+
+test('editing a shared draft preserves the other open copy through restart', async (t) => {
+  const { page, visit, restart } = await fixture(t)
+  await open(page)
+  await notes(page).fill('First text')
+  await saved(page)
+  const other = await visit()
+  await copies(other).click()
+  await notes(other).fill('New text in the other window')
+  await saved(other)
+  await button(page, 'Close record').click()
+  const read = await restart()
+  assert.deepEqual((await rows(read)).map((row) => row.values.body).sort(), [
+    'First text',
+    'New text in the other window',
+  ])
+})
+
+test('a missing copy cannot be silently saved, and the editor can recover it after a missed update', async (t) => {
+  const { page, visit, restart } = await fixture(t)
+  await open(page)
+  await notes(page).fill('First text')
+  await saved(page)
+  const other = await visit()
+  // Simulate a peer on an older build removing the exact key without a broadcast.
+  const [copy] = await rows(other)
+  await other.evaluate(async (key) => {
+    const request = indexedDB.open('relay-linked-edits', 1)
+    await new Promise((resolve, reject) => {
+      request.onsuccess = resolve
+      request.onerror = reject
+    })
+    const db = request.result
+    const tx = db.transaction('edits', 'readwrite')
+    tx.objectStore('edits').delete(key)
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve
+      tx.onabort = reject
+    })
+    db.close()
+  }, copy.key)
+  await button(page, 'Save changes').click()
+  await record(page)
+    .getByRole('alert')
+    .filter({ hasText: /another window/i })
+    .waitFor()
+  assert.equal(await notes(page).inputValue(), 'First text')
+  assert.equal(await canQuit(page), false)
+  await page.keyboard.press('Escape')
+  assert.equal(await notes(page).inputValue(), 'First text')
+  await button(page, 'Keep as separate draft').click()
+  await saved(page)
+  assert.equal(await canQuit(page), true)
+  const read = await restart()
+  await open(read)
+  assert.equal(await notes(read).inputValue(), 'Original text')
+  await button(read, 'Close record').click()
+  await copies(read).click()
+  assert.equal(await notes(read).inputValue(), 'First text')
+})

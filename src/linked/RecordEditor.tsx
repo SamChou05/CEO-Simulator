@@ -30,12 +30,14 @@ export default function RecordEditor({
   save,
 }: Props) {
   const box = useRef<HTMLDialogElement>(null)
+  const draftWarning = useRef<HTMLParagraphElement>(null)
   const [base, setBase] = useState(draft?.base ?? item.revision)
   const [values, setValues] = useState(draft?.values ?? fields(item))
   const [session] = useState(() => recordDraft(project.id, item.id, draft, update))
   const phase = useSyncExternalStore(session.subscribe, session.current)
   const saved = phase === 'saved'
   const temporary = phase === 'failed'
+  const unconfirmed = phase === 'unconfirmed'
   const removing = phase === 'removeFailed' || phase === 'removing'
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
@@ -62,6 +64,9 @@ export default function RecordEditor({
       card?.scrollIntoView({ block: 'center', inline: 'nearest' })
     }
   }, [])
+  useLayoutEffect(() => {
+    if (unconfirmed) draftWarning.current?.scrollIntoView({ block: 'nearest' })
+  }, [unconfirmed])
   function edit(next: Fields, revision = base) {
     setValues(next)
     setBase(revision)
@@ -81,6 +86,7 @@ export default function RecordEditor({
     wait(true)
     fail('')
     try {
+      if (saved && !(await session.stillSaved())) return
       await save({
         id: item.id,
         revision: base,
@@ -180,6 +186,15 @@ export default function RecordEditor({
       {saved && !stale && !changed.length && (
         <p>This draft matches the saved record. Choose Discard draft to clear it before undoing a change.</p>
       )}
+      {unconfirmed && (
+        <p ref={draftWarning} role="alert">
+          This draft may have changed or been discarded in another window. Keep a separate copy or discard the
+          version open here.{' '}
+          <button className="btn" disabled={busy} onClick={() => edit(values)}>
+            Keep as separate draft
+          </button>
+        </p>
+      )}
       {temporary && (
         <p role="alert">
           Local storage is full or unavailable. Keep this window open until you save the record or copy your
@@ -206,7 +221,12 @@ export default function RecordEditor({
           )
         ) : discard ? (
           <>
-            <span>Remove this draft?</span>
+            <span>
+              Discard this draft?{' '}
+              {navigator.locks
+                ? 'Other windows keep their open copies.'
+                : 'Relay can’t check whether this copy is open in another window.'}
+            </span>
             <button className="btn" onClick={() => confirm(false)}>
               Cancel
             </button>
@@ -216,7 +236,7 @@ export default function RecordEditor({
           </>
         ) : (
           <>
-            {(saved || temporary) && (
+            {(saved || temporary || unconfirmed) && (
               <button className="btn" disabled={busy} onClick={() => confirm(true)}>
                 Discard draft
               </button>
@@ -225,7 +245,9 @@ export default function RecordEditor({
             {saved && <span role="status">Draft on this device</span>}
             <button
               className="btn primary"
-              disabled={busy || phase === 'saving' || stale || !changed.length || !values.title.trim()}
+              disabled={
+                busy || phase === 'saving' || unconfirmed || stale || !changed.length || !values.title.trim()
+              }
               onClick={commit}
             >
               Save changes
