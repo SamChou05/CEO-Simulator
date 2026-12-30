@@ -79,7 +79,7 @@ const writeRaw = (page, rows, version) =>
     { rows, version },
   )
 
-test('keeps legacy chats and exact draft histories across an upgrade and browser restart', async (t) => {
+test('keeps legacy chats, draft histories and local files across an upgrade and browser restart', async (t) => {
   const profile = await mkdtemp(join(tmpdir(), 'relay-chat-store-'))
   t.after(() => rm(profile, { recursive: true, force: true }))
   const open = () => chromium.launchPersistentContext(profile, { offline: true })
@@ -108,6 +108,7 @@ test('keeps legacy chats and exact draft histories across an upgrade and browser
   )
   const prior = Array.from({ length: 12 }, (_, index) => chat({ updated: index }))
   prior[1].documents = [{ turn: 0, text: 'Existing version 2 draft' }]
+  prior[2].documents = [{ turn: 0, text: 'Existing version 3 draft', versions: [version()] }]
   const versions = [
     version({ text: '🧪'.repeat(50000), updated: 19, reason: 'revision' }),
     version({ text: '', updated: 18, reason: 'restore' }),
@@ -123,6 +124,17 @@ test('keeps legacy chats and exact draft histories across an upgrade and browser
       { turn: 0, text: '', versions: [] },
       { turn: 2, text: '  Saved edit\r\n\t\0\ud800 ' },
     ],
+    file: { name: 'Agenda.md', original: '# Agenda\n', text: '# Updated agenda\n' },
+  })
+  const fileChat = chat({
+    updated: 21,
+    turns: [],
+    file: {
+      name: 'F'.repeat(255),
+      original: atLimit(99999) + '\0',
+      text: ' Local edit\r\n\t\0\ud800 ',
+      versions,
+    },
   })
   try {
     await prepare(context)
@@ -133,27 +145,32 @@ test('keeps legacy chats and exact draft histories across an upgrade and browser
       1,
     )
     await writeRaw(oldTab, [prior[1]], 2)
+    await writeRaw(oldTab, [prior[2]], 3)
     assert.deepEqual(await list(page), prior.toReversed())
     assert.equal(await write(page, latest), true)
-    await assert.rejects(writeRaw(oldTab, [{ ...prior[0], updated: 21 }], 1), /VersionError/)
+    assert.equal(await write(page, fileChat), true)
+    await assert.rejects(writeRaw(oldTab, [{ ...prior[0], updated: 22 }], 1), /VersionError/)
     const downgraded = { ...latest, documents: latest.documents.map(({ turn, text }) => ({ turn, text })) }
     await assert.rejects(writeRaw(oldTab, [downgraded], 2), /VersionError/)
+    const { file: _file, ...withoutFile } = fileChat
+    await assert.rejects(writeRaw(oldTab, [{ ...withoutFile, updated: 22 }], 3), /VersionError/)
     await context.close()
     context = await open()
     await prepare(context)
     const reopened = await chatPage(context)
-    assert.deepEqual(await list(reopened), [latest, ...prior.toReversed()])
-    const upgraded = { ...prior[0], updated: 21, documents: [{ turn: 0, text: 'Edited legacy answer' }] }
+    assert.deepEqual(await list(reopened), [fileChat, latest, ...prior.toReversed()])
+    const upgraded = { ...prior[0], updated: 22, documents: [{ turn: 0, text: 'Edited legacy answer' }] }
     assert.equal(await write(reopened, upgraded, prior[0]), true)
     const upgradedDocument = {
       ...prior[1],
-      updated: 22,
+      updated: 23,
       documents: [{ ...prior[1].documents[0], versions: [version()] }],
     }
     assert.equal(await write(reopened, upgradedDocument, prior[1]), true)
     assert.deepEqual(await list(reopened), [
       upgradedDocument,
       upgraded,
+      fileChat,
       latest,
       ...prior.slice(2).toReversed(),
     ])
@@ -267,6 +284,35 @@ test('includes draft versions and their ordering in exact write and delete revis
   assert.deepEqual(await list(first), [])
 })
 
+test('includes local files and their histories in transactional write and delete checks', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const [first, second] = await Promise.all([chatPage(context), chatPage(context)])
+  const base = chat({ turns: [] })
+  const file = { name: 'Notes', original: '', text: 'Current draft', versions: [version()] }
+  const initial = { ...base, file }
+  assert.equal(await write(first, initial), true)
+  const a = { ...initial, updated: 2, file: { ...file, text: 'First edit' } }
+  const b = { ...initial, updated: 2, file: { ...file, text: 'Second edit' } }
+  for (const stale of [
+    base,
+    { ...initial, file: { ...file, name: 'Other notes' } },
+    { ...initial, file: { ...file, original: 'Different source' } },
+    { ...initial, file: { ...file, text: 'Different text' } },
+    { ...initial, file: { ...file, versions: [version({ reason: 'restore' })] } },
+  ]) {
+    assert.equal(await write(second, a, stale), false)
+    assert.equal(await remove(second, stale), false)
+  }
+  const written = await Promise.all([write(first, a, initial), write(second, b, initial)])
+  assert.equal(written.filter(Boolean).length, 1)
+  const [current, stale] = written[0] ? [a, b] : [b, a]
+  assert.deepEqual(await list(second), [current])
+  assert.equal(await remove(second, stale), false)
+  assert.equal(await remove(second, current), true)
+  assert.deepEqual(await list(first), [])
+})
+
 test('rejects malformed chats and reports storage failures without changing prior data', async (t) => {
   const context = await browserContext(t)
   if (!context) return
@@ -274,6 +320,7 @@ test('rejects malformed chats and reports storage failures without changing prio
   const base = chat({ turns: [exchange, exchange] })
   const replyWith = (partial) => ({ ...base, turns: [{ ...exchange, reply: { ...answer, ...partial } }] })
   const withVersions = (versions) => ({ ...base, documents: [{ turn: 0, text: '', versions }] })
+  const file = (extra) => ({ name: 'Notes.md', original: '', text: '', ...extra })
   const routine = { kind: 'routine', name: 'Routine', fields: ['One', 'Two'], instructions: 'Write a memo.' }
   for (const malformed of [
     { ...base, id: '11111111-1111-1111-8111-111111111111' },
@@ -313,6 +360,30 @@ test('rejects malformed chats and reports storage failures without changing prio
     withVersions([version({ text: 0 })]),
     withVersions([version({ text: '🧪'.repeat(50000) + 'x' })]),
     withVersions([version({ extra: true })]),
+    ...[
+      null,
+      [],
+      { name: 'Missing fields' },
+      file({ name: ' \t ' }),
+      file({ name: '🧪'.repeat(128) }),
+      file({ name: 'dir/Notes.md' }),
+      file({ name: 'dir\\Notes.md' }),
+      file({ name: 'dir:Notes.md' }),
+      file({ name: 'Notes\n.md' }),
+      file({ name: 'Notes\u2028.md' }),
+      file({ name: 'Notes\u202e.md' }),
+      file({ name: 'Notes\uD800.md' }),
+      file({ original: null }),
+      file({ original: 'Notes\uD800' }),
+      file({ original: '🧪'.repeat(50000) + 'x' }),
+      file({ text: 0 }),
+      file({ text: '🧪'.repeat(50000) + 'x' }),
+      file({ versions: null }),
+      file({ versions: [version({ reason: 'automatic' })] }),
+      file({ versions: [version(), version({ updated: 2 })] }),
+      file({ versions: Array(11).fill(version()) }),
+      file({ path: 'local.md' }),
+    ].map((value) => ({ ...base, file: value })),
     replyWith({ text: '' }),
     replyWith({ text: 'x'.repeat(8001) }),
     replyWith({ instructions: 'Unexpected instruction' }),
@@ -352,12 +423,16 @@ test('rejects malformed chats and reports storage failures without changing prio
   assert.deepEqual(await list(page), [base])
 
   const corrupt = chat()
+  const corruptFile = chat({ turns: [] })
   await writeRaw(page, [
     { ...corrupt, documents: [{ turn: 0, text: '', versions: [version({ reason: false })] }] },
+    { ...corruptFile, file: file({ original: '\ud800' }) },
   ])
   await assert.rejects(list(page), /saved Relay chat could not be read/)
   await assert.rejects(write(page, corrupt), /saved Relay chat could not be read/)
   await assert.rejects(remove(page, corrupt), /saved Relay chat could not be read/)
+  await assert.rejects(write(page, corruptFile), /saved Relay chat could not be read/)
+  await assert.rejects(remove(page, corruptFile), /saved Relay chat could not be read/)
   await page.evaluate(() =>
     Object.defineProperty(window, 'indexedDB', {
       get: () => {

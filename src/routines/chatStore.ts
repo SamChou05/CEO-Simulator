@@ -7,13 +7,16 @@ export type Reply = {
 }
 export type Exchange = { prompt: string; reply: Reply }
 export type DraftVersion = { text: string; updated: number; reason: 'revision' | 'restore' | 'manual' }
-type ChatDocument = { turn: number; text: string; versions?: DraftVersion[] }
+type DraftContent = { text: string; versions?: DraftVersion[] }
+type ChatDocument = { turn: number } & DraftContent
+type ChatFile = { name: string; original: string } & DraftContent
 export type Chat = {
   id: string
   updated: number
   draft: string
   turns: Exchange[]
   documents?: ChatDocument[]
+  file?: ChatFile
 }
 
 const storeName = 'chats'
@@ -24,12 +27,11 @@ function dataProperty(value: object, key: PropertyKey) {
   return !!descriptor?.enumerable && Object.hasOwn(descriptor, 'value')
 }
 
-function record(value: unknown, keys: string[], optional?: string): value is Record<string, unknown> {
+function record(value: unknown, keys: string[], optional: string[] = []): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype)
     return false
-  const count = Reflect.ownKeys(value).length
-  const hasOptional = count === keys.length + 1 && optional !== undefined && dataProperty(value, optional)
-  return (count === keys.length || hasOptional) && keys.every((key) => dataProperty(value, key))
+  const count = keys.length + optional.filter((key) => dataProperty(value, key)).length
+  return Reflect.ownKeys(value).length === count && keys.every((key) => dataProperty(value, key))
 }
 
 function list(value: unknown): value is unknown[] {
@@ -104,37 +106,54 @@ function readVersions(value: unknown): DraftVersion[] | undefined {
   return versions
 }
 
+function readDraft(value: Record<string, unknown>): DraftContent | undefined {
+  const { text } = value
+  if (!draftText(text)) return
+  if (!Object.hasOwn(value, 'versions') || value.versions === undefined) return { text }
+  const versions = readVersions(value.versions)
+  if (versions) return { text, versions }
+}
+
 function readDocuments(value: unknown, turnCount: number): ChatDocument[] | undefined {
   if (!list(value) || value.length > turnCount) return
   const documents: ChatDocument[] = []
   const seen = new Set<number>()
   for (const document of value) {
-    if (!record(document, ['turn', 'text'], 'versions')) return
-    const { turn, text } = document
+    if (!record(document, ['turn', 'text'], ['versions'])) return
+    const { turn } = document
     if (
       typeof turn !== 'number' ||
       !Number.isInteger(turn) ||
       turn < 0 ||
       turn >= turnCount ||
-      seen.has(turn) ||
-      !draftText(text)
+      seen.has(turn)
     )
       return
-    const saved: ChatDocument = { turn, text }
-    if (Object.hasOwn(document, 'versions') && document.versions !== undefined) {
-      const versions = readVersions(document.versions)
-      if (!versions) return
-      saved.versions = versions
-    }
+    const draft = readDraft(document)
+    if (!draft) return
     seen.add(turn)
-    documents.push(saved)
+    documents.push({ turn, ...draft })
   }
   return documents
 }
 
+function readFile(value: unknown): ChatFile | undefined {
+  if (!record(value, ['name', 'original', 'text'], ['versions'])) return
+  const { name, original } = value
+  if (
+    !label(name, 255) ||
+    /[\\/:\u2028\u2029]/u.test(name) ||
+    !draftText(original) ||
+    /[\ud800-\udfff]/u.test(original)
+  )
+    return
+  const draft = readDraft(value)
+  if (draft) return { name, original, ...draft }
+}
+
 // Return an independent copy in a fixed property order for exact revision comparison.
 function readChat(value: unknown): Chat | undefined {
-  if (!record(value, ['id', 'updated', 'draft', 'turns'], 'documents')) return
+  if (!record(value, ['id', 'updated', 'draft', 'turns'], ['documents', 'file'])) return
   const { id, updated, draft, turns } = value
   if (
     typeof id !== 'string' ||
@@ -153,10 +172,18 @@ function readChat(value: unknown): Chat | undefined {
     if (!reply) return
     exchanges.push({ prompt: turn.prompt, reply })
   }
-  const chat = { id, updated, draft, turns: exchanges }
-  if (!Object.hasOwn(value, 'documents') || value.documents === undefined) return chat
-  const documents = readDocuments(value.documents, exchanges.length)
-  if (documents) return { ...chat, documents }
+  const chat: Chat = { id, updated, draft, turns: exchanges }
+  if (Object.hasOwn(value, 'documents') && value.documents !== undefined) {
+    const documents = readDocuments(value.documents, exchanges.length)
+    if (!documents) return
+    chat.documents = documents
+  }
+  if (Object.hasOwn(value, 'file') && value.file !== undefined) {
+    const file = readFile(value.file)
+    if (!file) return
+    chat.file = file
+  }
+  return chat
 }
 
 function inputChat(value: Chat) {
@@ -167,8 +194,8 @@ function inputChat(value: Chat) {
 
 function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    // Protect draft histories from older tabs while keeping the existing store.
-    const request = indexedDB.open('relay-chat', 3)
+    // Protect local file drafts from older tabs while keeping the existing store.
+    const request = indexedDB.open('relay-chat', 4)
     let blocked = false
     request.onblocked = () => {
       blocked = true
