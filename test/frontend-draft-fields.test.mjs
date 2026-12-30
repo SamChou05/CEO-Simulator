@@ -42,14 +42,14 @@ test('extracts editable and static validated controls with local field values', 
     ),
     node(6, 'label', {}, input(7, { type: 'checkbox', defaultChecked: true }), ' Send follow-up'),
     node(8, 'input', { title: 'Displayed total', type: 'number', value: 12 }),
-    input(9, { type: 'search', readOnly: true, 'aria-label': 'Old search' }),
-    input(10, { disabled: true, placeholder: 'Placeholder' }),
+    input(9, { type: 'search', value: '', readOnly: true, 'aria-label': 'Old search' }),
+    input(10, { value: '', disabled: true, placeholder: 'Placeholder' }),
     node(
       11,
       'fieldset',
       { disabled: true },
-      node(12, 'legend', {}, input(13, { 'aria-label': 'Enable options', type: 'checkbox' })),
-      input(14, { 'aria-label': 'Disabled by group', type: 'date' }),
+      node(12, 'legend', {}, input(13, { 'aria-label': 'Enable options', type: 'checkbox', checked: false })),
+      input(14, { 'aria-label': 'Disabled by group', type: 'date', value: '' }),
     ),
   )
   assert.deepEqual(
@@ -64,8 +64,8 @@ test('extracts editable and static validated controls with local field values', 
     ]),
     [
       [2, 'Client name', 'text', 'Client A', undefined, 16, true],
-      [5, 'Notes', 'textarea', 'One\nTwo', undefined, undefined, true],
-      [7, 'Send follow-up', 'checkbox', '', true, undefined, true],
+      [5, 'Notes', 'textarea', 'One\nTwo', undefined, undefined, false],
+      [7, 'Send follow-up', 'checkbox', '', true, undefined, false],
       [8, 'Displayed total', 'number', '12', undefined, undefined, false],
       [9, 'Old search', 'search', '', undefined, undefined, false],
       [10, '', 'text', '', undefined, undefined, false],
@@ -111,8 +111,8 @@ test('matches the same unique field after a reorder or a switch to a text area',
     input(6, { 'aria-label': 'Other field' }),
   )
   const [other, replacement] = controls(
-    input(51, { 'aria-label': 'Other field' }),
-    node(52, 'label', {}, 'client name ', node(53, 'textarea', { onChange: true, maxLength: 6 })),
+    input(51, { 'aria-label': 'Other field', value: '' }),
+    node(52, 'label', {}, 'client name ', node(53, 'textarea', { onChange: true, maxLength: 6, value: '' })),
   )
   assert.equal(old.key, replacement.key)
   assert.equal(untouched.key, other.key)
@@ -124,12 +124,12 @@ test('matches the same unique field after a reorder or a switch to a text area',
 test('duplicates and unnamed controls have distinct keys and require a manual mapping', () => {
   const [first, second, unnamed, alsoUnnamed] = controls(
     input(1, { 'aria-label': 'Notes', value: 'Keep' }),
-    node(2, 'label', {}, 'notes ', node(3, 'textarea', { onChange: true })),
-    input(4, { placeholder: 'Notes' }),
-    input(5),
+    node(2, 'label', {}, 'notes ', node(3, 'textarea', { onChange: true, value: '' })),
+    input(4, { placeholder: 'Notes', value: '' }),
+    input(5, { value: '' }),
   )
   assert.equal(new Set([first, second, unnamed, alsoUnnamed].map(({ key }) => key)).size, 4)
-  const [named] = controls(input(6, { 'aria-label': 'Notes' }))
+  const [named] = controls(input(6, { 'aria-label': 'Notes', value: '' }))
   assert.equal(matchDraftField(named, [first, second, unnamed, alsoUnnamed]), undefined)
   assert.equal(matchDraftField(first, [named]), undefined)
   assert.equal(matchDraftField(unnamed, [alsoUnnamed]), undefined)
@@ -142,11 +142,11 @@ test('duplicates and unnamed controls have distinct keys and require a manual ma
 
 test('refuses transfers whose value or kind the destination cannot preserve', () => {
   const [short, long, checked, disabled, range] = controls(
-    input(1, { 'aria-label': 'Notes', maxLength: 3 }),
-    node(2, 'textarea', { 'aria-label': 'Long notes', onChange: true }),
-    input(3, { 'aria-label': 'Ready', type: 'checkbox' }),
-    input(4, { 'aria-label': 'Notes', disabled: true }),
-    input(5, { 'aria-label': 'Score', type: 'range', min: 0, max: 10 }),
+    input(1, { 'aria-label': 'Notes', maxLength: 3, value: '' }),
+    node(2, 'textarea', { 'aria-label': 'Long notes', onChange: true, value: '' }),
+    input(3, { 'aria-label': 'Ready', type: 'checkbox', checked: false }),
+    input(4, { 'aria-label': 'Notes', disabled: true, value: '' }),
+    input(5, { 'aria-label': 'Score', type: 'range', min: 0, max: 10, value: '5' }),
   )
   const draft = { key: 'name:notes', label: 'Notes', kind: 'textarea', value: 'One\nTwo' }
   assert.ok(acceptsDraftField(draft, long))
@@ -167,7 +167,7 @@ test('selects only accept one enabled option with the same submitted value', () 
     node(
       1,
       'select',
-      { 'aria-label': 'Status', onChange: true },
+      { 'aria-label': 'Status', onChange: true, value: 'open' },
       node(2, 'option', { value: '', disabled: true }, 'Choose status'),
       node(3, 'option', { value: 'open' }, 'Open'),
       node(4, 'option', {}, '  Pending\n review '),
@@ -182,6 +182,48 @@ test('selects only accept one enabled option with the same submitted value', () 
   for (const value of ['', 'Open', 'duplicate', 'closed'])
     assert.equal(acceptsDraftField({ ...field, value }, choice), false)
   assert.equal(acceptsDraftField({ ...field, kind: 'text' }, choice), false)
+})
+
+test('only controlled fields can receive draft values, including empty, zero and unchecked controls', () => {
+  const [text, number, area, checkbox, select] = controls(
+    input(1, { 'aria-label': 'Title', value: '' }),
+    input(2, { 'aria-label': 'Total', type: 'number', value: 0 }),
+    node(3, 'textarea', { 'aria-label': 'Notes', onChange: true, value: '' }),
+    input(4, { 'aria-label': 'Ready', type: 'checkbox', checked: false }),
+    node(
+      5,
+      'select',
+      { 'aria-label': 'Status', onChange: true, value: '' },
+      node(6, 'option', { value: 'open' }),
+    ),
+  )
+  const uncontrolled = controls(
+    input(10, { 'aria-label': 'Title', defaultValue: 'First draft' }),
+    input(20, { 'aria-label': 'Total', type: 'number', defaultValue: 0 }),
+    node(30, 'textarea', { 'aria-label': 'Notes', onChange: true, defaultValue: '' }),
+    input(40, { 'aria-label': 'Ready', type: 'checkbox', value: 'ready', defaultChecked: false }),
+    node(
+      50,
+      'select',
+      { 'aria-label': 'Status', onChange: true, defaultValue: 'open' },
+      node(60, 'option', { value: 'open' }),
+    ),
+  )
+  const pairs = [
+    [text, { ...text, value: 'Revised draft' }],
+    [number, { ...number, value: '12' }],
+    [area, { ...area, value: 'A note' }],
+    [checkbox, { ...checkbox, checked: true }],
+    [select, { ...select, value: 'open' }],
+  ]
+  for (const [index, [target, field]] of pairs.entries()) {
+    const copyOnly = uncontrolled[index]
+    assert.equal(target.editable, true)
+    assert.equal(copyOnly.editable, false)
+    assert.equal(matchDraftField(field, [target]), target)
+    assert.equal(matchDraftField(field, [copyOnly]), undefined)
+    assert.equal(acceptsDraftField(field, copyOnly), false)
+  }
 })
 
 test('frontend generation asks for stable accessible field labels across redesigns', () => {

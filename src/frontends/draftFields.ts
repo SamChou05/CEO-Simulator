@@ -9,6 +9,7 @@ export type DraftControl = {
   checked?: boolean
   options?: string[]
   maxLength?: number
+  // Draft restoration can only update fields controlled by the guest.
   editable: boolean
 }
 
@@ -100,6 +101,7 @@ export function draftControls(tree: Node[]): DraftControl[] {
       const select = kind === 'select' ? selectOptions(children) : undefined
       const fallback = select?.first ?? (kind === 'textarea' ? childText(node) : '')
       const maxLength = textKinds.has(kind) ? textLimit(props.maxLength) : undefined
+      const controlled = Object.hasOwn(props, kind === 'checkbox' ? 'checked' : 'value')
       controls.push({
         id,
         key: localKey + id,
@@ -109,7 +111,7 @@ export function draftControls(tree: Node[]): DraftControl[] {
         ...(kind === 'checkbox' && { checked: !!(props.checked ?? props.defaultChecked) }),
         ...(select && { options: select.options }),
         ...(maxLength !== undefined && { maxLength }),
-        editable: props.onChange === true && !disabled && !props.disabled && !props.readOnly,
+        editable: controlled && props.onChange === true && !disabled && !props.disabled && !props.readOnly,
       })
     }
     const nextLabel = tag === 'label' ? wrappingLabel(node) : wrapped
