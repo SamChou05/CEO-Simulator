@@ -78,7 +78,7 @@ async function fixture(t) {
     await card(a, second).waitFor()
     return second
   }
-  return { a, first, approvePeer, receipt }
+  return { a, b, first, approvePeer, receipt, relay }
 }
 
 test('a peer approval cannot redirect Disable under a stationary pointer', async (t) => {
@@ -166,4 +166,106 @@ test('same-time schedules have stable, distinct article names and private pendin
       await hidden()
     }
   })
+})
+
+test('a peer pause keeps the reviewed schedule under Disable after a host restart', async (t) => {
+  const { a, b, first, approvePeer, receipt, relay } = await fixture(t)
+  const second = await approvePeer()
+  await a.setViewportSize({ width: 1000, height: 600 })
+  await relay.stop()
+  await button(a, 'Retry loading').waitFor()
+  await relay.start()
+  await poll(async () => (await relay.state()).signedIn, 'reconnected loopback account')
+  // Reapprove fresh inputs in separate windows. A two-line project name puts the
+  // next card's Disable at the original pointer if the disclosure collapses.
+  for (const [page, id, client] of [
+    [a, first, north + '\nMay briefing'],
+    [b, second, south],
+  ]) {
+    const supply = card(page, id).locator('.automation-supply')
+    for (const [i, value] of [client, ...fresh.slice(1)].entries())
+      await supply.locator('textarea').nth(i).fill(value)
+    const [response] = await Promise.all([
+      receipt(page, 'supply'),
+      button(supply, 'Supply fresh inputs').click(),
+    ])
+    assert.equal(response.status(), 200)
+  }
+  for (const page of [a, b])
+    for (const id of [first, second]) await card(page, id).getByText('Scheduled', { exact: true }).waitFor()
+  await button(a, 'Run history').click()
+  const reviewed = card(a, first)
+  await reviewed.getByText('Approved inputs', { exact: true }).press('Enter')
+  await reviewed.getByText(/May briefing/).waitFor()
+  await reviewed.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+  const disable = button(reviewed, 'Disable')
+  await disable.focus()
+  await disable.hover()
+  const { x, y, width, height } = await disable.boundingBox()
+  const point = [x + width / 2, y + height / 2]
+  await button(card(b, first), 'Pause').click()
+  await reviewed.getByText('Paused', { exact: true }).waitFor()
+  assert.equal(await disable.evaluate((el) => el === document.activeElement), true)
+  assert.equal(await disable.evaluate((el, [x, y]) => document.elementFromPoint(x, y) === el, point), true)
+  assert.match(await reviewed.innerText(), /Inputs unchanged/)
+  assert.match(await reviewed.innerText(), /May briefing/)
+  const [response] = await Promise.all([receipt(a, 'disable'), a.mouse.click(...point)])
+  assert.equal(response.request().postDataJSON().id, first)
+  const { jobs } = (await response.json()).result
+  assert.equal(jobs.find((j) => j.id === first).status, 'disabled')
+  assert.deepEqual(jobs.find((j) => j.id === second).plan.inputs, [south, ...fresh.slice(1)])
+  assert.equal(jobs.find((j) => j.id === second).status, 'scheduled')
+})
+
+test('a stationary click cannot switch from Pause to Resume and keyboard Disable still works', async (t) => {
+  const { a, b, first, approvePeer, receipt } = await fixture(t)
+  const second = await approvePeer()
+  await button(a, 'Run history').click()
+  const pause = button(card(a, first), 'Pause')
+  await pause.hover()
+  const { x, y, width, height } = await pause.boundingBox()
+  await button(card(b, first), 'Pause').click()
+  await button(card(a, first), 'Resume').waitFor()
+  const changes = []
+  a.on('request', (request) => {
+    if (request.url().endsWith('/api/desks/automations') && request.postDataJSON().action !== 'inspect')
+      changes.push(request.postDataJSON().action)
+  })
+  await a.mouse.click(x + width / 2, y + height / 2)
+  await a.getByText(/Run history changed/).waitFor()
+  const [response] = await Promise.all([
+    receipt(a, 'disable'),
+    button(card(a, first), 'Disable').press('Enter'),
+  ])
+  assert.deepEqual(changes, ['disable'])
+  const { jobs } = (await response.json()).result
+  assert.equal(jobs.find((j) => j.id === first).status, 'disabled')
+  assert.equal(jobs.find((j) => j.id === second).status, 'scheduled')
+})
+
+test('a missed restart cannot reveal a peer’s replacement inputs in an open review', async (t) => {
+  const { a, b, first, receipt, relay } = await fixture(t)
+  const reviewed = card(a, first)
+  const disclosure = reviewed.getByText('Approved inputs', { exact: true })
+  await disclosure.click()
+  await reviewed.getByText(north, { exact: true }).waitFor()
+  // Suppress this window's polls through restart and reapproval. Its next
+  // snapshot goes directly from scheduled to scheduled with a new client.
+  const endpoint = '**/api/desks/automations'
+  await a.route(endpoint, (route) => route.abort())
+  await relay.stop()
+  await relay.start()
+  await poll(async () => (await relay.state()).signedIn, 'reconnected loopback account')
+  const supply = card(b, first).locator('.automation-supply')
+  for (const [i, value] of [south, ...fresh.slice(1)].entries())
+    await supply.locator('textarea').nth(i).fill(value)
+  const [response] = await Promise.all([receipt(b, 'supply'), button(supply, 'Supply fresh inputs').click()])
+  assert.equal(response.status(), 200)
+  await reviewed.getByText(north, { exact: true }).waitFor()
+  await a.unroute(endpoint)
+  await reviewed.getByText(north, { exact: true }).waitFor({ state: 'hidden' })
+  assert.ok(!(await history(a).ariaSnapshot()).includes(south))
+  assert.ok(!(await history(a).innerText()).includes(south))
+  await disclosure.click()
+  await reviewed.getByText(south, { exact: true }).waitFor()
 })

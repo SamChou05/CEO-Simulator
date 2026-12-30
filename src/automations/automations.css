@@ -215,6 +215,11 @@
   gap: 7px;
 }
 
+/* Keep Disable aligned when a peer switches Pause to Resume. */
+.automation-commands > button:first-child {
+  min-width: 80px;
+}
+
 .automation-observations details,
 .automation-job {
   padding: 9px 10px;

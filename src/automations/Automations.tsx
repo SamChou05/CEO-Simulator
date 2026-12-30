@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { CalendarClock, History, Play, Repeat2, X } from 'lucide-react'
 import { deskRequest } from '../desks/data'
@@ -310,6 +310,33 @@ function refreshHistory(previous: State | undefined, next: State): State {
   return { ...next, jobs: jobs.concat([...incoming.values()]) }
 }
 
+function ApprovedInputs({ job, children }: { job: Job; children: ReactNode }) {
+  const [review, setReview] = useState<SupplyDraft>()
+  // Pause and resume advance the generation without changing the approval.
+  // Keep the disclosure in place, but never reveal replacement inputs on a poll.
+  const open =
+    !!review &&
+    review.inputs.length === job.plan.inputs.length &&
+    review.inputs.every((value, index) => value === job.plan.inputs[index])
+  if (review && !open) setReview(undefined)
+  return (
+    <details open={open}>
+      <summary
+        onClick={(event) => {
+          event.preventDefault()
+          setReview(open ? undefined : { generation: job.generation, inputs: job.plan.inputs })
+        }}
+      >
+        Approved inputs
+        {open && review.generation !== job.generation && (
+          <span role="status">Schedule updated · {statusLabel[job.status]} · Inputs unchanged</span>
+        )}
+      </summary>
+      {open && children}
+    </details>
+  )
+}
+
 function JobCard({
   job,
   label,
@@ -395,10 +422,7 @@ function JobCard({
         )}
       </details>
       {approvedInputs && (job.status === 'scheduled' || job.status === 'paused') && (
-        <details key={job.generation}>
-          <summary>Approved inputs</summary>
-          {approvedInputs}
-        </details>
+        <ApprovedInputs job={job}>{approvedInputs}</ApprovedInputs>
       )}
       {approvedInputs && job.status === 'failed' && (
         <section className="automation-approved" aria-label="Approved retry inputs">
@@ -418,7 +442,7 @@ function JobCard({
         <p>Cancel run stops this draft only. Pause or disable to also stop future runs.</p>
       )}
       {commands.length > 0 && (
-        <div className="automation-row">
+        <div className="automation-row automation-commands">
           {commands.map((action) => (
             <button
               key={action}
@@ -513,6 +537,7 @@ export default function Automations({ space, version, accounts, connection, clos
   const [recent, setRecent] = useState<string>()
   const [expanded, setExpanded] = useState(false)
   const [replacement, setReplacement] = useState<string>()
+  const pointer = useRef<{ x: number; y: number; button: Element }>(undefined)
   const readable = useRef<AbortController>(undefined)
   const writable = useRef<AbortController>(undefined)
   const approval = useRef<Approval>(undefined)
@@ -1444,7 +1469,27 @@ export default function Automations({ space, version, accounts, connection, clos
                 </div>
               </fieldset>
             </section>
-            <section className="automation-section automation-history" aria-label="Run history">
+            <section
+              className="automation-section automation-history"
+              aria-label="Run history"
+              onMouseMoveCapture={(event) => {
+                const { clientX: x, clientY: y } = event
+                // Layout changes can synthesize mouse movement at the same pixel.
+                if (pointer.current?.x === x && pointer.current.y === y) return
+                const button = (event.target as Element).closest('button')
+                pointer.current = button ? { x, y, button } : undefined
+              }}
+              onClickCapture={(event) => {
+                const prior = pointer.current
+                pointer.current = undefined
+                if (!prior || !event.detail || prior.x !== event.clientX || prior.y !== event.clientY) return
+                const button = (event.target as Element).closest('button')
+                if (!button || prior.button === button) return
+                event.preventDefault()
+                event.stopPropagation()
+                setError('Run history changed. Check the automation number and select the action again.')
+              }}
+            >
               <h2 ref={history} tabIndex={-1}>
                 <History size={16} aria-hidden="true" /> Run history
               </h2>
