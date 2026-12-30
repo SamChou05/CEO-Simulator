@@ -282,7 +282,7 @@ You inspect the relevant test, answer once, and both clients receive the same ve
 
 **Resuming work in Today.** [Draft and chat search](test/chat-search-browser.test.mjs) keeps dates readable and shows both ends of long titles. Choose a routine description with Enter and [continue typing](test/setup-recovery-host.mjs) immediately after the restored text.
 
-**First coding assignment.** [Restart and conflict recovery](test/first-assignment-recovery.test.mjs) restores the prompt, expected result, mode and review setting for the original project and folder. A stale window can keep its own copy. Reopening a draft does not queue work.
+**First coding assignment.** [Restart and conflict recovery](test/first-assignment-recovery.test.mjs) restores the prompt, expected result, mode and review setting for the original project and folder. A stale window can keep its own copy. A [Mac restart check](test/macos-first-assignment.mjs) verifies that reopening a pair assignment leaves it unsent.
 
 **Recurring reports.** Oversized pastes stay editable and recoverable with [field limits and keyboard retry](test/routine-workbench-browser.test.mjs). The [automation review](test/automations-browser.test.mjs) shows run status, approved retry inputs and the effect of restarting. It asks before replacing edited instructions and blocks a retry over conflicting inputs.
 
