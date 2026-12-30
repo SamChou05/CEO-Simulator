@@ -6,9 +6,14 @@ private let messageTitle = "Review the agenda Add a time for the handoff."
 private let prompt = "Write a handoff note"
 private let reply = "Share the updated checklist."
 private let edited = "  # Handoff\n\n- Share the checklist\n- Confirm café hours ☕️\n"
+private let appName = "Event handoff board"
+private let appDescription = "  # Event handoff\n\nTrack café bookings and owners.\n"
 private let composer = "textarea[aria-label='Message Relay']"
 private let editor = "textarea[aria-label='Draft text']"
 private let card = ".continue-working > button"
+private let setup = "section[aria-label='Personal workspace setup']"
+private let appNameField = setup + " .setup-title input"
+private let appDescriptionField = setup + " textarea[aria-label='Describe your app']"
 
 private struct CheckFailed: LocalizedError {
   let errorDescription: String?
@@ -30,12 +35,16 @@ private struct ResumePage {
       const realFetch = window.fetch.bind(window);
       window.fetch = (input, options) => {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
-        if (url.pathname !== '/api/desks/routine-assist') return realFetch(input, options);
+        const method = options?.method ?? (input instanceof Request ? input.method : 'GET');
+        const setupRoutes = ['/api/desks/routine-assist', '/api/desks/spaces', '/api/desks/routines', '/api/workspace-design'];
+        if (method !== 'POST' || !setupRoutes.includes(url.pathname)) return realFetch(input, options);
         window.resumeRequests++;
-        const body = JSON.parse(options?.body ?? '{}');
-        if (\(writing) && window.resumeRequests === 1 && body.mode === 'chat' && body.prompt === '\(prompt)') {
-          const result = { text: '\(reply)', kind: 'answer', name: '', fields: [], instructions: '' };
-          return Promise.resolve(Response.json({ result }));
+        if (\(writing) && window.resumeRequests === 1 && url.pathname === '/api/desks/routine-assist') {
+          const body = JSON.parse(options?.body ?? '{}');
+          if (body.mode === 'chat' && body.prompt === '\(prompt)') {
+            const result = { text: '\(reply)', kind: 'answer', name: '', fields: [], instructions: '' };
+            return Promise.resolve(Response.json({ result }));
+          }
         }
         return Promise.resolve(Response.json({ error: 'Unexpected request during draft recovery.' }, { status: 422 }));
       };
@@ -65,19 +74,22 @@ private struct ResumePage {
     try await wait(label, """
       const field = document.querySelector(selector);
       if (!field || field.readOnly) return false;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, text);
+      const prototype = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, text);
       field.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
       """, ["selector": selector, "text": text])
   }
 
-  func click(_ selector: String, _ label: String) async throws {
+  func click(_ selector: String, _ label: String, named name: String? = nil) async throws {
     try await wait("opening \(label)", """
-      const button = document.querySelector(selector);
+      const button = Array.from(document.querySelectorAll(selector)).find(
+        candidate => !name || candidate.textContent.trim() === name
+      );
       if (!button || button.disabled) return false;
       button.click();
       return true;
-      """, ["selector": selector])
+      """, ["selector": selector, "name": name ?? ""])
   }
 
   func write() async throws {
@@ -91,22 +103,41 @@ private struct ResumePage {
     try await click("button[aria-label='Send message']", "a scripted reply")
     try await click("button[aria-label='Edit draft']", "the reply editor")
     try await fill(editor, edited, "the reply draft can be edited")
-    try await wait("the exact reply edit was saved and remains open at exit", """
+    try await wait("the exact reply edit was saved", """
       return document.querySelector(selector)?.value === text &&
         document.querySelector('.working-draft footer')?.textContent.includes('Saved in this chat') &&
         sessionStorage.getItem('relay:chat:active')?.endsWith(':0') && window.resumeRequests === 1;
       """, ["selector": editor, "text": edited])
+    try await click(".relay-history button[aria-label='New chat']", "Today before setup")
+    try await click(".relay-actions button", "a Custom app setup", named: "Custom app")
+    try await fill(appNameField, appName, "the app name can be edited")
+    try await fill(appDescriptionField, appDescription, "the app description can be edited")
+    try await wait("the exact app setup was saved locally and remains open at exit", """
+      return document.querySelector(nameField)?.value === name &&
+        document.querySelector(descriptionField)?.value === description &&
+        document.querySelector(setup)?.textContent.includes('Saved on this device') && window.resumeRequests === 1;
+      """, ["nameField": appNameField, "name": appName, "descriptionField": appDescriptionField,
+             "description": appDescription, "setup": setup])
   }
 
   func read() async throws {
     let replyLabel = "Reply 1 · " + prompt
     let messageLabel = "Message · " + messageTitle
-    try await wait("Today starts fresh with both draft choices and no private editor open", """
+    let appLabel = "App setup · " + appName
+    try await wait("Today starts fresh with three draft choices and no private editor open", """
       const cards = Array.from(document.querySelectorAll(card), b => b.getAttribute('aria-label'));
-      return cards.length === 2 && cards.includes(replyLabel) && cards.includes(messageLabel) &&
+      return cards.length === 3 && cards.includes(replyLabel) && cards.includes(messageLabel) && cards.includes(appLabel) &&
         window.resumeStartedWithoutSelection && document.querySelector(composer)?.value === '' &&
-        !document.querySelector('.working-draft, .relay-transcript');
-      """, ["card": card, "replyLabel": replyLabel, "messageLabel": messageLabel, "composer": composer])
+        !document.querySelector('.working-draft, .relay-transcript') && !document.querySelector(setup);
+      """, ["card": card, "replyLabel": replyLabel, "messageLabel": messageLabel, "appLabel": appLabel,
+             "composer": composer, "setup": setup])
+    try await click(card + "[aria-label='\(appLabel)']", "the app setup from Continue working")
+    try await wait("the app setup reopened with its exact name and description and no send", """
+      return document.querySelector(nameField)?.value === name &&
+        document.querySelector(descriptionField)?.value === description && window.resumeRequests === 0;
+      """, ["nameField": appNameField, "name": appName, "descriptionField": appDescriptionField,
+             "description": appDescription])
+    try await click(setup + " button", "Today after setup", named: "Back to chat")
     try await click(card + "[aria-label='\(replyLabel)']", "the saved reply from Continue working")
     try await wait("the reply reopened with its exact edited text", """
       return document.querySelector(selector)?.value === text;
