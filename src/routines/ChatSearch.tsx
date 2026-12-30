@@ -14,12 +14,26 @@ type Props = {
   open: (id: string, target?: ResumableDraft['target']) => void
   close: () => void
 }
-type Result = { key: string; snippet?: ReturnType<typeof context> } & (
+type Result = { key: string; title: string; snippet?: ReturnType<typeof context> } & (
   { chat: Chat; draft?: never } | { draft: TodayDraft; chat?: never }
 )
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const singleLine = (value: string) => value.trim().replace(/\s+/g, ' ')
+
+// Similar prompts and filenames often differ only at the end.
+function displayTitle(title: string) {
+  if (title.length <= 112) return title
+  const start = title
+    .slice(0, 72)
+    .replace(/[\ud800-\udbff]$/, '')
+    .trimEnd()
+  const end = title
+    .slice(-36)
+    .replace(/^[\udc00-\udfff]/, '')
+    .trimStart()
+  return start + '…' + end
+}
 
 function excerpt(value: string, source: 'Draft' | 'Message' | 'Reply' | 'File', query?: RegExp) {
   const text = singleLine(value)
@@ -81,29 +95,32 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
             !pattern.test(singleLine([draft.workspace, draft.title, draftKind(draft)].join(' ')))
           )
             return []
-          return [{ key: draft.id, draft }]
+          return [{ key: draft.id, draft, title: draft.title }]
         }
         if (target === 'routine' || target === 'app') {
           const snippet = excerpt(draft.text, 'Draft', pattern)
-          return pattern && !snippet ? [] : [{ key: draft.id, draft, snippet }]
+          return pattern && !snippet ? [] : [{ key: draft.id, draft, title: draft.title, snippet }]
         }
         const chat = byId.get(draft.chatId)
         if (!chat) return []
         const title =
-          typeof target === 'number'
-            ? chat.turns[target].prompt
-            : (chat.file?.name ?? chat.turns[0]?.prompt ?? draft.title)
+          singleLine(
+            typeof target === 'number'
+              ? chat.turns[target].prompt
+              : (chat.file?.name ?? chat.turns[0]?.prompt ?? chat.draft),
+          ) || draft.title
         const snippet =
           excerpt(draft.text, 'Draft', pattern) ??
           (pattern && excerpt(title, target === 'file' ? 'File' : 'Message', pattern))
-        return pattern && !snippet ? [] : [{ key: draft.id, draft, snippet }]
+        return pattern && !snippet ? [] : [{ key: draft.id, draft, title, snippet }]
       })
     }
     return [...chats]
       .sort((a, b) => b.updated - a.updated)
       .flatMap((chat) => {
         const snippet = context(chat, pattern)
-        return pattern && !snippet ? [] : [{ key: chat.id, chat, snippet }]
+        const title = singleLine(chat.file?.name ?? chat.turns[0]?.prompt ?? chat.draft) || 'Untitled chat'
+        return pattern && !snippet ? [] : [{ key: chat.id, chat, title, snippet }]
       })
   }, [chats, drafts, term])
   const highlight = selected ?? results[0]?.key
@@ -201,11 +218,9 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
           aria-label="Search results"
           hidden={!results.length}
         >
-          {results.map(({ key, chat, draft, snippet }) => {
+          {results.map(({ key, chat, draft, title, snippet }) => {
             const date = new Date(draft ? draft.updated : chat.updated)
-            const title = draft
-              ? draft.title
-              : singleLine(chat.file?.name ?? chat.turns[0]?.prompt ?? chat.draft) || 'Untitled chat'
+            const repeated = !term && snippet?.source === 'Draft' && title === snippet.after
             return (
               <button
                 key={key}
@@ -228,7 +243,7 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
                 </span>
                 <span className="chat-search-copy">
                   <span className="chat-search-title">
-                    <strong dir="auto">{title.length > 90 ? title.slice(0, 90) + '…' : title}</strong>
+                    <strong dir="auto">{displayTitle(title)}</strong>
                     {!draft && chat.id === active && <small>Current</small>}
                     {draft && (
                       <small>
@@ -245,7 +260,7 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
                       {draft.workspace}
                     </span>
                   )}
-                  {snippet && (
+                  {snippet && !repeated && (
                     <span className="chat-search-snippet">
                       {snippet.source} ·{' '}
                       <bdi>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -96,6 +96,7 @@ export function RoutineSetup({
   const [busy, wait] = useState<'plan' | 'create'>()
   const job = useRef<AbortController | null>(null)
   const first = useRef<HTMLInputElement>(null)
+  const description = useRef<HTMLTextAreaElement>(null)
   const editing = !!routine
   const chat = !editor
   const [discarding, discard] = useState(false)
@@ -108,9 +109,15 @@ export function RoutineSetup({
     if (editor && !setup.routine && !app) update(next)
     else book.start(next)
   }
-  useEffect(() => {
-    if (!chat && editing) first.current?.focus()
-  }, [chat, editing])
+  // Open a setup ready for typing. A save, a changed draft ID or a background
+  // workspace becoming visible must never move the user's insertion point.
+  useLayoutEffect(() => {
+    if (chat || !visible || document.querySelector('dialog[open]')) return
+    const field = editing || (app && !first.current?.value) ? first.current : description.current
+    if (!field) return
+    field.focus()
+    field.setSelectionRange(field.value.length, field.value.length)
+  }, [chat, editing, app])
   useEffect(() => () => job.current?.abort(), [])
   function update(next: Setup) {
     fail('')
@@ -506,6 +513,7 @@ export function RoutineSetup({
                 <label className="setup-title">
                   App name
                   <input
+                    ref={first}
                     maxLength={48}
                     required
                     readOnly={!!busy}
@@ -523,6 +531,7 @@ export function RoutineSetup({
             )}
             <div className="routine-prompt">
               <textarea
+                ref={description}
                 aria-label={app ? 'Describe your app' : 'Describe your routine'}
                 value={prompt}
                 readOnly={!!busy}

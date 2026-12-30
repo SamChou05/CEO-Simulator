@@ -79,6 +79,33 @@ async function edit(page, name, text) {
   await page.getByText('Saved on this device', { exact: true }).waitFor()
 }
 
+test('pressing Enter in draft search resumes typing at the end of the selected setup after restart', async (t) => {
+  const { page, restart, requests, creates, errors } = await fixture(t)
+  await page.setViewportSize({ width: 840, height: 560 })
+  await button(page, 'Writing routine').press('Enter')
+  const prompt = 'Prepare a board summary for 桜 Circle'
+  const description = 'Describe your routine'
+  await field(page, description).waitFor()
+  await page.keyboard.insertText(prompt)
+  assert.equal(await field(page, description).inputValue(), prompt)
+  await page.getByText('Saved on this device', { exact: true }).waitFor()
+  const next = await restart()
+  await next.setViewportSize({ width: 840, height: 560 })
+  await button(next, 'Drafts').press('Enter')
+  const search = next.getByRole('combobox', { name: 'Search drafts' })
+  await search.fill('桜 Circle')
+  await search.press('Enter')
+  const resumed = field(next, description)
+  await resumed.waitFor()
+  await next.keyboard.type(' on Thursday')
+  assert.equal(await resumed.inputValue(), prompt + ' on Thursday')
+  await resumed.press('Home')
+  await next.keyboard.insertText('Please ')
+  await next.getByText('Saved on this device', { exact: true }).waitFor()
+  assert.equal(await resumed.evaluate((el) => el.selectionStart), 7)
+  assert.deepEqual({ requests, creates, errors }, { requests: [], creates: [], errors: [] })
+})
+
 async function prepareSetups(page) {
   await click(page, 'Writing routine')
   await edit(page, 'Describe your routine', routine.prompt)
