@@ -5,7 +5,7 @@ const identity = /^(?:(?:client|customer|sponsor|project)(?: name)?|(?:business|
 const identifier =
   /^(?:(?:client|customer|project|sponsor)(?: account)?|account|(?:business|project) sponsor) ?(?:id|identifier|number|no\.?|code|#|email(?: address)?)$/u
 const unknown =
-  /^(?:n\/?a|none|unknown|not provided|not applicable|tbd|client|customer|sponsor|project|same(?: as before)?)$/u
+  /^(?:n(?: ?[./] ?)?a\.?|none|unknown|unassigned|not (?:yet )?(?:provided|applicable|available|assigned|known|set)|to be (?:assigned|determined)|tbd|client|customer|sponsor|project|same(?: as before)?)$/u
 const compare = /\b(?:(?:previous|prior|last) (?:week|period)|week over week)\b/u
 const bulletNumbers = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
 const bullets =
@@ -43,7 +43,11 @@ function clientGroup(inputs, positions, idPositions) {
 
 function correctionPreference(correction) {
   if (typeof correction !== 'string' || correction.length > 300) return ''
-  const value = meaningful(correction).replace(/^please /u, '')
+  // The word-only comparison for reports would turn “< 3” and “3+” into “3”.
+  // Leave qualifiers intact so unsupported limits cannot imply an exact count.
+  const value = normalize(correction)
+    .replace(/^please,? /u, '')
+    .replace(/[.!]+$/u, '')
   // Suggest only reusable formatting supported by the explicit correction.
   // Never make client details or text pasted into a correction into a preference.
   const match = bullets.exec(value)

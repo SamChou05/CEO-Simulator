@@ -241,7 +241,7 @@ test('joins the real SQLite inspection shape and ignores duplicate or removed sa
   assert.equal(suggestion(observed), null)
 })
 
-test('matching project names cannot combine saved reports from different client IDs', (t) => {
+function clientReports(t) {
   const store = new Store(':memory:')
   t.after(() => store.close())
   const { db } = store
@@ -259,7 +259,7 @@ test('matching project names cannot combine saved reports from different client 
     const { versions, entries } = routineStore(db, { action: 'inspect', space })
     return suggestRoutine(versions[0], entries, learningState(db, space), dismissed)
   }
-  const save = (client, count) => {
+  const save = (client, count, correction = 'Use plain language.') => {
     const id = randomUUID()
     routineStore(db, {
       action: 'save',
@@ -272,10 +272,15 @@ test('matching project names cannot combine saved reports from different client 
         output: client + ' completed ' + count + ' visits.',
       },
     })
-    changeLearning(db, space, { action: 'correct', id, expected: '', correction: 'Use plain language.' })
+    changeLearning(db, space, { action: 'correct', id, expected: '', correction })
     return id
   }
   changeLearning(db, space, { action: 'learning', enabled: true })
+  return { db, space, suggest, save }
+}
+
+test('matching project names cannot combine saved reports from different client IDs', (t) => {
+  const { db, space, suggest, save } = clientReports(t)
   const west = save('WEST-17', 12)
   const east = save('EAST-19', 12)
   assert.equal(suggest(), null, 'A different client ID is not a new set of figures')
@@ -334,4 +339,51 @@ test('identifier values stay exact and missing IDs cannot corroborate a shared n
     assert.equal(check('N/A', 'N/A'), null, field)
     assert.deepEqual(check('A-07', 'A-07').exampleIds, [second.id, first.id])
   }
+})
+
+test('a placeholder client ID cannot join corrections on a shared project', (t) => {
+  const { save, suggest } = clientReports(t)
+  for (const placeholder of [
+    'Not available',
+    'Not yet assigned',
+    'Unassigned',
+    'N / A',
+    'N.A.',
+    'Not set',
+    'To be determined',
+  ]) {
+    save(placeholder, 12)
+    save(placeholder, 18)
+    assert.equal(suggest(), null, placeholder)
+  }
+  save('N.A.-27', 12)
+  save('N.A.-27', 18)
+  assert.equal(suggest().preference, 'Use plain language.')
+})
+
+test('a correction that changes a bullet limit cannot corroborate the old exact count', (t) => {
+  const { db, space, save, suggest } = clientReports(t)
+  const exact = 'Use exactly three bullets.'
+  const firstId = save('WEST-17', 12, exact)
+  const id = save('WEST-17', 18, 'Please, use 3 bullets!')
+  const original = suggest()
+  assert.equal(original.preference, 'Use three bullets in the summary.')
+  const correct = (expected, correction) =>
+    changeLearning(db, space, { action: 'correct', id, expected, correction })
+  let previous = 'Please, use 3 bullets!'
+  for (const change of ['Use < 3 bullets.', 'Use ≤3 bullets.', 'Use 3+ bullets.', 'Use > 3 bullets.']) {
+    correct(previous, change)
+    assert.throws(() => correct(previous, exact), { status: 409 })
+    const updated = suggest()
+    assert.equal(updated.preference, '', change)
+    assert.equal(updated.id, original.id)
+    assert.deepEqual(updated.exampleIds, [id, firstId])
+    assert.doesNotMatch(updated.reason, /same formatting correction/)
+    previous = change
+  }
+  correct(previous, exact)
+  assert.deepEqual(suggest(), original)
+  changeLearning(db, space, { action: 'forget', id })
+  assert.equal(suggest(), null)
+  assert.equal(routineStore(db, { action: 'inspect', space }).entries.length, 2)
 })
