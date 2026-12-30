@@ -298,14 +298,24 @@ function Review({
         ? 'Choose fewer panes to stay within 48,000 characters.'
         : '')
   const unsaved = !!prompt && (failure || blocked(prompt))
-  function dismiss() {
+  async function dismiss() {
     if (committing.current) return
     if (unsaved) return confirm(true)
-    // A reply can still be under review when the app quits or the user
-    // follows a citation. Only retire the question on an explicit decision.
-    // While a pane save is unresolved we cannot tell if the proposal is
-    // still current. Closing to recover a conflict must keep the question.
-    if (proposal && contents && !stale) finish()
+    if (!request?.proposal || !contents || stale || job.current) {
+      job.current?.abort()
+      close()
+      return
+    }
+    // A peer may have changed a selected source before its notification
+    // arrived. Retire only a confirmed current reply, never an interrupted
+    // review. Going back to edit the question cancels this check.
+    const controller = new AbortController()
+    job.current = controller
+    setChecking(true)
+    const valid = await current(request, controller.signal).catch(() => false)
+    if (controller.signal.aborted) return
+    job.current = null
+    if (valid) finish()
     close()
   }
   // A save in an excluded pane also pauses the snapshot. Only reconfirm
