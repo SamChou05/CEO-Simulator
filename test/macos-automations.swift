@@ -119,6 +119,22 @@ struct WeeklyCheck {
           return response;
         };
         """
+      try await verify("inspect an earlier report from the suggestion", """
+        const link = [...document.querySelectorAll('.automation-suggestion li button')]
+          .find(b => b.textContent.trim() === 'Week 1');
+        if (!link) return false;
+        link.click();
+        return true;
+        """)
+      try await verify("only the requested inputs and saved report are visible", """
+        const panel = get('dialog.automation-example[open]');
+        return panel?.innerText.includes('EXCLUDED 1') && panel.innerText.includes('Previous result 1')
+          && !panel.innerText.includes('EXCLUDED 2') && click('Close example');
+        """)
+      try await verify("returned to the same example with blank fresh inputs", """
+        return document.activeElement?.textContent.trim() === 'Week 1'
+          && [...document.querySelectorAll('.automation-fresh textarea')].every(el => !el.value);
+        """)
       try await verify("suggestion", "return click('Use suggested steps')")
       try await verify("explicit preference", """
         const preference = get('.automation-preference input');

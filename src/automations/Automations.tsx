@@ -11,6 +11,7 @@ import type { Account, Snapshot } from '../types'
 import { accountProblem } from '../work/loginChange.mjs'
 import type { Action, Job, Plan, ReportDecision, Run, State } from './model'
 import { holdBackup, retireBackup } from '../backupLock'
+import SavedExample from './SavedExample'
 import './automations.css'
 
 type Props = {
@@ -684,6 +685,14 @@ export default function Automations({
   const fallback = useDefaultConnection(!accounts?.length && !connection)
   const [recent, setRecent] = useState<string>()
   const [expanded, setExpanded] = useState(false)
+  const [exampleId, showExample] = useState<string>()
+  const exampleTrigger = useRef<HTMLButtonElement>(null)
+  const learningHeading = useRef<HTMLHeadingElement>(null)
+  function openExample(id: string, trigger: HTMLButtonElement) {
+    trigger.focus({ preventScroll: true })
+    exampleTrigger.current = trigger
+    showExample(id)
+  }
   const [replacement, setReplacement] = useState<string>()
   const pointer = useRef<{ x: number; y: number; button: Element }>(undefined)
   const readable = useRef<AbortController>(undefined)
@@ -787,6 +796,17 @@ export default function Automations({
 
   const learning = snapshot?.learning
   const observed = learning?.observations ?? []
+  const exampleRef = displayId(observed.map(({ id }) => id))
+  const titles = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const { title } of observed) {
+    if (titles.has(title)) duplicates.add(title)
+    titles.add(title)
+  }
+  function exampleLabel(id: string, title: string) {
+    return duplicates.has(title) ? title + ' · ' + exampleRef(id) : title
+  }
+  const selectedExample = observed.find(({ id }) => id === exampleId)
   const visibleExamples = expanded
     ? observed
     : observed.filter(({ id }, index) => index < 3 || !!corrections[id])
@@ -1338,7 +1358,9 @@ export default function Automations({
           <div className="automation-grid">
             <div className="automation-column">
               <section aria-label="Learning" className="automation-section">
-                <h2>Learning</h2>
+                <h2 ref={learningHeading} tabIndex={-1}>
+                  Learning
+                </h2>
                 <label className="automation-check">
                   <input
                     type="checkbox"
@@ -1369,15 +1391,23 @@ export default function Automations({
                       return (
                         <details key={id} open={draft ? true : undefined}>
                           <summary>
-                            <strong>{title}</strong>
+                            <strong>{exampleLabel(id, title)}</strong>
                             <time dateTime={new Date(createdAt).toISOString()}>
                               {dateTime.format(createdAt)}
                             </time>
                           </summary>
+                          <button
+                            type="button"
+                            className="link"
+                            aria-haspopup="dialog"
+                            onClick={(event) => openExample(id, event.currentTarget)}
+                          >
+                            View saved report
+                          </button>
                           <label>
                             <span>Correction</span>
                             <textarea
-                              aria-label={'Correction for ' + title}
+                              aria-label={'Correction for ' + exampleLabel(id, title)}
                               data-correction-draft={draft ? '' : undefined}
                               rows={2}
                               maxLength={correctionLimit}
@@ -1508,7 +1538,17 @@ export default function Automations({
                   <ul>
                     {suggestion.exampleIds.map((id) => (
                       <li key={id}>
-                        {observed.find((example) => example.id === id)?.title ?? 'Saved report'}
+                        <button
+                          className="link"
+                          type="button"
+                          aria-haspopup="dialog"
+                          onClick={(event) => openExample(id, event.currentTarget)}
+                        >
+                          {exampleLabel(
+                            id,
+                            observed.find((example) => example.id === id)?.title ?? 'Saved report',
+                          )}
+                        </button>
                       </li>
                     ))}
                   </ul>
@@ -1822,6 +1862,18 @@ export default function Automations({
           </div>
         )}
       </div>
+      {exampleId && (
+        <SavedExample
+          key={exampleId}
+          space={space}
+          example={selectedExample}
+          label={selectedExample && exampleLabel(selectedExample.id, selectedExample.title)}
+          close={() => {
+            if (!exampleTrigger.current?.isConnected) focusAfterRender.current = learningHeading.current
+            showExample(undefined)
+          }}
+        />
+      )}
     </dialog>,
     document.body,
   )

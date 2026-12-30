@@ -5,6 +5,7 @@ import { routineJobs } from './routine-jobs.mjs'
 
 const fields = {
   inspect: [],
+  example: ['id'],
   'review-report': ['id', 'runId', 'expected', 'decision'],
   learning: ['enabled'],
   correct: ['id', 'correction', 'expected'],
@@ -73,6 +74,21 @@ export function automations(db, askRoutine, connected) {
     )
       fail('Check the automation request.')
     const snapshot = routineStore(db, { action: 'inspect', space })
+    if (action === 'example') {
+      // Only reveal the requested saved example while it still belongs to
+      // this workspace's learning history. Use the labels in force at save.
+      const entry = snapshot.entries.find((row) => row.id === change.id)
+      const version = snapshot.versions.find((row) => row.revision === entry?.revision)
+      if (!entry || !version || !learningState(db, space).observations.some((row) => row.id === entry.id))
+        fail('This example is no longer available.', 404)
+      return {
+        id: entry.id,
+        revision: entry.revision,
+        fields: version.routine.fields,
+        inputs: entry.inputs,
+        output: entry.output,
+      }
+    }
     if (action === 'dismiss') {
       const current = suggestion(space, snapshot, learningState(db, space))
       if (!current || current.id !== change.id)
