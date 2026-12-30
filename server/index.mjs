@@ -228,7 +228,12 @@ async function api(req, res, path) {
     if (path === '/api/desks/routine-assist') {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
-      return json(res, 200, { result: await askRoutine(body, controller.signal) })
+      try {
+        return json(res, 200, { result: await askRoutine(body, controller.signal) })
+      } catch (error) {
+        if (error.status === 409) return json(res, 409, { error: error.message })
+        throw error
+      }
     }
     if (path === '/api/desks/pane-assist') {
       const controller = new AbortController()
@@ -348,8 +353,8 @@ const subscriptions = providerConnections({
   reserved: otherHomes,
 })
 const askDesk = deskAssistant(workspace)
-const askRoutine = routineAssistant(workspace)
-const automatic = automations(store.db, askRoutine, (accountId) =>
+const askRoutine = routineAssistant(workspace, store.db)
+const automatic = automations(store.db, routineAssistant(workspace), (accountId) =>
   workspace.connected({ accountId, provider: 'codex' }),
 )
 const askPanes = paneAssistant(workspace)

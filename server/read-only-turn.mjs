@@ -9,7 +9,16 @@ import { input } from './codex.mjs'
 export async function readOnlyTurn(
   workspace,
   signal,
-  { baseInstructions, outputSchema, payload, attachments = [], failed, account = 'default', selection },
+  {
+    baseInstructions,
+    outputSchema,
+    payload,
+    attachments = [],
+    failed,
+    account = 'default',
+    selection,
+    beforeSend,
+  },
 ) {
   if (typeof account !== 'string' || !accountPattern.test(account))
     throw new Error('Choose a valid Codex account.')
@@ -177,6 +186,8 @@ export async function readOnlyTurn(
         : undefined
     selection?.confirm()
     check()
+    // A routine can change while the temporary thread is starting.
+    beforeSend?.()
     const response = await client
       .rpc('turn/start', {
         threadId,

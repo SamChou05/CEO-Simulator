@@ -359,12 +359,7 @@ export function routineStore(db, body) {
   const fields = actionFields[action]
   requireFields(body, action === 'save' && Object.hasOwn(body, 'revision') ? [...fields, 'revision'] : fields)
   const { space } = body
-  if (
-    typeof space !== 'string' ||
-    !space.startsWith(spacePrefix) ||
-    !uuid.test(space.slice(spacePrefix.length))
-  )
-    fail('Choose a custom workspace for this routine.')
+  requireRoutineSpace(space)
 
   // Initialize the workspace registry before the write transaction so its cached
   // statements survive a rollback on the first routine creation.
@@ -389,4 +384,24 @@ export function routineStore(db, body) {
   if (action === 'revise' || action === 'restore') return changeRoutine(db, space, data, body)
   if (action === 'save') return saveEntry(db, space, data, body)
   return removeEntry(db, space, body.id)
+}
+
+function requireRoutineSpace(space) {
+  if (
+    typeof space !== 'string' ||
+    !space.startsWith(spacePrefix) ||
+    !uuid.test(space.slice(spacePrefix.length))
+  )
+    fail('Choose a custom workspace for this routine.')
+}
+
+// A provider-bound draft needs only the active setup. Avoid reading the
+// user's saved entries and historic revisions for each pre-send check.
+export function activeRoutineVersion(db, space) {
+  requireRoutineSpace(space)
+  if (!hasSpace(db, space)) fail('This workspace is unavailable.')
+  ensureTables(db)
+  const original = definition(db, space)
+  if (!original) fail('This workspace has no routine.')
+  return currentVersion(db, space, original)
 }

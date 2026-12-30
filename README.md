@@ -250,6 +250,8 @@ Choose the download icon beside a result to export that version while leaving th
 
 Names appear across this Relay installation. Definitions and history live in its SQLite database. In-progress entries use tab storage and a separate recovery copy in this browser when available. After closing a tab, open the same routine and choose **Draft recovery → Review draft → Reopen draft**. Another tab’s work stays separate. **Clear for next** removes the active recovery copy. Removing a history entry does not erase a copy in the editor. Reload to see another window’s history changes. The existing Content and Operations transfers do not include routine history.
 
+If another window changes your routine, Relay pauses **Draft with Codex** and saving when it detects the conflict. Reload to review the new setup and your recovered edits. Check the fields before trying again.
+
 Setup sends only the description to the selected Codex account when requested. Drafting sends the routine definition and current field values. Each request uses a separate read-only conversation without tools or a repository. History stays out of those requests. Relay never sends the finished message to recipients.
 
 ### Change a workspace by talking to Relay

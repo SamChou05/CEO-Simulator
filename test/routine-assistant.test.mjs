@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import test from 'node:test'
 import { routineAssistant } from '../server/routine-assistant.mjs'
+import { routineStore } from '../server/routine-store.mjs'
+import { Store } from '../server/store.mjs'
 
 const plan = { mode: 'plan', prompt: 'Prepare a weekly update for an agency client from our notes.' }
 const routine = {
@@ -31,7 +33,7 @@ const proposal = {
   accent: 'default',
 }
 
-function scripted(onTurn, { account = 'default', owner = account, connected = true, sandbox } = {}) {
+function scripted(onTurn, { account = 'default', owner = account, connected = true, sandbox, onStart } = {}) {
   const client = new EventEmitter()
   client.accountOf = (thread) => (thread === 'routine-thread' ? owner : undefined)
   const calls = []
@@ -43,12 +45,14 @@ function scripted(onTurn, { account = 'default', owner = account, connected = tr
     models: [{ id: 'selected-model', defaultEffort: 'medium', efforts: ['medium'] }],
     async rpc(method, params) {
       calls.push({ method, params })
-      if (method === 'thread/start')
+      if (method === 'thread/start') {
+        onStart?.()
         return {
           thread: { id: 'routine-thread', ephemeral: true },
           approvalPolicy: 'never',
           sandbox: sandbox ?? { type: 'readOnly', networkAccess: false },
         }
+      }
       if (method === 'turn/start') {
         onTurn(send)
         return { turn: { id: 'routine-turn' } }
@@ -135,6 +139,42 @@ test('drafts from the ordered inputs using only the selected Codex account', { t
   assert.deepEqual(turn.input, [
     { type: 'text', text: JSON.stringify({ routine, inputs: draft.inputs }), text_elements: [] },
   ])
+})
+
+test('interactive drafts require the current setup even if a peer revises it during thread startup', async (t) => {
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  const { db } = store
+  const space = 'custom-' + crypto.randomUUID()
+  const other = 'custom-' + crypto.randomUUID()
+  routineStore(db, { action: 'create', space, routine })
+  routineStore(db, { action: 'create', space: other, routine: { ...routine, name: 'Other customer' } })
+  const body = { ...draft, space, revision: 1, account: 'review' }
+  const { workspace, calls } = scripted((send) => complete(send, result), {
+    account: 'review',
+    onStart: () => routineStore(db, { action: 'revise', space, revision: 1, plan: proposal }),
+  })
+  const ask = routineAssistant(workspace, db)
+  await assert.rejects(ask(draft), /Check the routine request/)
+  await assert.rejects(ask({ ...body, space: other }), { status: 409 })
+  await assert.rejects(ask({ ...body, revision: '1' }), { status: 409 })
+  await assert.rejects(ask({ ...body, routine: { ...routine, fields: [...routine.fields].reverse() } }), {
+    status: 409,
+  })
+  assert.deepEqual(calls, [])
+  await assert.rejects(ask(body), { status: 409 })
+  routineStore(db, { action: 'restore', space, revision: 2, target: 1 })
+  await assert.rejects(ask(body), { status: 409 })
+  assert.deepEqual(
+    calls.map(({ method }) => method),
+    ['thread/start', 'thread/unsubscribe'],
+  )
+  assert.ok(!JSON.stringify(calls).includes('The new checkout'))
+
+  const fresh = scripted((send) => complete(send, result), { account: 'review' })
+  assert.deepEqual(await routineAssistant(fresh.workspace, db)({ ...body, revision: 3 }), result)
+  const turn = fresh.calls.find(({ method }) => method === 'turn/start')
+  assert.deepEqual(JSON.parse(turn.params.input[0].text), { routine, inputs: draft.inputs })
 })
 
 test(

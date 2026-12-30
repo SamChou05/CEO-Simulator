@@ -71,6 +71,8 @@ function failure(error: unknown, fallback: string): Notice {
   return { text: error instanceof Error && error.message ? error.message : fallback, error: true }
 }
 
+const staleSetup = /\bstale (?:version|revision)\b|\b(?:workspace|routine|version) (?:has |was )?changed\b/i
+
 function lengthWarning(id: string, value: string, limit: number) {
   if (value.length <= limit) return
   const extra = value.length - limit
@@ -472,7 +474,7 @@ function RoutineEditor({
   }
 
   async function generate() {
-    if (!active || selection.problem || draftJob.current || suggestion) return
+    if (!active || stale || selection.problem || draftJob.current || suggestion) return
     if (!checkLengths(false)) return
     if (inputs.some((input) => !validText(input, inputLimit))) {
       setAssistNotice({ text: 'Check the text in your input fields and try again.', error: true })
@@ -485,7 +487,7 @@ function RoutineEditor({
     try {
       const { result } = await deskRequest(
         '/routine-assist',
-        { mode: 'draft', routine, inputs, account: selection.account },
+        { mode: 'draft', space, revision, routine, inputs, account: selection.account },
         job.signal,
       )
       if (job.signal.aborted) return
@@ -501,7 +503,11 @@ function RoutineEditor({
       setSuggestion({ title: result.title, output: result.output, inputs, revision })
       setAssistNotice({ text: 'Codex draft ready to review.' })
     } catch (error) {
-      if (!job.signal.aborted) setAssistNotice(failure(error, 'Could not draft with Codex.'))
+      if (!job.signal.aborted) {
+        const response = failure(error, 'Could not draft with Codex.')
+        if (staleSetup.test(response.text)) setStaleRevision(revision)
+        else setAssistNotice(response)
+      }
     } finally {
       if (draftJob.current === job) {
         draftJob.current = null
@@ -575,12 +581,7 @@ function RoutineEditor({
     } catch (error) {
       if (!job.signal.aborted) {
         const response = failure(error, 'Could not save this entry.')
-        if (
-          /\bstale (?:version|revision)\b|\b(?:workspace|routine|version) (?:has |was )?changed\b/i.test(
-            response.text,
-          )
-        )
-          setStaleRevision(revision)
+        if (staleSetup.test(response.text)) setStaleRevision(revision)
         else setNotice({ ...response, saveId: entry.id })
       }
     } finally {
@@ -761,7 +762,7 @@ function RoutineEditor({
               className="btn routine-draft-button"
               type="button"
               aria-describedby={id + '-disclosure'}
-              disabled={!!selection.problem || saving}
+              disabled={!!selection.problem || saving || stale}
               onClick={generate}
             >
               <Sparkles size={15} aria-hidden="true" /> Draft with Codex
@@ -883,7 +884,7 @@ function RoutineEditor({
         )}
         {stale && (
           <p className="routine-message" role="alert" ref={saveError}>
-            This workspace has changed. Reload this page to get the latest version and save your draft.
+            This workspace has changed. Reload this page to get the latest version before drafting or saving.
           </p>
         )}
         {removed && (

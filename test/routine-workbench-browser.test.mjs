@@ -471,7 +471,7 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
       requests,
       Array.from({ length: 2 }, () => ({
         path: base + '/routine-assist',
-        body: { mode: 'draft', routine, inputs: ['First input', ''], account: 'review' },
+        body: { mode: 'draft', space, revision: 1, routine, inputs: ['First input', ''], account: 'review' },
       })),
     )
   })
@@ -561,6 +561,8 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
         path: base + '/routine-assist',
         body: {
           mode: 'draft',
+          space,
+          revision: 2,
           routine: versionTwo.routine,
           inputs: ['Original next steps', 'New field draft'],
         },
@@ -576,6 +578,7 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
         .waitFor()
       await page.waitForFunction(() => window.workbenchBusy === false)
       assert.equal(await button('Save entry').isDisabled(), true)
+      assert.equal(await button('Draft with Codex').isDisabled(), true)
       assert.equal(requests[1].body.revision, 2)
       assert.deepEqual(requests[1].body.entry.inputs, ['Original next steps', 'New field draft'])
 

@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from 'node:util'
 import { readOnlyTurn } from './read-only-turn.mjs'
+import { activeRoutineVersion } from './routine-store.mjs'
 
 const string = { type: 'string' }
 const schema = (properties) => ({
@@ -221,7 +223,7 @@ function rewriteRequest(body) {
   }
 }
 
-function turnRequest(body) {
+function turnRequest(body, db) {
   if (body?.mode === 'rewrite') return rewriteRequest(body)
   if (body?.mode === 'chat') return chatRequest(body)
   if (body?.mode === 'revise') return revisionRequest(body)
@@ -235,7 +237,11 @@ function turnRequest(body) {
       validResult: validRoutine,
     }
   }
-  if (body?.mode !== 'draft' || !hasFields(body, ['mode', 'routine', 'inputs'], ['account']))
+  // HTTP drafts must match an installed setup. Scheduled jobs instead use
+  // their own approved plan and the job runner's revision check.
+  const required = ['mode', 'routine', 'inputs']
+  if (db) required.push('space', 'revision')
+  if (body?.mode !== 'draft' || !hasFields(body, required, ['account']))
     throw new Error('Check the routine request and try again.')
   if (!validRoutine(body.routine)) throw new Error('Check the routine name, instructions, and fields.')
   const { routine, inputs } = body
@@ -245,10 +251,19 @@ function turnRequest(body) {
     !Array.from(inputs).every((value) => text(value, 8000, 0))
   )
     throw new Error('Provide one text input of up to 8000 characters for each routine field.')
+  function confirmDraft() {
+    const current = activeRoutineVersion(db, body.space)
+    if (body.revision !== current.revision || !isDeepStrictEqual(routine, current.routine))
+      throw Object.assign(new Error('This routine has changed. Reload before drafting with Codex.'), {
+        status: 409,
+      })
+  }
+  if (db) confirmDraft()
   return {
     baseInstructions: draftInstructions,
     outputSchema: draftSchema,
     payload: { routine, inputs },
+    beforeSend: db ? confirmDraft : undefined,
     validResult: validDraft,
   }
 }
@@ -264,9 +279,9 @@ const responseMessages = {
   rewrite: ['a draft rewrite', 'an invalid draft replacement'],
 }
 
-export function routineAssistant(workspace) {
+export function routineAssistant(workspace, db) {
   return async function ask(body, signal) {
-    const { validResult, ...request } = turnRequest(body)
+    const { validResult, ...request } = turnRequest(body, db)
     const rewrite = body.mode === 'rewrite'
     const [description, invalid] = responseMessages[body.mode] ?? [
       'a routine response',
