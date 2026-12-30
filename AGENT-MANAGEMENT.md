@@ -14,11 +14,21 @@ Use the [launch delay walkthrough](ROADMAP.md#first-desktop-milestone) for integ
 - [x] **Approve and undo related edits within one project.** [Production Chromium](test/linked-workspace-host.mjs) verifies selective approval, stale reviews, rejection, unsaved work, restart and undo. [Atomic writes](test/linked-store.test.mjs) protect later edits, failed transactions and concurrent requests. [Native WebKit](test/macos-linked.mjs) verifies restart with a simulated response. [Live Default Codex](scripts/live-linked.mjs) used synthetic data. No external delivery occurs.
 - [ ] **Review across projects.** Extend the same preview and undo guarantees to explicitly selected projects and separately scoped chat sources.
 
+### P0 · Learn and automate repeated work
+
+Use the [weekly report walkthrough](ROADMAP.md#learn-and-automate-repeated-work) as the shared Mac trial. [Manual field reuse](test/routine-reuse.test.mjs) and the [live synthetic report trial](scripts/live-next-entry.mjs) cover the starting point. The checks below remain open. Agree on stable workspace, workflow revision, source and run IDs across the four parallel workstreams.
+
+- [ ] **Local learning history.** Let people opt in per workspace. Record the completed steps and corrections needed to explain a pattern. Test turning learning off, inspecting and forgetting observations, and isolating two clients with similar reports. Exclude unrelated activity and unsaved drafts. Preserve original work when learned data is removed.
+- [ ] **Pattern detection and proposals.** Recognize a common sequence across two distinct completed reports. Show the supporting examples and distinguish reusable instructions from fresh inputs. Offer a recurring correction as an editable preference. Verify that retries, duplicate saves, unrelated reports and a single correction do not create spurious rules. Let people dismiss a suggestion without repeated prompts.
+- [ ] **Automations on desktop.** Show why Relay suggested a routine, what data would go to a provider, the steps, output and trigger. Support editing, a one-time trial, explicit schedule approval, pause, disable and run history. Verify that accepting a preference or trying a run never enables a schedule. Changing the approved source or action requires renewed permission.
+- [ ] **Scheduled execution.** Use the approved workflow revision and current inputs to produce a reviewable draft. Ask for missing or stale data. Verify cancellation, restart, two open windows, a missed run and retry after failure without duplicate output. Preserve unfinished work, show the next run and require separate approval for external delivery.
+
+**Pass condition.** Demonstrate a third report generated on schedule with new figures and the approved correction. Verify that disabling prevents the following run and that another client's draft stays intact. Link offline tests, a native Mac restart check and a live provider trial separately. In the [repeat-use trial](PRODUCT.md#repeat-use-trial), compare active time and corrections with the manual workflow and check whether the participant keeps the automation enabled.
+
 ### P1 · The return visit
 
 - [ ] **Run a background assignment.** Prepare a sourced client brief while another workspace is open. Verify progress, pause, cancellation, restart recovery and a reviewable result. Require separate approval before any external send. Retrying must not duplicate delivery.
 - [ ] **Give Today a source-linked briefing.** Seed a changed deadline, completed assignment and pending decision. Verify relevance since the last visit, direct navigation, dismissal, a quiet day and stale or disconnected sources. Keep [unfinished drafts](test/today-workspace-drafts-host.mjs) accessible.
-- [ ] **Suggest an opt-in routine.** Use two completed reports to propose a reusable workflow. Show what stays fixed and what needs fresh input. Test declining, editing, a manual trial, explicit scheduling and disabling. Verify old client details cannot leak into a new report.
 
 Record time to the first usable result and whether participants return unaided for a second deliverable in the [repeat-use trial](PRODUCT.md#repeat-use-trial). Link the relevant test or trial before closing each item.
 

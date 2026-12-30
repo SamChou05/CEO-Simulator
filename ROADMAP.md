@@ -10,7 +10,7 @@ Focus on desktop first. Evaluate the Mac app at a desk and on a laptop before st
 
 **Bring a real project into Relay and change it in one conversation.** Start from Today with a launch plan and meeting notes. Ask Relay to build a timeline, task board and draft client update. Then ask “What changes if we move launch back two weeks?” Open the evidence behind each answer, approve two changes, leave one untouched and undo the update after reopening Relay. An unfinished paragraph in another window must survive the entire sequence.
 
-The first four capabilities come together in that Mac walkthrough. The next three give people a reason to return. Track each against the [desktop acceptance checks](AGENT-MANAGEMENT.md#desktop-ai-workspace). The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within one imported workspace. Next, verify two simultaneous native Mac windows, conflicting sources, and a software release plan. The current two-window trial runs in Chromium.
+The first four capabilities come together in that Mac walkthrough. [Learning and automating repeated work](#learn-and-automate-repeated-work) is the next P0 desktop milestone. Track progress against the [desktop acceptance checks](AGENT-MANAGEMENT.md#desktop-ai-workspace). The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within one imported workspace. Next, verify two simultaneous native Mac windows, conflicting sources, and a software release plan. The current two-window trial runs in Chromium.
 
 | Priority | Capability | What the user can do |
 | --- | --- | --- |
@@ -18,9 +18,19 @@ The first four capabilities come together in that Mac walkthrough. The next thre
 | P0 | **Build and reshape a workspace by talking** | Describe the desired result, preview connected views and change them later. Edit a date once and see the same date on the timeline and board. Keep saved records, drafts and history through redesigns. |
 | P0 | **Ask questions across the workspace** | Ask about promises, decisions or deadlines across selected documents, chats and records. Jump to the exact source and see where information conflicts or is missing. |
 | P0 | **Review changes across related work** | Preview affected items across explicitly selected workspaces, compare before and after, accept individual edits and undo the approved set. Keep external sends and publishing separate. |
+| P0 | **Learn and automate repeated work** | Let Relay learn from completed tasks and corrections in a chosen workspace. Review the pattern, try the proposed steps with fresh inputs and approve a recurring run. Inspect, edit, pause or forget what Relay learned. |
 | P1 | **Delegate work in the background** | Assign a deliverable, leave Relay running and return to an editable result with sources, progress, costs where known and any decision needed. Pause or cancel the work. |
 | P1 | **Start the day in Today** | See what changed since the last visit, what is due and which results need review. Open the relevant draft, decision or source in one action. |
-| P1 | **Teach Relay a repeatable routine** | Let Relay suggest a routine from repeated work. Inspect the inputs, trigger and output, try it once, then choose whether it should run again. Edit or disable it at any time. |
+
+### Learn and automate repeated work
+
+**Desktop P0.** Today, [Start next entry](scripts/live-next-entry.mjs) lets someone choose details to reuse. The next milestone is for Relay to recognize a repeated process, explain what it learned and carry out the next run with permission.
+
+**Mac walkthrough.** A consultant opts in and prepares two weekly reports. Both times they compare the current figures with the previous week and shorten the summary to three bullets. Relay shows the two examples and offers to prepare the next report every Friday. The consultant can change the steps, approve the three-bullet preference, try it once or dismiss the suggestion.
+
+With the schedule enabled, Relay uses the next week's figures from the approved source and leaves an editable draft for review. If the figures are missing, it asks for them. It never silently substitutes last week's numbers. Sending the report requires separate approval.
+
+In **Automations**, show the source, instructions, learned preferences, trigger, next run and run history. Let people change or disable the routine and clear learned preferences independently of their original work. Verify the [automation checks](AGENT-MANAGEMENT.md#p0--learn-and-automate-repeated-work) before marking this milestone complete.
 
 ### How we will evaluate the desktop experience
 
