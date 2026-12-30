@@ -11,6 +11,17 @@ private let appDescription = "  # Event handoff\n\nTrack café bookings and owne
 private let designerRequest = "  # Operations handoff\n\nTrack blocked reviews and café bookings by owner.\n"
 private let routineName = "Client update"
 private let routineRequest = "Add a Budget field and move Highlights to the top."
+private let savedEntryTitle = "May client brief"
+private let unrelatedDraftTitle = "June approvals"
+private let repeatDraftTitle = "Next client brief"
+private let reuseSource = "Client and project"
+private let reuseDestination = "Progress this week"
+private let excludedSource = "Decisions needed"
+private let reuseText = "  Hillview project\nConfirm the café booking.  "
+private let excludedText = "Original approval decision only."
+private let savedEntryOutput = "# May update\n\nThe brief is ready."
+private let unrelatedDraftText = "Unrelated budget discussion."
+private let unrelatedDraftOutput = "Open questions for June."
 private let composer = "textarea[aria-label='Message Relay']"
 private let editor = "textarea[aria-label='Draft text']"
 private let card = ".continue-working > button"
@@ -22,6 +33,9 @@ private let operations = "[data-design-space='operations']:not([hidden])"
 private let customization = operations + " [aria-label='Customization scope'] button"
 private let designerField = operations + " [aria-label='Build a full workspace'] textarea[aria-label='Describe your workspace']"
 private let routine = ".desk-home:not([hidden]) .routine-stage"
+private let workbench = routine + " .routine-workbench:not([hidden])"
+private let entryFields = workbench + " .routine-fields :is(input, textarea)"
+private let entryDialog = workbench + " dialog[open]"
 private let designerDrafts = " [aria-label='Saved designer drafts']"
 private let budgetSource = routine + " select[aria-label='Source for Budget']"
 private let draftSearch = "dialog[aria-label='Drafts'][open]"
@@ -44,7 +58,8 @@ private struct ResumePage {
     config.userContentController.addUserScript(WKUserScript(source: """
       window.resumeStartedWithoutSelection = sessionStorage.getItem('relay:chat:active') === null;
       window.resumeRequests = 0;
-      let createdRoutine = false;
+      let createdRoutine;
+      let savedEntry = false;
       const realFetch = window.fetch.bind(window);
       window.fetch = (input, options) => {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
@@ -55,7 +70,12 @@ private struct ResumePage {
         if (url.pathname === '/api/desks/routines') {
           if (body.action === 'inspect') return realFetch(input, options);
           if (\(writing) && !createdRoutine && body.action === 'create' && body.routine?.name === '\(routineName)') {
-            createdRoutine = true;
+            createdRoutine = body.space;
+            return realFetch(input, options);
+          }
+          if (\(writing) && createdRoutine && body.space === createdRoutine && !savedEntry &&
+              body.action === 'save' && body.entry?.title === '\(savedEntryTitle)') {
+            savedEntry = true;
             return realFetch(input, options);
           }
         }
@@ -105,15 +125,16 @@ private struct ResumePage {
     throw CheckFailed("Failed \(label)" + details)
   }
 
-  func fill(_ selector: String, _ text: String, _ label: String) async throws {
+  func fill(_ selector: String, _ text: String, _ label: String, named name: String? = nil) async throws {
     try await wait(label, """
-      const field = document.querySelector(selector);
-      if (!field || field.readOnly) return false;
+      const field = Array.from(document.querySelectorAll(selector)).find(field => !name ||
+        Array.from(field.labels ?? []).some(label => label.querySelector('span')?.textContent.trim() === name));
+      if (!field || field.readOnly || field.disabled) return false;
       const prototype = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
       Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, text);
       field.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
-      """, ["selector": selector, "text": text])
+      """, ["selector": selector, "text": text, "name": name ?? ""])
   }
 
   func click(_ selector: String, _ label: String, named name: String? = nil) async throws {
@@ -188,6 +209,90 @@ private struct ResumePage {
       """, ["selector": budgetSource, "statusSelector": routine + designerDrafts + " [role='status']"])
   }
 
+  func fillEntry(_ values: [(String, String)]) async throws {
+    for (name, text) in values {
+      try await fill(entryFields, text, "routine entry field \(name) can be edited", named: name)
+    }
+  }
+
+  func expectEntry(_ label: String, _ values: [String: String], requests: Int) async throws {
+    try await wait(label, """
+      const fields = Array.from(document.querySelectorAll(selector));
+      return Object.entries(values).every(([name, value]) => fields.some(field => field.value === value &&
+        Array.from(field.labels ?? []).some(label => label.querySelector('span')?.textContent.trim() === name))) &&
+        document.querySelectorAll(history + ' li').length === 1 &&
+        !!document.querySelector(history + ' button[aria-label="Open ' + savedTitle + '"]') &&
+        window.resumeRequests === requests;
+      """, ["selector": entryFields, "values": values, "history": workbench + " .routine-history",
+             "savedTitle": savedEntryTitle, "requests": requests])
+  }
+
+  func writeRepeatedEntry() async throws {
+    try await fillEntry([("Entry title", savedEntryTitle), (reuseSource, reuseText),
+                         (excludedSource, excludedText), ("Output", savedEntryOutput)])
+    try await click(workbench + " button", "saving the one original entry", named: "Save entry")
+    try await wait("the original entry reached history", "return !!document.querySelector(selector);",
+      ["selector": workbench + " .routine-history button[aria-label='Open \(savedEntryTitle)']"])
+    try await click(workbench + " button", "a separate unsaved entry", named: "Clear for next")
+    try await fillEntry([("Entry title", unrelatedDraftTitle), (excludedSource, unrelatedDraftText),
+                         ("Output", unrelatedDraftOutput)])
+
+    try await click(workbench + " button[aria-label='Start next entry from \(savedEntryTitle)']",
+      "the selective reuse dialog")
+    try await wait("no fields are checked by default and only the chosen field is selected", """
+      const dialog = document.querySelector(selector);
+      if (dialog?.querySelector('h2')?.textContent.trim() !== 'Start next entry') return false;
+      const fields = Array.from(dialog.querySelectorAll('input[type="checkbox"]'));
+      const choice = fields.find(field => field.getAttribute('aria-label') === name ||
+        Array.from(field.labels ?? []).some(label => label.textContent.trim() === name));
+      if (!choice || choice.disabled || fields.length < 2 || fields.some(field => field.checked)) return false;
+      choice.click();
+      return true;
+      """, ["selector": entryDialog, "name": "Reuse " + reuseSource])
+    try await wait("the selected field defaults to its original destination and can be remapped", """
+      const destination = document.querySelector(selector);
+      const replacement = Array.from(destination?.options ?? []).find(option => option.textContent.trim() === target);
+      if (destination?.value !== 'initial-0' || destination.selectedOptions[0]?.textContent.trim() !== source ||
+          !replacement || replacement.disabled)
+        return false;
+      destination.value = replacement.value;
+      destination.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+      """, ["selector": entryDialog + " select[aria-label='Destination for \(reuseSource)']",
+             "source": reuseSource, "target": reuseDestination])
+    try await click(entryDialog + " button", "a fresh entry from the one selected field", named: "Start draft")
+    try await expectEntry("only the mapped input was copied and no second entry was saved",
+      ["Entry title": "", "Output": "", reuseSource: "", reuseDestination: reuseText, excludedSource: ""], requests: 1)
+    try await fillEntry([("Entry title", repeatDraftTitle)])
+    try await wait("the unrelated draft is recoverable while the new draft is open", """
+      const drafts = Array.from(document.querySelectorAll(selector), button => button.getAttribute('aria-label'));
+      return drafts.includes(unrelated) && document.querySelector(titleField)?.value === title &&
+        window.resumeRequests === 1;
+      """, ["selector": workbench + " .routine-recovery button", "unrelated": "Review draft: " + unrelatedDraftTitle,
+             "titleField": workbench + " .routine-entry input", "title": repeatDraftTitle])
+  }
+
+  func reopenEntryDraft(_ title: String) async throws {
+    try await click(workbench + " button[aria-label='Review draft: \(title)']", "review of \(title)")
+    try await click(entryDialog + " button", title, named: "Reopen draft")
+  }
+
+  func readRepeatedEntry() async throws {
+    try await click(workbench + " .routine-history button[aria-label='Open \(savedEntryTitle)']",
+      "the original saved entry after restart")
+    try await expectEntry("original title, both source inputs and output are unchanged",
+      ["Entry title": savedEntryTitle, "Output": savedEntryOutput, reuseSource: reuseText,
+       reuseDestination: "", excludedSource: excludedText], requests: 0)
+    try await reopenEntryDraft(unrelatedDraftTitle)
+    try await expectEntry("the unrelated draft kept its own title, input and output",
+      ["Entry title": unrelatedDraftTitle, "Output": unrelatedDraftOutput, reuseSource: "",
+       reuseDestination: "", excludedSource: unrelatedDraftText], requests: 0)
+    try await reopenEntryDraft(repeatDraftTitle)
+    try await expectEntry("the new unsaved draft kept only the selected input in its new destination",
+      ["Entry title": repeatDraftTitle, "Output": "", reuseSource: "", reuseDestination: reuseText,
+       excludedSource: ""], requests: 0)
+  }
+
   func write() async throws {
     try await openOperationsBuilder()
     try await click(customization, "the Full workspace editor", named: "Full workspace")
@@ -200,6 +305,7 @@ private struct ResumePage {
       """, ["selector": designerField, "text": designerRequest, "statusSelector": operations + " .desk-builder [role='status']"])
     try await click(workspaces, "Today after editing the designer request", named: "Today")
     try await writeRoutineProposal()
+    try await writeRepeatedEntry()
     try await click(workspaces, "Today after saving the routine proposal", named: "Today")
 
     try await fill(composer, message, "an unsent message can be edited")
@@ -296,6 +402,7 @@ private struct ResumePage {
         document.querySelector(titleSelector)?.textContent.trim() === name && window.resumeRequests === 0;
       """, ["selector": budgetSource, "titleSelector": routine + " .desk-title", "name": routineName,
              "scope": routine + " [aria-label='What to change'] button", "search": draftSearch])
+    try await readRepeatedEntry()
   }
 }
 
