@@ -209,6 +209,7 @@ export function RelayChat({
   const transcript = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLDivElement>(null)
   const previousEditor = useRef<string>(undefined)
+  const pendingReply = useRef<{ count: number; scrollTop: number }>(undefined)
   const chat = current?.chat
   const waiting = !!current?.job
   // The read-only composer is empty while the prompt appears in the
@@ -233,13 +234,34 @@ export function RelayChat({
   const active = !!chat?.turns.length || waiting || !!chat?.file
   const turn = current?.editor
   const pane = editorKey + ':' + turn
-  useEffect(() => {
+  const count = chat?.turns.length ?? 0
+  useLayoutEffect(() => {
     const opening = previousEditor.current !== pane
     previousEditor.current = pane
+    const pending = pendingReply.current
+    pendingReply.current = undefined
+    const stage = end.current?.closest<HTMLElement>('.desk-stage')
+    const answer = transcript.current?.lastElementChild?.querySelector('.relay-answer')
+    if (!opening && pending && count > pending.count && stage && answer && end.current) {
+      // The reader may have scrolled back to an earlier exchange while Relay worked.
+      if (stage.scrollTop < pending.scrollTop - 2) return
+      // Keep a proposed workspace's review action visible, even after a long explanation.
+      if (answer.querySelector('.relay-proposal')) {
+        end.current.scrollIntoView({ block: 'nearest' })
+        return
+      }
+      // Fit the whole reply when possible. For a long answer, stop at its first line.
+      const view = stage.getBoundingClientRect()
+      const start = answer.getBoundingClientRect().top - view.top - 16
+      const bottom = end.current.getBoundingClientRect().bottom - view.bottom
+      stage.scrollTop += Math.max(0, Math.min(start, bottom))
+      return
+    }
     if (opening && typeof turn === 'number')
       transcript.current?.children[turn]?.scrollIntoView({ block: 'start' })
     else if (active) end.current?.scrollIntoView({ block: 'nearest' })
-  }, [pane, turn, chat?.turns.length, waiting, active])
+    if (waiting && stage) pendingReply.current = { count, scrollTop: stage.scrollTop }
+  }, [pane, turn, count, waiting, active])
   function choose(thread?: typeof current, target?: ResumableDraft['target']) {
     if (thread?.removing) return
     confirm(false)
