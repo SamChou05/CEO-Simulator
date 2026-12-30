@@ -6,7 +6,7 @@ import { displayId } from '../records'
 import { applyChanges, loadProject, undoInfo, undoLast, undoPreview } from './store'
 import { editPrefix, fieldKeys, type Edit } from './edits'
 import { drafts } from './recordDraft'
-import { kinds, type Change, type Project, type View } from './model'
+import { kinds, type Change, type Citation, type Project, type View } from './model'
 import FieldComparison from './FieldComparison'
 import { recordLabels } from './recordLabels'
 import { fieldLabels } from './request'
@@ -98,7 +98,7 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
   const cancelUndo = useRef<HTMLButtonElement>(null)
   const [project, setProject] = useState(initial)
   const [tab, select] = useState('')
-  const [opened, open] = useState<{ id: string; draft?: Edit }>()
+  const [opened, open] = useState<{ id: string; draft?: Edit; citation?: Citation }>()
   const [edits, setEdits] = useState<Edit[]>([])
   const [dirtyIds, setDirty] = useState<string[]>([])
   const reading = useRef(0)
@@ -285,8 +285,8 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
     }, 'Selected changes applied.')
     if (nextViews?.length) select(nextViews[0].name)
   }
-  function reveal(id: string) {
-    open({ id })
+  function reveal(id: string, citation?: Citation) {
+    open({ id, citation })
   }
   return createPortal(
     <dialog
@@ -388,6 +388,7 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
           project={project}
           item={item}
           draft={opened?.draft}
+          citation={opened?.citation}
           resumeDrafts={unfinished.length > 0 && unfinished.map((edit) => draftButton(edit, true))}
           view={active}
           update={draftsChanged}

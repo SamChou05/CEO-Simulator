@@ -9,7 +9,9 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 })
-const { quoteContext } = await import('data:text/javascript,' + encodeURIComponent(outputFiles[0].text))
+const { quoteContext, quoteMatches } = await import(
+  'data:text/javascript,' + encodeURIComponent(outputFiles[0].text)
+)
 const plan = {
   title: 'Juniper launch',
   body: 'Launch is not approved. Proposed for May 10.',
@@ -74,6 +76,18 @@ test('only exact matches in the five saved fields can supply context', () => {
   const item = { ...plan, id: 'secret', source: { text: 'secret approved' } }
   for (const quote of ['', ' ', 'secret', 'APPROVED', 'launchLaunch']) {
     assert.equal(quoteContext(item, quote), '')
+    assert.deepEqual(quoteMatches(item, quote), [])
   }
   assert.equal(quoteContext(item, 'approved'), plan.body)
+})
+
+test('all exact matches use field-local selection offsets including overlaps and emoji', () => {
+  const item = { ...plan, title: 'aaaa', body: '🎨 aa', status: 'aa' }
+  assert.deepEqual(quoteMatches(item, 'aa'), [
+    { field: 'title', start: 0 },
+    { field: 'title', start: 1 },
+    { field: 'title', start: 2 },
+    { field: 'body', start: 3 },
+    { field: 'status', start: 0 },
+  ])
 })

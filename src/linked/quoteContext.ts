@@ -16,3 +16,16 @@ export function quoteContext(item: Fields, quote: string): string {
   }
   return matches.join('\n')
 }
+
+// A citation identifies exact text but does not say which occurrence.
+// Keep overlapping matches in field order and let the reader inspect each.
+export function quoteMatches(item: Fields, quote: string) {
+  const matches: { field: keyof Fields; start: number }[] = []
+  if (!quote.trim()) return matches
+  for (const field of fields) {
+    const text = item[field]
+    for (let start = text.indexOf(quote); start >= 0; start = text.indexOf(quote, start + 1))
+      matches.push({ field, start })
+  }
+  return matches
+}

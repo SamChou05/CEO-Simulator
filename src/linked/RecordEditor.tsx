@@ -1,14 +1,16 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import CitedPassage from './CitedPassage'
 import { recordDraft } from './recordDraft'
 import { FileText, Link2, X } from 'lucide-react'
 import { fieldKeys, fields, type Edit } from './edits'
-import type { Change, Fields, Item, Project, View } from './model'
+import type { Change, Citation, Fields, Item, Project, View } from './model'
 import { recordLabels } from './recordLabels'
 
 type Props = {
   project: Project
   item: Item
   draft?: Edit
+  citation?: Citation
   resumeDrafts: ReactNode
   view?: View
   update: () => void
@@ -23,6 +25,7 @@ export default function RecordEditor({
   project,
   item,
   draft,
+  citation,
   resumeDrafts,
   view,
   update,
@@ -142,6 +145,7 @@ export default function RecordEditor({
           <X size={16} />
         </button>
       </div>
+      {citation && <CitedPassage item={item} citation={citation} values={values} labels={label} />}
       {phase === 'clean' && !stale && resumeDrafts && (
         <div className="lk-edits">
           <span>This is the saved record. Editing here starts a separate draft.</span>
@@ -172,7 +176,7 @@ export default function RecordEditor({
       )}
       <fieldset disabled={busy || removing}>
         {fieldKeys.map((key) => (
-          <label key={key}>
+          <label key={key} data-record-field={key}>
             {label[key]}
             {key === 'body' ? (
               <textarea

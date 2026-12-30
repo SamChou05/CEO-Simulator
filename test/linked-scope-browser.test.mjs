@@ -272,3 +272,117 @@ test('linked question scope across two offline windows', async (t) => {
     assert.equal(sent.length, 1)
   })
 })
+
+test('a delayed citation cannot replace a record opened for editing while the saved read is pending', async (t) => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const { left, sent } = await fixture(t, browser)
+  await deliver(left, await submit(left, sent))
+  await left.evaluate(() => {
+    const original = IDBObjectStore.prototype.get
+    IDBObjectStore.prototype.get = function (...args) {
+      if (this.name === 'projects') {
+        IDBObjectStore.prototype.get = original
+        const complete = this.transaction.oncomplete
+        this.transaction.oncomplete = () => {
+          window.releaseRead = complete
+        }
+      }
+      return original.apply(this, args)
+    }
+  })
+  await citation(left).press('Enter')
+  await left.waitForFunction(() => !!window.releaseRead)
+  await button(left, 'Open Cedar').click()
+  const editor = left.getByRole('dialog', { name: 'Record details' })
+  const notes = editor.getByRole('textbox', { name: 'Notes' })
+  await notes.fill('Quote is not confirmed yet.')
+  await notes.evaluate((el) => el.setSelectionRange(6, 12, 'backward'))
+  await left.evaluate(async () => {
+    window.releaseRead()
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  assert.equal(await editor.getByRole('heading', { level: 2 }).innerText(), 'Cedar')
+  assert.deepEqual(
+    await notes.evaluate((el) => [
+      el.value,
+      el === document.activeElement,
+      el.selectionStart,
+      el.selectionEnd,
+      el.selectionDirection,
+    ]),
+    ['Quote is not confirmed yet.', true, 6, 12, 'backward'],
+  )
+  assert.equal(sent.length, 1)
+})
+
+test('opening a repeated citation locates each saved passage and returns to the same link', async (t) => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const { left, right, sent } = await fixture(t, browser)
+  await left.setViewportSize({ width: 840, height: 560 })
+  const filler = 'Review with the workshop. '.repeat(80)
+  const body = filler + 'Art approved.\n' + filler + 'Print not approved.\n' + filler + 'Paper approved.'
+  await edit(right, body)
+  await review(left).click()
+  const { route, body: request } = await submit(left, sent)
+  const { id, revision } = request.items[0]
+  await route.fulfill({
+    json: {
+      result: {
+        answer: 'Check which approval is outstanding.',
+        citations: [{ id, revision, quote: 'approved' }],
+        changes: [],
+      },
+    },
+  })
+  await citation(left).press('Enter')
+  const details = left.getByRole('dialog', { name: 'Record details' })
+  await details.waitFor()
+  const source = details.getByRole('region', { name: 'Cited passage' })
+  assert.equal(await source.count(), 1)
+  const mark = source.locator('mark')
+  for (const [i, text] of ['Art approved.', 'Print not approved.', 'Paper approved.'].entries()) {
+    if (i) await button(source, 'Next match').press('Enter')
+    assert.equal(await mark.textContent(), 'approved')
+    assert.ok((await source.innerText()).includes(text))
+    assert.ok((await source.innerText()).includes(i + 1 + ' of 3'))
+    assert.ok(
+      await mark.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return document.elementFromPoint(r.left + 4, r.top + 4) === el
+      }),
+    )
+  }
+  await button(source, 'Previous match').press('Enter')
+  await button(source, 'Go to field').press('Enter')
+  const from = body.indexOf('approved', body.indexOf('Print not'))
+  assert.deepEqual(
+    await details
+      .getByRole('textbox', { name: 'Notes' })
+      .evaluate((el) => [el.value, el === document.activeElement, el.selectionStart, el.selectionEnd]),
+    [body, true, from, from + 8],
+  )
+  await left.waitForFunction(
+    () => {
+      const el = document.activeElement
+      return el.scrollTop > el.scrollHeight / 3 && el.scrollTop < el.scrollHeight * 0.75
+    },
+    null,
+    { timeout: 1200 },
+  )
+  await left.keyboard.press('Escape')
+  await details.waitFor({ state: 'hidden' })
+  assert.ok(await citation(left).evaluate((el) => el === document.activeElement))
+  await citation(left).press('Enter')
+  await mark.waitFor()
+  await edit(right, 'Saved text changed in another window.')
+  await details.getByText('This citation refers to an earlier version of the record.').waitFor()
+  assert.equal(await mark.count(), 0)
+  assert.equal(await button(details, 'Go to field').count(), 0)
+  assert.equal(await details.getByRole('textbox', { name: 'Notes' }).inputValue(), body)
+  await left.keyboard.press('Escape')
+  await details.waitFor({ state: 'hidden' })
+  assert.ok(await citation(left).isDisabled())
+  assert.equal(sent.length, 1)
+})

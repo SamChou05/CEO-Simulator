@@ -226,6 +226,20 @@ private struct LinkedPage {
       });
       """)
     try await dates("2026-06-12", "previewing the proposal changed no records or views", requests: 1)
+    try await click(conversation + " .linked-citations li:nth-child(2) button")
+    try await wait("the exact citation with its surrounding text", """
+      const passage = document.querySelector('.lk-cited');
+      return passage?.querySelector('mark')?.textContent === 'must precede launch' &&
+        passage.querySelector('blockquote').textContent === expected;
+      """, ["expected": taskBody])
+    try await click(details + " .lk-cited button", named: "Go to field")
+    try await wait("selecting the saved phrase without changing the record", """
+      const input = document.querySelector('.linked-record textarea');
+      return input === document.activeElement && input.value === expected &&
+        input.value.slice(input.selectionStart, input.selectionEnd) === 'must precede launch' &&
+        document.querySelector('.linked-record .lk-foot .primary')?.disabled && window.linkedRequests === 1;
+      """, ["expected": taskBody])
+    try await click(details + " button", named: "Close record")
     try await click(review + " input[type='checkbox'][aria-label='Apply changes to \(plan)']")
     try await click(review + " button", named: "Apply selected")
     try await dates("2026-06-26", "only the explicitly selected launch change was applied", requests: 1)

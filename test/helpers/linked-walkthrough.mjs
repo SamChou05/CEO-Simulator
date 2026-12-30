@@ -183,13 +183,32 @@ export async function walkthrough({ live = false } = {}) {
     await click('Launch calendar')
     await ask(delay)
     for (const [index, name] of names.entries()) {
-      await page.locator('.linked-citations button').filter({ hasText: name }).first().click()
+      const citation = page
+        .locator('.linked-citations button')
+        .filter({ has: page.locator('span', { hasText: name }) })
+        .first()
+      await citation.click()
       assert.equal(await page.locator('.linked-record h2').innerText(), name)
       assert.match(
         await page.locator('.linked-record summary').innerText(),
         index === 2 ? /Meeting.md · Line 1/ : /Juniper.csv · Line [23]/,
       )
       assert.ok((await page.locator('.linked-record pre').textContent()).includes(name))
+      const mark = page.getByRole('region', { name: 'Cited passage' }).locator('mark')
+      const quote = await mark.textContent()
+      assert.ok(quote && (await citation.locator('q').textContent()).includes(quote))
+      await click('Go to field')
+      assert.ok(
+        await page.evaluate((quote) => {
+          const el = document.activeElement
+          return (
+            el?.closest('.linked-record') &&
+            (el.type === 'date'
+              ? el.value.includes(quote)
+              : el.value.slice(el.selectionStart, el.selectionEnd) === quote)
+          )
+        }, quote),
+      )
       await click('Close record')
       assert.equal(await edit(index).isChecked(), false)
     }

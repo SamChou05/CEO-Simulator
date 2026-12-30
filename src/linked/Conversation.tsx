@@ -4,7 +4,7 @@ import { deskRequest } from '../desks/data'
 import { useQuestionDraft } from './questionDraft'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import type { Account } from '../types'
-import type { Change, Item, Project, Proposal, View } from './model'
+import type { Change, Citation, Item, Project, Proposal, View } from './model'
 import {
   currentProposal,
   fieldLabels,
@@ -25,7 +25,7 @@ type Props = {
   dirtyIds: string[]
   accounts?: Account[]
   latest: () => Promise<Project>
-  reveal: (id: string) => void
+  reveal: (id: string, citation: Citation) => void
   approve: (base: Project, changes: Change[], views?: View[]) => Promise<void>
 }
 
@@ -160,7 +160,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
     const sources = new Map(review.items.map((item) => [item.id, item]))
     return review.proposal.citations.map(({ id, revision, quote }) => {
       const item = sources.get(id)!
-      return { id, revision, title: item.title, excerpt: quoteContext(item, quote) }
+      return { id, revision, quote, title: item.title, excerpt: quoteContext(item, quote) }
     })
   }, [review])
   const { items, tooLarge } = useMemo(() => {
@@ -266,12 +266,17 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
     setAsking(false)
   }
 
-  async function openCitation(id: string, revision: number) {
+  async function openCitation(citation: Citation, trigger: HTMLButtonElement) {
+    const { id, revision } = citation
+    // Keep the return destination consistent in WebKit, including pointer clicks.
+    trigger.focus({ preventScroll: true })
     const request = ++opening.current
     try {
       const saved = await latest()
-      if (request !== opening.current) return
-      if (saved.items.find((record) => record.id === id)?.revision === revision) reveal(id)
+      // A slow local read can finish after someone has begun editing another
+      // record. Only the link that still owns focus can open its source.
+      if (request !== opening.current || document.activeElement !== trigger) return
+      if (saved.items.find((record) => record.id === id)?.revision === revision) reveal(id, citation)
     } catch {
       if (request === opening.current)
         setError('Could not verify the saved record. Try opening the source again.')
@@ -545,7 +550,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
           <p className="linked-answer-text">{review.proposal.answer}</p>
           {!!citations.length && (
             <ul className="linked-citations" aria-label="Citations">
-              {citations.map(({ id, revision, title, excerpt }, index) => {
+              {citations.map(({ id, revision, quote, title, excerpt }, index) => {
                 const changed = project.items.find((record) => record.id === id)?.revision !== revision
                 return (
                   <li key={`${id}:${index}`}>
@@ -553,7 +558,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
                       type="button"
                       className="link"
                       disabled={changed}
-                      onClick={() => void openCitation(id, revision)}
+                      onClick={(event) => void openCitation({ id, revision, quote }, event.currentTarget)}
                     >
                       <span>
                         {reviewLabels.get(id) ?? title} <ArrowUpRight size={13} aria-hidden="true" />
