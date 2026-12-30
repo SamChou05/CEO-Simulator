@@ -23,12 +23,13 @@ import {
   type Version,
   type Writing,
 } from './workbench/model'
-import { useRoutineDraft, type BrowserDraft } from './workbench/recovery'
+import { listRoutineDraftMetadata, useRoutineDraft, type BrowserDraft } from './workbench/recovery'
 import './workbench.css'
 
 export type { Version } from './workbench/model'
 
 type Suggestion = Writing & { inputs: string[]; revision: number }
+type EntryReview = { copyId: string; updated: number }
 type Props = {
   space: string
   routine: Routine
@@ -38,6 +39,8 @@ type Props = {
   versions?: Version[]
   draftListRef?: (list: HTMLUListElement | null) => void
   onBusyChange?: (busy: boolean) => void
+  reviewEntry?: EntryReview
+  onReviewed?: () => void
 }
 type Confirm =
   | { action: 'clear' | 'replace' }
@@ -49,6 +52,18 @@ const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyl
 
 function failure(error: unknown, fallback: string): Notice {
   return { text: error instanceof Error && error.message ? error.message : fallback, error: true }
+}
+
+function reviewCopyAvailable(space: string, { copyId, updated }: EntryReview) {
+  try {
+    const snapshots = [...listRoutineDraftMetadata(new Set([space])).values()]
+    return (
+      snapshots.some((copy) => copy.id === copyId && copy.updatedAt === updated) &&
+      !snapshots.some((copy) => copy.replaces === copyId)
+    )
+  } catch {
+    return false
+  }
 }
 
 export default function Workbench(props: Props) {
@@ -64,16 +79,16 @@ function RoutineEditor({
   versions,
   draftListRef,
   onBusyChange,
+  reviewEntry,
+  onReviewed,
 }: Props) {
   const id = useId()
   const versioned = !!versions?.length
   const initial = versions?.find((version) => version.revision === 1) ?? initialVersion(definition)
   const current = versions?.[0] ?? initial
   const { revision, routine } = current
-  const { editor, write, temporary, copies, backupError, ensureCopy, resume, discard } = useRoutineDraft(
-    space,
-    initial,
-  )
+  const { editor, write, temporary, copies, recoveryId, backupError, ensureCopy, resume, discard } =
+    useRoutineDraft(space, initial)
   const inputs = inputsFor(editor, current)
   const retired = retiredFields(editor, current, versions ?? [])
   const [localEntries, setLocalEntries] = useState<Entry[]>([])
@@ -87,6 +102,7 @@ function RoutineEditor({
   const [drafting, setDrafting] = useState(false)
   const [mutation, setMutation] = useState<'save' | 'remove'>()
   const [confirm, setConfirm] = useState<Confirm>()
+  const reviewedEntry = useRef<EntryReview>(undefined)
   const draftJob = useRef<AbortController | null>(null)
   const historyJob = useRef<AbortController | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -118,6 +134,9 @@ function RoutineEditor({
   const busy = !!mutation || drafting || !!suggestion
   const stale = staleRevision === revision
   const unfinished = dirty || retiredDirty
+  const requestedCopy =
+    reviewEntry &&
+    copies.find(({ id, updatedAt }) => id === reviewEntry.copyId && updatedAt === reviewEntry.updated)
 
   useEffect(() => {
     if (unfinished) ensureCopy()
@@ -150,6 +169,42 @@ function RoutineEditor({
     box.showModal()
     return () => box.close()
   }, [active, confirm])
+
+  useEffect(() => {
+    if (!reviewEntry) {
+      reviewedEntry.current = undefined
+      return
+    }
+    if (
+      !active ||
+      busy ||
+      confirm ||
+      (reviewedEntry.current?.copyId === reviewEntry.copyId &&
+        reviewedEntry.current.updated === reviewEntry.updated)
+    )
+      return
+    reviewedEntry.current = reviewEntry
+
+    const available = reviewCopyAvailable(space, reviewEntry)
+    setRecoveryNotice(undefined)
+    if (available && reviewEntry.copyId === recoveryId) {
+      setNotice({ text: 'This draft is already open in this tab.' })
+      const input = titleInput.current
+      input?.focus({ preventScroll: true })
+      // Let the workspace finish its initial scroll before revealing the entry.
+      requestAnimationFrame(() => {
+        if (input && document.activeElement === input) input.scrollIntoView({ block: 'nearest' })
+      })
+    } else if (available && requestedCopy) {
+      setConfirm({ action: 'review-draft', copy: requestedCopy })
+    } else {
+      setRecoveryNotice({
+        text: 'This draft changed or was cleared. Check Draft recovery for available drafts.',
+        error: true,
+      })
+    }
+    onReviewed?.()
+  }, [active, busy, confirm, onReviewed, recoveryId, requestedCopy, reviewEntry, space])
 
   function edit(patch: Partial<Pick<Editor, 'title' | 'output' | 'fields'>>) {
     write({ ...editor, ...patch, pending: undefined }, true)

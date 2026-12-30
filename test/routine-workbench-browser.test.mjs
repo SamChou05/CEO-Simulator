@@ -40,6 +40,14 @@ const versionTwo = {
 }
 const restoredVersion = { ...versionOne, revision: 3 }
 
+function draftTarget(page) {
+  return page.evaluate((space) => {
+    const copyId = JSON.parse(sessionStorage.getItem('relay:routine-draft:v1:' + space)).recoveryId
+    const copy = JSON.parse(localStorage.getItem('relay:routine-recovery:v1:' + space + ':' + copyId))
+    return { copyId, updated: copy.updatedAt }
+  }, space)
+}
+
 async function bundle() {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const { outputFiles } = await build({
@@ -62,7 +70,8 @@ async function bundle() {
         import Workbench from './src/routines/Workbench'
         const root = createRoot(document.getElementById('root'))
         const reportBusy = (busy) => { window.workbenchBusy = busy }
-        window.showRoutine = (active = true, record = window.record) => root.render(
+        const reviewed = () => { window.workbenchReviews = (window.workbenchReviews ?? 0) + 1 }
+        window.showRoutine = (active = true, record = window.record, reviewEntry) => root.render(
           <div className="desk-stage">
             <header className="desk-top"><h1>{record.routine.name}</h1></header>
             <Workbench
@@ -74,6 +83,8 @@ async function bundle() {
               ]}
               active={active}
               onBusyChange={reportBusy}
+              reviewEntry={reviewEntry}
+              onReviewed={reviewed}
             />
           </div>,
         )
@@ -615,4 +626,120 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
       }
     },
   )
+
+  await t.test('Today reviews an exact browser draft and preserves the current edit', async (t) => {
+    const { context, page, workbench, requests } = await setup(t, (route) => route.abort())
+    const other = await context.newPage()
+    await other.goto(origin)
+    const field = (root, name) => root.getByRole('textbox', { name, exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Review browser draft' })
+    const entry = workbench.getByRole('form', { name: 'Entry', exact: true })
+    await field(entry, 'Entry title').fill('Draft in this tab')
+    await field(entry, 'Output').fill('Keep my current writing')
+    await field(other, 'Entry title').fill('Draft selected in Today')
+    await field(other, 'Output').fill('The exact saved copy')
+    await page.getByRole('button', { name: 'Review draft: Draft selected in Today', exact: true }).waitFor()
+
+    const target = await draftTarget(other)
+    const show = (reviewEntry, active = true, name = routine.name) =>
+      page.evaluate(
+        ({ reviewEntry, active, name }) =>
+          window.showRoutine(
+            active,
+            { ...window.record, routine: { ...window.record.routine, name } },
+            reviewEntry,
+          ),
+        { reviewEntry, active, name },
+      )
+    const acknowledged = (count) => page.waitForFunction((n) => window.workbenchReviews === n, count)
+
+    await show(target, false)
+    await workbench.waitFor({ state: 'hidden' })
+    assert.equal(await dialog.count(), 0)
+    assert.equal(await page.evaluate(() => window.workbenchReviews ?? 0), 0)
+    await show(target)
+    await dialog.waitFor()
+    await acknowledged(1)
+    assert.equal(await field(dialog, 'Output').inputValue(), 'The exact saved copy')
+    assert.equal(await field(entry, 'Output').inputValue(), 'Keep my current writing')
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await show(target, true, 'Routine re-rendered')
+    await page.getByRole('heading', { name: 'Routine re-rendered', exact: true }).waitFor()
+    assert.equal(await dialog.count(), 0)
+    assert.equal(await page.evaluate(() => window.workbenchReviews), 1)
+
+    await show({ ...target, updated: target.updated - 1 })
+    await workbench
+      .getByRole('alert')
+      .getByText(/draft changed or was cleared/i)
+      .waitFor()
+    await acknowledged(2)
+    assert.equal(await dialog.count(), 0)
+    assert.equal(await field(entry, 'Output').inputValue(), 'Keep my current writing')
+
+    await show(target)
+    await dialog.getByRole('button', { name: 'Reopen draft', exact: true }).click()
+    await acknowledged(3)
+    assert.equal(await field(entry, 'Output').inputValue(), 'The exact saved copy')
+    await workbench.getByRole('button', { name: 'Review draft: Draft in this tab', exact: true }).waitFor()
+
+    await show(undefined, true, 'Target acknowledged')
+    await page.getByRole('heading', { name: 'Target acknowledged', exact: true }).waitFor()
+    await workbench.getByRole('button', { name: 'Copy output', exact: true }).focus()
+    await show(target)
+    await workbench.getByRole('status').getByText('This draft is already open in this tab.').waitFor()
+    await acknowledged(4)
+    assert.equal(await field(entry, 'Entry title').evaluate((el) => document.activeElement === el), true)
+    assert.equal(await dialog.count(), 0)
+
+    const copyOutput = workbench.getByRole('button', { name: 'Copy output', exact: true })
+    await copyOutput.focus()
+    await show({ ...target, updated: target.updated - 1 })
+    await workbench
+      .getByRole('alert')
+      .getByText(/draft changed or was cleared/i)
+      .waitFor()
+    await acknowledged(5)
+    assert.equal(await copyOutput.evaluate((el) => document.activeElement === el), true)
+    assert.equal(await dialog.count(), 0)
+    assert.deepEqual(requests, [])
+  })
+
+  await t.test('Today waits for a pending save before reviewing a browser draft', async (t) => {
+    const allowSave = Promise.withResolvers()
+    const { context, page, workbench, requests } = await setup(t, async (route, request) => {
+      await allowSave.promise
+      return route.fulfill({
+        json: { result: { ...request.body.entry, createdAt: existing.createdAt + 1000 } },
+      })
+    })
+    const other = await context.newPage()
+    await other.goto(origin)
+    await other.getByRole('textbox', { name: 'Entry title', exact: true }).fill('Saved elsewhere')
+    await workbench.getByRole('button', { name: 'Review draft: Saved elsewhere', exact: true }).waitFor()
+    const target = await draftTarget(other)
+    const dialog = page.getByRole('dialog', { name: 'Review browser draft' })
+    await workbench.getByRole('textbox', { name: 'Entry title', exact: true }).fill('Saving now')
+    await workbench.getByRole('textbox', { name: 'Output', exact: true }).fill('Save first')
+    await workbench.getByRole('button', { name: 'Save entry', exact: true }).click()
+    await page.waitForFunction(() => window.workbenchBusy)
+    try {
+      await page.evaluate((target) => {
+        const record = { ...window.record, routine: { ...window.record.routine, name: 'Save in progress' } }
+        window.showRoutine(true, record, target)
+      }, target)
+      await page.getByRole('heading', { name: 'Save in progress', exact: true }).waitFor()
+      assert.equal(await dialog.count(), 0)
+      assert.equal(await page.evaluate(() => window.workbenchReviews ?? 0), 0)
+    } finally {
+      allowSave.resolve()
+    }
+    await dialog.getByRole('heading', { name: 'Saved elsewhere', exact: true }).waitFor()
+    await page.waitForFunction(() => window.workbenchReviews === 1)
+    assert.equal(await workbench.locator('.routine-entry input').inputValue(), 'Saving now')
+    assert.deepEqual(
+      requests.map(({ body }) => body.action),
+      ['save'],
+    )
+  })
 })
