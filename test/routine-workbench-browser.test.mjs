@@ -19,6 +19,22 @@ const existing = {
 }
 const origin = 'https://relay.invalid'
 const base = '/api/desks'
+const defaultRecord = { routine, entries: [existing] }
+const versionOne = {
+  revision: 1,
+  routine,
+  fieldIds: ['initial-0', 'initial-1'],
+  layout: 'columns',
+  accent: 'default',
+}
+const versionTwo = {
+  revision: 2,
+  routine: { ...routine, fields: ['Next actions', 'Progress'] },
+  fieldIds: ['initial-1', 'added-progress'],
+  layout: 'writing-first',
+  accent: 'teal',
+}
+const restoredVersion = { ...versionOne, revision: 3 }
 
 async function bundle() {
   const root = fileURLToPath(new URL('..', import.meta.url))
@@ -41,18 +57,19 @@ async function bundle() {
         import './src/desks/desks.css'
         import Workbench from './src/routines/Workbench'
         const root = createRoot(document.getElementById('root'))
-        window.showRoutine = (active = true) => root.render(
+        const reportBusy = (busy) => { window.workbenchBusy = busy }
+        window.showRoutine = (active = true, record = window.record) => root.render(
           <div className="desk-stage">
-            <header className="desk-top"><h1>${routine.name}</h1></header>
+            <header className="desk-top"><h1>{record.routine.name}</h1></header>
             <Workbench
               space="${space}"
-              routine={${JSON.stringify(routine)}}
-              entries={[${JSON.stringify(existing)}]}
+              {...record}
               accounts={[
                 { id: 'default', name: 'Default', provider: 'codex', online: true, signedIn: !window.offline },
                 { id: 'review', name: 'Review account', provider: 'codex', online: true, signedIn: !window.offline },
               ]}
               active={active}
+              onBusyChange={reportBusy}
             />
           </div>,
         )
@@ -77,11 +94,21 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
   t.after(() => browser.close())
   const assets = await bundle()
 
-  async function setup(t, answer, offline = false) {
+  async function setup(t, answer, { offline = false, record = defaultRecord, legacyDraft } = {}) {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       permissions: ['clipboard-read', 'clipboard-write'],
     })
+    if (legacyDraft) {
+      await context.addInitScript(
+        ({ origin, key, value }) => {
+          if (location.origin !== origin) return
+          if (!sessionStorage.getItem(key)) sessionStorage.setItem(key, JSON.stringify(value))
+        },
+        { origin, key: 'relay:routine-draft:v1:' + space, value: legacyDraft },
+      )
+    }
+    let serverRecord = record
     const requests = []
     const unexpected = []
     const errors = []
@@ -98,7 +125,8 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
           contentType: 'text/html',
           body: `<meta name="viewport" content="width=device-width,initial-scale=1">
             <div id="root"></div><link rel="stylesheet" href="/app.css">
-            <script>window.offline=${offline}</script><script src="/app.js"></script>`,
+            <script>window.offline=${offline}
+            window.record=${JSON.stringify(serverRecord)}</script><script src="/app.js"></script>`,
         })
       }
       if (url.origin === origin && Object.hasOwn(assets, url.pathname)) {
@@ -119,7 +147,11 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
     await page.goto(origin)
     const workbench = page.getByRole('region', { name: 'Routine workbench' })
     await workbench.waitFor()
-    return { page, workbench, requests }
+    async function setRecord(record, render = true) {
+      serverRecord = record
+      if (render) await page.evaluate((record) => window.showRoutine(true, record), record)
+    }
+    return { page, workbench, requests, setRecord }
   }
 
   await t.test('manual writing, tab restoration, idempotent retry, and history', async (t) => {
@@ -135,7 +167,7 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
         }
         return route.fulfill({ json: { result: { id: request.body.id } } })
       },
-      true,
+      { offline: true },
     )
     const button = (name) => workbench.getByRole('button', { name, exact: true })
     const title = workbench.getByRole('textbox', { name: 'Entry title', exact: true })
@@ -255,7 +287,9 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
     const sent = page.waitForRequest((request) => request.url() === origin + base + '/routine-assist')
     await button('Draft with Codex').click()
     await sent
+    await page.waitForFunction(() => window.workbenchBusy === true)
     await button('Cancel draft').click()
+    await page.waitForFunction(() => window.workbenchBusy === false)
     pending.resolve()
     await finished.promise
     await workbench.getByText('Draft request canceled.', { exact: true }).waitFor()
@@ -265,6 +299,7 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
 
     await button('Draft with Codex').click()
     await button('Review draft').click()
+    assert.equal(await page.evaluate(() => window.workbenchBusy), true)
     await workbench.getByRole('region', { name: 'Codex draft' }).getByText(result.output).waitFor()
     await progress.fill('Edited input')
     await workbench.getByText('Your inputs have changed since you requested this draft.').waitFor()
@@ -275,6 +310,7 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
     assert.equal(await output.inputValue(), 'My written output')
     await button('Use draft').click()
     await replaceDialog.getByRole('button', { name: 'Replace with draft', exact: true }).click()
+    await page.waitForFunction(() => window.workbenchBusy === false)
     assert.equal(await title.inputValue(), result.title)
     assert.equal(await output.inputValue(), result.output)
     assert.equal(await progress.inputValue(), 'Edited input')
@@ -286,4 +322,157 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
       })),
     )
   })
+
+  await t.test(
+    'migrates legacy drafts by field ID, reads original history, and recovers stale saves',
+    async (t) => {
+      const oldEntry = { ...existing, revision: 1 }
+      const prior = { routine: versionTwo.routine, entries: [oldEntry], versions: [versionTwo, versionOne] }
+      const restored = { routine, entries: [oldEntry], versions: [restoredVersion, versionTwo, versionOne] }
+      const legacyDraft = {
+        title: 'Private draft',
+        output: 'Written before customization',
+        inputs: ['Original progress', 'Original next steps'],
+      }
+      const saveRejected = Promise.withResolvers()
+      const allowRemove = Promise.withResolvers()
+      t.after(() => {
+        saveRejected.resolve()
+        allowRemove.resolve()
+      })
+      const { page, workbench, requests, setRecord } = await setup(
+        t,
+        async (route, request) => {
+          if (request.path === base + '/routine-assist') {
+            return route.fulfill({
+              json: { result: { title: 'Suggestion', output: 'Drafted from active inputs.' } },
+            })
+          }
+          if (request.body.action === 'save' && request.body.revision === 2) {
+            await saveRejected.promise
+            return route.fulfill({
+              status: 409,
+              json: { error: 'This routine has changed. Open the latest version before trying again.' },
+            })
+          }
+          if (request.body.action === 'remove') {
+            await allowRemove.promise
+            return route.fulfill({ json: { result: { id: request.body.id } } })
+          }
+          return route.fulfill({
+            json: {
+              result: {
+                ...request.body.entry,
+                revision: request.body.revision,
+                createdAt: existing.createdAt + 1000,
+              },
+            },
+          })
+        },
+        { record: prior, legacyDraft },
+      )
+      const inputs = workbench.getByRole('region', { name: 'Inputs', exact: true })
+      const retired = workbench.getByRole('region', { name: 'Retired inputs', exact: true })
+      const title = workbench.getByRole('textbox', { name: 'Entry title', exact: true })
+      const button = (name) => workbench.getByRole('button', { name, exact: true })
+      const field = (section, name) => section.getByRole('textbox', { name, exact: true })
+
+      await page.setViewportSize({ width: 1220, height: 900 })
+      assert.equal(await workbench.getAttribute('data-layout'), 'writing-first')
+      assert.equal(await workbench.getAttribute('data-accent'), 'teal')
+      assert.equal(
+        await workbench.locator('.routine-layout > :first-child').getAttribute('class'),
+        'routine-writing',
+      )
+      assert.equal(
+        await button('Save entry').evaluate((el) => getComputedStyle(el).backgroundColor),
+        'rgb(15, 118, 110)',
+      )
+      assert.equal(await title.inputValue(), legacyDraft.title)
+      assert.equal(await field(inputs, 'Next actions').inputValue(), 'Original next steps')
+      assert.equal(await field(inputs, 'Progress').inputValue(), '')
+      assert.equal(await field(retired, 'Progress').inputValue(), 'Original progress')
+
+      await button('Open ' + existing.title).click()
+      const savedEntry = page.getByRole('dialog', { name: 'Saved entry', exact: true })
+      assert.equal(await field(savedEntry, 'Progress').inputValue(), existing.inputs[0])
+      assert.equal(await field(savedEntry, 'Next steps').inputValue(), existing.inputs[1])
+      assert.equal(await field(savedEntry, 'Output').inputValue(), existing.output)
+      await savedEntry.getByRole('button', { name: 'Close', exact: true }).click()
+      assert.equal(await title.inputValue(), legacyDraft.title)
+
+      await field(inputs, 'Progress').fill('New field draft')
+      await button('Draft with Codex').click()
+      await button('Dismiss draft').waitFor()
+      assert.deepEqual(requests[0], {
+        path: base + '/routine-assist',
+        body: {
+          mode: 'draft',
+          routine: versionTwo.routine,
+          inputs: ['Original next steps', 'New field draft'],
+        },
+      })
+      await button('Dismiss draft').click()
+      await button('Save entry').click()
+      await page.waitForFunction(() => window.workbenchBusy === true)
+      await setRecord(restored, false)
+      saveRejected.resolve()
+      await workbench
+        .getByRole('alert')
+        .getByText(/Reload this page/)
+        .waitFor()
+      await page.waitForFunction(() => window.workbenchBusy === false)
+      assert.equal(await button('Save entry').isDisabled(), true)
+      assert.equal(requests[1].body.revision, 2)
+      assert.deepEqual(requests[1].body.entry.inputs, ['Original next steps', 'New field draft'])
+
+      await page.reload()
+      assert.equal(await field(inputs, 'Progress').inputValue(), 'Original progress')
+      assert.equal(await field(inputs, 'Next steps').inputValue(), 'Original next steps')
+      assert.equal(await field(retired, 'Progress').inputValue(), 'New field draft')
+      assert.equal(await title.inputValue(), legacyDraft.title)
+      await button('Save entry').click()
+      await workbench.getByText('Entry saved.', { exact: true }).waitFor()
+      assert.equal(requests[2].body.revision, 3)
+      assert.notEqual(requests[2].body.entry.id, requests[1].body.entry.id)
+      assert.deepEqual(requests[2].body.entry.inputs, legacyDraft.inputs)
+      assert.equal(await field(retired, 'Progress').inputValue(), 'New field draft')
+
+      const versionFour = { ...restoredVersion, revision: 4, layout: 'stacked', accent: 'amber' }
+      const incoming = {
+        ...oldEntry,
+        id: '33333333-3333-4333-8333-333333333333',
+        title: 'Another saved entry',
+        revision: 4,
+      }
+      const latest = {
+        ...restored,
+        versions: [versionFour, ...restored.versions],
+        entries: [incoming, oldEntry],
+      }
+      await setRecord(latest)
+      await button('Open ' + incoming.title).waitFor()
+      await button('Open ' + legacyDraft.title).waitFor()
+      assert.equal(await workbench.getAttribute('data-layout'), 'stacked')
+      assert.equal(
+        await workbench
+          .locator('.routine-layout')
+          .evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length),
+        1,
+      )
+      assert.equal(await field(retired, 'Progress').inputValue(), 'New field draft')
+
+      await button('Remove ' + existing.title).click()
+      await page
+        .getByRole('dialog', { name: 'Remove saved entry?' })
+        .getByRole('button', { name: 'Remove entry' })
+        .click()
+      await page.waitForFunction(() => window.workbenchBusy === true)
+      allowRemove.resolve()
+      await page.waitForFunction(() => window.workbenchBusy === false)
+      await setRecord(latest)
+      assert.equal(await button('Open ' + existing.title).count(), 0)
+      assert.equal(await title.inputValue(), legacyDraft.title)
+    },
+  )
 })

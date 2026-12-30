@@ -3,57 +3,47 @@ import { BookOpen, ChevronDown, Copy, History, Save, Sparkles, Trash2 } from 'lu
 import { deskRequest, useSession } from '../desks/data'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import type { Account } from '../types'
+import {
+  blank,
+  entryFields,
+  fromEntry,
+  initialVersion,
+  inputLimit,
+  inputsFor,
+  outputLimit,
+  restoreDraft,
+  retiredFields,
+  sameInputs,
+  titleLimit,
+  updateInput,
+  validDraft,
+  validText,
+  validTitle,
+  type Editor,
+  type Entry,
+  type Routine,
+  type StoredDraft,
+  type Version,
+  type Writing,
+} from './workbench/model'
 import './workbench.css'
 
-type Routine = { name: string; instructions: string; fields: string[] }
-type Writing = { title: string; output: string }
-type Entry = Writing & { id: string; inputs: string[]; createdAt: number }
-type Editor = Writing & { inputs: string[]; entryId?: string; saveId?: string }
-type Suggestion = Writing & { inputs: string[] }
+export type { Version } from './workbench/model'
+
+type Suggestion = Writing & { inputs: string[]; revision: number }
 type Props = {
   space: string
   routine: Routine
   entries: Entry[]
   accounts?: Account[]
   active: boolean
+  versions?: Version[]
+  onBusyChange?: (busy: boolean) => void
 }
-type Confirm = { action: 'clear' | 'replace' } | { action: 'open' | 'remove'; entry: Entry }
+type Confirm = { action: 'clear' | 'replace' } | { action: 'open' | 'remove' | 'view'; entry: Entry }
 type Notice = { text: string; error?: boolean }
 
-const titleLimit = 160
-const inputLimit = 8000
-const outputLimit = 16000
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-
-function validText(value: string, limit: number) {
-  return value.length <= limit && !/[\0\uD800-\uDFFF]/u.test(value)
-}
-
-function validTitle(value: string) {
-  return !!value.trim() && validText(value, titleLimit) && !/[\p{Cc}\p{Bidi_Control}]/u.test(value)
-}
-
-function validEditor(value: Editor | null, count: number) {
-  return (
-    typeof value?.title === 'string' &&
-    value.title.length <= titleLimit &&
-    typeof value.output === 'string' &&
-    value.output.length <= outputLimit &&
-    Array.isArray(value.inputs) &&
-    value.inputs.length === count &&
-    value.inputs.every((input) => typeof input === 'string' && input.length <= inputLimit) &&
-    [value.entryId, value.saveId].every((id) => id === undefined || (typeof id === 'string' && uuid.test(id)))
-  )
-}
-
-function fromEntry({ id, title, output, inputs }: Entry): Editor {
-  return { entryId: id, title, output, inputs }
-}
-
-function sameInputs(a: string[], b: string[]) {
-  return a.length === b.length && a.every((value, i) => value === b[i])
-}
 
 function failure(error: unknown, fallback: string): Notice {
   return { text: error instanceof Error && error.message ? error.message : fallback, error: true }
@@ -63,14 +53,33 @@ export default function Workbench(props: Props) {
   return <RoutineEditor key={props.space} {...props} />
 }
 
-function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
+function RoutineEditor({
+  space,
+  routine: definition,
+  entries,
+  accounts,
+  active,
+  versions,
+  onBusyChange,
+}: Props) {
   const id = useId()
-  const blank = { title: '', output: '', inputs: routine.fields.map(() => '') }
-  const [editor, write, temporary] = useSession<Editor>('relay:routine-draft:v1:' + space, blank, (value) =>
-    validEditor(value as Editor | null, routine.fields.length),
+  const versioned = !!versions?.length
+  const initial = versions?.find((version) => version.revision === 1) ?? initialVersion(definition)
+  const current = versions?.[0] ?? initial
+  const { revision, routine } = current
+  // Read the original storage key so older tabs can recover their positional drafts.
+  const [stored, write, temporary] = useSession<StoredDraft>(
+    'relay:routine-draft:v1:' + space,
+    blank,
+    (value) => validDraft(value as StoredDraft | null),
   )
-  const [history, setHistory] = useState(entries)
+  const editor = restoreDraft(stored, initial)
+  const inputs = inputsFor(editor, current)
+  const retired = retiredFields(editor, current, versions ?? [])
+  const [localEntries, setLocalEntries] = useState<Entry[]>([])
+  const [removedIds, setRemovedIds] = useState<string[]>([])
   const [notice, setNotice] = useState<Notice>()
+  const [staleRevision, setStaleRevision] = useState<number>()
   const [historyNotice, setHistoryNotice] = useState<Notice>()
   const [assistNotice, setAssistNotice] = useState<Notice>()
   const [suggestion, setSuggestion] = useState<Suggestion>()
@@ -84,21 +93,47 @@ function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
   const titleInput = useRef<HTMLInputElement>(null)
   const outputInput = useRef<HTMLTextAreaElement>(null)
   const preview = useRef<HTMLElement>(null)
+  const reportBusy = useRef(onBusyChange)
   const selection = useDesignAccount(space, accounts)
+  const incomingIds = new Set(entries.map((entry) => entry.id))
+  // A refreshed workspace snapshot can arrive before it includes a local save or removal.
+  const history = [...localEntries.filter((entry) => !incomingIds.has(entry.id)), ...entries].filter(
+    (entry) => !removedIds.includes(entry.id),
+  )
   const original =
-    history.find((entry) => entry.id === editor.saveId) ??
+    history.find((entry) => entry.id === editor.pending?.id) ??
     history.find((entry) => entry.id === editor.entryId)
-  const hasContent = !!editor.title || !!editor.output || editor.inputs.some(Boolean)
-  const dirty = original
-    ? editor.title !== original.title ||
-      editor.output !== original.output ||
-      !sameInputs(editor.inputs, original.inputs)
-    : hasContent
+  const versionOf = (entry: Entry) =>
+    versioned ? versions?.find((version) => version.revision === (entry.revision ?? 1)) : initial
+  const baseline = original && fromEntry(original, versionOf(original))
+  const dirty =
+    editor.title !== (baseline?.title ?? '') ||
+    editor.output !== (baseline?.output ?? '') ||
+    !sameInputs(inputs, inputsFor(baseline ?? blank, current))
+  const hasContent = !!editor.title || !!editor.output || !!editor.fields.length
+  const retiredDirty = retired.some(
+    (field) => baseline?.fields.find(({ id }) => id === field.id)?.value !== field.value,
+  )
+  const busy = !!mutation || drafting || !!suggestion
+  const stale = staleRevision === revision
+
+  useEffect(() => {
+    reportBusy.current = onBusyChange
+    onBusyChange?.(busy)
+  }, [busy, onBusyChange])
+
+  useEffect(() => {
+    const ids = new Set(entries.map((entry) => entry.id))
+    setLocalEntries((rows) =>
+      rows.some((entry) => ids.has(entry.id)) ? rows.filter((entry) => !ids.has(entry.id)) : rows,
+    )
+  }, [entries])
 
   useEffect(() => {
     return () => {
       draftJob.current?.abort()
       historyJob.current?.abort()
+      reportBusy.current?.(false)
     }
   }, [])
 
@@ -110,8 +145,8 @@ function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
     return () => box.close()
   }, [active, confirm])
 
-  function edit(patch: Partial<Writing> & { inputs?: string[] }) {
-    write({ ...editor, ...patch, saveId: undefined })
+  function edit(patch: Partial<Pick<Editor, 'title' | 'output' | 'fields'>>) {
+    write({ ...editor, ...patch, pending: undefined })
     setNotice(undefined)
   }
 
@@ -127,19 +162,23 @@ function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
     setSuggestion(undefined)
     setAssistNotice(undefined)
     setNotice(undefined)
-    write(entry ? fromEntry(entry) : blank)
+    write(entry ? fromEntry(entry, versionOf(entry)) : blank)
     if (entry) titleInput.current?.focus()
     else firstInput.current?.focus()
   }
 
   function switchEntry(entry?: Entry) {
-    if (dirty || suggestion || drafting) setConfirm(entry ? { action: 'open', entry } : { action: 'clear' })
+    if (entry && versioned && (entry.revision ?? 1) !== revision) {
+      setConfirm({ action: 'view', entry })
+      return
+    }
+    if (dirty || retiredDirty || suggestion || drafting)
+      setConfirm(entry ? { action: 'open', entry } : { action: 'clear' })
     else loadEntry(entry)
   }
 
   async function generate() {
     if (!active || selection.problem || draftJob.current || suggestion) return
-    const { inputs } = editor
     if (inputs.some((input) => !validText(input, inputLimit))) {
       setAssistNotice({ text: 'Check the text in your input fields and try again.', error: true })
       return
@@ -164,7 +203,7 @@ function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
       ) {
         throw new Error('Codex returned an incomplete draft. Try again or write your entry here.')
       }
-      setSuggestion({ title: result.title, output: result.output, inputs })
+      setSuggestion({ title: result.title, output: result.output, inputs, revision })
       setAssistNotice({ text: 'Codex draft ready to review.' })
     } catch (error) {
       if (!job.signal.aborted) setAssistNotice(failure(error, 'Could not draft with Codex.'))
@@ -186,7 +225,7 @@ function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
   }
 
   async function saveEntry() {
-    if (!active || !dirty || historyJob.current) return
+    if (!active || !dirty || stale || historyJob.current) return
     if (!validTitle(editor.title)) {
       setNotice({ text: 'Enter a title using plain text on one line.', error: true })
       titleInput.current?.focus()
@@ -197,39 +236,51 @@ function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
       outputInput.current?.focus()
       return
     }
-    if (editor.inputs.some((input) => !validText(input, inputLimit))) {
+    if (inputs.some((input) => !validText(input, inputLimit))) {
       setNotice({ text: 'Check the text in your input fields and try again.', error: true })
       return
     }
     const job = new AbortController()
     const entry = {
-      id: editor.saveId ?? crypto.randomUUID(),
+      id: editor.pending?.revision === revision ? editor.pending.id : crypto.randomUUID(),
       title: editor.title,
-      inputs: editor.inputs,
+      inputs,
       output: editor.output,
     }
     historyJob.current = job
     // Keep the request ID with the draft so a lost response can be retried after a reload.
-    write({ ...editor, saveId: entry.id })
+    write({ ...editor, pending: { id: entry.id, revision } })
     setNotice(undefined)
     setMutation('save')
     try {
-      const { result } = await deskRequest('/routines', { action: 'save', space, entry }, job.signal)
+      const { result } = await deskRequest(
+        '/routines',
+        { action: 'save', space, entry, ...(versioned ? { revision } : {}) },
+        job.signal,
+      )
       if (job.signal.aborted) return
       if (
         result?.id !== entry.id ||
         typeof result.createdAt !== 'number' ||
-        !Number.isFinite(result.createdAt)
+        !Number.isFinite(result.createdAt) ||
+        (versioned && result.revision !== revision)
       )
         throw new Error('Relay could not confirm the save. Try saving again.')
-      const saved = { ...entry, createdAt: result.createdAt }
-      setHistory((rows) =>
-        [saved, ...rows.filter((row) => row.id !== saved.id)].sort((a, b) => b.createdAt - a.createdAt),
-      )
-      write(fromEntry(saved))
+      const saved = { ...entry, createdAt: result.createdAt, revision }
+      setLocalEntries((rows) => [saved, ...rows.filter((row) => row.id !== saved.id)])
+      write({ ...editor, entryId: entry.id, pending: undefined })
       setNotice({ text: 'Entry saved.' })
     } catch (error) {
-      if (!job.signal.aborted) setNotice(failure(error, 'Could not save this entry.'))
+      if (!job.signal.aborted) {
+        const response = failure(error, 'Could not save this entry.')
+        if (
+          /\bstale (?:version|revision)\b|\b(?:workspace|routine|version) (?:has |was )?changed\b/i.test(
+            response.text,
+          )
+        )
+          setStaleRevision(revision)
+        else setNotice(response)
+      }
     } finally {
       if (historyJob.current === job) {
         historyJob.current = null
@@ -248,7 +299,8 @@ function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
       const { result } = await deskRequest('/routines', { action: 'remove', space, id: entry.id }, job.signal)
       if (job.signal.aborted) return
       if (result?.id !== entry.id) throw new Error('Relay could not confirm the removal.')
-      setHistory((rows) => rows.filter((row) => row.id !== entry.id))
+      setRemovedIds((ids) => [...ids, entry.id])
+      setLocalEntries((rows) => rows.filter((row) => row.id !== entry.id))
       setHistoryNotice({ text: 'Entry removed from history.' })
     } catch (error) {
       if (!job.signal.aborted) setHistoryNotice(failure(error, 'Could not remove this entry.'))
@@ -294,10 +346,199 @@ function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
   const replacing = confirm?.action === 'replace'
   const removing = confirm?.action === 'remove'
   const opening = confirm?.action === 'open'
+  const viewed = confirm?.action === 'view' ? confirm.entry : undefined
   const targetTitle = confirm && 'entry' in confirm ? confirm.entry.title : ''
 
+  const inputsPanel = (
+    <section key="inputs" className="routine-panel routine-inputs" aria-labelledby={id + '-inputs'}>
+      <h2 id={id + '-inputs'}>Inputs</h2>
+      <div className="routine-fields">
+        {routine.fields.map((label, index) => (
+          <label key={current.fieldIds[index]}>
+            <span>{label}</span>
+            <textarea
+              ref={index === 0 ? firstInput : undefined}
+              rows={3}
+              maxLength={inputLimit}
+              value={inputs[index]}
+              disabled={saving}
+              onChange={(event) =>
+                edit({
+                  fields: updateInput(editor, current.fieldIds[index], label, event.target.value),
+                })
+              }
+            />
+          </label>
+        ))}
+      </div>
+      <div className="routine-assist">
+        <p id={id + '-disclosure'}>
+          Drafting sends the routine name, instructions, field labels and current inputs to the selected Codex
+          account.
+        </p>
+        <div className="routine-actions">
+          <DesignAccount selection={selection} disabled={drafting} />
+          {drafting ? (
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                cancelDraft()
+                setAssistNotice({ text: 'Draft request canceled.' })
+              }}
+            >
+              Cancel draft
+            </button>
+          ) : suggestion ? (
+            <button className="btn" type="button" onClick={() => preview.current?.focus()}>
+              Review draft
+            </button>
+          ) : (
+            <button
+              className="btn routine-draft-button"
+              type="button"
+              aria-describedby={id + '-disclosure'}
+              disabled={!!selection.problem || saving}
+              onClick={generate}
+            >
+              <Sparkles size={15} aria-hidden="true" /> Draft with Codex
+            </button>
+          )}
+        </div>
+        {drafting && <p role="status">Drafting with Codex…</p>}
+        {selection.problem && <p>{selection.problem}</p>}
+        {assistNotice && <p role={assistNotice.error ? 'alert' : 'status'}>{assistNotice.text}</p>}
+      </div>
+    </section>
+  )
+
+  const writingPanel = (
+    <div key="writing" className="routine-writing">
+      <form
+        className="routine-panel routine-entry"
+        aria-labelledby={id + '-entry'}
+        onSubmit={(event) => {
+          event.preventDefault()
+          void saveEntry()
+        }}
+      >
+        <header className="routine-panel-heading">
+          <h2 id={id + '-entry'}>Entry</h2>
+          {original && !dirty && <span className="routine-state">Saved</span>}
+          {dirty && <span className="routine-state">Unsaved</span>}
+        </header>
+        <div className="routine-fields">
+          <label>
+            <span>Entry title</span>
+            <input
+              ref={titleInput}
+              value={editor.title}
+              maxLength={titleLimit}
+              required
+              disabled={saving}
+              onChange={(event) => edit({ title: event.target.value })}
+            />
+          </label>
+          <label>
+            <span>Output</span>
+            <textarea
+              ref={outputInput}
+              rows={12}
+              maxLength={outputLimit}
+              value={editor.output}
+              required
+              disabled={saving}
+              onChange={(event) => edit({ output: event.target.value })}
+            />
+          </label>
+        </div>
+        <div className="routine-actions routine-editor-actions">
+          <button
+            className="btn"
+            type="button"
+            disabled={!!mutation || !hasContent}
+            onClick={() => switchEntry()}
+          >
+            Clear for next
+          </button>
+          <button className="btn" type="button" disabled={!editor.output || saving} onClick={copyOutput}>
+            <Copy size={15} aria-hidden="true" /> Copy output
+          </button>
+          <button className="btn primary" type="submit" disabled={!!mutation || !dirty || stale}>
+            <Save size={15} aria-hidden="true" /> {saving ? 'Saving…' : 'Save entry'}
+          </button>
+        </div>
+        {temporary && (
+          <p className="routine-message" role="status">
+            This draft may be lost on reload. Copy any text you want to keep.
+          </p>
+        )}
+        {stale && (
+          <p className="routine-message" role="alert">
+            This workspace has changed. Reload this page to get the latest version and save your draft.
+          </p>
+        )}
+        {notice && (
+          <p className="routine-message" role={notice.error ? 'alert' : 'status'}>
+            {notice.text}
+          </p>
+        )}
+      </form>
+      {suggestion && (
+        <section
+          className="routine-panel routine-preview"
+          ref={preview}
+          tabIndex={-1}
+          aria-labelledby={id + '-preview'}
+        >
+          <h2 id={id + '-preview'}>
+            <Sparkles size={16} aria-hidden="true" /> Codex draft
+          </h2>
+          {suggestion.revision !== revision ? (
+            <p className="routine-message">This draft used an earlier version of the workspace.</p>
+          ) : (
+            !sameInputs(inputs, suggestion.inputs) && (
+              <p className="routine-message">Your inputs have changed since you requested this draft.</p>
+            )
+          )}
+          <h3>{suggestion.title}</h3>
+          <p className="routine-preview-output">{suggestion.output}</p>
+          <div className="routine-actions">
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                setSuggestion(undefined)
+                setAssistNotice(undefined)
+              }}
+            >
+              Dismiss draft
+            </button>
+            <button
+              className="btn primary"
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                if (editor.title || editor.output) setConfirm({ action: 'replace' })
+                else applySuggestion()
+              }}
+            >
+              Use draft
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  )
+
   return (
-    <section className="routine-workbench" aria-label="Routine workbench" hidden={!active}>
+    <section
+      className="routine-workbench"
+      aria-label="Routine workbench"
+      data-layout={current.layout}
+      data-accent={current.accent}
+      hidden={!active}
+    >
       <details className="routine-guidance">
         <summary>
           <BookOpen size={17} aria-hidden="true" />
@@ -308,175 +549,26 @@ function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
       </details>
 
       <div className="routine-layout">
-        <section className="routine-panel routine-inputs" aria-labelledby={id + '-inputs'}>
-          <h2 id={id + '-inputs'}>Inputs</h2>
+        {current.layout === 'writing-first' ? [writingPanel, inputsPanel] : [inputsPanel, writingPanel]}
+      </div>
+
+      {!!retired.length && (
+        <section className="routine-panel routine-retired" aria-labelledby={id + '-retired'}>
+          <h2 id={id + '-retired'}>Retired inputs</h2>
+          <p className="routine-message">
+            These draft values stay in this tab. Copy them to reuse them, or restore a version with these
+            fields.
+          </p>
           <div className="routine-fields">
-            {routine.fields.map((label, index) => (
-              <label key={label}>
+            {retired.map(({ id, label, value }) => (
+              <label key={id}>
                 <span>{label}</span>
-                <textarea
-                  ref={index === 0 ? firstInput : undefined}
-                  rows={3}
-                  maxLength={inputLimit}
-                  value={editor.inputs[index]}
-                  disabled={saving}
-                  onChange={(event) =>
-                    edit({
-                      inputs: editor.inputs.map((value, i) => (i === index ? event.target.value : value)),
-                    })
-                  }
-                />
+                <textarea readOnly rows={2} value={value} />
               </label>
             ))}
           </div>
-          <div className="routine-assist">
-            <p id={id + '-disclosure'}>
-              Drafting sends the routine name, instructions, field labels and current inputs to the selected
-              Codex account.
-            </p>
-            <div className="routine-actions">
-              <DesignAccount selection={selection} disabled={drafting} />
-              {drafting ? (
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() => {
-                    cancelDraft()
-                    setAssistNotice({ text: 'Draft request canceled.' })
-                  }}
-                >
-                  Cancel draft
-                </button>
-              ) : suggestion ? (
-                <button className="btn" type="button" onClick={() => preview.current?.focus()}>
-                  Review draft
-                </button>
-              ) : (
-                <button
-                  className="btn routine-draft-button"
-                  type="button"
-                  aria-describedby={id + '-disclosure'}
-                  disabled={!!selection.problem || saving}
-                  onClick={generate}
-                >
-                  <Sparkles size={15} aria-hidden="true" /> Draft with Codex
-                </button>
-              )}
-            </div>
-            {drafting && <p role="status">Drafting with Codex…</p>}
-            {selection.problem && <p>{selection.problem}</p>}
-            {assistNotice && <p role={assistNotice.error ? 'alert' : 'status'}>{assistNotice.text}</p>}
-          </div>
         </section>
-
-        <div className="routine-writing">
-          <form
-            className="routine-panel routine-entry"
-            aria-labelledby={id + '-entry'}
-            onSubmit={(event) => {
-              event.preventDefault()
-              void saveEntry()
-            }}
-          >
-            <header className="routine-panel-heading">
-              <h2 id={id + '-entry'}>Entry</h2>
-              {original && !dirty && <span className="routine-state">Saved</span>}
-              {dirty && <span className="routine-state">Unsaved</span>}
-            </header>
-            <div className="routine-fields">
-              <label>
-                <span>Entry title</span>
-                <input
-                  ref={titleInput}
-                  value={editor.title}
-                  maxLength={titleLimit}
-                  required
-                  disabled={saving}
-                  onChange={(event) => edit({ title: event.target.value })}
-                />
-              </label>
-              <label>
-                <span>Output</span>
-                <textarea
-                  ref={outputInput}
-                  rows={12}
-                  maxLength={outputLimit}
-                  value={editor.output}
-                  required
-                  disabled={saving}
-                  onChange={(event) => edit({ output: event.target.value })}
-                />
-              </label>
-            </div>
-            <div className="routine-actions routine-editor-actions">
-              <button
-                className="btn"
-                type="button"
-                disabled={!!mutation || !hasContent}
-                onClick={() => switchEntry()}
-              >
-                Clear for next
-              </button>
-              <button className="btn" type="button" disabled={!editor.output || saving} onClick={copyOutput}>
-                <Copy size={15} aria-hidden="true" /> Copy output
-              </button>
-              <button className="btn primary" type="submit" disabled={!!mutation || !dirty}>
-                <Save size={15} aria-hidden="true" /> {saving ? 'Saving…' : 'Save entry'}
-              </button>
-            </div>
-            {temporary && (
-              <p className="routine-message" role="status">
-                This draft may be lost on reload. Save the entry to keep it.
-              </p>
-            )}
-            {notice && (
-              <p className="routine-message" role={notice.error ? 'alert' : 'status'}>
-                {notice.text}
-              </p>
-            )}
-          </form>
-          {suggestion && (
-            <section
-              className="routine-panel routine-preview"
-              ref={preview}
-              tabIndex={-1}
-              aria-labelledby={id + '-preview'}
-            >
-              <h2 id={id + '-preview'}>
-                <Sparkles size={16} aria-hidden="true" /> Codex draft
-              </h2>
-              {!sameInputs(editor.inputs, suggestion.inputs) && (
-                <p className="routine-message">Your inputs have changed since you requested this draft.</p>
-              )}
-              <h3>{suggestion.title}</h3>
-              <p className="routine-preview-output">{suggestion.output}</p>
-              <div className="routine-actions">
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() => {
-                    setSuggestion(undefined)
-                    setAssistNotice(undefined)
-                  }}
-                >
-                  Dismiss draft
-                </button>
-                <button
-                  className="btn primary"
-                  type="button"
-                  disabled={saving}
-                  onClick={() => {
-                    if (editor.title || editor.output) setConfirm({ action: 'replace' })
-                    else applySuggestion()
-                  }}
-                >
-                  Use draft
-                </button>
-              </div>
-            </section>
-          )}
-        </div>
-      </div>
+      )}
 
       <section className="routine-history" aria-labelledby={id + '-history'}>
         <h2 id={id + '-history'}>
@@ -531,38 +623,64 @@ function RoutineEditor({ space, routine, entries, accounts, active }: Props) {
           setConfirm(undefined)
         }}
       >
-        <h2 id={id + '-confirmation'}>
-          {removing
-            ? 'Remove saved entry?'
-            : replacing
-              ? 'Replace title and output?'
-              : opening
-                ? 'Open saved entry?'
-                : 'Clear this draft?'}
-        </h2>
-        <p>
-          {removing
-            ? `“${targetTitle}” will be removed from history.`
-            : replacing
-              ? 'Use the Codex draft in place of the current title and output.'
-              : opening
-                ? `Open “${targetTitle}” and discard the current draft.`
-                : 'Discard the current draft and start a new entry.'}
-        </p>
-        <div className="routine-actions">
-          <button className="btn" type="button" onClick={() => setConfirm(undefined)}>
-            Cancel
-          </button>
-          <button className="btn primary" type="button" onClick={finishConfirmation}>
-            {removing
-              ? 'Remove entry'
-              : replacing
-                ? 'Replace with draft'
-                : opening
-                  ? 'Open entry'
-                  : 'Clear draft'}
-          </button>
-        </div>
+        {viewed ? (
+          <>
+            <h2 id={id + '-confirmation'}>Saved entry</h2>
+            <h3>{viewed.title}</h3>
+            <div className="routine-fields">
+              {entryFields(viewed, versionOf(viewed)).map(({ label, value }) => (
+                <label key={label}>
+                  <span>{label}</span>
+                  <textarea readOnly rows={2} value={value} />
+                </label>
+              ))}
+              <label>
+                <span>Output</span>
+                <textarea readOnly rows={6} value={viewed.output} />
+              </label>
+            </div>
+            <div className="routine-actions">
+              <button className="btn" type="button" onClick={() => setConfirm(undefined)}>
+                Close
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h2 id={id + '-confirmation'}>
+              {removing
+                ? 'Remove saved entry?'
+                : replacing
+                  ? 'Replace title and output?'
+                  : opening
+                    ? 'Open saved entry?'
+                    : 'Clear this draft?'}
+            </h2>
+            <p>
+              {removing
+                ? `“${targetTitle}” will be removed from history.`
+                : replacing
+                  ? 'Use the Codex draft in place of the current title and output.'
+                  : opening
+                    ? `Open “${targetTitle}” and discard the current draft.`
+                    : 'Discard the current draft and start a new entry.'}
+            </p>
+            <div className="routine-actions">
+              <button className="btn" type="button" onClick={() => setConfirm(undefined)}>
+                Cancel
+              </button>
+              <button className="btn primary" type="button" onClick={finishConfirmation}>
+                {removing
+                  ? 'Remove entry'
+                  : replacing
+                    ? 'Replace with draft'
+                    : opening
+                      ? 'Open entry'
+                      : 'Clear draft'}
+              </button>
+            </div>
+          </>
+        )}
       </dialog>
     </section>
   )
