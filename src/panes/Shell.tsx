@@ -124,9 +124,12 @@ export default function Shell({
   const [layout, display] = useState<Layout>()
   const current = useRef<Layout | undefined>(undefined)
   const [canUndo, setUndo] = useState(false)
-  const [review, setReview] = useState<'closed' | 'open' | 'source'>('closed')
+  // A second window can switch the workspace's active project. Keep an open
+  // request attached to its original project until the author closes it.
+  const [review, setReview] = useState<{ project: string; suspended: boolean }>()
   const [recovery, showRecovery] = useState(false)
   const [error, fail] = useState('')
+  const [waitingForSave, waitForSave] = useState(false)
   const [working, work] = useState(false)
   const channel = useRef<BroadcastChannel | undefined>(undefined)
   const [pending, setPending] = useState(0)
@@ -136,7 +139,7 @@ export default function Shell({
 
   const accept = useCallback((next: Layout) => {
     if (current.current && current.current.revision >= next.revision) return
-    if (current.current?.current !== next.current) setReview('closed')
+    setReview((open) => (open?.suspended && open.project !== next.current ? undefined : open))
     current.current = next
     display(next)
   }, [])
@@ -268,7 +271,7 @@ export default function Shell({
         : await undoReview(layout)
       saved(next)
       await session.refresh()
-      setReview('closed')
+      setReview(undefined)
       fail('')
     } catch (cause) {
       await Promise.all([refresh(), session.refresh()])
@@ -279,7 +282,14 @@ export default function Shell({
       work(false)
     }
   }
-  const status = error || session.failure
+  const settled = session.settled()
+  useEffect(() => {
+    if (settled) waitForSave(false)
+  }, [settled])
+  const status =
+    session.failure ||
+    error ||
+    (waitingForSave && !settled ? 'Save or recover your edits before sharing panes.' : '')
   const copies = session.copies.flatMap((copy) => {
     if (!layout || (detached && copy.content.tab !== detached)) return []
     for (const p of layout.projects) {
@@ -314,8 +324,8 @@ export default function Shell({
           Undo changes
         </button>
       )}
-      {review === 'source' && (
-        <button className="btn primary" onClick={() => setReview('open')}>
+      {review?.suspended && (
+        <button className="btn primary" onClick={() => setReview({ ...review, suspended: false })}>
           Resume review
         </button>
       )}
@@ -335,6 +345,7 @@ export default function Shell({
     )
   }
   const project = layout?.projects.find((p) => p.id === layout.current)
+  const reviewed = layout?.projects.find((p) => p.id === review?.project)
   const target =
     detached &&
     layout?.projects
@@ -397,21 +408,22 @@ export default function Shell({
             popout={(tab) => openWindow(space, tab)}
             utilities={utilities}
             review={() => {
-              if (!session.settled()) fail('Save or recover your edits before sharing panes.')
-              else setReview('open')
+              if (!session.settled()) waitForSave(true)
+              else setReview({ project: project.id, suspended: false })
             }}
           />
-          {review !== 'closed' && (
+          {review && reviewed && (
             <PaneReview
               space={space}
-              project={project}
+              project={reviewed}
+              projectChanged={reviewed.id !== project.id}
               accounts={accounts}
               contents={session.settled() ? session.contents : {}}
-              suspended={review === 'source'}
-              close={() => setReview('closed')}
+              suspended={review.suspended}
+              close={() => setReview(undefined)}
               beforeSend={beforeSend}
               reveal={(tab, quote) => {
-                setReview('source')
+                setReview({ ...review, suspended: true })
                 requestAnimationFrame(() => showQuote(tab, quote))
               }}
               approve={(commands, edits) => commit({ commands, edits })}

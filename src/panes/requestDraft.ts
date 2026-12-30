@@ -35,7 +35,7 @@ export function useRequestDraft(space: string, project: string, blocked: (value:
       return true
     } catch {
       fail(true)
-      guard(true)
+      guard(!!text)
       return false
     }
   }
@@ -53,6 +53,8 @@ export function useRequestDraft(space: string, project: string, blocked: (value:
       fail(false)
       guard(false)
     } catch {
+      // A stale recovery copy is safer than blocking quit for a completed request.
+      guard(false)
       fail(true)
     }
   }

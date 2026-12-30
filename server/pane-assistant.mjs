@@ -1,5 +1,5 @@
 import { accountPattern } from './accounts/routing.mjs'
-import { privateText } from './files/private.mjs'
+import { blockedPaneText } from './pane-sharing.mjs'
 import { readOnlyTurn } from './read-only-turn.mjs'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -7,8 +7,6 @@ const paneLimit = 12
 const tools = ['chat', 'document', 'browser', 'dashboard', 'app', 'coding', 'connected']
 const axes = ['row', 'column']
 const sourceFields = ['pane', 'position', 'tab', 'kind']
-const unsafe =
-  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Bidi_Control}]|:\/\/|\bwww\.|\b(?:password|token|api[_ -]?key|secret|authorization|cookie)\s*[:=]\s*\S/iu
 
 function record(value, keys) {
   return (
@@ -25,8 +23,7 @@ function text(value, limit, blank = false) {
     value.length <= limit &&
     (blank || !!value.trim()) &&
     value.isWellFormed() &&
-    !unsafe.test(value) &&
-    !privateText(value)
+    !blockedPaneText(value)
   )
 }
 

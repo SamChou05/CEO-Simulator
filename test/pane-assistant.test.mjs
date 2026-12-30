@@ -132,6 +132,11 @@ test('rejects invalid scope, credentials, drafts and external data before contac
     doc({ kind: 'browser' }),
     doc({ url: 'https://example.invalid' }),
     doc({ text: 'See https://example.invalid' }),
+    { ...request, prompt: 'The password is EXAMPLE_ONLY.' },
+    { ...request, prompt: 'The access token is EXAMPLE_ONLY.' },
+    doc({ text: 'passphrase: EXAMPLE_ONLY' }),
+    doc({ title: 'The pass phrase is EXAMPLE_ONLY' }),
+    conversation({ messages: [{ role: 'user', text: 'client_secret is EXAMPLE_ONLY' }, chat.messages[1]] }),
     doc({ title: 'API_KEY=EXAMPLE_ONLY' }),
     doc({ text: 'x'.repeat(48000) }),
     doc({ text: 'hidden\u202econtrol' }),
@@ -366,6 +371,11 @@ test('offline Chromium previews exact scoped data and applies only checked edits
     .waitFor()
   assert.ok(await apply.isDisabled())
   await button('Back to request').click()
+  await page.getByText(/Select the sources again/).waitFor()
+  assert.ok(await button('Ask Relay').isDisabled())
+  assert.equal(await check(/Include .*Release plan/).isChecked(), false)
+  assert.equal(await page.getByRole('textbox', { name: 'Ask across panes' }).inputValue(), prompt)
+  assert.equal(requests.length, 1)
   await render()
   await page.getByText(/Last 2 messages · Version 5/).waitFor()
   await check('All panes').uncheck()

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
-import { privateText } from '../../server/files/private.mjs'
+import { blockedPaneText as blocked } from '../../server/pane-sharing.mjs'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { deskRequest } from '../desks/data'
 import { revisionDiff } from '../routines/revisionDiff'
@@ -18,6 +18,7 @@ type Props = {
   close: () => void
   reveal: (tab: string, quote: string) => void
   suspended?: boolean
+  projectChanged?: boolean
   beforeSend?: (tabs: string[]) => Promise<void>
   approve: (commands: Command[], edits: Edit[]) => Promise<void>
 }
@@ -42,9 +43,6 @@ type Proposal = {
 }
 type Request = { scope: Scope; maximized?: string; proposal?: Proposal }
 
-const unsafe =
-  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cs}\p{Bidi_Control}]|:\/\/|\bwww\.|\b(?:password|token|api[_ -]?key|secret|authorization|cookie)\s*[:=]\s*\S/iu
-const blocked = (text: string) => unsafe.test(text) || privateText(text)
 const label = (s: Source) =>
   'Pane ' + s.position + ' · ' + (s.title || (s.kind ? s.kind[0].toUpperCase() + s.kind.slice(1) : 'Empty'))
 
@@ -271,6 +269,7 @@ function Review({
   reveal,
   approve,
   suspended,
+  projectChanged,
   beforeSend,
 }: Props) {
   const account = useDesignAccount(space, accounts)
@@ -279,7 +278,9 @@ function Review({
   const job = useRef<AbortController | null>(null)
   const committing = useRef(false)
   const { prompt, write, copies, discard, failure, sent } = useRequestDraft(space, project.id, blocked)
+  const [confirmDiscard, confirm] = useState(false)
   const [selected, select] = useState(new Set<string>())
+  const [needsSelection, remind] = useState(false)
   const [layoutOnly, setLayoutOnly] = useState(false)
   const [request, setRequest] = useState<Request>()
   const [accepted, accept] = useState(new Set<string>())
@@ -290,7 +291,9 @@ function Review({
   const proposal = request?.proposal
   const stale =
     request &&
-    (request.maximized !== project.maximized || JSON.stringify(request.scope) !== JSON.stringify(scope))
+    (projectChanged ||
+      request.maximized !== project.maximized ||
+      JSON.stringify(request.scope) !== JSON.stringify(scope))
   const asking = !!request && !proposal
   const problem =
     account.problem ||
@@ -299,7 +302,28 @@ function Review({
       : JSON.stringify(scope).length > 48000
         ? 'Choose fewer panes to stay within 48,000 characters.'
         : '')
-  const canAsk = !request && !!prompt.trim() && scope.panes.length > 0 && !problem
+  const unsaved = !proposal && !!prompt && (failure || blocked(prompt))
+  function dismiss() {
+    if (committing.current) return
+    if (unsaved) confirm(true)
+    else close()
+  }
+  // A stale source key can silently turn a multi-document question into a
+  // layout-only request. Reconfirm the whole set instead of sending a subset.
+  const lostSource = scope.panes.length !== selected.size
+  useLayoutEffect(() => {
+    if (projectChanged || lostSource) {
+      select(new Set())
+      accept(new Set())
+      remind(true)
+    }
+  }, [projectChanged, lostSource])
+  function choose(next: Set<string>) {
+    select(next)
+    remind(false)
+  }
+  const canAsk =
+    !projectChanged && !lostSource && !request && !!prompt.trim() && scope.panes.length > 0 && !problem
   useLayoutEffect(() => {
     const dialog = box.current!
     if (suspended) return
@@ -312,6 +336,11 @@ function Review({
   useLayoutEffect(() => () => job.current?.abort(), [])
 
   function reset() {
+    if (stale) {
+      select(new Set())
+      remind(true)
+    }
+    if (proposal) write(prompt)
     job.current?.abort()
     job.current = null
     setRequest(undefined)
@@ -392,22 +421,47 @@ function Review({
       onKeyDown={(e) => e.stopPropagation()}
       onCancel={(e) => {
         e.preventDefault()
-        if (!committing.current && !(failure && prompt)) close()
+        if (confirmDiscard) confirm(false)
+        else dismiss()
       }}
     >
       <div className="pr-title">
         <PanelsTopLeft size={19} aria-hidden="true" />
         <h2>Ask across panes</h2>
         <small>{project.name}</small>
-        <button
-          type="button"
-          aria-label="Close pane review"
-          disabled={applying || (failure && !!prompt)}
-          onClick={close}
-        >
+        <button type="button" aria-label="Close pane review" disabled={applying} onClick={dismiss}>
           <X size={18} />
         </button>
       </div>
+      {projectChanged && (
+        <p role="alert">
+          The active project changed in another window. Close this review and return to {project.name} before
+          sharing or applying changes.
+        </p>
+      )}
+      {confirmDiscard && unsaved && (
+        <div className="pr-discard">
+          <strong role="alert">This request hasn’t been saved. Discard it?</strong>
+          <button
+            className="btn"
+            onClick={() => {
+              confirm(false)
+              question.current?.focus()
+            }}
+          >
+            Keep editing
+          </button>
+          <button
+            className="btn"
+            onClick={() => {
+              write('')
+              close()
+            }}
+          >
+            Discard and close
+          </button>
+        </div>
+      )}
       {!proposal && !asking && (
         <div className="pr-body">
           {!!copies.length && (
@@ -436,7 +490,19 @@ function Review({
             </details>
           )}
           {failure && (
-            <p role="alert">Storage is unavailable. Copy your request and clear the text before closing.</p>
+            <div role="alert">
+              Storage is unavailable. Keep this window open until the request is saved.{' '}
+              {!blocked(prompt) && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    if (write(prompt)) confirm(false)
+                  }}
+                >
+                  Retry save
+                </button>
+              )}
+            </div>
           )}
           <textarea
             ref={question}
@@ -445,7 +511,10 @@ function Review({
             maxLength={4000}
             placeholder="Compare the plans, update a document or rearrange these panes…"
             value={prompt}
-            onChange={(e) => write(e.target.value)}
+            onChange={(e) => {
+              confirm(false)
+              write(e.target.value)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
                 e.preventDefault()
@@ -465,9 +534,10 @@ function Review({
             <label>
               <input
                 type="checkbox"
+                disabled={projectChanged}
                 checked={all}
                 aria-label="All panes"
-                onChange={() => select(new Set(all ? [] : visible.panes.map(sourceKey)))}
+                onChange={() => choose(new Set(all ? [] : visible.panes.map(sourceKey)))}
               />
               All panes{' '}
               <small>
@@ -481,9 +551,10 @@ function Review({
                   <label>
                     <input
                       type="checkbox"
+                      disabled={projectChanged}
                       checked={selected.has(id)}
                       aria-label={'Include ' + label(s)}
-                      onChange={() => select(toggle(selected, id))}
+                      onChange={() => choose(toggle(selected, id))}
                     />
                     <span>
                       {label(s)}
@@ -558,7 +629,12 @@ function Review({
           )}
         </div>
       )}
-      {(error || (!request && problem) || (proposal && stale)) && (
+      {needsSelection && !request && !projectChanged && (
+        <p role="status" className="pr-reselect">
+          The panes changed. Select the sources again before asking.
+        </p>
+      )}
+      {(error || (!request && problem) || (proposal && stale && !projectChanged)) && (
         <p role="alert">
           {error ||
             (proposal && stale
