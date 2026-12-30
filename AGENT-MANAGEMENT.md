@@ -4,6 +4,8 @@ Build [workspaces for everyone](ROADMAP.md#next-release-priorities). Verify the 
 
 ## Quality standard for every workflow
 
+**Laptop layout check.** [Offline Chromium](test/pane-frame-browser.test.mjs) covers nested splits, long names, keyboard navigation, window resizing and a tool menu at the bottom edge. The two smallest panes in a four-chat trial grew from 95 to 195 pixels each. This still needs an unaided Mac trial.
+
 The [current desktop priority](ROADMAP.md#p0-product-quality-and-ease-of-use) applies to shipped features and work in progress. Use this checklist for the affected journey. Record findings against the relevant milestone so they can be fixed and retested.
 
 - **Useful from start to finish.** Try the actual task from an empty workspace through an editable, saved result. Reopen it and complete the next real task. Use representative inputs and a live provider when the feature depends on one.

@@ -120,6 +120,23 @@ function NameDialog({
 function ActionMenu({ label, icon, actions }: { label: string; icon: ReactNode; actions: PaneAction[] }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    const menu = list.current!
+    const anchor = trigger.current!
+    function place() {
+      const { right, bottom, top } = anchor.getBoundingClientRect()
+      const above = top - menu.offsetHeight - 4
+      const below = bottom + 4
+      const last = window.innerHeight - menu.offsetHeight - 8
+      menu.style.left = Math.max(8, right - menu.offsetWidth) + 'px'
+      menu.style.top = Math.max(8, below <= last ? below : above >= 8 ? above : last) + 'px'
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [open, actions])
   function close() {
     setOpen(false)
     trigger.current?.focus()
@@ -148,7 +165,7 @@ function ActionMenu({ label, icon, actions }: { label: string; icon: ReactNode; 
         {icon}
       </button>
       {open && (
-        <div className="pane-action-list" role="group" aria-label={label}>
+        <div ref={list} className="pane-action-list" role="group" aria-label={label}>
           {actions.map(({ label, run }) => (
             <button
               key={label}
@@ -193,6 +210,7 @@ function Sidebar({
           <button
             key={item.id}
             type="button"
+            title={item.name}
             aria-current={item.id === project.id ? 'page' : undefined}
             onClick={() => dispatch({ type: 'switch', project: item.id })}
           >
@@ -212,6 +230,8 @@ function Sidebar({
               <button
                 key={tab.id}
                 type="button"
+                title={tab.title}
+                aria-description={panes.length > 1 ? 'Pane ' + (index + 1) : undefined}
                 aria-current={project.focus === pane.id && pane.active === tab.id ? 'true' : undefined}
                 onClick={() => dispatch({ type: 'activate', tab: tab.id })}
               >
@@ -306,6 +326,25 @@ function TabPane({ pane, project, panes, dispatch, render, popout, rename }: Tre
   const active = pane.tabs.find((tab) => tab.id === pane.active)
   const focused = pane.id === project.focus
   const visible = !project.maximized || project.maximized === pane.id
+  const strip = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const tabs = strip.current!
+    const selected = tabs.querySelector<HTMLElement>('[data-selected]')
+    if (!visible || !selected) return
+    // Reveal the whole tab, including its close button, without scrolling the
+    // workspace or moving focus away from the editor or sidebar.
+    const reveal = () => {
+      const { left, right } = tabs.getBoundingClientRect()
+      const box = selected.getBoundingClientRect()
+      if (box.left < left) tabs.scrollLeft += Math.floor(box.left - left)
+      else if (box.right > right) tabs.scrollLeft += Math.ceil(box.right - right)
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(tabs)
+    observer.observe(selected)
+    return () => observer.disconnect()
+  }, [visible, pane.active, pane.tabs])
   const name = 'Pane ' + (panes.indexOf(pane) + 1)
   const add = tabKinds.map(([kind, label]) => ({
     label,
@@ -337,7 +376,7 @@ function TabPane({ pane, project, panes, dispatch, render, popout, rename }: Tre
       hidden={!visible}
     >
       <div className="pane-frame-toolbar">
-        <div className="pane-frame-tabs" role="tablist" aria-label={name + ' tabs'}>
+        <div className="pane-frame-tabs" ref={strip} role="tablist" aria-label={name + ' tabs'}>
           {pane.tabs.map((tab, index) => {
             const Icon = tabIcon(tab.kind)
             const selected = tab.id === pane.active
@@ -388,6 +427,7 @@ function TabPane({ pane, project, panes, dispatch, render, popout, rename }: Tre
                   <button
                     className="pane-close-tab"
                     type="button"
+                    tabIndex={selected ? 0 : -1}
                     aria-label={'Close ' + tab.title}
                     title={'Close ' + tab.title}
                     onClick={() => dispatch({ type: 'close', tab: tab.id })}
@@ -469,6 +509,31 @@ const minRatio = 0.15
 const maxRatio = 0.85
 const clampRatio = (ratio: number) => Math.max(minRatio, Math.min(maxRatio, ratio))
 
+// Reserve space for every nested pane along this axis. If even the minimums
+// won't fit, share the available space proportionally. Saved ratios stay intact
+// so widening a window or collapsing the sidebar restores the requested split.
+const divider = 7
+function minimum(node: Node, axis: Split['axis']): number {
+  if (node.type === 'pane') {
+    if (axis === 'column') return 220
+    return node.tabs.some((tab) => tab.kind === 'workspace') ? 324 : 224
+  }
+  const first = minimum(node.first, axis)
+  const second = minimum(node.second, axis)
+  return node.axis === axis ? first + second + divider : Math.max(first, second)
+}
+
+function tracks(node: Split, ratio: number) {
+  const first = minimum(node.first, node.axis)
+  const second = minimum(node.second, node.axis)
+  const track = (size: number, share: number) => {
+    // Leave a little travel for the divider even when the panes are tight.
+    const compact = 0.9 * (size / (first + second)) + 0.1 * share
+    return `minmax(min(${size}px, calc((100% - ${divider}px) * ${compact})), ${share * 100}fr)`
+  }
+  return `${track(first, ratio)} ${divider}px ${track(second, 1 - ratio)}`
+}
+
 function SplitFrame({ node, ...props }: TreeProps & { node: Split }) {
   const [preview, setPreview] = useState<number>()
   const start = useRef<{ pointer: number; at: number; ratio: number; span: number } | null>(null)
@@ -477,7 +542,7 @@ function SplitFrame({ node, ...props }: TreeProps & { node: Split }) {
   const maximized = props.project.maximized
   const firstVisible = !maximized || contains(node.first, maximized)
   const secondVisible = !maximized || contains(node.second, maximized)
-  const shares = maximized ? 'minmax(0, 1fr)' : `minmax(0, ${ratio}fr) 7px minmax(0, ${1 - ratio}fr)`
+  const shares = maximized ? 'minmax(0, 1fr)' : tracks(node, ratio)
   const change = (next: number) => {
     const value = clampRatio(next)
     if (Math.abs(value - node.ratio) > 0.0001)

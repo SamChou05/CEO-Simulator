@@ -12,6 +12,12 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+@media (max-width: 1120px) {
+  .pane-frame {
+    grid-template-columns: 17vw minmax(0, 1fr);
+  }
+}
+
 .pane-sidebar[hidden],
 .pane-frame-branch[hidden],
 .pane-frame-pane[hidden] {
@@ -163,6 +169,7 @@
 .pane-frame-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
   min-height: 38px;
@@ -184,7 +191,9 @@
 }
 
 .pane-frame-tabs {
-  flex: 1;
+  flex: 1 1 175px;
+  max-width: 100%;
+  container-type: inline-size;
   overflow-x: auto;
   scrollbar-width: thin;
   padding-block: 2px;
@@ -194,17 +203,28 @@
   flex-wrap: wrap;
   flex: 0 1 auto;
   justify-content: flex-end;
-  max-width: 58%;
+  margin-inline-start: auto;
+  max-width: 100%;
 }
 
 .pane-frame-tab {
-  flex: none;
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
-  max-width: 175px;
-  min-width: 0;
+  max-width: min(175px, 100%);
+  min-width: min(100px, 100%);
   border: 1px solid transparent;
   border-radius: 7px;
+}
+
+@container (max-width: 275px) {
+  .pane-frame-tab:not(:only-child) {
+    min-width: min(80px, 100%);
+  }
+
+  .pane-frame-tab:not(:only-child) [role='tab'] svg {
+    display: none;
+  }
 }
 
 .pane-frame-tab[data-selected] {
@@ -254,15 +274,9 @@
   outline-offset: -2px;
 }
 
-.pane-action-menu {
-  position: relative;
-}
-
 .pane-action-list {
-  position: absolute;
+  position: fixed;
   z-index: 8;
-  inset-inline-end: 0;
-  inset-block-start: calc(100% + 4px);
   display: grid;
   min-width: 160px;
   max-width: min(245px, 90vw);

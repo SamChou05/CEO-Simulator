@@ -232,6 +232,93 @@ test('pane frame controls work with the layout reducer in offline Chromium', asy
     )
   })
 
+  await t.test('keeps nested split controls and selected tabs reachable on a small laptop', async (t) => {
+    const page = await fixture(t, browser, assets)
+    await page.setViewportSize({ width: 1024, height: 640 })
+    const visibleTabs = async (count) => {
+      const sizes = await page.locator('.pane-frame-pane:visible').evaluateAll((panes) =>
+        panes.map((pane) => {
+          const strip = pane.querySelector('[role="tablist"]').getBoundingClientRect()
+          const tab = pane.querySelector('[data-selected]').getBoundingClientRect()
+          const controls = pane.querySelectorAll('.pane-frame-tools button')
+          return {
+            width: pane.clientWidth,
+            shown: tab.left >= strip.left - 1 && tab.right <= strip.right + 1,
+            clickable: Array.from(controls).every((button) => {
+              const { x, y, width, height } = button.getBoundingClientRect()
+              return button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+            }),
+          }
+        }),
+      )
+      assert.equal(sizes.length, count)
+      for (const size of sizes) {
+        assert.ok(size.width >= 176, JSON.stringify(sizes))
+        assert.ok(size.shown && size.clickable, JSON.stringify(sizes))
+      }
+    }
+    for (let i = 1; i < 4; i++) {
+      await click(pane(page, i), 'Split right')
+      await pane(page, i + 1).waitFor()
+      if (i >= 2) await visibleTabs(i + 1)
+    }
+    const divider = page.getByRole('separator').first()
+    const start = await divider.boundingBox()
+    await divider.press('ArrowRight')
+    assert.ok((await divider.boundingBox()).x > start.x)
+    await divider.press('ArrowLeft')
+    const last = pane(page, 4)
+    for (const name of ['Browser', 'Document']) {
+      await click(last, 'Open tab')
+      await click(last, name)
+      await tab(last, name).waitFor()
+      if (name === 'Browser') {
+        const strip = last.getByRole('tablist')
+        assert.ok(await strip.evaluate((node) => node.scrollWidth <= node.clientWidth))
+      }
+    }
+    const title = 'Atlas Project — forecast for next week'
+    await click(last, 'Tab actions')
+    await click(last, 'Rename tab')
+    await page.getByLabel('Tab name').fill(title)
+    await click(page, 'Rename')
+    await tab(last, title).waitFor()
+    await visibleTabs(4)
+    await tab(last, title).press('Home')
+    await visibleTabs(4)
+    await page.keyboard.press('End')
+    await visibleTabs(4)
+    const focused = (locator) => locator.evaluate((node) => node === document.activeElement)
+    for (const label of [
+      'Close ' + title,
+      'Open tab',
+      'Split right',
+      'Split below',
+      'Maximize pane',
+      'Pop out ' + title,
+      'Tab actions',
+    ]) {
+      await page.keyboard.press('Tab')
+      assert.ok(await focused(button(last, label)), label)
+    }
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Tab')
+    assert.ok(await focused(button(last, 'Rename tab')))
+    await page.keyboard.press('Escape')
+    assert.ok(await focused(button(last, 'Tab actions')))
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await visibleTabs(4)
+    await page.setViewportSize({ width: 1024, height: 640 })
+    await click(last, 'Split below')
+    await click(pane(page, 5), 'Open tab')
+    const menu = await pane(page, 5).getByRole('group', { name: 'Open tab', exact: true }).boundingBox()
+    assert.ok(menu.y >= 0 && menu.y + menu.height <= 640)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), 640)
+    await click(pane(page, 5), 'Connected workspace')
+    await tab(pane(page, 5), 'Connected app').waitFor()
+    await visibleTabs(5)
+  })
+
   await t.test(
     'preserves focus and a pending chat across splits, moves, hidden tabs and projects',
     async (t) => {

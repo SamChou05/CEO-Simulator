@@ -280,6 +280,8 @@ You inspect the relevant test, answer once, and both clients receive the same ve
 
 ## What has shipped
 
+**Laptop pane controls.** Nested splits now share limited space while retaining saved proportions for wider windows. The [keyboard and layout check](test/pane-frame-browser.test.mjs) follows the selected tab, its close button and the tool menu through a five-pane layout at 1024 × 640.
+
 **Cross-pane request recovery.** [Two-window Chromium checks](test/pane-request-recovery-host.mjs) cover an interrupted save, retry and reopening in the original project. An open review stays with that project when another window switches. Relay asks before discarding a request that exists only in memory. [Source checks](test/pane-assistant.test.mjs) require a fresh selection after a document changes and reject additional forms of credential disclosure before a provider call.
 
 **Desktop panes and selected reviews.** [Open panes](README.md#work-in-panes) adds workspace-specific projects, chats, documents and named layouts. The [production browser trial](test/panes-host.mjs) follows one document through a popout, multiple arrangements and restart alongside separate chat drafts. [Native Mac](test/macos-panes.mjs) covers the real Today editor, popout close and reopen, placement and reload. [Live Default Codex](scripts/live-panes.mjs) compared two synthetic documents, cited the exact lines, applied a selected edit and resize, and passed undo after reload. Browser and connected-app tabs are links. In-pane editors for arbitrary apps, boards and coding tools, and the complete client and developer walkthroughs above remain open.
