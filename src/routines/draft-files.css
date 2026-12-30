@@ -1,0 +1,83 @@
+.file-review label {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+  min-width: 0;
+}
+.file-review :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  font-weight: 450;
+  font-size: 14px;
+}
+.file-output {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 165px);
+  gap: 12px;
+}
+.file-picker > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.file-picker .btn {
+  flex-shrink: 0;
+}
+.file-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 34px 10px;
+  gap: 10px;
+  background: var(--subtle);
+  width: 100%;
+  border-radius: 12px;
+  border: 1px dashed var(--control);
+}
+.file-drop:hover {
+  background: var(--hover);
+  border-color: var(--active);
+}
+.file-drop svg {
+  color: var(--active);
+}
+.relay-file-intro {
+  margin: auto 0;
+  text-align: center;
+  padding: 28px 8px;
+}
+.relay-chat .relay-file-intro h2 {
+  font-size: 23px;
+  margin: 13px 0;
+  text-align: center;
+}
+.relay-file-intro p {
+  font-size: 14px;
+  line-height: 1.65;
+  max-width: 370px;
+  margin: auto;
+  color: var(--secondary);
+}
+.relay-file-intro .btn {
+  margin: 18px auto 0;
+}
+.relay-file-link {
+  align-self: flex-start;
+  max-width: 100%;
+  margin-top: 18px;
+}
+.relay-file-link span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.relay-chat .relay-file-intro + .relay-transcript {
+  flex: none;
+  padding: 0;
+}

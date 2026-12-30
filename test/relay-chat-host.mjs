@@ -498,3 +498,113 @@ test('cancelling a pending suggestion leaves the draft editable and a late reply
   assert.deepEqual(await page.locator('dialog option').allTextContents(), ['Original answer'])
   assert.deepEqual(errors, [])
 })
+
+test('a dropped document opens locally, is searchable, and keeps each tab’s edits', async (t) => {
+  const { page, ctx, url, calls, errors } = await fixture(t, (route) => route.abort())
+  await page.setViewportSize({ width: 840, height: 560 })
+  const first = 'Transit plan for the spring fair.'
+  const prevented = await page.evaluate((first) => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File([first], 'Route.txt', { type: 'text/plain' }))
+    return !document.body.dispatchEvent(
+      new DragEvent('drop', { dataTransfer, cancelable: true, bubbles: true }),
+    )
+  }, first)
+  assert.ok(prevented)
+  await click(page, 'Open copy')
+  const draft = field(page, 'Draft text')
+  await draft.waitFor()
+  assert.equal(await draft.inputValue(), first)
+  const box = await draft.boundingBox()
+  assert.ok(box.width > 300 && box.x + box.width <= 840)
+  await done(page)
+  const other = await ctx.newPage()
+  await other.goto(url + '/#personal')
+  await click(other, 'Route.txt')
+  const otherDraft = field(other, 'Draft text')
+  assert.equal(await otherDraft.inputValue(), first)
+  await draft.fill('Volunteer parking entrance')
+  await done(page)
+  await otherDraft.focus()
+  await otherDraft.press('Home')
+  await otherDraft.pressSequentially('New ')
+  await other.getByText(/separate copy/).waitFor()
+  await done(other)
+  assert.equal(await otherDraft.inputValue(), 'New ' + first)
+  await other.reload()
+  assert.equal(await otherDraft.inputValue(), 'New ' + first)
+  await click(other, 'Search chats')
+  const search = other.getByRole('combobox', { name: 'Search chats' })
+  await search.fill('parking entrance')
+  await search.press('Enter')
+  await other.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(await otherDraft.inputValue(), 'Volunteer parking entrance')
+  assert.deepEqual(calls, [])
+  assert.deepEqual(errors, [])
+})
+
+test('a named blank draft needs no account and survives a cancelled or failed native export', async (t) => {
+  const { page, calls, errors } = await fixture(t, (route) => route.abort())
+  await page.keyboard.press('Meta+o')
+  await click(page, 'Blank draft')
+  await field(page, 'Draft name').fill('Work summary')
+  await click(page, 'Create draft')
+  const draft = field(page, 'Draft text')
+  await draft.fill('A local summary')
+  await done(page)
+  await page.evaluate(() => {
+    let count = 0
+    window.webkit = {
+      messageHandlers: {
+        saveDraft: {
+          postMessage: async (copy) => {
+            if (copy.name !== 'Work summary-copy.txt' || copy.text !== 'A local summary')
+              throw Error('Wrong copy')
+            if (count++ === 0) return false
+            throw Error('Disk unavailable')
+          },
+        },
+      },
+    }
+  })
+  await draft.press('Meta+s')
+  await click(page, 'Save copy')
+  await button(page, 'Save copy').waitFor()
+  await click(page, 'Save copy')
+  await page
+    .getByRole('alert')
+    .filter({ hasText: /Could not save a copy/ })
+    .waitFor()
+  await click(page, 'Cancel')
+  assert.equal(await draft.inputValue(), 'A local summary')
+  await page.reload()
+  assert.equal(await draft.inputValue(), 'A local summary')
+  await click(page, 'Add draft to message')
+  assert.equal(await field(page).inputValue(), 'A local summary')
+  assert.deepEqual(calls, [])
+  assert.deepEqual(errors, [])
+})
+
+test('search returns to the matching working draft and export uses the current version', async (t) => {
+  const { page, calls, errors } = await fixture(t, (route) => respond(route, answer('Original')))
+  await ask(page, 'Review my plan')
+  await click(page, 'Edit draft')
+  const draft = field(page, 'Draft text')
+  await draft.fill('The draft mentions orienteering.')
+  await done(page)
+  await click(page, 'New chat')
+  await click(page, 'Search chats')
+  const search = page.getByRole('combobox', { name: 'Search chats' })
+  await search.fill('orienteering')
+  await search.press('Enter')
+  assert.equal(await draft.inputValue(), 'The draft mentions orienteering.')
+  await click(page, 'Save a copy')
+  await field(page, 'File name').fill('Custom')
+  await page.getByRole('combobox', { name: 'Format' }).selectOption('.txt')
+  const [result] = await Promise.all([page.waitForEvent('download'), click(page, 'Save copy')])
+  assert.equal(result.suggestedFilename(), 'Custom.txt')
+  const { readFile } = await import('node:fs/promises')
+  assert.equal(await readFile(await result.path(), 'utf8'), 'The draft mentions orienteering.')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(errors, [])
+})

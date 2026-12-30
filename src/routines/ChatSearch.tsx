@@ -1,14 +1,14 @@
-import { MessageSquare, Search } from 'lucide-react'
+import { FileText, MessageSquare, Search } from 'lucide-react'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from './chatStore'
 import './chat-search.css'
 
-type Props = { chats: Chat[]; active: string; open: (id: string) => void; close: () => void }
+type Props = { chats: Chat[]; active: string; open: (id: string, turn?: number) => void; close: () => void }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const singleLine = (value: string) => value.trim().replace(/\s+/g, ' ')
 
-function excerpt(value: string, source: 'Draft' | 'Message' | 'Reply', query?: RegExp) {
+function excerpt(value: string, source: 'Draft' | 'Message' | 'Reply' | 'File', query?: RegExp) {
   const text = singleLine(value)
   if (!text) return
   const match = query?.exec(text)
@@ -27,8 +27,18 @@ function excerpt(value: string, source: 'Draft' | 'Message' | 'Reply', query?: R
 }
 
 function context(chat: Chat, query?: RegExp) {
+  if (chat.file) {
+    const match = (query && excerpt(chat.file.name, 'File', query)) ?? excerpt(chat.file.text, 'Draft', query)
+    if (match) return match
+  }
   const draft = excerpt(chat.draft, 'Draft', query)
   if (draft) return draft
+  if (query) {
+    for (const doc of chat.documents ?? []) {
+      const found = excerpt(doc.text, 'Draft', query)
+      if (found) return { ...found, turn: doc.turn }
+    }
+  }
   for (let i = chat.turns.length - 1; i >= 0; i--) {
     const { prompt, reply } = chat.turns[i]
     const found = query
@@ -70,8 +80,8 @@ export function ChatSearch({ chats, active, open, close }: Props) {
   }, [index, term, matched])
 
   function choose(chatId: string) {
-    close()
-    open(chatId)
+    const snippet = results.find(({ chat }) => chat.id === chatId)?.snippet
+    open(chatId, snippet && 'turn' in snippet && typeof snippet.turn === 'number' ? snippet.turn : undefined)
   }
 
   return (
@@ -139,7 +149,8 @@ export function ChatSearch({ chats, active, open, close }: Props) {
         >
           {results.map(({ chat, snippet }) => {
             const date = new Date(chat.updated)
-            const title = singleLine(chat.turns[0]?.prompt ?? chat.draft) || 'Untitled chat'
+            const title =
+              singleLine(chat.file?.name ?? chat.turns[0]?.prompt ?? chat.draft) || 'Untitled chat'
             return (
               <button
                 key={chat.id}
@@ -152,7 +163,7 @@ export function ChatSearch({ chats, active, open, close }: Props) {
                 onClick={() => choose(chat.id)}
               >
                 <span className="chat-search-icon" aria-hidden="true">
-                  <MessageSquare size={16} />
+                  {chat.file ? <FileText size={16} /> : <MessageSquare size={16} />}
                 </span>
                 <span className="chat-search-copy">
                   <span className="chat-search-title">

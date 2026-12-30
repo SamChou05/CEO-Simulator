@@ -1,5 +1,6 @@
 // Disposable Relay workspace. Only the synthetic conversation goes to Default Codex.
 import assert from 'node:assert/strict'
+import { readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -9,6 +10,7 @@ import { relayServer } from '../test/helpers/relay-server.mjs'
 if (process.argv[2] !== '--live') {
   console.log('Pass --live after building Relay for two Default Codex turns on synthetic work.')
   console.log('Add --rewrite for a third turn revising a selection in a working draft.')
+  console.log('Use --file instead of --rewrite to run the third turn on a disposable Markdown file.')
   process.exit(0)
 }
 const relay = relayServer('live-relay-chat', { built: true })
@@ -73,15 +75,30 @@ try {
   console.log(
     'Reviewed the follow-up, created a routine, then reopened both the routine and conversation after restart.',
   )
-  if (process.argv.includes('--rewrite')) {
+  const fileTrial = process.argv.includes('--file')
+  if (fileTrial || process.argv.includes('--rewrite')) {
     await waitForAccount()
-    await button(page, 'Edit draft').first().click()
     const draft = field('Draft text')
     const prefix = 'Local planning note.\n'
     const passage = 'MUSEUM-154 starts at 2 pm on Saturday.'
     const suffix = '\nLocal sign-off.'
     const full = prefix + passage + suffix
-    await draft.fill(full)
+    const source = join(relay.home, 'museum.md')
+    const moved = join(relay.home, 'moved.md')
+    if (fileTrial) {
+      await writeFile(source, full, { flag: 'wx' })
+      await button(page, 'Open file').click()
+      const dialog = page.getByRole('dialog', { name: 'Open a draft' })
+      await dialog.locator('input[type=file]').setInputFiles(source)
+      await button(dialog, 'Open copy').click()
+      assert.equal(await draft.inputValue(), full)
+      await page.getByText('Saved in this chat', { exact: true }).waitFor()
+      assert.equal(calls.length, 2)
+      await rename(source, moved)
+    } else {
+      await button(page, 'Edit draft').first().click()
+      await draft.fill(full)
+    }
     await draft.evaluate(
       (el, range) => el.setSelectionRange(...range),
       [prefix.length, prefix.length + passage.length],
@@ -104,8 +121,18 @@ try {
     await button(review, 'Apply revision').click()
     assert.equal(await draft.inputValue(), prefix + proposed + suffix)
     await page.getByText('Saved in this chat', { exact: true }).waitFor()
-    await page.reload()
-    await button(page, 'Edit draft').first().click()
+    if (fileTrial) {
+      await relay.restart(page)
+      await button(page, 'Save a copy').click()
+      const [copy] = await Promise.all([page.waitForEvent('download'), button(page, 'Save copy').click()])
+      assert.equal(copy.suggestedFilename(), 'museum-copy.md')
+      assert.equal(await readFile(await copy.path(), 'utf8'), prefix + proposed + suffix)
+      assert.equal(await readFile(moved, 'utf8'), full)
+      console.log('Recovered the edited Markdown after a restart with the source moved. Verified both files.')
+    } else {
+      await page.reload()
+      await button(page, 'Edit draft').first().click()
+    }
     assert.equal(await draft.inputValue(), prefix + proposed + suffix)
     await button(page, 'Draft history').click()
     await button(page, 'Restore version').click()

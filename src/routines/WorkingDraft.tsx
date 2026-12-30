@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
-import { Check, Copy, FileText, History, WandSparkles, TextQuote, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, Copy, Download, FileText, History, WandSparkles, TextQuote, X } from 'lucide-react'
+import { SaveDraft } from './DraftFilesDialog'
 import { DraftRevision, type Review } from './DraftRevision'
 import type { useDesignAccount } from '../design/DesignAccount'
 import type { DraftVersion } from './chatStore'
@@ -7,7 +8,8 @@ import './working-draft.css'
 
 type Props = {
   text: string
-  turn: number
+  fileName?: string
+  turn: number | 'file'
   saved: boolean
   saving: boolean
   temporary: boolean
@@ -25,6 +27,7 @@ type Props = {
 export function WorkingDraft({
   text,
   turn,
+  fileName,
   saved,
   saving,
   temporary,
@@ -42,6 +45,28 @@ export function WorkingDraft({
   const [copied, mark] = useState<string>()
   const [error, fail] = useState('')
   const [review, open] = useState<Review>()
+  const [exporting, showSave] = useState(false)
+  const [status, report] = useState('')
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        !e.repeat &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 's' &&
+        field.current?.getClientRects().length &&
+        !document.querySelector('dialog[open]')
+      ) {
+        e.preventDefault()
+        showSave(true)
+      }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [])
   // Textarea offsets count a CRLF pair as one character. Map back to the
   // source before slicing so a selection never shares an adjacent character.
   function range() {
@@ -66,7 +91,7 @@ export function WorkingDraft({
       if (!excerpt.trim()) return fail('Select a passage that contains text.')
       if (excerpt.length > 24000) return fail('Select up to 24,000 characters to revise at a time.')
     }
-    open({ text, edit, original, versions: versions ?? [], passage: history ? undefined : passage })
+    open({ text, edit, original, fileName, versions: versions ?? [], passage: history ? undefined : passage })
   }
   const words = text.match(/\S+/g)?.length ?? 0
   async function copy() {
@@ -97,8 +122,13 @@ export function WorkingDraft({
     <section className="working-draft" aria-label="Working draft">
       <header>
         <FileText size={17} />
-        <h2>Working draft</h2>
-        <span>Reply {turn + 1}</span>
+        <h2 title={fileName} dir="auto">
+          {fileName ?? 'Working draft'}
+        </h2>
+        {typeof turn === 'number' && <span>Reply {turn + 1}</span>}
+        <button aria-label="Save a copy" title="Save a copy (⌘S or Ctrl+S)" onClick={() => showSave(true)}>
+          <Download size={16} />
+        </button>
         <button
           aria-label="Draft history"
           title="Draft history"
@@ -141,6 +171,7 @@ export function WorkingDraft({
         autoFocus
         onChange={(e) => {
           fail('')
+          report('')
           edit(e.target.value)
         }}
         onKeyDown={(e) => {
@@ -151,6 +182,7 @@ export function WorkingDraft({
         }}
         placeholder="Write your own version…"
       />
+      {status && <p role="status">{status}</p>}
       {error && <p role="alert">{error}</p>}
       <footer>
         <span>
@@ -171,11 +203,23 @@ export function WorkingDraft({
           ? 'Over the save limit. Copy the draft or shorten it to 100,000 characters.'
           : 'Select a passage to revise or add to your message. With no selection, Relay uses the whole draft.'}
       </p>
+      {exporting && (
+        <SaveDraft
+          text={text}
+          source={fileName}
+          close={(message) => {
+            showSave(false)
+            report(message ?? '')
+            requestAnimationFrame(() => field.current?.focus())
+          }}
+        />
+      )}
       {review && (
         <DraftRevision
           review={review}
           selection={selection}
           close={() => {
+            report('')
             open(undefined)
             requestAnimationFrame(() => field.current?.focus())
           }}

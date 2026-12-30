@@ -9,6 +9,7 @@ import './draft-revision.css'
 
 export type Review = {
   text: string
+  fileName?: string
   original: string
   versions: DraftVersion[]
   edit: (text: string, reason?: DraftVersion['reason']) => boolean
@@ -197,13 +198,13 @@ export function DraftRevision({ review, selection, close }: Props) {
                 {labels[reason]} · {new Date(updated).toLocaleString()}
               </option>
             ))}
-            <option value={versions.length}>Original answer</option>
+            <option value={versions.length}>{review.fileName ? 'Original draft' : 'Original answer'}</option>
           </select>
           <pre tabIndex={0}>{version || <span>Empty draft</span>}</pre>
           <p>
             {text.length > 100000
               ? 'Shorten this draft to 100,000 characters before saving or restoring.'
-              : 'This chat keeps the last 10 versions and the original answer. Restoring saves your current draft first.'}
+              : 'This chat keeps the last 10 versions and the original text. Restoring saves your current draft first.'}
           </p>
         </>
       )}

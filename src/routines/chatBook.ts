@@ -109,7 +109,7 @@ async function save(t: Thread) {
     changed()
   }
 }
-function update(t: Thread, patch: Partial<Pick<Chat, 'draft' | 'turns' | 'documents'>>) {
+function update(t: Thread, patch: Partial<Pick<Chat, 'draft' | 'turns' | 'documents' | 'file'>>) {
   t.chat = { ...t.chat, ...patch, updated: Math.max(Date.now(), t.chat.updated + 1) }
   t.error = ''
   if (t.saving) changed()
@@ -180,27 +180,43 @@ export function useChatBook() {
     remove,
     send,
     save,
-    editDocument: (turn: number, text: string, reason?: DraftVersion['reason']) => {
-      if (!thread || current !== thread || thread.removing || !snapshot?.turns[turn]) return false
-      const old = snapshot.documents?.find((d) => d.turn === turn)
+    openFile: (name: string, text: string) => {
+      const next = blank()
+      threads.unshift(next)
+      select(next)
+      update(next, { file: { name, text, original: text } })
+    },
+    editDocument: (turn: number | 'file', text: string, reason?: DraftVersion['reason']) => {
+      if (!thread || current !== thread || thread.removing || !snapshot) return false
+      const original = turn === 'file' ? snapshot.file?.original : snapshot.turns[turn]?.reply.text
+      const getDocument = (chat: Chat) =>
+        turn === 'file' ? chat.file : chat.documents?.find((d) => d.turn === turn)
+      const old = getDocument(snapshot)
       // A preview belongs to this exact document. A new chat response or a
       // conflict fork may arrive in the meantime without changing that document.
       if (
-        thread.chat.turns[turn] !== snapshot.turns[turn] ||
-        thread.chat.documents?.find((d) => d.turn === turn) !== old
+        original === undefined ||
+        getDocument(thread.chat) !== old ||
+        (turn !== 'file' && thread.chat.turns[turn] !== snapshot.turns[turn])
       )
         return false
-      const documents = (thread.chat.documents ?? []).filter((d) => d.turn !== turn)
-      const next = { ...old, turn, text }
+      let versions = old?.versions
       if (reason) {
-        const before = old?.text ?? snapshot.turns[turn].reply.text
+        const before = old?.text ?? original
         if (before.length > 100000 || text.length > 100000) return false
-        const updated = Math.max(Date.now(), old?.versions?.[0]?.updated ?? 0)
+        const updated = Math.max(Date.now(), versions?.[0]?.updated ?? 0)
         const version = { text: before, updated, reason }
-        next.versions = [version, ...(old?.versions ?? [])].slice(0, 10)
+        versions = [version, ...(versions ?? [])].slice(0, 10)
       }
-      documents.push(next)
-      update(thread, { documents })
+      const next = versions ? { text, versions } : { text }
+      if (turn === 'file') {
+        if (!snapshot.file) return false
+        update(thread, { file: { ...snapshot.file, ...next } })
+      } else {
+        const documents = (thread.chat.documents ?? []).filter((d) => d.turn !== turn)
+        documents.push({ turn, ...next })
+        update(thread, { documents })
+      }
       return true
     },
     type: (draft: string) => {

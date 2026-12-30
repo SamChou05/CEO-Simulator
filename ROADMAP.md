@@ -11,7 +11,7 @@ Focus on desktop first. Evaluate the Mac app at a desk and on a laptop before st
 | 1 · P0 | **A useful workspace before any technical setup.** Start in [Today](README.md#create-a-personal-workspace), choose an example or describe a task, review the fields, and keep a first result. | The [offline browser trial](test/routines-host.mjs) and [live Codex trial](scripts/live-routines.mjs) cover the flow. Observe first use on a clean install with people across roles, including software developers. |
 | 2 · P0 | **Repeated use with real deliverables.** Keep separate workspaces and history across sessions. | Run the [repeat-use trial](PRODUCT.md#repeat-use-trial). Measure return, time, quality and disclosure expectations. |
 | 3 · P1 | **Make recovery understandable.** People can revise routines, preview apps and recover [unfinished work](README.md#recover-unfinished-work) separately from saved app data. | Observe someone changing a real workspace, correcting a field match and recovering a previous value without help. Check whether they can distinguish setup history from data history. |
-| 4 · P1 | **Reduce repeated copying.** Choose a file or app connection based on observed work. | Demonstrate explicit source selection, a preview of what leaves the device and recovery when the source is unavailable. |
+| 4 · P1 | **Reduce repeated copying.** [Text and Markdown](scripts/live-relay-chat.mjs) now open as local copies and survive a missing source. | Observe people using their own files on Mac. Check whether they can predict which text goes to Codex, retrieve the original and find the exported copy. Choose the next format from their work. |
 
 ## Software development and existing trials
 
@@ -209,6 +209,8 @@ When you return, the team map shows which agents are waiting on one decision.
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
 ## What has shipped
+
+**Start with a local document.** Open a text or Markdown file, drop it on Today, or start a named blank draft. Search current work and save a separate copy. In the [live Codex trial](scripts/live-relay-chat.mjs) with `--live --file`, Relay opened a synthetic schedule, revised only a selected sentence, restarted after the source moved, downloaded the edited copy and restored the earlier text. [Offline Chromium](test/file-drafts-host.mjs) checks file privacy and exact exports. [Offscreen WebKit](test/macos-workflow.swift) checks the save request with a test receiver. [Native tests](test/macos-lifecycle.swift) cover file creation and overwrite protection. The visible Mac picker still needs a hands-on trial.
 
 **Revise part of a desktop draft.** Select a passage, ask for a change, compare versions and decide whether to apply it. Keep ten versions per answer plus the original. In the [live Codex trial](scripts/live-relay-chat.mjs) with `--live --rewrite`, a synthetic museum announcement changed from 2 pm to 3 pm, kept its reference and reopened after reload. Restoring the earlier version required no further model call. [Offline Chromium](test/draft-revisions-host.mjs) checks request scope, cancellation and chat context. [Mac WebKit](test/macos-workflow.swift) applies and restores a scripted edit. [Additional browser checks](test/relay-chat-host.mjs) cover simultaneous edits, empty drafts and size limits.
 

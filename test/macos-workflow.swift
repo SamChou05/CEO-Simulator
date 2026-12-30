@@ -1,6 +1,24 @@
 import AppKit
 import WebKit
 
+// Exercise the real WebKit reply bridge without opening a system save panel.
+@MainActor
+private final class DraftReceiver: NSObject, WKScriptMessageHandlerWithReply {
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping @MainActor (Any?, String?) -> Void
+  ) {
+    guard let view = message.webView, message.frameInfo.isMainFrame,
+      controller === view.configuration.userContentController,
+      message.frameInfo.request.url?.host == "127.0.0.1",
+      message.frameInfo.securityOrigin.port == view.url?.port,
+      let body = message.body as? [String: String],
+      body == ["name": "Brief-copy.md", "text": "Revised local note"]
+    else { replyHandler(nil, "Unexpected export"); return }
+    replyHandler(true, nil)
+  }
+}
+
 // Production bundle, offscreen renderer and disposable website data. The test
 // process never activates a window or reads the user's browser state.
 @main @MainActor
@@ -9,6 +27,8 @@ struct WorkflowSmoke {
     NSApplication.shared.setActivationPolicy(.prohibited)
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
+    config.userContentController.addScriptMessageHandler(
+      DraftReceiver(), contentWorld: .page, name: "saveDraft")
     let browser = WKWebView(
       frame: NSRect(x: 0, y: 0, width: 1320, height: 820), configuration: config)
     let args = CommandLine.arguments
@@ -120,6 +140,46 @@ struct WorkflowSmoke {
     try await check(
       "document.querySelector('.working-draft textarea')?.value==='My private revision'",
       "draft follows selected chat")
+    try await check(
+      "window.dispatchEvent(new KeyboardEvent('keydown',{key:'o',metaKey:true}))",
+      "open file shortcut")
+    try await check(
+      """
+      (() => {
+        const picker = document.querySelector('dialog[open] input[type=file]')
+        if (!picker) return false
+        const transfer = new DataTransfer()
+        transfer.items.add(new File(['Local note'],'Brief.md',{type:'text/markdown'}))
+        picker.files = transfer.files
+        picker.dispatchEvent(new Event('change',{bubbles:true}))
+        return true
+      })()
+      """, "supply a synthetic Markdown document")
+    try await check(
+      "document.querySelector('dialog[open] pre')?.textContent==='Local note'",
+      "local import preview")
+    try await press("dialog[open] button", "Open copy")
+    try await check(
+      """
+      (() => {
+        const editor=document.querySelector('.working-draft textarea')
+        return editor?.value==='Local note' && fillText(editor,'Revised local note')
+      })()
+      """, "edit local file copy")
+    try await check(
+      "document.querySelector('.working-draft footer')?.innerText.includes('Saved in this chat')",
+      "file persistence")
+    browser.reload()
+    try await check(
+      "!window.fillText && document.querySelector('.working-draft textarea')?.value==='Revised local note'",
+      "reopen edited file")
+    try await check(
+      "window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',metaKey:true}))",
+      "save copy shortcut")
+    try await press("dialog[open] button", "Save copy")
+    try await check(
+      "document.querySelector('.working-draft [role=status]')?.textContent==='Copy saved.'",
+      "receive the edited file over the WebKit save bridge")
     try await press(".relay-history button", "New chat")
     try await press(".relay-actions button", "Software project")
     try await press("button", "Map")

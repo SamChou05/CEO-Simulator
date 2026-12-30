@@ -1,10 +1,12 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowRight,
   ArrowUp,
   Check,
   Copy,
+  FileText,
+  FolderOpen,
   MessageSquare,
   PenLine,
   Search,
@@ -16,6 +18,7 @@ import { DesignAccount, type useDesignAccount } from '../design/DesignAccount'
 import { Rich } from '../details/Rich'
 import type { Reply, Chat } from './chatStore'
 import { chatRequest, useChatBook } from './chatBook'
+import { OpenDraft } from './DraftFilesDialog'
 import { DraftDivider } from './DraftDivider'
 import { WorkingDraft } from './WorkingDraft'
 import { ChatSearch } from './ChatSearch'
@@ -32,6 +35,7 @@ type Props = {
 }
 
 function title(chat: Chat) {
+  if (chat.file) return chat.file.name
   return (chat.turns[0]?.prompt ?? chat.draft).trim().replace(/\s+/g, ' ').slice(0, 90) || 'Untitled chat'
 }
 
@@ -98,23 +102,27 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
   const { current, chats } = book
   const [deleting, confirm] = useState(false)
   const [search, find] = useState(false)
-  const [working, openDraft] = useState<{ thread: typeof current; turn: number }>()
+  const [opening, open] = useState<File[]>()
+  // Forking a conflicting edit changes the persisted ID. Keep the live editor
+  // mounted and its insertion point intact until a different thread is chosen.
+  const fileKey = useMemo(() => current?.chat.id, [current])
+  const [working, openDraft] = useState<{ thread: typeof current; turn?: number }>()
   const lastFocus = useRef<HTMLElement | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const end = useRef<HTMLDivElement>(null)
   const chat = current?.chat
   const waiting = !!current?.job
-  const active = !!chat?.turns.length || waiting
+  const active = !!chat?.turns.length || waiting || !!chat?.file
   useEffect(() => {
     if (active) end.current?.scrollIntoView({ block: 'nearest' })
   }, [chat?.id, chat?.turns.length, waiting, active])
-  function choose(thread?: typeof current) {
+  function choose(thread?: typeof current, turn?: number) {
     confirm(false)
-    openDraft(undefined)
+    openDraft(thread && turn !== undefined ? { thread, turn } : undefined)
     input.current?.setCustomValidity('')
     book.select(thread)
     void book.refresh()
-    requestAnimationFrame(() => input.current?.focus())
+    if (turn === undefined && !thread?.chat.file) requestAnimationFrame(() => input.current?.focus())
   }
   function openSearch() {
     lastFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -140,21 +148,44 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
       )
         return
       const key = e.key.toLowerCase()
-      if (key !== 'n' && key !== 'f') return
+      if (key !== 'n' && key !== 'f' && key !== 'o') return
       e.preventDefault()
       if (key === 'n') choose()
+      else if (key === 'o') open([])
       else openSearch()
     }
+    function fileDrop(e: DragEvent) {
+      if (!input.current?.getClientRects().length || !e.dataTransfer?.types.includes('Files')) return
+      // Do not let a drop navigate away from an unsaved draft.
+      e.preventDefault()
+      if (e.type === 'drop' && !document.querySelector('dialog[open]')) open(Array.from(e.dataTransfer.files))
+    }
     window.addEventListener('keydown', shortcut)
-    return () => window.removeEventListener('keydown', shortcut)
+    window.addEventListener('dragover', fileDrop)
+    window.addEventListener('drop', fileDrop)
+    return () => {
+      window.removeEventListener('keydown', shortcut)
+      window.removeEventListener('dragover', fileDrop)
+      window.removeEventListener('drop', fileDrop)
+    }
   })
   if (!current || !chat) return <p role="status">Opening chats…</p>
   const context = chatRequest(chat, selection.account).history
-  const turn = working?.thread === current ? working.turn : undefined
-  const saved = chat.documents?.find((d) => d.turn === turn)
+  const turn = working?.thread === current ? working.turn : chat.file ? 'file' : undefined
+  const saved = turn === 'file' ? chat.file : chat.documents?.find((d) => d.turn === turn)
+  const original = typeof turn === 'number' ? chat.turns[turn].reply.text : chat.file?.original
+  const remaining = 4000 - chat.draft.length - (chat.draft ? 2 : 0)
+  function quote(excerpt: string) {
+    if (waiting || current?.removing || !chat || excerpt.length > remaining) return
+    book.type((chat.draft ? chat.draft + '\n\n' : '') + excerpt)
+    requestAnimationFrame(() => {
+      input.current?.focus()
+      input.current?.setSelectionRange(4000, 4000)
+    })
+  }
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+'
   function closeDraft() {
-    openDraft(undefined)
+    openDraft({ thread: current })
     requestAnimationFrame(() => input.current?.focus())
   }
   const add = (
@@ -166,16 +197,29 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
   return (
     <div className={turn === undefined ? 'relay-single' : 'relay-pair'}>
       <section className={'relay-chat' + (active ? ' has-turns' : '')} aria-label="Chat with Relay">
+        {opening && (
+          <OpenDraft
+            files={opening}
+            close={() => open(undefined)}
+            start={({ name, text }) => {
+              confirm(false)
+              openDraft(undefined)
+              input.current?.setCustomValidity('')
+              book.openFile(name, text)
+              open(undefined)
+            }}
+          />
+        )}
         {search && (
           <ChatSearch
             chats={chats.map((t) => t.chat)}
             active={chat.id}
             close={closeSearch}
-            open={(id) => {
+            open={(id, turn) => {
               const thread = chats.find((t) => t.chat.id === id)
               if (thread) {
                 find(false)
-                choose(thread)
+                choose(thread, turn)
               }
             }}
           />
@@ -185,6 +229,9 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
             <nav className="relay-history" aria-label="Chat history">
               <div>
                 {add}
+                <button type="button" aria-label="Open file" onClick={() => open([])}>
+                  <FolderOpen size={15} /> Open file <kbd aria-hidden="true">{mod}O</kbd>
+                </button>
                 <button type="button" aria-label="Search chats" onClick={openSearch}>
                   <Search size={15} /> Search chats <kbd aria-hidden="true">{mod}F</kbd>
                 </button>
@@ -199,7 +246,7 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
                   title={title(t.chat)}
                   onClick={() => choose(t)}
                 >
-                  <MessageSquare size={14} />
+                  {t.chat.file ? <FileText size={14} /> : <MessageSquare size={14} />}
                   <span>{title(t.chat)}</span>
                   {t.job ? <small>Working</small> : t.chat.draft && <small>Draft</small>}
                 </button>
@@ -209,6 +256,9 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           )}
         <div className="relay-mobile-history">
           {add}
+          <button type="button" aria-label="Open file" title="Open file" onClick={() => open([])}>
+            <FolderOpen size={15} />
+          </button>
           <button type="button" aria-label="Search chats" onClick={openSearch}>
             <Search size={15} />
           </button>
@@ -235,6 +285,31 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
             <button type="button" className="link" onClick={book.refresh}>
               Retry
             </button>
+          </div>
+        )}
+        {chat.file && turn !== 'file' && (
+          <button className="relay-file-link btn" type="button" onClick={() => openDraft(undefined)}>
+            <FileText size={15} /> <span>Open draft · {chat.file.name}</span>
+          </button>
+        )}
+        {chat.file && !chat.turns.length && !waiting && (
+          <div className="relay-file-intro">
+            <img src="/relay.svg" alt="" width={28} />
+            <h2>Work on this draft</h2>
+            <p>
+              Your draft stays local. Select text and choose <strong>Revise</strong> to edit it with Relay. To
+              discuss a passage, add it to your message first.
+            </p>
+            {!chat.draft && !!chat.file.text.trim() && chat.file.text.length <= remaining && (
+              <button
+                type="button"
+                className="btn"
+                disabled={current.removing}
+                onClick={() => chat.file && quote(chat.file.text)}
+              >
+                <FileText size={14} /> Add draft to message
+              </button>
+            )}
           </div>
         )}
         {!active && <h2>What are you working on?</h2>}
@@ -333,9 +408,11 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
               placeholder={
                 waiting
                   ? 'Waiting for Relay…'
-                  : active
-                    ? 'Ask a follow-up or change the plan…'
-                    : 'Ask a question, paste notes, or describe a workspace…'
+                  : chat.file && !chat.turns.length
+                    ? 'Ask a question or add a passage to discuss…'
+                    : active
+                      ? 'Ask a follow-up or change the plan…'
+                      : 'Ask a question, paste notes, or describe a workspace…'
               }
               value={waiting ? '' : chat.draft}
               readOnly={waiting || current.removing}
@@ -410,7 +487,8 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           </div>
           {deleting && (
             <div className="relay-delete">
-              Delete this chat, its unsent message and all draft versions?
+              Delete this chat, its unsent message and all draft versions?{' '}
+              {chat.file && 'The original file on disk will stay untouched.'}
               <button className="btn" type="button" onClick={() => confirm(false)}>
                 Cancel
               </button>
@@ -433,12 +511,13 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
         {!active && children}
       </section>
       {turn !== undefined && <DraftDivider />}
-      {turn !== undefined && (
+      {turn !== undefined && original !== undefined && (
         <WorkingDraft
-          key={turn}
+          key={turn === 'file' ? fileKey : turn}
           turn={turn}
-          text={saved?.text ?? chat.turns[turn].reply.text}
-          original={chat.turns[turn].reply.text}
+          fileName={turn === 'file' ? chat.file?.name : undefined}
+          text={saved?.text ?? original}
+          original={original}
           versions={saved?.versions}
           selection={selection}
           saved={!!saved}
@@ -446,16 +525,10 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           temporary={!!current.temporary}
           blocked={waiting || !!current.removing}
           readOnly={!!current.removing}
-          remaining={4000 - chat.draft.length - (chat.draft ? 2 : 0)}
+          remaining={remaining}
           edit={(text, reason) => book.editDocument(turn, text, reason)}
           close={closeDraft}
-          quote={(excerpt) => {
-            book.type((chat.draft ? chat.draft + '\n\n' : '') + excerpt)
-            requestAnimationFrame(() => {
-              input.current?.focus()
-              input.current?.setSelectionRange(4000, 4000)
-            })
-          }}
+          quote={quote}
         />
       )}
     </div>

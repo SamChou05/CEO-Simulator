@@ -16,7 +16,10 @@ test(
       timeout: 90_000,
     })
     const origin = await relay.start()
-    const { stdout } = await run(binary, [origin], { timeout: 75_000 })
+    const { stdout } = await run(binary, [origin], { timeout: 75_000 }).catch((error) => {
+      if (error.stdout) t.diagnostic(error.stdout)
+      throw error
+    })
     t.diagnostic(stdout)
   },
 )

@@ -40,13 +40,24 @@
   gap: 8px;
 }
 .working-draft header {
+  gap: 5px;
   padding: 12px 14px 12px 20px;
   border-bottom: 1px solid var(--line);
 }
 .working-draft header > svg {
   color: var(--active);
 }
+.working-draft header button {
+  padding: 6px;
+}
+.working-draft header span {
+  white-space: nowrap;
+}
 .working-draft h2 {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 14px;
   letter-spacing: -0.02em;
   font-weight: 600;
