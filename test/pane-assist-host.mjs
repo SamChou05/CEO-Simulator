@@ -27,7 +27,11 @@ test('pane review sends only selected documents through the CLI and undoes appro
   c.close()
   await stopped
   const preview = await paneWalkthrough({ offlineHome: root })
-  assert.equal(requests.length, 1)
+  assert.equal(requests.length, 2)
   assert.deepEqual(payload(requests[0]), preview)
+  assert.deepEqual(
+    payload(requests[1]).panes.map((s) => s.text),
+    preview.panes.map((s) => s.text),
+  )
   assert.doesNotMatch(JSON.stringify(requests), /EXCLUDED/)
 })

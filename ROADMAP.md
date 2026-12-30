@@ -280,6 +280,8 @@ You inspect the relevant test, answer once, and both clients receive the same ve
 
 ## What has shipped
 
+**Returning to a pane review.** A project switch during citation inspection keeps the proposal visible. Return to the original project or close and [recover the question](test/pane-assist-host.mjs) without prior approvals. [Document-only Undo](test/pane-contents.test.mjs) survives unrelated tabs and renames. New project names must be distinct. Old names that match get numbered labels.
+
 **Launch plan recovery.** [Import checks](test/linked-import-browser.mjs) cover preserving the file mapping and record IDs on retry. Source-only CSV columns remain in the local row. Open a saved record to resume a draft, or review Undo in place even at the end of a long list.
 
 **Laptop pane controls.** Nested splits now share limited space while retaining saved proportions for wider windows. The [keyboard and layout check](test/pane-frame-browser.test.mjs) follows the selected tab, its close button and the tool menu through a five-pane layout at 1024 × 640.

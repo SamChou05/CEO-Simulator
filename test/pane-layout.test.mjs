@@ -148,6 +148,38 @@ test('keeps the workspace tab unique and projects and chat threads independent',
   assert.deepEqual(activeProject(layout), initial)
 })
 
+test('rejects duplicate new names while keeping previously saved collisions usable by ID', () => {
+  const base = freshLayout('today')
+  const first = command(base, { type: 'project', name: 'Café Launch' })
+  for (const name of [
+    'Café Launch',
+    '  CAFÉ   launch ',
+    'Cafe\u0301 Launch',
+    'Café\u200b Launch',
+    'Ｍａｉｎ',
+    '\u200b',
+    'a'.repeat(81),
+  ]) {
+    assert.equal(command(first, { type: 'project', name }), first)
+  }
+  const older = command(first, { type: 'project', name: 'Cafe Launch' })
+  assert.equal(older.projects.length, 3)
+  older.projects[2].name = older.projects[1].name
+  assert.ok(validLayout(older, 'today'))
+  for (const project of older.projects.slice(1)) {
+    const switched = command(older, { type: 'switch', project: project.id })
+    assert.deepEqual(activeProject(switched), project)
+    assert.equal(command(switched, { type: 'project', name: 'café launch' }), switched)
+    const next = command(switched, { type: 'project', name: 'a'.repeat(80) })
+    assert.deepEqual(next.projects.slice(0, 3), older.projects)
+    assert.equal(activeProject(next).name, 'a'.repeat(80))
+  }
+  assert.equal(
+    activeProject(command(freshLayout('coding'), { type: 'project', name: 'Café Launch' })).name,
+    'Café Launch',
+  )
+})
+
 test('validates strict layout shapes, supported scopes, IDs, and focus references', () => {
   const base = freshLayout(`custom-${randomUUID()}`)
   const { root } = activeProject(base)

@@ -428,12 +428,15 @@ function readUndo(value: unknown, space: string): UndoBatch | undefined {
 
 function matchesReview(batch: UndoBatch, current: Layout) {
   if (batch.applied === undefined) return batch.revision === current.revision
-  const reviewed = batch.applied ?? batch.previous
-  return (
-    current.revision >= batch.revision &&
-    current.current === reviewed.current &&
-    sameStructure(reviewed, current)
-  )
+  if (current.revision < batch.revision) return false
+  // Text-only undo writes no layout fields. Verify ownership here and the
+  // saved content revisions in the same transaction before restoring text.
+  if (batch.applied === null) {
+    if (current.current !== batch.previous.current) return false
+    const tabs = currentTabs(current)
+    return batch.edits.every(({ tab }) => tabs.get(tab) === 'document')
+  }
+  return current.current === batch.applied.current && sameStructure(batch.applied, current)
 }
 
 function restoredLayout(previous: Layout, current: Layout) {
@@ -498,21 +501,32 @@ export async function undoReview(base: Layout): Promise<Layout> {
   })
 }
 
-export async function canUndoReview(space: string): Promise<boolean> {
+export async function undoDetails(space: string): Promise<{ revision: number; label: string } | undefined> {
   if (!validSpace(space)) throw new Error('Choose a valid workspace for the pane review.')
   return transact([layouts, contents, undo], 'readonly', (tx, watch, finish) => {
     watch(tx.objectStore(layouts).get(space), (raw) => {
       const layout = readLayout(raw, space)
       watch(tx.objectStore(undo).get(space), (raw) => {
         const batch = readUndo(raw, space)
-        if (!layout || !batch || !matchesReview(batch, layout)) return finish(false)
+        if (!layout || !batch || !matchesReview(batch, layout)) return finish(undefined)
         const tabs = allTabs(layout)
-        if (batch.edits.some(({ tab }) => tabs.get(tab) !== 'document')) return finish(false)
+        if (batch.edits.some(({ tab }) => tabs.get(tab) !== 'document')) return finish(undefined)
         const ids = new Set(batch.edits.map(({ tab }) => tab))
         readTargets(tx.objectStore(contents), watch, space, tabs, ids, (values) => {
-          finish(batch.edits.every(({ tab, revision }) => values.get(tab)!.revision === revision))
+          if (batch.edits.some(({ tab, revision }) => values.get(tab)!.revision !== revision))
+            return finish(undefined)
+          const project = layout.projects.find(({ id }) => id === layout.current)!
+          const names = projectTabs(project)
+            .filter(({ id }) => ids.has(id))
+            .map(({ title }) => title)
+          if (batch.applied !== null) names.push('pane layout')
+          finish({ revision: layout.revision, label: 'Undo in ' + project.name + ' · ' + names.join(', ') })
         })
       })
     })
   })
+}
+
+export async function canUndoReview(space: string): Promise<boolean> {
+  return !!(await undoDetails(space))
 }

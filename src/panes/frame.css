@@ -364,6 +364,21 @@
   font: inherit;
 }
 
+.pane-name-dialog p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--secondary);
+}
+
+.pane-name-dialog [role='alert'] {
+  color: light-dark(#a53832, #ffb4aa);
+}
+
+.pane-name-dialog input[aria-invalid='true'] {
+  border-color: light-dark(#a53832, #ffb4aa);
+}
+
 .pane-name-actions {
   display: flex;
   justify-content: flex-end;

@@ -207,12 +207,21 @@ test('document undo survives inspection and restores only the text in its own pr
   const switched = await saveCommand(page, collapsed, { type: 'switch', project: other.current })
   assert.equal(await call(page, 'canUndoReview', space), false)
   await reject(page, 'undoReview', switched)
-  const current = await saveCommand(page, switched, { type: 'switch', project: main })
+  const returned = await saveCommand(page, switched, { type: 'switch', project: main })
+  const added = await saveCommand(page, returned, { type: 'add', pane: first, kind: 'chat' })
+  const chat = activeProject(added).root.first.tabs.at(-1)
+  const draft = await call(page, 'saveContent', space, content(chat, { text: 'Unsent follow-up' }))
+  const current = await saveCommand(page, added, { type: 'rename', tab: doc.tab, title: 'Launch plan' })
   const reopened = await open(context)
+  assert.deepEqual(await call(reopened, 'undoDetails', space), {
+    revision: current.revision,
+    label: 'Undo in Main · Launch plan',
+  })
   assert.equal(await call(reopened, 'canUndoReview', space), true)
   const undone = await call(reopened, 'undoReview', current)
   assert.deepEqual(undone, { ...current, revision: current.revision + 1 })
   assert.deepEqual((await call(page, 'loadContents', space))[doc.tab], { ...doc, revision: 3 })
+  assert.deepEqual((await call(page, 'loadContents', space))[chat.id], draft)
   assert.equal(await call(page, 'canUndoReview', space), false)
 })
 

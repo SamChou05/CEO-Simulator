@@ -3,7 +3,7 @@ import { RotateCcw } from 'lucide-react'
 import SpaceMenu from './SpaceMenu'
 import type { CustomSpace, Destination } from '../desks/types'
 import type { Account, Snapshot } from '../types'
-import { applyReview, canUndoReview, loadContents, undoReview } from './contents'
+import { applyReview, loadContents, undoDetails, undoReview } from './contents'
 import { applyCommand, loadLayout, panes, saveLayout } from './layout'
 import type { Command, Content, Edit, Layout, Tab } from './model'
 import PaneFrame from './PaneFrame'
@@ -123,7 +123,7 @@ export default function Shell({
   const session = usePaneContents(space)
   const [layout, display] = useState<Layout>()
   const current = useRef<Layout | undefined>(undefined)
-  const [canUndo, setUndo] = useState(false)
+  const [undo, setUndo] = useState<Awaited<ReturnType<typeof undoDetails>>>()
   // A second window can switch the workspace's active project. Keep an open
   // request attached to its original project until the author closes it.
   const [review, setReview] = useState<{ project: string; suspended: boolean }>()
@@ -139,7 +139,9 @@ export default function Shell({
 
   const accept = useCallback((next: Layout) => {
     if (current.current && current.current.revision >= next.revision) return
-    setReview((open) => (open?.suspended && open.project !== next.current ? undefined : open))
+    setReview((open) =>
+      open?.suspended && open.project !== next.current ? { ...open, suspended: false } : open,
+    )
     current.current = next
     display(next)
   }, [])
@@ -170,12 +172,12 @@ export default function Shell({
   useEffect(() => {
     if (!layout || detached || session.dirty) return
     let active = true
-    void canUndoReview(space)
+    void undoDetails(space)
       .then((value) => {
         if (active) setUndo(value)
       })
       .catch(() => {
-        if (active) setUndo(false)
+        if (active) setUndo(undefined)
       })
     return () => {
       active = false
@@ -314,9 +316,11 @@ export default function Shell({
           Recovery ({copies.length})
         </button>
       )}
-      {canUndo && (
+      {undo && undo.revision === layout?.revision && (
         <button
           className="btn"
+          title={undo.label}
+          aria-description={undo.label}
           disabled={working || session.dirty}
           onClick={() => void commit().catch((e) => fail(reason(e)))}
         >
@@ -417,6 +421,7 @@ export default function Shell({
               space={space}
               project={reviewed}
               projectChanged={reviewed.id !== project.id}
+              returnToProject={() => dispatch({ type: 'switch', project: reviewed.id })}
               accounts={accounts}
               contents={session.settled() ? session.contents : {}}
               suspended={review.suspended}

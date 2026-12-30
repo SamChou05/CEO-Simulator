@@ -19,6 +19,7 @@ type Props = {
   reveal: (tab: string, quote: string) => void
   suspended?: boolean
   projectChanged?: boolean
+  returnToProject: () => void
   beforeSend?: (tabs: string[]) => Promise<void>
   approve: (commands: Command[], edits: Edit[]) => Promise<void>
 }
@@ -270,6 +271,7 @@ function Review({
   approve,
   suspended,
   projectChanged,
+  returnToProject,
   beforeSend,
 }: Props) {
   const account = useDesignAccount(space, accounts)
@@ -302,10 +304,10 @@ function Review({
       : JSON.stringify(scope).length > 48000
         ? 'Choose fewer panes to stay within 48,000 characters.'
         : '')
-  const unsaved = !proposal && !!prompt && (failure || blocked(prompt))
+  const unsaved = (!proposal || stale) && !!prompt && (failure || blocked(prompt))
   function dismiss() {
     if (committing.current) return
-    if (unsaved) confirm(true)
+    if (unsaved || (proposal && stale && !write(prompt))) confirm(true)
     else close()
   }
   // A stale source key can silently turn a multi-document question into a
@@ -435,8 +437,11 @@ function Review({
       </div>
       {projectChanged && (
         <p role="alert">
-          The active project changed in another window. Close this review and return to {project.name} before
-          sharing or applying changes.
+          The active project changed in another window. Return to the original project to select sources
+          again.{' '}
+          <button type="button" className="btn" disabled={applying} onClick={returnToProject}>
+            Return to {project.name}
+          </button>
         </p>
       )}
       {confirmDiscard && unsaved && (

@@ -32,6 +32,11 @@ async function bundle() {
         import { applyCommand, freshLayout, panes } from './src/panes/layout'
         const root = createRoot(document.getElementById('root'))
         let layout = freshLayout('today')
+        window.openLegacyProjects = () => {
+          for (const name of ['First','Second']) layout = applyCommand(layout,{type:'project',name})
+          layout.projects[1].name = layout.projects[2].name = 'Monthly facts'
+          draw()
+        }
         window.paneCommands = []
         window.paneActions = []
         window.contents = {}
@@ -178,6 +183,71 @@ test('pane frame controls work with the layout reducer in offline Chromium', asy
       assert.equal(await tab(page, 'Workspace').count(), 1)
     },
   )
+
+  await t.test('keeps invalid project and tab names editable for keyboard correction', async (t) => {
+    const page = await fixture(t, browser, assets)
+    const create = button(page, 'New project')
+    await create.press('Enter')
+    const box = page.getByRole('dialog', { name: 'New project' })
+    const name = box.getByRole('textbox', { name: 'Project name' })
+    async function rejected(field, value, pattern, submit) {
+      const before = await commands(page)
+      await field.fill(value)
+      if (submit) await click(page, submit)
+      else await field.press('Enter')
+      const alert = page.getByRole('alert')
+      await alert.waitFor()
+      assert.match(await alert.innerText(), pattern)
+      assert.equal(await field.getAttribute('aria-invalid'), 'true')
+      assert.equal(await field.getAttribute('aria-describedby'), await alert.getAttribute('id'))
+      assert.equal(await field.evaluate((node) => document.activeElement === node), true)
+      assert.equal(await field.inputValue(), value)
+      assert.deepEqual(await commands(page), before)
+    }
+    await rejected(name, '  mAin  ', /already uses that name/)
+    await rejected(name, '   ', /Enter a project name/)
+    await rejected(name, 'Project\u202e', /control characters/)
+    await rejected(name, 'x'.repeat(81), /80 characters/, 'Create project')
+    await name.press('End')
+    await name.press('Backspace')
+    assert.equal(await page.getByRole('alert').count(), 0)
+    await name.press('Enter')
+    await box.waitFor({ state: 'detached' })
+    assert.equal((await active(page)).name, 'x'.repeat(80))
+    await click(page, 'Tab actions')
+    await click(page, 'Rename tab')
+    const field = page.getByRole('textbox', { name: 'Tab name' })
+    await rejected(field, 'z'.repeat(161), /160 characters/)
+    await field.fill('   New report   ')
+    await field.press('Enter')
+    await tab(page, 'New report').waitFor()
+    await create.press('Enter')
+    await rejected(name, 'x'.repeat(80), /already uses that name/)
+    await name.press('Escape')
+    await box.waitFor({ state: 'detached' })
+    assert.equal(await create.evaluate((node) => document.activeElement === node), true)
+    assert.equal((await commands(page)).filter((c) => c.type === 'project').length, 1)
+  })
+
+  await t.test('distinguishes older projects with matching names without touching either chat', async (t) => {
+    const page = await fixture(t, browser, assets)
+    await page.evaluate(() => window.openLegacyProjects())
+    const nav = page.getByRole('navigation', { name: 'Projects' })
+    const chat = page.getByRole('textbox', { name: 'Message', exact: true })
+    await chat.fill('Second project draft')
+    const second = await active(page)
+    await button(nav, '1 of 2 · Monthly facts').press('Enter')
+    assert.equal(await chat.inputValue(), '')
+    await chat.fill('First project draft')
+    const first = await active(page)
+    assert.equal(first.name, second.name)
+    assert.notEqual(first.id, second.id)
+    await click(nav, '2 of 2 · Monthly facts')
+    assert.equal(await chat.inputValue(), 'Second project draft')
+    assert.equal((await active(page)).id, second.id)
+    await click(nav, '1 of 2 · Monthly facts')
+    assert.equal(await chat.inputValue(), 'First project draft')
+  })
 
   await t.test('splits, resizes with pointer and keyboard, moves tabs, and maximizes a pane', async (t) => {
     const page = await fixture(t, browser, assets)

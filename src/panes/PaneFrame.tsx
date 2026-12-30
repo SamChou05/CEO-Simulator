@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
@@ -22,7 +22,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react'
-import { panes as allPanes } from './layout'
+import { panes as allPanes, nameProblem, projectNameKey, projectNameLimit, tabTitleLimit } from './layout'
 import type { Command, Kind, Layout, Node, Pane, Project, Split, Tab } from './model'
 import './frame.css'
 
@@ -59,14 +59,21 @@ function tabIcon(kind: Kind) {
 
 function NameDialog({
   request,
+  layout,
   close,
   dispatch,
 }: {
   request: NameRequest
+  layout: Layout
   close: () => void
   dispatch: Props['dispatch']
 }) {
   const [name, setName] = useState(request.type === 'rename' ? request.tab.title : '')
+  const [attempted, setAttempted] = useState(false)
+  const description = useId()
+  const value = name.trim()
+  const limit = request.type === 'rename' ? tabTitleLimit : projectNameLimit
+  const problem = attempted || value.length > limit ? nameProblem(layout, request.type, value) : ''
   const box = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const title = request.type === 'rename' ? 'Rename tab' : 'New project'
@@ -87,10 +94,15 @@ function NameDialog({
       }}
     >
       <form
+        noValidate
         onSubmit={(event) => {
           event.preventDefault()
-          const value = name.trim()
-          if (!value) return
+          if (nameProblem(layout, request.type, value)) {
+            setAttempted(true)
+            input.current?.focus()
+            return
+          }
+          if (request.type === 'rename' && value === request.tab.title) return close()
           dispatch(
             request.type === 'rename'
               ? { type: 'rename', tab: request.tab.id, title: value }
@@ -102,15 +114,23 @@ function NameDialog({
         <h2>{title}</h2>
         <label>
           {request.type === 'rename' ? 'Tab name' : 'Project name'}
-          <input ref={input} value={name} onChange={(event) => setName(event.target.value)} required />
+          <input
+            ref={input}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            aria-invalid={!!problem}
+            aria-describedby={description}
+          />
         </label>
+        <p id={description} role={problem ? 'alert' : undefined}>
+          {problem || `Up to ${limit} characters.`}
+        </p>
         <div className="pane-name-actions">
           <button type="button" className="btn" onClick={close}>
             Cancel
           </button>
-          <button className="btn primary" disabled={!name.trim()}>
-            {request.type === 'rename' ? 'Rename' : 'Create project'}
-          </button>
+          <button className="btn primary">{request.type === 'rename' ? 'Rename' : 'Create project'}</button>
         </div>
       </form>
     </dialog>
@@ -184,14 +204,31 @@ function ActionMenu({ label, icon, actions }: { label: string; icon: ReactNode; 
   )
 }
 
+function projectLabels(projects: Project[]) {
+  const keys = projects.map((project) => projectNameKey(project.name))
+  return new Map(
+    projects.map((project, index) => {
+      const matches = projects.filter((_, i) => keys[i] === keys[index])
+      // Keep the distinction visible even when a long name is truncated.
+      const label =
+        matches.length > 1
+          ? `${matches.indexOf(project) + 1} of ${matches.length} · ${project.name}`
+          : project.name
+      return [project.id, label]
+    }),
+  )
+}
+
 function Sidebar({
   layout,
+  labels,
   project,
   panes,
   dispatch,
   create,
 }: {
   layout: Layout
+  labels: Map<string, string>
   project: Project
   panes: Pane[]
   dispatch: Props['dispatch']
@@ -210,12 +247,12 @@ function Sidebar({
           <button
             key={item.id}
             type="button"
-            title={item.name}
+            title={labels.get(item.id)}
             aria-current={item.id === project.id ? 'page' : undefined}
             onClick={() => dispatch({ type: 'switch', project: item.id })}
           >
             <LayoutGrid size={15} aria-hidden="true" />
-            <span>{item.name}</span>
+            <span>{labels.get(item.id)}</span>
           </button>
         ))}
       </nav>
@@ -656,6 +693,7 @@ export default function PaneFrame({
   }, [])
   if (!project) return null
   const panes = allPanes(project.root)
+  const labels = projectLabels(layout.projects)
   const paneAt = (target: EventTarget) =>
     target instanceof Element
       ? target.closest<HTMLElement>('[data-frame-pane]')?.dataset.framePane
@@ -710,7 +748,7 @@ export default function PaneFrame({
           )}
         </button>
         {spaceMenu}
-        <strong>{project.name}</strong>
+        <strong title={labels.get(project.id)}>{labels.get(project.id)}</strong>
         <div className="pane-frame-top-actions">
           {utilities}
           <button type="button" className="btn" onClick={review}>
@@ -725,6 +763,7 @@ export default function PaneFrame({
       </div>
       <Sidebar
         layout={layout}
+        labels={labels}
         project={project}
         panes={panes}
         dispatch={dispatch}
@@ -761,7 +800,9 @@ export default function PaneFrame({
           ),
         ),
       )}
-      {naming && <NameDialog request={naming} dispatch={dispatch} close={() => setNaming(undefined)} />}
+      {naming && (
+        <NameDialog request={naming} layout={layout} dispatch={dispatch} close={() => setNaming(undefined)} />
+      )}
     </div>
   )
 }

@@ -43,7 +43,7 @@ export async function paneWalkthrough({ offlineHome, live = false } = {}) {
     let requests = 0
     await page.route('**/api/desks/pane-assist', (route) => {
       const body = route.request().postDataJSON()
-      if (++requests !== 1 || !preview || !isDeepStrictEqual(body, preview)) {
+      if (++requests > (offlineHome ? 2 : 1) || !preview || !isDeepStrictEqual(body, preview)) {
         errors.push('Unexpected pane request or scope')
         return route.abort()
       }
@@ -170,6 +170,10 @@ export async function paneWalkthrough({ offlineHome, live = false } = {}) {
     await checkWorkspace(true)
     await page.reload()
     await checkWorkspace(true)
+    assert.equal(
+      await button(page, 'Undo changes').getAttribute('title'),
+      'Undo in Main · Document, pane layout',
+    )
     await click('Undo changes')
     await checkWorkspace(false)
     await page.reload()
@@ -177,7 +181,42 @@ export async function paneWalkthrough({ offlineHome, live = false } = {}) {
     await checkWorkspace(false)
     await pane(2).getByRole('tab', { name: 'Chat', exact: true }).click()
     assert.equal(await message.inputValue(), draft)
-    assert.equal(requests, 1)
+    if (offlineHome) {
+      await pane(2).getByRole('tab', { name: 'Document', exact: true }).click()
+      await click('Ask across panes')
+      await review.getByRole('textbox').fill(question)
+      await choice('Include Pane 2 · Document').check()
+      await choice('Include Pane 3 · Document').check()
+      await review.getByText('Preview data for Codex').click()
+      preview = await readPreview()
+      assert.deepEqual(
+        preview.panes.map((p) => p.text),
+        notes.map((n) => n.before),
+      )
+      await button(review, 'Ask Relay').click()
+      const change = choice('Update Pane 2 · Document')
+      await change.check()
+      await review.locator('.pr-citations button').first().click()
+      await review.waitFor({ state: 'hidden' })
+      const second = await context.newPage()
+      await second.goto(url + '/#personal')
+      await button(second, 'New project').click()
+      await second.getByLabel('Project name').fill('Another client')
+      await button(second, 'Create project').click()
+      await page.bringToFront()
+      await button(review, 'Return to Main').click()
+      await review.getByText(/selected panes changed/).waitFor()
+      assert.equal(await change.isChecked(), false)
+      assert.ok(await approve.isDisabled())
+      await button(review, 'Close pane review').click()
+      await page.reload()
+      await click('Ask across panes')
+      await review.getByText('Unfinished requests (1)').click()
+      await button(review, 'Resume request').click()
+      assert.equal(await review.getByRole('textbox').inputValue(), question)
+      assert.ok(await button(review, 'Ask Relay').isDisabled())
+    }
+    assert.equal(requests, offlineHome ? 2 : 1)
     assert.deepEqual(errors, [])
     return payload
   } finally {

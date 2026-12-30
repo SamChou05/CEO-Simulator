@@ -3,8 +3,8 @@ import type { Command, Kind, Layout, Node, Pane, Project, Tab } from './model'
 const projectLimit = 12
 const paneLimit = 12
 const tabLimit = 240
-const projectNameLimit = 80
-const tabTitleLimit = 160
+export const projectNameLimit = 80
+export const tabTitleLimit = 160
 const minRatio = 0.15
 const maxRatio = 0.85
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -42,6 +42,30 @@ function label(value: unknown, limit: number): value is string {
     !!value.trim() &&
     !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(value)
   )
+}
+
+// Compare what the sidebar displays without rewriting any saved project name.
+export function projectNameKey(name: string) {
+  return name
+    .normalize('NFKC')
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .trim()
+    .replace(/\s+/gu, ' ')
+    .toLowerCase()
+}
+
+export function nameProblem(layout: Layout, action: 'project' | 'rename', name: string) {
+  const project = action === 'project'
+  const limit = project ? projectNameLimit : tabTitleLimit
+  if (name.length > limit) return `Use at most ${limit} characters.`
+  const key = projectNameKey(name)
+  if (!key) return project ? 'Enter a project name.' : 'Enter a tab name.'
+  if (!label(name, limit)) return 'Remove hidden control characters from the name.'
+  if (!project) return ''
+  if (layout.projects.some((item) => projectNameKey(item.name) === key))
+    return 'A project in this workspace already uses that name. Choose another name.'
+  if (layout.projects.length >= projectLimit) return `This workspace already has ${projectLimit} projects.`
+  return ''
 }
 
 function plain(value: unknown): value is object {
@@ -426,7 +450,9 @@ export function applyCommand(layout: Layout, command: Command): Layout {
   }
   let next: Layout
   if (command.type === 'project') {
-    if (layout.projects.length >= projectLimit) return layout
+    // Older layouts may already contain matching names. Keep all their IDs
+    // usable and reject collisions only when creating another project.
+    if (nameProblem(layout, 'project', command.name)) return layout
     const project = newProject(command.name.trim(), 'chat')
     next = { ...layout, current: project.id, projects: [...layout.projects, project] }
   } else {
@@ -498,9 +524,16 @@ async function changeLayout(space: string, prepare: (prior?: Layout) => Layout):
             throw new Error('The saved pane layout is unreadable.')
           result = prepare(prior)
           if (result !== prior) {
-            // Even changing a split and later returning it to its old size must
-            // not revive a stale review. Invalidate atomically with the change.
-            if (prior && !sameStructure(prior, result)) tx.objectStore('undo').delete(space)
+            // Never revive a layout undo after a split changes and is moved
+            // back. Document-only reviews check tab ownership and revisions
+            // separately, so rearranging the workspace can leave them intact.
+            if (prior && !sameStructure(prior, result)) {
+              const history = tx.objectStore('undo')
+              const batch = history.get(space)
+              batch.onsuccess = () => {
+                if (batch.result && batch.result.applied !== null) history.delete(space)
+              }
+            }
             store.put(result)
           }
         } catch (error) {
