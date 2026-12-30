@@ -8,6 +8,18 @@ extension Relay {
     let unsent = "Unsent draft beside the public docs"
     let input = right + " textarea[aria-label='Message']"
     if phase == "write" {
+      try await page.click("Run traces", in: ".desk-side")
+      try await page.wait("recording initially disabled", """
+        const box = document.querySelector('input[aria-label="Record run traces"]')
+        if (!box || box.disabled || box.checked) return false
+        box.click()
+        return true
+        """)
+      try await page.wait("recording enabled in Today", """
+        const box = document.querySelector('input[aria-label="Record run traces"]')
+        return box?.checked && !box.disabled
+        """)
+      try await page.click("Close traces")
       try await page.click("Integrations", in: ".desk-side")
       try await page.click("Connect Microsoft Learn", in: modal)
       try await page.click("Permissions", in: modal)
@@ -38,6 +50,16 @@ extension Relay {
       try await page.wait("separate unsent draft", """
         return document.querySelector(selector)?.value === draft
         """, ["selector":input, "draft":unsent])
+      try await page.click("Switch workspace · Today")
+      try await page.click("Run traces", in: ".pane-space")
+      try await page.wait("MCP trace after restart", """
+        const runs = document.querySelectorAll('details.trace-run')
+        const box = document.querySelector('input[aria-label="Record run traces"]')
+        return box?.checked && runs.length === 1 && /Read · MCP/i.test(runs[0].innerText) &&
+          /succeeded/i.test(runs[0].innerText) && !/FreezePanes/i.test(runs[0].innerText)
+        """)
+      try await page.click("Close traces")
+      try await page.click("Switch workspace · Today")
       try await page.click("Integrations", in: connected)
       try await page.wait("no grants or results after restart", """
         const row = document.querySelector('dialog.mcp-dialog[open] article')

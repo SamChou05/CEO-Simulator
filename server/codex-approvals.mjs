@@ -1,4 +1,5 @@
 import { openIssue, task } from './scheduling.mjs'
+import { traceApproval } from './coding-trace.mjs'
 
 const command = 'item/commandExecution/requestApproval'
 const access = 'item/permissions/requestApproval'
@@ -101,6 +102,7 @@ export function updatePatch(c, p, w, item, changes) {
         // Reconnecting must never replay a response to a reused request ID.
       }
     }
+    if (sent) traceApproval(live, 'approval.rejected')
     issue.closed = sent ? 'Declined because the patch changed' : 'Patch changed. Could not confirm decline.'
     const t = issue.task && task(p, issue.task)
     if (t?.status === 'blocked' && !openIssue(p, w.id)) t.status = 'working'

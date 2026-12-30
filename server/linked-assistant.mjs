@@ -240,10 +240,11 @@ const failed = (hint = 'Check the selected Codex connection and try again.') =>
   new Error('Could not get a linked workspace response. ' + hint)
 
 export function linkedAssistant(workspace) {
-  return async function ask(body, signal) {
+  return async function ask(body, signal, onDispatch) {
     const { scoped, account, payload } = request(body)
     if (signal?.aborted) throw failed('Generation was cancelled.')
     const { turn, answer } = await readOnlyTurn(workspace, signal, {
+      onDispatch,
       account,
       payload,
       outputSchema,

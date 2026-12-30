@@ -1,3 +1,4 @@
+import { codingTrace } from './coding-trace.mjs'
 import { createHash } from 'node:crypto'
 import { input } from './codex.mjs'
 import { addChat } from './conversation.mjs'
@@ -96,11 +97,13 @@ export async function directSteer(c, p, w, a, text) {
   check(receipt.state === 'pending', uncertain)
   try {
     if (accepted) {
+      codingTrace(run)?.event('steer.accepted')
       receipt.state = 'accepted'
       addChat(w, 'user', text, receipt.message, receipt.at)
       c.activity(p, w.id, 'steer', 'Updated direction', receipt.message, short(text))
       return
     }
+    if (rejected) codingTrace(run)?.event('steer.rejected')
     receipt.state = rejected ? 'rejected' : 'uncertain'
     const reason = rejected
       ? 'Codex rejected this steering message. Retry only on the original turn.'

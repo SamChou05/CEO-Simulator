@@ -1,0 +1,82 @@
+.trace-dialog .memory-header {
+  overflow-wrap: anywhere;
+}
+.trace-dialog .memory-icon {
+  flex: none;
+}
+.trace-dialog .trace-retention {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.trace-retention select {
+  padding: 6px;
+}
+.trace-dialog .memory-row {
+  margin: 18px 0 6px;
+}
+.trace-dialog .memory-row h2 {
+  margin-left: 0;
+}
+.trace-run {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.trace-run summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 0;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.trace-run summary::-webkit-details-marker {
+  display: none;
+}
+.trace-run strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+.trace-run summary:hover strong {
+  color: var(--memory-active);
+}
+.trace-run[open] summary svg {
+  transform: rotate(90deg);
+}
+.trace-run .memory-scope {
+  margin-left: auto;
+  flex: none;
+}
+.trace-run dl {
+  background: var(--subtle);
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.trace-run dl > div {
+  display: grid;
+  grid-template-columns: 58px auto;
+  line-height: 1.7;
+}
+.trace-run dt {
+  color: var(--secondary);
+}
+.trace-run dd {
+  margin: 0;
+}
+.trace-run ol {
+  margin: 0;
+  padding: 0;
+}
+.trace-run li {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  padding: 5px 0;
+  line-height: 1.5;
+}
+.trace-run li span {
+  flex: 1 1 150px;
+}
+.trace-run .memory-actions {
+  margin-top: 10px;
+}

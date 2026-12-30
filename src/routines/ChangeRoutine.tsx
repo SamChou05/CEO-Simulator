@@ -109,6 +109,7 @@ export default function ChangeRoutine({
           previous: plan,
         },
         job.signal,
+        space,
       )
       if (job.signal.aborted) return
       if (slot.version !== version)

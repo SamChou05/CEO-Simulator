@@ -1,3 +1,4 @@
+import { startTrace } from '../traces.mjs'
 import { isDeepStrictEqual } from 'node:util'
 import { randomUUID, createHash } from 'node:crypto'
 import { hasSpace } from '../desk-spaces.mjs'
@@ -366,20 +367,41 @@ export function integrationService(db, { open = openMcp, authorize = beginLinear
       (state.token && args.includes(state.token))
     )
       fail('Use a JSON object without links or credentials, up to 16,000 characters.')
-    const text = await remote(row, state, signal, async (tools, client) => {
+    const trace = startTrace(db, space, { provider: 'mcp', operation: 'read', coverage: 'events' })
+    const target = { tool: 'mcp', item: JSON.stringify([id, descriptor.name]), revision }
+    let called = false
+    try {
+      const text = await remote(row, state, signal, async (tools, client) => {
+        active(row)
+        const fresh = tools.find((tool) => tool.name === descriptor.name)
+        if (!fresh || !isDeepStrictEqual(fresh, { ...descriptor, enabled: false })) {
+          set(row, { token: state.token, tools })
+          fail('The tools changed. Review permissions again in Integrations.', 409)
+        }
+        called = true
+        trace.event('tool.started', target)
+        return output(await client.call(body.tool, body.args), state.token, row.url)
+      })
       active(row)
-      const fresh = tools.find((tool) => tool.name === descriptor.name)
-      if (!fresh || !isDeepStrictEqual(fresh, { ...descriptor, enabled: false })) {
-        set(row, { token: state.token, tools })
-        fail('The tools changed. Review permissions again in Integrations.', 409)
+      if (signal.aborted) fail('This request stopped. Check the connection and try again.', 409)
+      const receipt = randomUUID()
+      // Expire across the host, cap each workspace independently.
+      const local = []
+      for (const [key, read] of receipts) {
+        if (read.expires <= clock()) receipts.delete(key)
+        else if (read.space === space) local.push(key)
       }
-      return output(await client.call(body.tool, body.args), state.token, row.url)
-    })
-    active(row)
-    const receipt = randomUUID()
-    while (receipts.size >= 256) receipts.delete(receipts.keys().next().value)
-    receipts.set(receipt, { space, id, revision, hash: digest(text), expires: clock() + 30 * 60000 })
-    return { text, receipt }
+      if (local.length >= 256) receipts.delete(local[0])
+      receipts.set(receipt, { space, id, revision, hash: digest(text), expires: clock() + 30 * 60000 })
+      trace.event('tool.succeeded', target)
+      trace.event('result.received', { tool: 'mcp', item: receipt })
+      trace.end('succeeded')
+      return { text, receipt }
+    } catch (error) {
+      if (called) trace.event('tool.failed', target)
+      trace.end(signal.aborted || state.abort.signal.aborted ? 'cancelled' : 'failed')
+      throw error
+    }
   }
   return {
     async request(body, signal = new AbortController().signal) {

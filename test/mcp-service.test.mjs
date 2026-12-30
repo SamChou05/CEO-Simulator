@@ -1,3 +1,4 @@
+import { traceService } from '../server/traces.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
@@ -31,6 +32,7 @@ function fixture(t) {
     calls: [],
     reads: 0,
     closes: 0,
+    closing: () => {},
     answer: async () => ({ content: [{ type: 'text', text: 'Friday launch. https://example.com/hidden' }] }),
   }
   const options = {
@@ -45,6 +47,7 @@ function fixture(t) {
         },
         close: async () => {
           remote.closes++
+          await remote.closing()
         },
       }
     },
@@ -197,4 +200,53 @@ test('only local desktop POSTs may use the integration bridge', async (t) => {
     assert.equal(response.status, 400)
     assert.doesNotMatch(await response.text(), /synthetic/)
   }
+})
+
+test('MCP traces cover authorized calls, provider failures and cancellation during cleanup', async (t) => {
+  const { db, run, remote, grant, service } = fixture(t)
+  const api = traceService(db)
+  const ref = await grant()
+  const call = { space: 'today', ...read, ...ref }
+  await run(call)
+  api.request({ action: 'settings', space: 'today', enabled: true, days: 30, expected: 0 })
+  await assert.rejects(run({ ...call, tool: 'send' }))
+  const { receipt } = await run(call)
+  remote.answer = async () => {
+    throw Error('PRIVATE')
+  }
+  await assert.rejects(run(call))
+  remote.answer = async () => ({ content: [{ type: 'text', text: 'PRIVATE' }] })
+  const aborted = new AbortController()
+  remote.closing = () => aborted.abort()
+  await assert.rejects(service.request(call, aborted.signal))
+  const runs = api.request({ space: 'today', action: 'inspect' }).runs
+  assert.deepEqual(
+    runs.map((r) => r.status),
+    ['cancelled', 'failed', 'succeeded'],
+  )
+  assert.deepEqual(
+    runs[2].events.map((e) => e.kind),
+    ['tool.started', 'tool.succeeded', 'result.received'],
+  )
+  assert.ok(runs[2].events[2].item)
+  assert.equal(runs[1].events[0].item, runs[2].events[0].item)
+  assert.equal(runs[1].events.at(-1).kind, 'tool.failed')
+  assert.doesNotMatch(JSON.stringify(runs), /PRIVATE|launch|find_notes|synthetic|https:/)
+  assert.ok(!JSON.stringify(runs).includes(receipt))
+})
+
+test('a busy workspace cannot evict another workspace’s read receipts', async (t) => {
+  const { run, service, grant } = fixture(t)
+  const first = await run({ ...read, ...(await grant()) })
+  const {
+    connections: [other],
+  } = await run(bookmark, 'coding')
+  const {
+    connections: [approved],
+  } = await run(
+    { action: 'permissions', id: other.id, revision: other.revision, enabled: [tool.name] },
+    'coding',
+  )
+  for (let i = 0; i < 257; i++) await run({ ...read, id: approved.id, revision: approved.revision }, 'coding')
+  assert.equal(service.verify('today', first.receipt, first.text), true)
 })

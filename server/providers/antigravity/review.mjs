@@ -7,6 +7,7 @@ import { primaryDirectory } from '../../accounts/config.mjs'
 import { privateText } from '../../files/private.mjs'
 import { writeQueue } from '../../queue-write.mjs'
 import { requestDigest } from '../../request-digest.mjs'
+import { startTrace } from '../../traces.mjs'
 import { reviewedSource } from '../claude/reviewed.mjs'
 import { connectAntigravity } from './index.mjs'
 
@@ -172,6 +173,14 @@ export class AntigravityReviews {
     return row.id
   }
   async run(p, i, a, job) {
+    const trace = startTrace(this.c.store?.db, 'coding', {
+      provider: 'antigravity',
+      operation: 'review',
+      coverage: 'summary',
+      project: p.id,
+      worker: i.worker,
+      task: i.task,
+    })
     let cwd,
       text,
       status = 'interrupted'
@@ -214,11 +223,12 @@ export class AntigravityReviews {
     } finally {
       await job.client?.close().catch(() => {})
       if (cwd) await rm(cwd, { recursive: true, force: true }).catch(() => {})
+      if (status === 'completed' && (job.stopping || i.secondOpinion !== job.row)) {
+        status = 'interrupted'
+        text = undefined
+      }
+      trace.end(status === 'completed' ? 'succeeded' : status)
       if (i.secondOpinion === job.row) {
-        if (job.stopping && status === 'completed') {
-          status = 'interrupted'
-          text = undefined
-        }
         // A provider reply already happened. Preserve it across a failed
         // SQLite write so Retry storage never needs to replay the turn.
         i.secondOpinion = {

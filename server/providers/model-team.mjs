@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { assignmentVersion } from '../assignment-version.mjs'
+import { setCodingTrace, codingTrace } from '../coding-trace.mjs'
 import { addChat, addReply } from '../conversation.mjs'
 import { checkDelegation, turnLead } from '../delegation-policy.mjs'
 import { privateText } from '../files/private.mjs'
 import { recordAttempt } from '../handoffs.mjs'
 import { saveDraft } from '../runtime-writes.mjs'
+import { startTrace } from '../traces.mjs'
 import { canStartTurn, limitsOf, workerKey } from '../usage/budget.mjs'
 import { saveDispatch } from '../turn-write.mjs'
 import { check } from '../validation.mjs'
@@ -116,11 +118,26 @@ async function runTeam(c, p, w, t, run, job, delivery) {
   attempt.settings = run.settings = { model: owner.model, ...(owner.effort && { effort: owner.effort }) }
   run.subagentRoutes = routes
   saveDispatch(c, p, w, { attempt, deferred: [] })
+  // The selected lead owns the whole plan and synthesis. Its queue worker
+  // can belong to a different provider. Coordinator closes the trace.
+  setCodingTrace(
+    run,
+    startTrace(c.store?.db, 'coding', {
+      provider: owner.provider,
+      operation: 'team',
+      coverage: 'events',
+      model: owner.model,
+      project: p.id,
+      worker: w.id,
+      task: t.id,
+    }),
+  )
   attempt.turn = run.turn = 'team-' + randomUUID()
   addChat(w, 'user', t.title, run.key)
   c.activity(p, w.id, 'task', 'Text lead · ' + owner.account + ' · ' + owner.model, t.id)
   const ask = async (prompt) => {
     confirm()
+    codingTrace(run)?.event('request.sent')
     const answer = await service.answer(owner, prompt, job, confirm)
     delete job.cancel
     confirm()
@@ -133,6 +150,7 @@ async function runTeam(c, p, w, t, run, job, delivery) {
         !privateText(answer),
       unavailable,
     )
+    codingTrace(run)?.event('result.received')
     return answer.trim()
   }
   const plan = parsePlan(await ask(request), choices, limit)

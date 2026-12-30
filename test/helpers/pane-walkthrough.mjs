@@ -67,6 +67,17 @@ export async function paneWalkthrough({ offlineHome, live = false } = {}) {
     }
 
     await page.goto(url + '/#personal')
+    const trace = (action) =>
+      page.evaluate(async (action) => {
+        const r = await fetch('/api/desks/traces', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ space: 'today', ...action }),
+        })
+        return (await r.json()).result
+      }, action)
+    if (offlineHome)
+      assert.equal((await trace({ action: 'settings', enabled: true, days: 30, expected: 0 })).enabled, true)
     await click('Open panes')
     await button(pane(1), 'Split right').click()
     await message.fill(draft)
@@ -188,6 +199,22 @@ export async function paneWalkthrough({ offlineHome, live = false } = {}) {
     )
     await click('Undo changes')
     await checkWorkspace(false)
+    if (offlineHome) {
+      await poll(
+        async () => (await trace({ action: 'inspect' })).runs[0]?.events.at(-1)?.kind === 'change.undone',
+        'trace after undo',
+      )
+      const [run] = (await trace({ action: 'inspect' })).runs
+      assert.deepEqual(
+        run.events.filter((e) => e.kind.startsWith('change.')).map((e) => [e.kind, e.count]),
+        [
+          ['change.proposed', 3],
+          ['change.applied', 2],
+          ['change.undone', undefined],
+        ],
+      )
+      assert.doesNotMatch(JSON.stringify(run), /crates|EXCLUDED/i)
+    }
     await page.reload()
     await button(page, 'Ask across panes').waitFor()
     await checkWorkspace(false)

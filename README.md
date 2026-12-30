@@ -229,6 +229,14 @@ Only the connection name and endpoint persist after restarting Relay. Reconnect 
 
 For opt-in live checks, `npm run trial:mcp:live` uses public Microsoft Learn and Default Codex in a temporary profile. On Mac, `npm run trial:mcp:mac` uses Microsoft Learn across two native launches without contacting an AI provider.
 
+## Inspect agent runs
+
+Open **Run traces** in the workspace menu and turn on **Record run traces**. Recording starts with new runs in that workspace, across provider switches. Coding has its own setting. Open a run to see its outcome, timing, available model and token information, and any steps Relay observed. A successful response can still have a rejected proposal or a later undo. Summary-only providers expose fewer details. Traces cover requests managed by Relay, excluding independent activity in a terminal or another app.
+
+The trace store keeps local SQLite metadata. It excludes prompt and answer text, command contents, tool arguments, raw tool results, credentials and account labels. Opaque references link related steps without storing original identifiers. Connected tool reads can be matched to selected pane sources. A trace never authorizes a new action. Recording does not enable memory, provider sharing or model training.
+
+Choose 7, 30 or 90 days of retention. The default is 30 days, with a maximum of 100 recent runs per workspace and 128 steps per run. Turning off recording interrupts active traces and keeps earlier history until expiry. Use **Delete trace** or **Delete all traces** to forget it sooner. This controls the trace store separately from chats, work history and original records.
+
 ## Use memory across workspaces
 
 1. Open **Memory** from the workspace list. In the source workspace, turn on **Learn from this workspace**. Use **Add preference** to teach Relay a correction. Supported completed actions can also produce a procedure when you repeat the same steps.

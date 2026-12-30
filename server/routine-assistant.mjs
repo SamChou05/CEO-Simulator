@@ -281,7 +281,7 @@ const responseMessages = {
 }
 
 export function routineAssistant(workspace, db, { memory } = {}) {
-  return async function ask(body, signal) {
+  return async function ask(body, signal, onDispatch) {
     const { validResult, ...request } = turnRequest(body, db)
     const rewrite = body.mode === 'rewrite'
     const [description, invalid] = responseMessages[body.mode] ?? [
@@ -292,6 +292,7 @@ export function routineAssistant(workspace, db, { memory } = {}) {
       new Error(`Could not generate ${description}. ${hint}`)
     if (signal?.aborted) throw failed('Generation was cancelled.')
     const { turn, answer } = await readOnlyTurn(workspace, signal, {
+      onDispatch,
       ...(body.mode === 'chat' ? withPaneMemory(request, body, memory) : request),
       account: body.account,
       failed,

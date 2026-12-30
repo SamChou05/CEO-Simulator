@@ -505,7 +505,7 @@ export function routineJobs(db, askRoutine, connected) {
         retryNow: false,
         activeRun: run,
       })
-      return { run, plan }
+      return { run, plan, space: latest.space }
     })
   }
 
@@ -544,7 +544,7 @@ export function routineJobs(db, askRoutine, connected) {
     completions.delete(run)
   }
 
-  async function execute(current, { run, plan }) {
+  async function execute(current, { run, plan, space }) {
     const controller = new AbortController()
     active.set(run, controller)
     try {
@@ -562,6 +562,7 @@ export function routineJobs(db, askRoutine, connected) {
             ...(plan.account ? { account: plan.account } : {}),
           },
           controller.signal,
+          space,
         )
       } catch {
         // Provider failures can contain transport or input data. Only the

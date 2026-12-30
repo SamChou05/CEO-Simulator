@@ -663,7 +663,7 @@ export async function undoReview(base: Layout): Promise<Layout> {
 
 export async function undoDetails(
   space: string,
-): Promise<{ revision: number; label: string; partial?: true } | undefined> {
+): Promise<{ revision: number; appliedRevision: number; label: string; partial?: true } | undefined> {
   if (!validSpace(space)) throw new Error('Choose a valid workspace for the pane review.')
   return transact([layouts, contents, undo], 'readonly', (tx, watch, finish) => {
     watch(tx.objectStore(layouts).get(space), (raw) => {
@@ -685,6 +685,7 @@ export async function undoDetails(
           if (batch.applied !== null) names.push('pane layout')
           finish({
             revision: layout.revision,
+            appliedRevision: batch.revision,
             label:
               'Undo in ' +
               project.name +

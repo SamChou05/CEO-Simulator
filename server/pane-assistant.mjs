@@ -289,7 +289,7 @@ const failed = (hint = 'Check the selected Codex connection and try again.') =>
   Error('Could not get a pane response. ' + hint)
 
 export function paneAssistant(workspace, { memory, integrations } = {}) {
-  return async function ask(body, signal) {
+  return async function ask(body, signal, onDispatch) {
     const { account, payload } = request(body)
     if (signal?.aborted) throw failed('Generation was cancelled.')
     const beforeSend = appResultCheck(body, payload.panes, integrations)
@@ -299,7 +299,7 @@ export function paneAssistant(workspace, { memory, integrations } = {}) {
       body,
       memory,
     )
-    const { turn, answer } = await readOnlyTurn(workspace, signal, options)
+    const { turn, answer } = await readOnlyTurn(workspace, signal, { ...options, onDispatch })
     if (turn.status === 'failed' && /429|rate limit|usage limit/i.test(turn.error?.message ?? ''))
       throw failed('Codex reached a request limit. Try again later.')
     if (

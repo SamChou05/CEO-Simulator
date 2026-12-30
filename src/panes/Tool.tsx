@@ -249,6 +249,7 @@ function PaneChat({ space, tab, content, change, accounts, chatStore, usePanes: 
             '/routine-assist',
             remembered ? { ...body, memory: remembered } : body,
             signal,
+            space,
           )
           if (signal.aborted) return
           if (!messageText(result?.text, replyLimit)) throw new Error('Codex returned no readable answer.')

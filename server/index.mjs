@@ -6,6 +6,8 @@ import { automations } from './automations.mjs'
 import { routineAssistant } from './routine-assistant.mjs'
 import { paneAssistant } from './pane-assistant.mjs'
 import { integrationService } from './integrations/service.mjs'
+import { traceService, startTrace } from './traces.mjs'
+import { tracedAssistant } from './assistant-traces.mjs'
 import { memoryService } from './memory.mjs'
 import { memoryCapture } from './memory-capture.mjs'
 import { linkedAssistant } from './linked-assistant.mjs'
@@ -37,10 +39,15 @@ import { startPhone } from './phone/index.mjs'
 const port = Number(process.env.PORT || 4321)
 // The account holder's optional SDK installation is local to the source checkout.
 const personalNames =
-  process.argv[2] === '--personal-claude' ? process.argv.slice(3) : process.env.RELAY_PERSONAL_CLAUDE?.split(',')
+  process.argv[2] === '--personal-claude'
+    ? process.argv.slice(3)
+    : process.env.RELAY_PERSONAL_CLAUDE?.split(',')
 delete process.env.RELAY_PERSONAL_CLAUDE
 const hasSDK = existsSync(
-  new URL('../scripts/claude-local/node_modules/@anthropic-ai/claude-agent-sdk/package.json', import.meta.url),
+  new URL(
+    '../scripts/claude-local/node_modules/@anthropic-ai/claude-agent-sdk/package.json',
+    import.meta.url,
+  ),
 )
 const personal =
   hasSDK && personalNames?.[0] !== ''
@@ -126,10 +133,12 @@ async function api(req, res, path) {
   }
   const providers = path === '/api/provider-profiles'
   const claude = path === '/api/claude-profiles'
+  const traceRoute = path === '/api/desks/traces'
   const memoryRoute = path === '/api/desks/memory'
   const integrationRoute = path === '/api/desks/integrations'
   const desks =
     integrationRoute ||
+    traceRoute ||
     memoryRoute ||
     path === '/api/desks' ||
     path === '/api/desks/spaces' ||
@@ -149,15 +158,17 @@ async function api(req, res, path) {
     req.method === 'POST'
   ) {
     if (
-      (memoryRoute || integrationRoute) &&
+      (traceRoute || memoryRoute || integrationRoute) &&
       (req.headers.origin !== 'http://' + req.headers.host ||
         req.headersDistinct.host.length !== 1 ||
         Object.keys(req.headers).some((name) => /^(?:forwarded$|x-forwarded-|tailscale-)/.test(name)))
     )
       return json(res, 403, {
-        error: integrationRoute
-          ? 'Use Integrations in the local Relay workspace.'
-          : 'Use Memory in the local Relay workspace.',
+        error: traceRoute
+          ? 'Use Run traces in the local Relay workspace.'
+          : integrationRoute
+            ? 'Use Integrations in the local Relay workspace.'
+            : 'Use Memory in the local Relay workspace.',
       })
     if (req.headers['content-type']?.split(';')[0] !== 'application/json')
       return json(res, 415, { error: 'Expected JSON' })
@@ -167,6 +178,7 @@ async function api(req, res, path) {
       length += chunk.length
       if (integrationRoute && length > 32 * 1024)
         return json(res, 413, { error: 'Integration request too large.' })
+      if (traceRoute && length > 2048) return json(res, 413, { error: 'Trace request too large.' })
       if (memoryRoute && length > 32 * 1024) return json(res, 413, { error: 'Memory request too large.' })
       if ((claude || providers) && length > 1024)
         return json(res, 413, { error: 'Profile request too large.' })
@@ -182,6 +194,7 @@ async function api(req, res, path) {
       body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     } catch (error) {
       if (integrationRoute) return json(res, 400, { error: 'Check the integration request.' })
+      if (traceRoute) return json(res, 400, { error: 'Check the trace request.' })
       if (memoryRoute) return json(res, 400, { error: 'Check the memory request.' })
       throw error
     }
@@ -196,6 +209,14 @@ async function api(req, res, path) {
         return json(res, error.status || 500, {
           error: error.status ? error.message : 'Integrations unavailable.',
         })
+      }
+    }
+    if (traceRoute) {
+      try {
+        return json(res, 200, { result: traces.request(body) })
+      } catch (error) {
+        if ([400, 409].includes(error.status)) return json(res, error.status, { error: error.message })
+        return json(res, 500, { error: 'Run traces unavailable. Refresh and try again.' })
       }
     }
     if (memoryRoute) {
@@ -254,10 +275,18 @@ async function api(req, res, path) {
       try {
         const result = automatic.request(body)
         capture.automation(body, result.learning)
+        if (body.action === 'correct' && body.expected !== body.correction) {
+          const trace = startTrace(store.db, body.space, {
+            provider: 'relay',
+            operation: 'correction',
+            coverage: 'events',
+          })
+          trace.event('change.corrected', { item: body.id })
+          trace.end('succeeded')
+        }
         return json(res, 200, { result })
       } catch (error) {
-        if ([400, 404, 409].includes(error.status))
-          return json(res, error.status, { error: error.message })
+        if ([400, 404, 409].includes(error.status)) return json(res, error.status, { error: error.message })
         return json(res, 500, { error: 'Automations unavailable. Check run history before retrying.' })
       }
     }
@@ -287,7 +316,18 @@ async function api(req, res, path) {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
       try {
-        return json(res, 200, { result: await askRoutine(body, controller.signal) })
+        return json(
+          res,
+          200,
+          await tracedAssistant(
+            store.db,
+            body?.mode === 'chat' ? 'chat' : body?.mode === 'rewrite' ? 'rewrite' : 'routine',
+            askRoutine,
+            body,
+            controller.signal,
+            body?.space ?? req.headers['x-relay-workspace'],
+          ),
+        )
       } catch (error) {
         if (error.status === 409) return json(res, 409, { error: error.message })
         throw error
@@ -296,17 +336,36 @@ async function api(req, res, path) {
     if (path === '/api/desks/pane-assist') {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
-      return json(res, 200, { result: await askPanes(body, controller.signal) })
+      return json(
+        res,
+        200,
+        await tracedAssistant(
+          store.db,
+          'panes',
+          askPanes,
+          body,
+          controller.signal,
+          req.headers['x-relay-workspace'],
+        ),
+      )
     }
     if (path === '/api/desks/linked-assist') {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
-      return json(res, 200, { result: await askLinked(body, controller.signal) })
+      return json(
+        res,
+        200,
+        await tracedAssistant(store.db, 'linked', askLinked, body, controller.signal, 'today'),
+      )
     }
     if (path === '/api/desks/assist') {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
-      return json(res, 200, { result: await askDesk(body, controller.signal) })
+      return json(
+        res,
+        200,
+        await tracedAssistant(store.db, 'desk', askDesk, body, controller.signal, body?.space),
+      )
     }
     if (generated) {
       const controller = new AbortController()
@@ -338,7 +397,16 @@ async function api(req, res, path) {
       res.once('close', () => controller.abort())
       let design
       try {
-        design = await generateDesign(body, controller.signal)
+        design = (
+          await tracedAssistant(
+            store.db,
+            'design',
+            generateDesign,
+            body,
+            controller.signal,
+            body?.space ?? 'coding',
+          )
+        ).result
       } catch (error) {
         if (error instanceof InvalidDesignOutput)
           return json(res, 422, { error: error.message, repairable: true })
@@ -401,6 +469,14 @@ if (process.argv.includes('--dev')) {
 const mask = process.umask(0o077)
 store = new Store(process.env.RELAY_DB || join(homedir(), '.relay', 'workspace.sqlite'))
 process.umask(mask)
+const traces = traceService(store.db)
+setInterval(() => {
+  try {
+    traces.sweep()
+  } catch {
+    console.warn('Could not prune run traces.')
+  }
+}, 3600000).unref()
 workspace = new Coordinator(store, codex, events.publish, {
   antigravity,
   subagents: { gemini, claude: textAccounts, personal },
@@ -418,8 +494,12 @@ const memory = memoryService(store.db)
 const capture = memoryCapture(store.db, memory)
 const askDesk = deskAssistant(workspace)
 const askRoutine = routineAssistant(workspace, store.db, { memory })
-const automatic = automations(store.db, routineAssistant(workspace), (accountId) =>
-  workspace.connected({ accountId, provider: 'codex' }),
+const generateReport = routineAssistant(workspace)
+const automatic = automations(
+  store.db,
+  async (body, signal, space) =>
+    (await tracedAssistant(store.db, 'automation', generateReport, body, signal, space)).result,
+  (accountId) => workspace.connected({ accountId, provider: 'codex' }),
 )
 const integrations = integrationService(store.db)
 const askPanes = paneAssistant(workspace, { memory, integrations })

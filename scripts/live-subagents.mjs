@@ -9,6 +9,7 @@ import { configuredGemini } from '../server/providers/antigravity/profiles.mjs'
 import { Codex } from '../server/codex.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
+import { traceService } from '../server/traces.mjs'
 
 if (process.argv[2] !== '--live' || !process.argv[3]) {
   console.log(
@@ -42,6 +43,9 @@ try {
   const seed = makeProject('Synthetic helper test', cwd, 'main')
   seed.workerLimit = 2
   db.save(seed)
+  // Recording is confined to this trial's empty in-memory store.
+  const traces = traceService(db.db)
+  traces.request({ space: 'coding', action: 'settings', enabled: true, days: 30, expected: 0 })
   await client.connect()
   assert(client.signedIn, 'Codex sign-in required.')
   relay = new Coordinator(db, client, () => {}, { subagents: { gemini } })
@@ -86,11 +90,27 @@ try {
   if (process.argv[4]) assert.equal(t.attempts?.at(-1)?.settings?.model, process.argv[4])
   assert.equal(helper?.status, 'completed')
   assert(routes.some((r) => r.key === helper.key))
-  assert.equal(helper.result.trim(), '703')
-  assert.match(t.result, /703/)
+  assert.ok(helper.result.trim() === '703')
+  assert.ok(t.result?.includes('703'))
   assert.equal(p.usage.roots['task:' + t.id].total, 2)
-  assert.equal(db.load()[0].tasks[0].subagents[0].result.trim(), '703')
-  console.log('Live delegation passed. Both answers and saved receipt verified.')
+  assert.ok(db.load()[0].tasks[0].subagents[0].result.trim() === '703')
+  const { runs } = traces.request({ space: 'coding', action: 'inspect' })
+  assert.equal(runs.length, 2)
+  const lead = runs.find((run) => run.provider === 'codex')
+  const child = runs.find((run) => run.provider === 'gemini')
+  assert.equal(lead?.status, 'succeeded')
+  assert.equal(lead.coverage, 'events')
+  assert.ok(lead.events.some((event) => event.kind === 'tool.succeeded' && event.tool === 'other'))
+  assert.equal(child?.status, 'succeeded')
+  assert.equal(child.operation, 'subagent')
+  assert.equal(child.coverage, 'summary')
+  assert.equal(child.model, helper.model)
+  assert.equal(child.parent, lead.id)
+  assert.ok(lead.task && lead.task === child.task && lead.task !== target)
+  const recorded = JSON.stringify(runs)
+  for (const value of [cwd, target, worker, p.id, helper.key, 'MathCheck', 'decimal product', '"703"'])
+    assert.ok(!recorded.includes(value), 'Private trial data appeared in a trace.')
+  console.log('Live delegation passed. Verified both answers, the saved receipt and two linked traces.')
 } finally {
   await relay?.subagents.close()
   client.close()

@@ -3,6 +3,7 @@ import { commandCompleted } from './attempt-commands.mjs'
 import { observeRecoveryEvent } from './recovery/reconcile-items.mjs'
 import { observeItem } from './live-items.mjs'
 import { updatePatch } from './codex-approvals.mjs'
+import { traceApproval, traceCodingItem } from './coding-trace.mjs'
 import { addReply } from './conversation.mjs'
 import { editingPeer, pathList } from './delegation-scope.mjs'
 import { guardPlanning } from './missions/planning-guard.mjs'
@@ -67,6 +68,7 @@ export function handleCodexEvent(c, packet) {
       return
     }
     i.closed = 'Resolved by Codex'
+    traceApproval(live, 'approval.resolved')
     const t = i.task && task(p, i.task)
     if (t?.status === 'blocked' && !openIssue(p, w.id)) t.status = 'working'
     c.activity(p, w.id, 'decision', 'Codex resolved “' + short(i.title) + '”', i.id)
@@ -96,6 +98,7 @@ export function handleCodexEvent(c, packet) {
     }
     // Commands and file changes already publish their activity below.
     const observed = observeItem(r, q.turnId, it, completed)
+    traceCodingItem(r, q.turnId, it, completed)
     if (completed && q.turnId === r.turn) actionFinished(p, w, it)
     if (observed && !['commandExecution', 'fileChange'].includes(it.type)) c.changed()
     if (it.type === 'agentMessage' && method === 'item/completed') {

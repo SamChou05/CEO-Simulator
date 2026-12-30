@@ -206,6 +206,7 @@ import { createWorktree } from './git.mjs'
 import { attemptOf, endAttempt, observe, recordAttempt, targetIssue, verifyHandoff } from './handoffs.mjs'
 import { input, toolResult } from './codex.mjs'
 import { queuePacket } from './codex-buffer.mjs'
+import { codingTrace, startCodingTrace, traceApproval, traceCodingItem } from './coding-trace.mjs'
 import { execFileSync } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
@@ -554,6 +555,7 @@ export class Coordinator {
     }
     usageEnded(p, w)
     endAttempt(p, r, status, review.reason)
+    codingTrace(r)?.end(status, { tokens: attemptOf(p, r)?.meter?.tokens })
     for (const m of p.messages.filter((m) => m.attempt === r.key && m.state === 'sent' && !m.dismissed)) {
       m.failed = true
       if (!includesDelivery(r, m.id)) this.failedDelivery(p, w, m, reason)
@@ -1119,6 +1121,7 @@ export class Coordinator {
       this.briefLayouts.delete(w)
       const threadId = w.codex
       const lead = !!w.lead
+      startCodingTrace(this.store.db, p, w, t)
       const { turn } = await this.transport(w).rpc('turn/start', params)
       if (w.run !== r) return
       check(turn?.id, 'Codex did not confirm the turn.')
@@ -1214,6 +1217,7 @@ export class Coordinator {
     this.questionTurns.steer(r)
     try {
       await this.client.rpc('turn/steer', { threadId: w.codex, expectedTurnId: r.turn, input: input(text) })
+      codingTrace(r)?.event(m ? 'peer.received' : 'steer.accepted')
       if (m) {
         if (m.attempt !== r.key || m.failed || m.dismissed || m.state !== 'sent') return
         this.received(p, w, [m], new Map([[m, text]]))
@@ -1484,6 +1488,7 @@ export class Coordinator {
       for (const item of turn.items) {
         // A compact event stream may reveal an extra input only at completion.
         if (item?.type === 'userMessage') this.questionTurns.observeInput(w, item, turn.id)
+        traceCodingItem(r, turn.id, item, true)
         actionFinished(p, w, item)
       }
     }
@@ -1604,7 +1609,9 @@ export class Coordinator {
         }
       }
     }
-    endAttempt(p, r, r.stop ? (r.stop === 'cancel' ? 'cancelled' : 'interrupted') : 'completed')
+    const status = r.stop ? (r.stop === 'cancel' ? 'cancelled' : 'interrupted') : 'completed'
+    endAttempt(p, r, status)
+    codingTrace(r)?.end(status === 'completed' ? 'succeeded' : status, { tokens: attempt?.meter?.tokens })
     w.run = null
     if (r.stop) {
       // Interrupting a recipient's own task does not settle another worker's
@@ -1829,6 +1836,7 @@ export class Coordinator {
         : { decision: accept ? 'accept' : 'decline' }
       const live = this.requests.get(i.request)
       this.answerRequest(w, i, value)
+      traceApproval(live, accept ? 'approval.accepted' : 'approval.rejected')
       if (w.run === live.run) actionDecision(p, w, live, accept)
     } else if (i.kind === 'input') {
       check(a.answers && typeof a.answers === 'object' && !Array.isArray(a.answers), 'Answer each question.')

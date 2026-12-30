@@ -276,6 +276,7 @@ async function send(t: Thread, account?: string, memory?: MessageMemory) {
         '/routine-assist',
         memory ? { ...body, memory } : body,
         job.signal,
+        'today',
       )
       if (job.signal.aborted) return
       if (!reply?.text || typeof reply.text !== 'string' || !Array.isArray(reply.fields))

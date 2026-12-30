@@ -89,6 +89,16 @@ test('two approved pane edits produce a shareable procedure without carrying pri
   }
 
   await page.goto(url + '/#personal')
+  const traces = (change) =>
+    page.evaluate(async (action) => {
+      const r = await fetch('/api/desks/traces', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ space: 'today', ...action }),
+      })
+      return (await r.json()).result
+    }, change)
+  assert.equal((await traces({ action: 'settings', enabled: true, days: 7, expected: 0 })).enabled, true)
   await click('Open panes')
   await settings('Today', 'Learn from this workspace')
   await close('Today')
@@ -127,6 +137,17 @@ test('two approved pane edits produce a shareable procedure without carrying pri
       await close('Today')
     }
   }
+  const observed = await traces({ action: 'inspect' })
+  assert.equal(observed.runs.length, 2)
+  for (const run of observed.runs) {
+    assert.equal(run.provider, 'codex')
+    assert.equal(run.status, 'succeeded')
+    assert.deepEqual(
+      run.events.map((e) => e.kind),
+      ['request.sent', 'source.selected', 'result.received', 'change.proposed', 'change.applied'],
+    )
+  }
+  assert.doesNotMatch(JSON.stringify(observed), privateDetails)
   assert.notEqual(sources[0].id, sources[1].id)
   const snapshot = await settings('Today')
   assert.doesNotMatch(JSON.stringify(snapshot), privateDetails)

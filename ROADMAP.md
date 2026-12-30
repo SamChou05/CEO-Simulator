@@ -32,6 +32,10 @@ Next verify an authenticated account end to end, including remote revocation. Le
 
 Track the [parallel implementation and acceptance checks](AGENT-MANAGEMENT.md#p0--multi-pane-workspaces-and-cross-pane-chat). [Workflow learning and automation](#learn-and-automate-repeated-work) remains P0 and should work inside the same layout.
 
+### P0 provider-independent agent traces
+
+Keep [Run traces](README.md#inspect-agent-runs) independent of account and model choice. Verify each remaining live provider and review path in the [trace checklist](AGENT-MANAGEMENT.md#phase-1-agent-traces). Before workflow discovery, evaluate whether the recorded events distinguish different tasks that touch the same tools. Keep intent inference, generalization, model training and automatic action separate from recording.
+
 ### P0 memory across workspaces
 
 **Teach Relay once, then use what it learned wherever it belongs.** Relay should learn from completed work and corrections across Today, routines, linked plans, generated apps, panes and Coding. People choose which workspaces contribute and which may use a memory. A personal preference can travel across projects. A client decision stays with that client unless the user explicitly shares it.
@@ -285,6 +289,8 @@ When you return, the team map shows which agents are waiting on one decision.
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
 ## What has shipped
+
+**Inspect agent runs.** [Run traces](README.md#inspect-agent-runs) records opted-in workspace activity in local SQLite, including [provider handoffs](scripts/live-subagents.mjs), [MCP reads and source selection](scripts/live-mcp.mjs), [native coding steps](test/trace-coding.integration.mjs) and [pane reviews and undo](test/helpers/pane-walkthrough.mjs). The [inspector](test/trace-inspector-browser.test.mjs) distinguishes summary coverage and lets users manage retention or delete history. [Mac restart](test/macos-mcp.mjs) preserved the trace and unsent draft while requiring reconnect.
 
 **Read from a connected app.** [Integrations](README.md#connect-an-app-over-mcp) supports Microsoft Learn, Linear sign-in and custom public HTTPS MCP servers. In a [live desktop trial](scripts/live-mcp.mjs), Microsoft Learn returned Excel documentation. Codex cited the selected result and disconnecting removed it while preserving an adjacent draft. A [native Mac test](test/macos-mcp.mjs) repeated the public read and required new grants on relaunch. Linear authorization has [simulated provider coverage](test/mcp-linear.test.mjs). Live account consent remains open.
 

@@ -256,7 +256,7 @@ function result(turn, answer, review, space, frontend) {
 
 export function workspaceDesigner(workspace) {
   const busy = new Set()
-  return async function design(body, signal) {
+  return async function design(body, signal, onDispatch) {
     const space = body?.space
     const frontend = body?.frontend === true
     if (space !== undefined && !hasSpace(workspace.store.db, space)) throw new Error('Unknown workspace.')
@@ -285,6 +285,7 @@ export function workspaceDesigner(workspace) {
     busy.add(space)
     try {
       const { turn, answer } = await readOnlyTurn(workspace, signal, {
+        onDispatch,
         failed,
         account: body.account,
         baseInstructions:

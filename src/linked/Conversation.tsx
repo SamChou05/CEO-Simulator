@@ -1,3 +1,4 @@
+import { reviewTrace } from '../memory/reviewTrace'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, SendHorizontal } from 'lucide-react'
 import { deskRequest } from '../desks/data'
@@ -30,6 +31,7 @@ type Props = {
 }
 
 type Review = {
+  traceId?: string
   question: string
   base: Project
   items: ReturnType<typeof scopedItems>
@@ -323,7 +325,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
       // question available for retry and show which links can still be used.
       const current = await latest()
       if (signal.aborted) return
-      setReview({ question: prompt, base, items, proposal })
+      setReview({ question: prompt, base, items, proposal, traceId: response.traceId })
       if (currentProposal(base, current, items)) writePrompt('')
     } catch (cause) {
       if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not ask Relay.')
@@ -346,6 +348,13 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
         await approve(review.base, changes, viewChanges)
         setKnownViews(viewChanges)
       } else await approve(review.base, changes)
+      reviewTrace(
+        'today',
+        review.traceId,
+        'applied',
+        changes.length + Number(!!(selectViews && viewChanges)),
+        review.base.revision + 1,
+      )
       setReview({ ...review, applied: { changes, views: !!(selectViews && viewChanges) } })
       setSelected(new Set())
       setSelectViews(false)

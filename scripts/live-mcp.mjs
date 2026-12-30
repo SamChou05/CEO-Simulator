@@ -24,7 +24,7 @@ async function trial() {
     page.on('pageerror', (error) => errors.push(error.message))
     const query = 'Excel Window FreezePanes property'
     const question =
-      'What does FreezePanes do in Excel? Cite an exact short phrase from the connected result.'
+      'What does FreezePanes do in Excel? Give a short answer without URLs. Cite just one exact substring of the connected text, using its tab and revision. Leave edits and commands empty.'
     let sent = 0
     await page.route('**/api/desks/pane-assist', (route) => {
       const body = route.request().postDataJSON()
@@ -43,6 +43,17 @@ async function trial() {
       return route.continue()
     })
     await page.goto(url + '/#personal')
+    const traces = (action) =>
+      page.evaluate(async (change) => {
+        const r = await fetch('/api/desks/traces', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ space: 'today', ...change }),
+        })
+        if (!r.ok) throw Error('Trace request failed')
+        return (await r.json()).result
+      }, action)
+    assert.equal((await traces({ action: 'settings', enabled: true, days: 7, expected: 0 })).enabled, true)
     const click = (label, root = page) => button(root, label).click()
     const settings = page.getByRole('dialog', { name: 'Integrations' })
     await click('Integrations', page.locator('.desk-side'))
@@ -86,8 +97,18 @@ async function trial() {
     assert.doesNotMatch(JSON.stringify(data), /UNSHARED|receipt|authorization|https:\/\//i)
     await click('Ask Relay', review)
     await review.locator('.pr-answer').or(review.getByRole('alert')).first().waitFor({ timeout: 180000 })
-    if (!(await review.locator('.pr-answer').count()))
+    if (!(await review.locator('.pr-answer').count())) {
+      const { runs } = await traces({ action: 'inspect' })
+      assert.deepEqual(
+        runs.map((r) => [r.provider, r.status]),
+        [
+          ['codex', 'failed'],
+          ['mcp', 'succeeded'],
+        ],
+      )
+      console.log('Confirmed the failed Codex request is distinct from the successful MCP read.')
       throw Error((await review.getByRole('alert').first().innerText()).slice(0, 200))
+    }
     assert.equal(sent, 1)
     await review.locator('.pr-citations button').first().click()
     await review.waitFor({ state: 'hidden' })
@@ -95,6 +116,26 @@ async function trial() {
     const selected = await page.evaluate(() => window.getSelection()?.toString())
     assert.ok(selected?.trim() && text.includes(selected))
     console.log('Verified one Codex request and an exact citation back to the connected pane.')
+    const { runs } = await traces({ action: 'inspect' })
+    assert.deepEqual(
+      runs.map((run) => [run.provider, run.operation, run.status]),
+      [
+        ['codex', 'panes', 'succeeded'],
+        ['mcp', 'read', 'succeeded'],
+      ],
+    )
+    const received = runs[1].events.find((event) => event.kind === 'result.received')
+    assert.ok(
+      received?.item &&
+        runs[0].events.some(
+          (event) => event.kind === 'source.selected' && event.tool === 'mcp' && event.item === received.item,
+        ),
+    )
+    assert.doesNotMatch(
+      JSON.stringify(runs),
+      /FreezePanes|UNSHARED|microsoft_docs_search|https:|authorization/i,
+    )
+    console.log('Confirmed metadata-only trace from MCP read to selected Codex source.')
     await click('Resume review')
     await click('Close pane review', review)
     await review.waitFor({ state: 'detached' })

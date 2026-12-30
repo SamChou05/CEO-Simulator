@@ -3,6 +3,7 @@ import { checkedCodeChange, proposalProof, stale } from './code-proof.mjs'
 import { missionVersion } from '../../missions/authority.mjs'
 import { writeQueue } from '../../queue-write.mjs'
 import { requestDigest } from '../../request-digest.mjs'
+import { startTrace } from '../../traces.mjs'
 import { check, required } from '../../validation.mjs'
 import { uniqueWorker } from '../../worker-location.mjs'
 import { codeDestination, codeEdits, codePrompt, createCodeBranch, readCode } from './code-git.mjs'
@@ -162,20 +163,37 @@ export class ClaudeChanges {
     const item = this.take(a.review, 'apply', p)
     check(!this.writes.has(a.issue), 'Wait for the current branch operation to finish.')
     this.writes.add(a.issue)
+    const source = p.issues.find((row) => row.id === a.issue)
+    const trace = startTrace(c.store?.db, 'coding', {
+      provider: 'claude',
+      operation: 'review',
+      coverage: 'events',
+      project: p.id,
+      worker: source?.worker,
+      task: source?.task,
+    })
+    let status = 'rejected'
     try {
       const { confirm, result } = await this.inspect(c, p, a)
       check(requestDigest(result) === item.digest, stale)
       const { base, target, changes, proof } = result
+      trace.event('approval.accepted', { item: a.issue })
+      status = 'failed'
       const receipt = await createCodeBranch(p.cwd, base, target, changes, confirm)
+      // A verified Git change can outlive a failed receipt write.
+      trace.event('change.applied', { tool: 'file', item: a.issue })
       confirm()
-      return writeQueue(c, p, a, (draft, log) => {
+      const revision = writeQueue(c, p, a, (draft, log) => {
         const issue = draft.issues.find((row) => row.id === a.issue)
         const change = { ...receipt, attempt: a.attempt, paths: changes.map((f) => f.path) }
         issue.claudeChange = { ...change, proof: requestDigest([proof, change]) }
         log(issue.worker, 'task', 'Created reviewed branch ' + target.branch, issue.task, receipt.revision)
         return receipt.revision
       })
+      status = 'succeeded'
+      return revision
     } finally {
+      trace.end(status)
       this.writes.delete(a.issue)
     }
   }

@@ -1,5 +1,6 @@
 import { noCheckout, toolEnabled } from './agent-modules.mjs'
 import { permissionRequest } from './codex-approvals.mjs'
+import { traceApproval } from './coding-trace.mjs'
 import { toolResult } from './codex.mjs'
 import { requestContext } from './context-tools.mjs'
 import { requestDelegation } from './delegation.mjs'
@@ -100,7 +101,9 @@ export async function handleCodexRequest(c, { method, id: request, params: q }) 
   if (!permission) return reject('Request unavailable in Relay')
   const requestActor = { project: p.name, name: w.name, role: w.role ?? '', checkout: checkout(p, w) }
   c.ask(p, w, { method, request, kind: 'permission', requestActor, ...permission })
+  const live = c.requests.get(request)
   if (method === 'item/commandExecution/requestApproval')
-    Object.assign(c.requests.get(request), { commandItem: q.itemId, commandKind: q.kind })
-  if (method === 'item/fileChange/requestApproval') c.requests.get(request).fileItem = q.itemId
+    Object.assign(live, { commandItem: q.itemId, commandKind: q.kind })
+  if (method === 'item/fileChange/requestApproval') live.fileItem = q.itemId
+  traceApproval(live, 'approval.requested')
 }

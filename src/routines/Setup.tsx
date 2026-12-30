@@ -182,6 +182,7 @@ export function RoutineSetup({
           '/routine-assist',
           { mode: 'plan', prompt, account: selection.account },
           controller.signal,
+          'today',
         )
         if (!controller.signal.aborted) start({ prompt, routine: result })
         return

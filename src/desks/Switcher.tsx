@@ -1,4 +1,5 @@
 import {
+  Activity,
   BookOpen,
   Plug,
   Settings2,
@@ -36,6 +37,7 @@ function useDestinationFocus(destination: Destination) {
 
 const Integrations = onDemand(() => import('../integrations/Integrations'), 'Opening integrations…')
 const Memory = onDemand(() => import('../memory/Memory'), 'Opening memory…')
+const Traces = onDemand(() => import('../memory/Traces'), 'Opening run traces…')
 const WorkspaceTools = onDemand(() => import('./WorkspaceTools'), 'Opening tools…')
 const icons = { coding: CodeXml, content: Clapperboard, operations: ListChecks, today: CalendarCheck2 }
 export function SpaceIcon({ name }: { name: Destination }) {
@@ -64,6 +66,12 @@ export function Destinations({
   const integrationTrigger = useRef<HTMLButtonElement>(null)
   const [memory, showMemory] = useState(false)
   const memoryTrigger = useRef<HTMLButtonElement>(null)
+  const [traces, showTraces] = useState(false)
+  const traceTrigger = useRef<HTMLButtonElement>(null)
+  function closeTraces() {
+    showTraces(false)
+    traceTrigger.current?.focus()
+  }
   const trigger = useRef<HTMLButtonElement>(null)
   function close() {
     manage(false)
@@ -159,6 +167,22 @@ export function Destinations({
             memoryTrigger.current?.focus()
           }}
         />
+      )}
+      <button ref={traceTrigger} type="button" aria-haspopup="dialog" onClick={() => showTraces(true)}>
+        <span className="space-icon">
+          <Activity size={16} />
+        </span>
+        Run traces
+      </button>
+      {traces && (
+        <PanelBoundary close={closeTraces}>
+          <Traces
+            key={active}
+            space={active}
+            name={links.find((link) => link.id === active)?.name ?? 'This workspace'}
+            close={closeTraces}
+          />
+        </PanelBoundary>
       )}
       {adding ? (
         <form

@@ -1,3 +1,4 @@
+import { reviewTrace, tracePaneUndo } from '../memory/reviewTrace'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { completed } from '../memory/completed'
 import { RotateCcw } from 'lucide-react'
@@ -358,7 +359,9 @@ export default function Shell({
   }
   // PaneReview closes its own successful approval. Undo and layout restore
   // can run while a different review is paused on a citation.
-  async function commit(changes?: { commands: Command[]; edits: Edit[] } | { restore: Layout }) {
+  async function commit(
+    changes?: { commands: Command[]; edits: Edit[]; traceId?: string } | { restore: Layout },
+  ) {
     if (applying.current || !layout) throw Error('A change is in progress.')
     const protect = protectWork()
     protect(true)
@@ -374,6 +377,18 @@ export default function Shell({
           : await applyReview(layout, changes.commands, changes.edits, expected.current)
         : await undoReview(layout)
       saved(next)
+      if (changes && 'edits' in changes && changes.traceId && next.revision !== layout.revision) {
+        reviewTrace(
+          space,
+          changes.traceId,
+          'applied',
+          changes.edits.length + changes.commands.length,
+          next.revision,
+          layout.current,
+        )
+      } else if (!changes && undo && undo.revision === layout.revision) {
+        tracePaneUndo(space, layout.current, undo.appliedRevision, !!undo.partial)
+      }
       if (changes && 'edits' in changes && next.revision !== layout.revision)
         void completed(
           space,
@@ -599,7 +614,7 @@ export default function Shell({
                 citation.current = { tab, passage }
                 setReview({ ...review, suspended: true })
               }}
-              approve={(commands, edits) => commit({ commands, edits })}
+              approve={(commands, edits, traceId) => commit({ commands, edits, traceId })}
             />
           )}
         </>

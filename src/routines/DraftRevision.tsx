@@ -1,3 +1,4 @@
+import { reviewTrace } from '../memory/reviewTrace'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, History, RotateCcw, WandSparkles } from 'lucide-react'
@@ -57,6 +58,7 @@ export function DraftRevision({ review, selection, close, saving, temporary, ret
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const job = useRef<AbortController | null>(null)
+  const traceId = useRef<string | undefined>(undefined)
   const previous = review.previous
   const [prompt, type] = useState(previous?.prompt ?? '')
   const [detached, detach] = useState(previous?.start === null)
@@ -127,6 +129,7 @@ export function DraftRevision({ review, selection, close, saving, temporary, ret
         '/routine-assist',
         { mode: 'rewrite', text: before, prompt, account: selection.account },
         controller.signal,
+        'today',
       )
       if (controller.signal.aborted) return
       const next = response?.result?.text
@@ -135,7 +138,10 @@ export function DraftRevision({ review, selection, close, saving, temporary, ret
       if (next === before) throw Error('Relay suggested no changes. Try a different instruction.')
       if (text.length - before.length + next.length > 100000)
         throw Error('This revision would exceed 100,000 characters. Ask for a shorter version.')
-      if (checkpoint(prompt, next)) suggest(next)
+      if (checkpoint(prompt, next)) {
+        traceId.current = response.traceId
+        suggest(next)
+      }
     } catch (e) {
       if (!controller.signal.aborted) fail(e instanceof Error ? e.message : 'Could not reach Relay.')
     } finally {
@@ -144,8 +150,10 @@ export function DraftRevision({ review, selection, close, saving, temporary, ret
     }
   }
   function commit(next: string, reason: DraftVersion['reason']) {
-    if (edit(next, reason)) close()
-    else fail(stale)
+    if (edit(next, reason)) {
+      if (reason === 'revision') reviewTrace('today', traceId.current, 'applied', 1)
+      close()
+    } else fail(stale)
   }
   return createPortal(
     <dialog

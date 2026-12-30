@@ -14,7 +14,7 @@ const failed = (hint = 'Check the selected Codex connection and try again.') =>
 
 export function deskAssistant(workspace) {
   const active = new Set()
-  return async function ask(payload, signal) {
+  return async function ask(payload, signal, onDispatch) {
     const { space, mode, prompt, document, previous } = payload || {}
     const content = space === 'content'
     if (!content && space !== 'operations') throw new Error('Unknown workspace.')
@@ -70,6 +70,7 @@ export function deskAssistant(workspace) {
     active.add(space)
     try {
       const { turn, answer } = await readOnlyTurn(workspace, signal, {
+        onDispatch,
         failed,
         account: payload.account,
         payload: data,

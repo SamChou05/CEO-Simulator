@@ -1,3 +1,4 @@
+import { reviewTrace } from '../memory/reviewTrace'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
@@ -38,7 +39,7 @@ type Props = {
     matches: (project: Project, rows: Record<string, Content>) => boolean,
     signal: AbortSignal,
   ) => Promise<boolean>
-  approve: (commands: Command[], edits: Edit[]) => Promise<void>
+  approve: (commands: Command[], edits: Edit[], traceId?: string) => Promise<void>
 }
 
 type Source = {
@@ -61,6 +62,7 @@ type Proposal = {
   commands: Command[]
 }
 type Request = {
+  traceId?: string
   scope: Scope
   maximized?: string
   proposal?: Proposal
@@ -374,7 +376,11 @@ function Review({
     const valid = await current(request, controller.signal).catch(() => false)
     if (controller.signal.aborted) return
     job.current = null
-    if (valid) finish()
+    if (valid) {
+      if (request.proposal.commands.length || request.proposal.edits.length)
+        reviewTrace(space, request.traceId, 'dismissed')
+      finish()
+    }
     close()
   }
   // A save in an excluded pane also pauses the snapshot. Only reconfirm
@@ -534,7 +540,7 @@ function Review({
         const receipt = tab && snapshots.get(tab)?.receipt
         return kind === 'connected' && text && receipt ? [{ tab, receipt }] : []
       })
-      const { result } = await deskRequest(
+      const { result, traceId } = await deskRequest(
         '/pane-assist',
         {
           account: account.account,
@@ -546,12 +552,13 @@ function Review({
           }),
         },
         controller.signal,
+        space,
       )
       if (controller.signal.aborted) return
       if (!verify(result, snapshot)) throw Error('The proposal did not match the selected panes. Ask again.')
       const valid = await current(snapshot, controller.signal)
       if (controller.signal.aborted) return
-      setRequest({ ...snapshot, proposal: result, outdated: !valid })
+      setRequest({ ...snapshot, traceId, proposal: result, outdated: !valid })
     } catch (cause) {
       if (!controller.signal.aborted) {
         setRequest(undefined)
@@ -578,6 +585,7 @@ function Review({
         proposal.edits
           .filter((edit) => accepted.has(edit.tab))
           .map((edit) => documentEdit(excerpts.get(edit.tab), edit)),
+        ...(request?.traceId ? [request.traceId] : []),
       )
       finish()
       close()

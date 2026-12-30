@@ -18,6 +18,7 @@ export async function readOnlyTurn(
     account = 'default',
     selection,
     beforeSend,
+    onDispatch,
   },
 ) {
   if (typeof account !== 'string' || !accountPattern.test(account))
@@ -188,7 +189,7 @@ export async function readOnlyTurn(
     check()
     // A routine can change while the temporary thread is starting.
     beforeSend?.()
-    const response = await client
+    const submitted = client
       .rpc('turn/start', {
         threadId,
         environments: [],
@@ -202,6 +203,8 @@ export async function readOnlyTurn(
       .catch(() => {
         throw failed()
       })
+    onDispatch?.(started.model ?? client.accountDefault)
+    const response = await submitted
     turnId = response?.turn?.id
     if (!turnId) throw failed()
     for (const packet of early) observe(packet)
