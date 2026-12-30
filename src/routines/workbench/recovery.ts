@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { useSession } from '../../desks/data'
 import { newIntentKey } from '../../useIntentKey'
-import { blank, restoreDraft, validDraft, type Editor, type StoredDraft, type Version } from './model'
+import {
+  blank,
+  restoreDraft,
+  validDraft,
+  validTitle,
+  type Editor,
+  type StoredDraft,
+  type Version,
+} from './model'
 
-type SessionDraft = StoredDraft & { recoveryId?: string }
+type SessionDraft = StoredDraft & { recoveryId?: string; pendingRecovery?: number | null }
 export type BrowserDraft = { id: string; editor: Editor; updatedAt: number }
 type DraftCopy = Omit<BrowserDraft, 'id'> & { replaces?: string }
+type NewCopy = { id: string; key: string; text: string }
 export type RoutineDraftMetadata = {
   space: string
   id: string
@@ -51,13 +59,55 @@ function listCopies(prefix: string) {
   return copies.filter((copy) => !replaced.has(copy.id)).sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
-function validSession(value: unknown) {
-  const stored = value as SessionDraft | null
-  return validDraft(stored) && (stored?.recoveryId === undefined || typeof stored.recoveryId === 'string')
+function validCopyTime(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function readSession(key: string): SessionDraft {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(key) ?? 'null') as SessionDraft | null
+    if (
+      stored &&
+      validDraft(stored) &&
+      (stored.recoveryId === undefined || typeof stored.recoveryId === 'string')
+    ) {
+      if (stored.pendingRecovery !== undefined && !validCopyTime(stored.pendingRecovery))
+        stored.pendingRecovery = null
+      return stored
+    }
+  } catch {}
+  return blank
 }
 
 function hasText(editor: Editor) {
   return !!(editor.title || editor.output || editor.fields.length)
+}
+
+function sameEditor(a: Editor, b: Editor) {
+  return (
+    a.title === b.title &&
+    a.output === b.output &&
+    a.entryId === b.entryId &&
+    a.pending?.id === b.pending?.id &&
+    a.pending?.revision === b.pending?.revision &&
+    a.fields.length === b.fields.length &&
+    a.fields.every(({ id, label, value }, index) => {
+      const field = b.fields[index]
+      return id === field.id && label === field.label && value === field.value
+    })
+  )
+}
+
+function validStart(next: Editor) {
+  return (
+    validDraft(next) &&
+    Array.isArray(next.fields) &&
+    next.pending === undefined &&
+    hasText(next) &&
+    (next.entryId === undefined || (validTitle(next.title) && !!next.output.trim())) &&
+    Array.from(next.fields).every((field) => !!field?.id.trim() && !!field.label.trim()) &&
+    new Set(next.fields.map(({ id }) => id)).size === next.fields.length
+  )
 }
 
 function recoveryKeyId(id: unknown): id is string {
@@ -66,6 +116,15 @@ function recoveryKeyId(id: unknown): id is string {
   const parts = id.split('-')
   return (
     parts.length === 4 && parts.every((part) => /^(0|[1-9]\d{0,9})$/.test(part) && Number(part) <= 4294967295)
+  )
+}
+
+function validRecoveryCopy(id: string, copy: DraftCopy) {
+  return (
+    recoveryKeyId(id) &&
+    hasText(copy.editor) &&
+    validCopyTime(copy.updatedAt) &&
+    (copy.replaces === undefined || (copy.replaces !== id && recoveryKeyId(copy.replaces)))
   )
 }
 
@@ -82,10 +141,8 @@ export function readRoutineDraftMetadata(key: string): RoutineDraftMetadata | un
   const identity = routineDraftKey(key)
   if (!identity) return
   const copy = decodeCopy(localStorage.getItem(key))
-  if (!copy || !hasText(copy.editor) || !Number.isSafeInteger(copy.updatedAt) || copy.updatedAt <= 0) return
-  const { replaces } = copy
-  if (replaces !== undefined && (!recoveryKeyId(replaces) || replaces === identity.id)) return
-  return { ...identity, title: copy.editor.title, updatedAt: copy.updatedAt, replaces }
+  if (!copy || !validRecoveryCopy(identity.id, copy)) return
+  return { ...identity, title: copy.editor.title, updatedAt: copy.updatedAt, replaces: copy.replaces }
 }
 
 export function listRoutineDraftMetadata(spaces: ReadonlySet<string>) {
@@ -108,12 +165,10 @@ function announceCopy(key: string) {
 
 export function useRoutineDraft(space: string, initial: Version) {
   const prefix = recoveryPrefix + space + ':'
-  const [stored, writeSession, temporary] = useSession<SessionDraft>(
-    'relay:routine-draft:v1:' + space,
-    blank,
-    validSession,
-  )
-  const { recoveryId, ...content } = stored
+  const sessionKey = 'relay:routine-draft:v1:' + space
+  const [stored, setStored] = useState(() => readSession(sessionKey))
+  const [temporary, warn] = useState(false)
+  const { recoveryId, pendingRecovery, ...content } = stored
   const editor = restoreDraft(content, initial)
   const [copies, setCopies] = useState(() => listCopies(prefix))
   const [backupError, setBackupError] = useState(false)
@@ -133,12 +188,32 @@ export function useRoutineDraft(space: string, initial: Version) {
     }
   }, [prefix])
 
-  function createCopy(next: Editor, replaces?: string) {
+  function writeSession(next: SessionDraft, durable = false) {
+    try {
+      sessionStorage.setItem(sessionKey, JSON.stringify(next))
+      warn(false)
+    } catch {
+      if (durable) return false
+      warn(true)
+    }
+    setStored(next)
+    return true
+  }
+
+  function storeCopy(next: Editor, replaces?: string): NewCopy {
     // The key belongs to this immutable snapshot. Duplicated tabs can replace
     // the same predecessor without either one overwriting the other's edits.
     const id = newIntentKey()
-    localStorage.setItem(prefix + id, JSON.stringify({ editor: next, updatedAt: Date.now(), replaces }))
-    announceCopy(prefix + id)
+    const key = prefix + id
+    const text = JSON.stringify({ editor: next, updatedAt: Date.now(), replaces })
+    if (localStorage.getItem(key) !== null) throw Error('This draft already exists.')
+    localStorage.setItem(key, text)
+    return { id, key, text }
+  }
+
+  function createCopy(next: Editor, replaces?: string) {
+    const { id, key } = storeCopy(next, replaces)
+    announceCopy(key)
     return id
   }
 
@@ -153,24 +228,107 @@ export function useRoutineDraft(space: string, initial: Version) {
     }
   }
 
+  function failedPredecessor(available: ReturnType<typeof listCopies>) {
+    return available.find(
+      (copy) =>
+        copy.id === recoveryId && copy.updatedAt === pendingRecovery && validRecoveryCopy(copy.id, copy),
+    )?.id
+  }
+
+  function failedBaseline() {
+    if (pendingRecovery !== undefined) return pendingRecovery
+    const prior = copies.find(
+      (copy) => copy.id === recoveryId && validRecoveryCopy(copy.id, copy) && sameEditor(copy.editor, editor),
+    )
+    return prior?.updatedAt ?? null
+  }
+
   function write(next: Editor, keepCopy: boolean) {
+    const predecessor = pendingRecovery === undefined ? recoveryId : failedPredecessor(listCopies(prefix))
+    const needsCopy = keepCopy && hasText(next)
     let nextId = recoveryId
+    let wroteCopy = false
     try {
-      nextId = keepCopy && hasText(next) ? createCopy(next, recoveryId) : undefined
+      nextId = needsCopy ? createCopy(next, predecessor) : undefined
+      wroteCopy = needsCopy
       writeSession({ ...next, recoveryId: nextId })
-      if (recoveryId && recoveryId !== nextId) removeCopy(recoveryId)
+      if (predecessor && predecessor !== nextId) removeCopy(predecessor)
       setBackupError(false)
     } catch {
-      writeSession({ ...next, recoveryId: nextId })
+      // The session has newer text than its last backup. Remember which
+      // snapshot it may replace once local storage starts working again.
+      writeSession({
+        ...next,
+        recoveryId: nextId,
+        pendingRecovery: needsCopy && !wroteCopy ? failedBaseline() : undefined,
+      })
       setBackupError(true)
     }
     setCopies(listCopies(prefix))
   }
 
   function ensureCopy() {
-    if (backupError || ensured.current === stored || copies.some((copy) => copy.id === recoveryId)) return
+    if (
+      backupError ||
+      ensured.current === stored ||
+      (pendingRecovery === undefined && copies.some((copy) => copy.id === recoveryId))
+    )
+      return
     ensured.current = stored
+    if (pendingRecovery !== undefined && recoveryId) {
+      const recovered = listCopies(prefix).find(
+        (copy) =>
+          copy.replaces === recoveryId && validRecoveryCopy(copy.id, copy) && sameEditor(copy.editor, editor),
+      )
+      if (recovered) {
+        writeSession({ ...editor, recoveryId: recovered.id })
+        return
+      }
+    }
     write(editor, true)
+  }
+
+  function startDraft(next: Editor, keepCurrent: boolean) {
+    if (!validStart(next)) return false
+    const staged: NewCopy[] = []
+    try {
+      if (keepCurrent && hasText(editor)) {
+        if (!validDraft(editor)) return false
+        const available = listCopies(prefix)
+        const alreadySaved = available.some(
+          (copy) => validRecoveryCopy(copy.id, copy) && sameEditor(copy.editor, editor),
+        )
+        if (!alreadySaved) staged.push(storeCopy(editor, failedPredecessor(available)))
+      }
+      const draft: SessionDraft = {
+        title: next.title,
+        output: next.output,
+        fields: next.fields.map(({ id, label, value }) => ({ id, label, value })),
+        ...(next.entryId !== undefined && { entryId: next.entryId }),
+      }
+      if (draft.entryId === undefined) {
+        const copy = storeCopy(draft)
+        staged.push(copy)
+        draft.recoveryId = copy.id
+      }
+      if (!writeSession(draft, true)) throw Error('Could not open this draft.')
+    } catch {
+      // Roll back only the new immutable copies. Existing predecessors and
+      // copies changed by another window belong to their original drafts.
+      for (const { key, text } of staged.reverse()) {
+        try {
+          if (localStorage.getItem(key) === text) localStorage.removeItem(key)
+        } catch {
+          announceCopy(key)
+        }
+      }
+      setCopies(listCopies(prefix))
+      return false
+    }
+    for (const { key } of staged) announceCopy(key)
+    setCopies(listCopies(prefix))
+    setBackupError(false)
+    return true
   }
 
   function resume(id: string, keepCurrent: boolean) {
@@ -216,6 +374,7 @@ export function useRoutineDraft(space: string, initial: Version) {
     backupError,
     ensureCopy,
     write,
+    startDraft,
     resume,
     discard,
   }
