@@ -250,7 +250,8 @@ test('a lost decision receipt resolves only against the reviewed run and leaves 
   await dialog.getByRole('alert').waitFor()
   await opened.getByText('Needs review', { exact: true }).waitFor()
   assert.equal(decisions.length, 1)
-  await accept.press('Enter')
+  assert.ok(await accept.evaluate((el) => el === document.activeElement))
+  await page.keyboard.press('Enter')
   await opened.getByText('Accepted', { exact: true }).waitFor()
   await dialog.getByRole('alert').waitFor({ state: 'hidden' })
   const expected = {
@@ -684,6 +685,56 @@ test('keeps the selected workspace account visible when its profile is missing',
   assert.equal(writes()[0].plan.account, 'work')
 })
 
+test('keyboard reviewers can read long instructions and retry inputs before taking action', async (t) => {
+  const instructions = Array.from(
+    { length: 21 },
+    (_, i) => 'Region ' + (i + 1) + ': check staffing and unresolved issues before publishing attendance.',
+  ).join('\n')
+  const notes = Array.from(
+    { length: 60 },
+    (_, i) =>
+      'Site ' + (i + 1) + ': confirmed 11 visits. Replacement badges are due at reception on Thursday.',
+  ).join('\n')
+  const job = {
+    id: example,
+    generation: 2,
+    revision: 1,
+    status: 'failed',
+    dueAt: Date.now() + 86400000,
+    plan: { instructions, preference: '', inputs: [notes, 'Await confirmation.'], account: '' },
+    runs: Array.from({ length: 20 }, (_, i) => ({ ...finished, id: 'report-' + i, output: notes })),
+  }
+  const app = await fixture(t, {
+    learning: { enabled: true, observations: [observation, { ...observation, id: other }] },
+    suggestion: { ...suggestion, instructions },
+    jobs: [job],
+  })
+  if (!app) return
+  const { dialog, page, writes, errors } = app
+  await page.setViewportSize({ width: 840, height: 560 })
+  async function read(control, key) {
+    await page.keyboard.press(key)
+    // WebKit skips these scroll areas without an explicit tab stop, even
+    // when Chromium automatically includes overflowing text in tab order.
+    assert.ok(await control.evaluate((el) => el.tabIndex === 0 && el === document.activeElement))
+    const top = await dialog.locator('.automation-body').evaluate((el) => el.scrollTop)
+    await page.keyboard.press('End')
+    await page.waitForFunction(
+      (el) => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
+      await control.elementHandle(),
+    )
+    assert.equal(await dialog.locator('.automation-body').evaluate((el) => el.scrollTop), top)
+  }
+  await button(dialog, 'Use suggested steps').focus()
+  await read(dialog.locator('.automation-suggestion pre'), 'Shift+Tab')
+  const article = dialog.getByRole('article')
+  await article.getByText('Approved instructions', { exact: true }).press('Enter')
+  await read(article.locator('details > pre').first(), 'Tab')
+  await read(article.locator('.automation-approved dl'), 'Tab')
+  assert.deepEqual(writes(), [])
+  assert.deepEqual(errors, [])
+})
+
 test('long example history keeps the plan, restart warning and latest failure within keyboard reach', async (t) => {
   const observations = Array.from({ length: 26 }, (_, index) => ({
     ...observation,
@@ -1087,11 +1138,17 @@ test('a stalled approval unlocks the dialog and a later receipt never replays it
   const sent = page.waitForRequest(
     (req) => req.url().endsWith('/automations') && req.postDataJSON().action === 'once',
   )
-  await button(dialog, 'Run once').click()
+  const run = button(dialog, 'Run once')
+  await run.focus()
+  await page.keyboard.down('Enter')
   await sent
   await dialog.getByText('Saving your change…').waitFor()
   await page.clock.fastForward(16000)
   await dialog.getByText(/Change unconfirmed/).waitFor()
+  assert.ok(await run.evaluate((el) => el === document.activeElement))
+  await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  assert.ok(await run.isEnabled(), 'Key repeat must not resubmit an approval')
   assert(await button(dialog, 'Close automations').isEnabled())
   assert.equal(await field(dialog, 'Fresh Figures').inputValue(), 'Current report.')
   await field(dialog, 'Fresh Figures').fill('Next report.')

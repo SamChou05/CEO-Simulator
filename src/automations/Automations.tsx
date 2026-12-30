@@ -486,7 +486,7 @@ function JobCard({
   const outdatedSupply = !!supply && (supply.generation !== job.generation || !needsInputs)
   const inputs = supply?.inputs ?? fresh(version.routine.fields)
   const approvedInputs = current && readyToRetry && (
-    <dl className="automation-previous">
+    <dl className="automation-previous" tabIndex={job.status === 'failed' ? 0 : undefined}>
       {job.plan.inputs.map((value, index) => (
         <div key={index}>
           <dt>{version.routine.fields[index]}</dt>
@@ -530,7 +530,7 @@ function JobCard({
       {!current && <p>Approved for version {job.revision}. Approve a new plan to run the current version.</p>}
       <details>
         <summary>Approved instructions</summary>
-        <pre>{job.plan.instructions}</pre>
+        <pre tabIndex={0}>{job.plan.instructions}</pre>
         {job.plan.preference && (
           <p>
             <strong>Preference</strong> · {job.plan.preference}
@@ -736,7 +736,7 @@ export default function Automations({
     focusAfterRender.current = null
     if (!target.isConnected || target.matches(':disabled')) return
     target.focus({ preventScroll: true })
-    target.scrollIntoView({ block: 'center' })
+    target.scrollIntoView({ block: target instanceof HTMLButtonElement ? 'nearest' : 'center' })
   })
 
   const inspect = useCallback(async () => {
@@ -976,6 +976,7 @@ export default function Automations({
     const timer = window.setTimeout(() => controller.abort(), requestTimeout)
     let recheck = false
     if (!checking) setReconnection(undefined)
+    const origin = document.activeElement
     setPending(action.action)
     setError('')
     try {
@@ -994,6 +995,14 @@ export default function Automations({
           : cause instanceof Error
             ? cause.message
             : 'Could not update the automation.'
+        // Pending writes disable their buttons. If that dropped keyboard
+        // focus, return to the same control, never a replacement decision.
+        if (
+          origin instanceof HTMLButtonElement &&
+          dialog.current?.contains(origin) &&
+          document.activeElement === document.body
+        )
+          focusAfterRender.current = origin
         recheck = action.action === 'review-report'
         setError(action.action === 'review-report' ? { attempted: action, message } : message)
       }
@@ -1114,6 +1123,9 @@ export default function Automations({
       aria-label="Automations"
       onKeyDown={(event) => {
         event.stopPropagation()
+        // A held Return must never retry when a failed approval regains focus.
+        if (event.repeat && event.key === 'Enter' && event.target instanceof HTMLButtonElement)
+          event.preventDefault()
         // Repeated native dismissals can close the dialog without a cancelable event.
         if (event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented) {
           event.preventDefault()
@@ -1494,7 +1506,7 @@ export default function Automations({
                       </li>
                     ))}
                   </ul>
-                  <pre>{suggestion.instructions}</pre>
+                  <pre tabIndex={0}>{suggestion.instructions}</pre>
                   {suggestion.preference && (
                     <p>
                       <strong>Repeated correction</strong> · {suggestion.preference}
