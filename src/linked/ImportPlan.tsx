@@ -17,7 +17,7 @@ type Selection = {
   changed: string[]
 }
 
-type Correction = { headers: string[]; matches: readonly (ColumnKey | null)[] }
+type Correction = { headers: string[]; matches: readonly (ColumnKey | null)[]; pendingReview?: boolean }
 
 // Remember only the user's column choices during a retry. Never carry
 // rows, source text, or generated IDs into the next preview.
@@ -49,7 +49,11 @@ function prepareSelection(
       matches.set(name, prior.matches)
       retained.push(name)
       // Identical or blank headings cannot identify a reordered column.
-      if (new Set(prior.headers).size !== columns.length || prior.headers.includes('(Blank header)'))
+      if (
+        prior.pendingReview ||
+        new Set(prior.headers).size !== columns.length ||
+        prior.headers.includes('(Blank header)')
+      )
         changed.push(name)
     } else {
       if (prior) changed.push(name)
@@ -336,8 +340,9 @@ export default function ImportPlan({ close, create }: Props) {
     const remembered = new Map(edits)
     if (needsReview) {
       for (const name of selection?.changed ?? []) {
-        const prior = previous.get(name)
-        if (prior && !remembered.has(name)) remembered.set(name, prior)
+        // Partial corrections may already match the new headers on the next retry.
+        const prior = remembered.get(name) ?? previous.get(name)
+        if (prior) remembered.set(name, { ...prior, pendingReview: true })
       }
     }
     setPrevious(remembered)
@@ -359,6 +364,7 @@ export default function ImportPlan({ close, create }: Props) {
   function mapColumn(file: string, index: number, match: ColumnKey | null) {
     if (creating.current) return
     setError('')
+    if (selection?.changed.includes(file)) setChecked(false)
     setSelection((current) => {
       const columns = current?.matches.get(file)
       if (!current || !columns) return current
@@ -551,6 +557,7 @@ export default function ImportPlan({ close, create }: Props) {
                 <input
                   type="checkbox"
                   checked={checked}
+                  disabled={!preview || saving}
                   onChange={(event) => setChecked(event.currentTarget.checked)}
                 />
                 I checked the matches for changed or ambiguous columns in {selection.changed.join(', ')}.

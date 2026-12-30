@@ -202,3 +202,48 @@ test('cancelling the CSV chooser keeps the retry open after a malformed file or 
     'No date',
   ])
 })
+
+test('fixing a date mid-review preserves both the partial mapping and the need to review changed headings', async (t) => {
+  const { page, create, preview, restart } = await fixture(t, { width: 840, height: 560 })
+  const panel = page.getByRole('dialog', { name: 'Import a plan' })
+  const picker = panel.getByLabel('Choose plan files', { exact: true })
+  const confirm = panel.getByRole('checkbox', { name: /I checked the matches.*Équipe/ })
+  const batch = (date) => [
+    {
+      name: filename,
+      mimeType: 'text/csv',
+      buffer: Buffer.from('Name,Deliverable,Coordinator,Date\nVermilion,Check the proofs,Jo,' + date),
+    },
+    {
+      name: 'Launch notes.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('# Plan: Spring launch\nOwner: Marie\n\nInspect the venue.'),
+    },
+    { name: 'Delivery.txt', mimeType: 'text/plain', buffer: Buffer.from('Leave parcels at the east gate.') },
+  ]
+  await picker.setInputFiles(batch('15/03/2028'))
+  await panel.getByRole('alert').filter({ hasText: 'YYYY-MM-DD' }).waitFor()
+  await confirm.waitFor()
+  const coordinator = panel.getByLabel('Map Coordinator')
+  await coordinator.selectOption('owner')
+  await page.keyboard.press('Escape')
+  await button(panel, 'Keep editing').press('Enter')
+  await picker.setInputFiles(batch('2028-03-15'))
+  await preview.getByText('Vermilion', { exact: true }).waitFor()
+  assert.equal(await coordinator.inputValue(), 'owner')
+  assert.ok(await create.isDisabled(), 'Fixing a date must not approve Name as the new Title')
+  assert.ok(!(await confirm.isChecked()))
+  await panel.getByLabel('Map Name').selectOption('')
+  await panel.getByLabel('Map Deliverable').selectOption('title')
+  await preview.getByText('Check the proofs', { exact: true }).waitFor()
+  assert.equal(await preview.locator('li').count(), 3)
+  await confirm.press('Space')
+  await create.press('Enter')
+  await button(page, 'Open Check the proofs').waitFor()
+  const reopened = await restart()
+  await reopened.getByRole('combobox', { name: 'Open linked workspace' }).selectOption({ label: 'Printemps' })
+  await button(reopened, 'Open Check the proofs').click()
+  const record = reopened.getByRole('dialog', { name: 'Record details' })
+  assert.equal(await record.getByLabel('Owner', { exact: true }).inputValue(), 'Jo')
+  assert.equal(await record.getByLabel('Date', { exact: true }).inputValue(), '2028-03-15')
+})
