@@ -581,7 +581,9 @@ After typing a goal, choose **+ → Compare modes** for a local suggestion, init
 
 For the first task or a handoff, use **Add expected result** to describe the checks or evidence you want. Request a review to see the expected result alongside the worker’s report in **Inbox** before marking the task complete. Changing the review choice for one assignment keeps the project default intact.
 
-Your first prompt stays in memory as you switch views or projects. If you add agents before sending it, choose **Use in new task**. Check the suggested agent, goal, expected result and review setting. Closing the form keeps the original prompt. Collapse **Unassigned draft** to make room for the Map. **Assign task** sends the reviewed version.
+Relay saves your first assignment on this device for the current project and folder. Reopen the project to resume the prompt, expected result, mode and review choice. If another window changes the draft, choose **Keep a separate copy** to keep both versions. Use **Other drafts** to switch copies. Check the destination and review setting before accepting changed project settings. Reopening a draft never starts work.
+
+If you add agents before sending the prompt, choose **Use in new task** when available. Check the suggested agent, goal, expected result and review setting. Closing the form keeps the original prompt. Collapse **Unassigned draft** to make room for the Map. **Assign task** sends the reviewed version.
 
 With one active, unfiltered connection, **Use draft · Build and review** opens an editable plan for the named pair. The first line becomes the goal. The remaining lines, expected result and review choice go to the builder. The second stage asks for your review. This plan stays in the tab until reload, separate from any saved draft for the same pair. If the response is lost, choose **Check launch** and retry the same plan.
 

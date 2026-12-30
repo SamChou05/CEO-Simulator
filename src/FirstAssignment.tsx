@@ -1,5 +1,5 @@
 import { DesignSlot } from './design/WorkspaceDesign'
-import { useId, useState, type KeyboardEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   ArrowUp,
   ChevronDown,
@@ -26,6 +26,7 @@ import { agentLabel } from './agentLabel'
 import { pairPlan } from './pairPlan'
 import { ruleAccountsMatch } from '../server/completion-address.mjs'
 import type { FirstMode, useFirstAssignment } from './useFirstAssignment'
+import { firstTarget } from './firstAssignmentRecovery'
 import { Avatar } from './Avatar'
 import { onDemand } from './onDemand'
 import type { Prefs } from './preferences'
@@ -82,10 +83,35 @@ export function FirstAssignment({
   const defaults = draft?.expectedDefaults ?? projectDefaults(p)
   const review = draft?.review ?? defaults.defaultReview
   const criteriaVisible = (!mode && review) || showCriteria || !!expected
-  const changed = !!draft && !matchesDefaults(p, draft.expectedDefaults)
+  const { copies } = state
+  const target = firstTarget(p, accounts ?? [])
+  const original = draft?.target
+  const moved =
+    original &&
+    (target.branch !== original.branch ||
+      target.standalone !== original.standalone ||
+      target.account !== original.account)
+  const changed = !!draft && (moved || !matchesDefaults(p, draft.expectedDefaults))
+  // An account hold or checkout switch can arrive while storage is saving the request.
+  const destinationReady = useRef(false)
+  useLayoutEffect(() => {
+    destinationReady.current = !!target.account && eligible && !changed && !p.activityStale && !p.storageHold
+    return () => {
+      destinationReady.current = false
+    }
+  })
   const busy = state.launching || draft?.status === 'sending' || draft?.status === 'saved'
   const tooLong = mode === 'pair' && text.trim().length > 4000
-  const disabled = busy || changed || tooLong || !text.trim() || !!p.activityStale || !!p.storageHold
+  const disabled =
+    busy ||
+    changed ||
+    copies?.stale ||
+    copies?.failed ||
+    !target.account ||
+    tooLong ||
+    !text.trim() ||
+    !!p.activityStale ||
+    !!p.storageHold
   const queued = p.paused || queue
   const designRequest = !draft?.key && /^\/ui(?:\s|$)/i.test(text)
   const action = designRequest
@@ -116,6 +142,7 @@ export function FirstAssignment({
             expected: next.expected,
             mode: next.mode,
             expectedDefaults: defaults,
+            target: original ?? target,
             review: override ? next.review : undefined,
           }
         : undefined,
@@ -126,7 +153,7 @@ export function FirstAssignment({
     if (designRequest) {
       customize(text.slice(3).trim())
       edit({ text: '' })
-    } else void submit(act)
+    } else void submit(act, target, () => destinationReady.current)
   }
   function shortcut(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (
@@ -175,16 +202,89 @@ export function FirstAssignment({
       Discard draft
     </button>
   )
-  if (!eligible && !text && !expected) return null
+  const recovery = copies && (
+    <>
+      {copies.failed ? (
+        <div className="first-copy" role="alert">
+          {draft
+            ? 'This draft could not be saved on this device. Keep Relay open.'
+            : 'Could not update saved drafts. Check device storage.'}
+          <button className="link" type="button" disabled={busy} onClick={state.retrySave}>
+            Retry save
+          </button>
+        </div>
+      ) : copies.readFailed ? (
+        <div className="first-copy" role="alert">
+          Could not load saved drafts. Return to this window to try again.
+        </div>
+      ) : copies.stale ? (
+        <div className="first-copy" role="alert">
+          Another window changed or removed this draft.
+          <button className="link" type="button" disabled={busy} onClick={state.retrySave}>
+            Keep a separate copy
+          </button>
+        </div>
+      ) : copies.restored && draft && !draft.key ? (
+        <div className="first-copy">
+          <span>
+            Restored draft ·{' '}
+            {mode === 'pair' ? builder.name + ' + ' + reviewer.name : mode === 'lead' ? lead.name : 'Codex'} ·{' '}
+            {original?.account || 'Account unavailable'} · {original?.branch || 'Local project'}
+          </span>
+          {!busy && !pending && eligible && discard}
+        </div>
+      ) : null}
+      {!draft?.key && !busy && !pending && copies.rows.some((row) => row.id !== copies.current) && (
+        <label className="first-copy">
+          Other drafts
+          <select
+            aria-label="Open another first assignment"
+            value=""
+            disabled={copies.failed || copies.saving}
+            onChange={(e) => state.choose(e.target.value)}
+          >
+            <option value="" disabled>
+              Choose a draft
+            </option>
+            {copies.rows
+              .filter((row) => row.id !== copies.current)
+              .map((row) => (
+                <option key={row.id} value={row.id}>
+                  {new Date(row.updated).toLocaleTimeString()} ·{' '}
+                  {(row.draft.text || row.draft.expected || row.draft.mode || 'Review').slice(0, 90)}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+    </>
+  )
+  if (!eligible && !text && !expected && !copies?.failed) return null
   const people =
     !eligible && !draft?.key && !p.activityStale && !p.storageHold
       ? uniqueById(p.workers).filter((worker) => {
           const profile = turnAccount(worker, accounts ?? [])
-          return !worker.archived && !profile.mismatch && !profile.ambiguous
+          return (
+            !worker.archived &&
+            !profile.mismatch &&
+            !profile.ambiguous &&
+            (!copies?.restored ||
+              (!!target.account &&
+                !changed &&
+                profile.profile?.id === 'default' &&
+                profile.provider === 'codex'))
+          )
         })
       : []
   const owner = people.find((worker) => worker.lead) ?? people[0]
-  const offerTask = !busy && !pending && !!assign && !!owner && !!(text.trim() || expected.trim())
+  const offerTask =
+    !busy &&
+    !copies?.stale &&
+    !copies?.failed &&
+    !pending &&
+    !!assign &&
+    !!owner &&
+    !!(text.trim() || expected.trim())
   const connected =
     offerTask && !state.attempted && !!text.trim() && text.trim().split('\n', 1)[0].length <= 4000
       ? uniqueById(p.completionRules ?? []).flatMap((rule) => {
@@ -197,10 +297,11 @@ export function FirstAssignment({
         })
       : []
   const pair = connected.length === 1 ? connected[0] : undefined
-  const expandable = offerTask && !status
+  const expandable = offerTask && !status && !copies?.failed
   if (!eligible)
     return (
       <div className="first-recovery" data-collapsed={expandable && collapsed}>
+        {recovery}
         {expandable ? (
           <button
             type="button"
@@ -262,6 +363,12 @@ export function FirstAssignment({
               }}
             >
               Use in new task
+              {copies?.restored && owner && (
+                <>
+                  {' '}
+                  · <bdi>{agentLabel(p.workers, owner)}</bdi>
+                </>
+              )}
             </button>
           )}
           <button
@@ -316,6 +423,7 @@ export function FirstAssignment({
       }}
     >
       <DesignSlot location="abovePrompt" />
+      {recovery}
       <div className="first-composer">
         {field}
         {criteriaVisible && criteria}
@@ -398,9 +506,20 @@ export function FirstAssignment({
         {context && <div className="first-context">{context}</div>}
       </div>
       {tooLong && <p role="alert">Shorten the goal to 4,000 characters for Build and review.</p>}
-      {changed && !busy ? (
+      {!target.account && !busy ? (
         <p role="status">
-          Project defaults changed.{' '}
+          Check the Default Codex account in Connection settings before assigning this work.{' '}
+          {draft?.key && discard}
+        </p>
+      ) : changed && !busy ? (
+        <p role="status">
+          {moved
+            ? 'The assignment would now go to ' +
+              target.account +
+              ' · ' +
+              (target.branch || 'Local project') +
+              '.'
+            : 'Project defaults changed.'}{' '}
           {!mode && (p.defaultReview ? 'Review will be on.' : 'Review will be off.')}{' '}
           {draft.key ? (
             <>Check Tasks before trying a new assignment. {discard}</>
@@ -408,7 +527,7 @@ export function FirstAssignment({
             <button
               className="link"
               type="button"
-              onClick={() => update({ text, expected, mode, expectedDefaults: projectDefaults(p) })}
+              onClick={() => update({ text, expected, mode, target, expectedDefaults: projectDefaults(p) })}
             >
               Use current settings
             </button>
@@ -421,7 +540,6 @@ export function FirstAssignment({
           </p>
         )
       )}
-      {draft?.temporary && <p role="status">Tab storage is unavailable. Check Tasks if you reload.</p>}
       {expanded && (
         <div id={tools} className="first-options" role="group" aria-label="Composer actions">
           <button type="button" onClick={add} disabled={busy}>

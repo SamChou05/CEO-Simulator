@@ -318,3 +318,27 @@
   width: 100%;
   display: block;
 }
+.first-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.first-assignment > .first-copy {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.first-copy select {
+  flex: 1;
+  min-width: 100px;
+  max-width: 100%;
+  font-size: inherit;
+}
+.first-copy span {
+  flex: 1 1 180px;
+}

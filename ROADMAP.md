@@ -280,6 +280,8 @@ You inspect the relevant test, answer once, and both clients receive the same ve
 
 ## What has shipped
 
+**First coding assignment.** [Restart and conflict recovery](test/first-assignment-recovery.test.mjs) restores the prompt, expected result, mode and review setting for the original project and folder. A stale window can keep its own copy. Reopening a draft does not queue work.
+
 **Recurring reports.** Oversized pastes stay editable and recoverable with [field limits and keyboard retry](test/routine-workbench-browser.test.mjs). The [automation review](test/automations-browser.test.mjs) shows run status, approved retry inputs and the effect of restarting. It asks before replacing edited instructions and blocks a retry over conflicting inputs.
 
 **Returning to a pane review.** A project switch during citation inspection keeps the proposal visible. Return to the original project or close and [recover the question](test/pane-assist-host.mjs) without prior approvals. [Document-only Undo](test/pane-contents.test.mjs) survives unrelated tabs and renames. New project names must be distinct. Old names that match get numbered labels.

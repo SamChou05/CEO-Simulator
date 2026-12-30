@@ -1,65 +1,15 @@
 import { useLayoutEffect, useReducer, useRef } from 'react'
-import { matchesDefaults, projectDefaults } from '../server/project-defaults.mjs'
+import { matchesDefaults } from '../server/project-defaults.mjs'
 import { newIntentKey } from './useIntentKey'
 import type { Action, FirstLaunch, Panel, Project } from './types'
 import type { MissionProject } from './missions/plan'
-
-export type FirstMode = 'pair' | 'lead'
-type Input = {
-  text: string
-  expectedDefaults: ReturnType<typeof projectDefaults>
-  mode?: FirstMode
-  review?: boolean
-  expected?: string
-}
-type Draft = Input & {
-  key?: string
-  status?: 'sending' | 'retry' | 'saved'
-  worker?: string
-  error?: string
-  temporary?: boolean
-}
+import { FirstCopies, uncertain, type Draft } from './firstAssignmentRecovery'
+import { protectWork } from './protectWork'
+export type { FirstMode } from './firstAssignmentRecovery'
 
 type Handoff = { attempts: Map<string, string>; plans: Map<string, string>; pending?: FirstLaunch }
 
 const slot = (p: Project) => 'relay:first-task:' + JSON.stringify([p.id, p.cwd])
-const uncertain =
-  'Delivery unconfirmed. Retry uses the same request. Discarding a draft won’t cancel accepted work.'
-
-// Only a submitted request needs to survive a reload. Never automatically
-// send a recovered request, even when Codex reconnects.
-function recover(id: string): Draft | undefined {
-  try {
-    const d = JSON.parse(sessionStorage.getItem(id) || 'null')
-    if (typeof d?.key !== 'string' || !d.key || typeof d.text !== 'string' || !d.text.trim()) return
-    const settings = d.expectedDefaults
-    if (
-      (d.mode !== undefined && (d.review !== undefined || (d.mode !== 'pair' && d.mode !== 'lead'))) ||
-      (d.review !== undefined && typeof d.review !== 'boolean') ||
-      (d.expected !== undefined && (typeof d.expected !== 'string' || !d.expected.trim())) ||
-      !settings ||
-      typeof settings.model !== 'string' ||
-      typeof settings.effort !== 'string' ||
-      !Number.isSafeInteger(settings.workerLimit) ||
-      settings.isolated !== false ||
-      typeof settings.defaultReview !== 'boolean'
-    )
-      return
-    return {
-      key: d.key,
-      text: d.text,
-      mode: d.mode,
-      review: d.review,
-      expected: d.expected,
-      expectedDefaults: projectDefaults(settings),
-      status: 'retry',
-      error: uncertain,
-    }
-  } catch {
-    return
-  }
-}
-
 export function useFirstAssignment(p: Project | undefined, foreground: boolean, open: (id: string) => void) {
   const cache = useRef(new Map<string, Draft | undefined>()).current
   const sessions = useRef(new WeakMap<Draft, Handoff>()).current
@@ -68,7 +18,28 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
   const focusProject = useRef<string>(undefined)
   const follow = useRef<string>(undefined)
   const id = p && !p.demo && p.cwd ? slot(p) : ''
-  if (id && !cache.has(id)) cache.set(id, recover(id))
+  const stores = useRef(new Map<string, FirstCopies>()).current
+  if (id && !cache.has(id)) {
+    const store = new FirstCopies(id, refresh)
+    stores.set(id, store)
+    cache.set(id, store.recover())
+  }
+  const copies = stores.get(id)
+  useLayoutEffect(
+    () =>
+      copies?.watch((saved) => {
+        cache.set(id, copies.select(saved))
+      }),
+    [copies],
+  )
+  const unsaved = Array.from(stores.values()).some(
+    (store) => store.saving || (store.failed && !!cache.get(store.slot)),
+  )
+  useLayoutEffect(() => {
+    const guard = protectWork()
+    guard(unsaved)
+    return () => guard(false)
+  }, [unsaved])
   const draft = cache.get(id)
   const session = draft && sessions.get(draft)
   const pending = session?.pending
@@ -83,16 +54,7 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
   })
 
   function update(next?: Draft) {
-    if (next?.key !== cache.get(id)?.key || next?.status === 'saved') {
-      try {
-        if (next?.key && next.status !== 'saved') {
-          const { key, text, expectedDefaults, mode, review, expected } = next
-          sessionStorage.setItem(id, JSON.stringify({ key, text, expectedDefaults, mode, review, expected }))
-        } else sessionStorage.removeItem(id)
-      } catch {
-        if (next?.key) next.temporary = true
-      }
-    }
+    if (next?.status !== 'saved' && !(next?.key && cache.get(id)?.key === next.key)) copies?.save(next)
     cache.set(id, next)
     refresh()
   }
@@ -120,7 +82,20 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
     if (shouldOpen) open(owners[0].id)
   }, [id, draft, foreground, p])
 
-  async function submit(act: Action) {
+  function choose(copyId: string) {
+    if (!copies || pending || draft?.key || cache.get(id) !== draft) return
+    const selected = copies.select(copyId)
+    if (selected) cache.set(id, selected)
+    refresh()
+  }
+
+  function retrySave() {
+    if (cache.get(id) !== draft) return
+    copies?.save(draft)
+    refresh()
+  }
+
+  async function submit(act: Action, target: Draft['target'], stillValid: () => boolean) {
     if (
       !p ||
       !draft?.text.trim() ||
@@ -130,7 +105,10 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
       p.storageHold ||
       !matchesDefaults(p, draft.expectedDefaults) ||
       draft.status === 'sending' ||
-      draft.status === 'saved'
+      draft.status === 'saved' ||
+      !copies ||
+      copies.failed ||
+      copies.stale
     )
       return
     const request = {
@@ -140,9 +118,22 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
       ...(draft.mode ? { mode: draft.mode } : draft.review !== undefined && { review: draft.review }),
       ...(draft.expected?.trim() && { expected: draft.expected.trim() }),
     }
-    const pending: Draft = { ...request, status: 'sending', temporary: draft.temporary }
+    const pending: Draft = { ...request, status: 'sending', target }
+    cache.set(id, pending)
+    const claim = copies.save(pending, draft)
+    refresh()
+    await claim
+    if (cache.get(id) !== pending) return
+    if (copies.failed || copies.stale) {
+      cache.set(id, draft)
+      refresh()
+      return
+    }
+    if (!stillValid()) {
+      update(draft)
+      return
+    }
     follow.current = request.key
-    update(pending)
     try {
       const result = await act('startFirstTask', request)
       if (cache.get(id) !== pending) return
@@ -154,6 +145,7 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
         update({
           text: request.text,
           expectedDefaults: request.expectedDefaults,
+          target: draft.target,
           mode: draft.mode,
           review: draft.review,
           expected: request.expected,
@@ -166,7 +158,7 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
   // Only unsubmitted text can become an ordinary task. Keep request identities
   // across closing and reopening the same prompt during a slow response.
   function taskDraft(): Panel['firstDraft'] {
-    if (!p?.cwd || !draft || draft.key || cache.get(id) !== draft) return
+    if (!p?.cwd || !draft || draft.key || cache.get(id) !== draft || copies?.stale || copies?.failed) return
     const state: Handoff = session ?? sessions.get(draft) ?? { attempts: new Map(), plans: new Map() }
     if (state.pending?.status === 'sending') return
     sessions.set(draft, state)
@@ -178,7 +170,7 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
       attempts: state.attempts,
       plans: state.plans,
       retry: state.pending?.request,
-      current: () => cache.get(id) === draft && state.pending?.status !== 'sending',
+      current: () => cache.get(id) === draft && !copies?.stale && state.pending?.status !== 'sending',
       markLaunch(next) {
         state.pending = next
         if (cache.get(id) === draft) refresh()
@@ -192,6 +184,9 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
   return {
     draft,
     eligible,
+    copies,
+    choose,
+    retrySave,
     update,
     submit,
     input,
