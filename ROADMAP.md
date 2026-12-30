@@ -6,14 +6,28 @@
 
 Focus on desktop first. Evaluate the Mac app at a desk and on a laptop before starting new mobile features.
 
+### P0 foundation for every workspace
+
+**One workspace, many panes, one request across them.** Give every workspace its own projects and threads in a consistent, collapsible sidebar. The user designs the main area. Today, personal routines, linked plans, generated apps and Coding should all use this foundation. Switching projects should restore the arrangement, conversations and unfinished work the user left there.
+
+- **Put any tool beside any other.** Open a tab in any pane for a chat, another agent, a document, browser, dashboard, custom app, editor, terminal or diff. Support connected apps such as Notion and Slack where access permits. If an app must open externally, show what Relay can actually read or change.
+- **Arrange it by hand or by talking to Relay.** Split horizontally or vertically, resize, drag tabs between panes, dock, maximize, open a pane in another window and bring it back. Save named layouts. Closing or replacing a view leaves the underlying work intact.
+- **Use one message across panes.** From any chat, choose **All panes** in the current project or name specific panes. Show which tabs, selections and drafts will be shared, flag unavailable sources and link answers to the original material. Review proposed edits by destination, apply a subset and undo local changes. Sending or publishing requires separate approval.
+
+**First Mac walkthrough.** Open a client discussion, a launch plan, a task board and a chat. Ask “Use the discussion to update the launch dates in the plan and board, then draft a reply beside them.” Review the sources and changes together. Accept a date, reject another and keep the reply unsent. Move the reply to a second window, quit, reopen and undo the date change without losing the unfinished reply. Repeat with a coding thread, editor and diff.
+
+Track the [parallel implementation and acceptance checks](AGENT-MANAGEMENT.md#p0--multi-pane-workspaces-and-cross-pane-chat). [Workflow learning and automation](#learn-and-automate-repeated-work) remains P0 and should work inside the same layout.
+
 ### First desktop milestone
 
 **Bring a real project into Relay and change it in one conversation.** Start from Today with a launch plan and meeting notes. Ask Relay to build a timeline, task board and draft client update. Then ask “What changes if we move launch back two weeks?” Open the evidence behind each answer, approve two changes, leave one untouched and undo the update after reopening Relay. An unfinished paragraph in another window must survive the entire sequence.
 
-The first four capabilities come together in that Mac walkthrough. [Learning and automating repeated work](#learn-and-automate-repeated-work) is the next P0 desktop milestone. Track progress against the [desktop acceptance checks](AGENT-MANAGEMENT.md#desktop-ai-workspace). The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within one imported workspace. Two native windows now share a release plan. Next, verify conflicting sources, a removed source and similarly named clients.
+The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within one imported workspace. Two native windows now share a release plan. Next, verify conflicting sources, a removed source and similarly named clients. Track progress against the [desktop acceptance checks](AGENT-MANAGEMENT.md#desktop-ai-workspace).
 
 | Priority | Capability | What the user can do |
 | --- | --- | --- |
+| P0 | **Customize every workspace** | Arrange independent panes and tabs around the current project's threads. Save, switch and restore layouts without losing drafts. |
+| P0 | **Work across panes in one message** | Ask Relay to use all authorized panes or a selection, check its sources and approve changes across tools from one conversation. |
 | P0 | **Turn files into tools** | Drop in a CSV, text file or Markdown document. Review what Relay understood, correct a field and start working with the imported records. Extend to spreadsheets, PDFs, transcripts and folders based on real examples. |
 | P0 | **Build and reshape a workspace by talking** | Describe the desired result, preview connected views and change them later. Edit a date once and see the same date on the timeline and board. Keep saved records, drafts and history through redesigns. |
 | P0 | **Ask questions across the workspace** | Ask about promises, decisions or deadlines across selected documents, chats and records. Jump to the exact source and see where information conflicts or is missing. |
@@ -24,7 +38,7 @@ The first four capabilities come together in that Mac walkthrough. [Learning and
 
 ### Learn and automate repeated work
 
-**Desktop P0.** Today, [Start next entry](scripts/live-next-entry.mjs) lets someone choose details to reuse. The next milestone is for Relay to recognize a repeated process, explain what it learned and carry out the next run with permission.
+**Desktop P0.** Today, [Start next entry](scripts/live-next-entry.mjs) lets someone choose details to reuse. The goal is for Relay to recognize a repeated process, explain what it learned and carry out the next run with permission.
 
 **Mac walkthrough.** A consultant opts in and prepares two weekly reports. Both times they compare the current figures with the previous week and shorten the summary to three bullets. Relay shows the two examples and offers to prepare the next report every Friday. The consultant can change the steps, approve the three-bullet preference, try it once or dismiss the suggestion.
 
