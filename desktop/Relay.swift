@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 #if RELAY_SPARKLE
   import Sparkle
@@ -6,8 +7,11 @@ import WebKit
 
 @main
 @MainActor
-final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
+final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate,
+  WKUIDelegate, WKScriptMessageHandlerWithReply, NSOpenSavePanelDelegate
+{
   private static let minimumContentSize = NSSize(width: 840, height: 560)
+  private static let saveDraftMessage = "saveDraft"
   private var window: NSWindow!
   private var web: WKWebView?
   private var server: RelayServer?
@@ -16,6 +20,8 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
   private var background: Bool { preferences.bool(forKey: "KeepRunning") }
   private var quitting = false
   private var failed = false
+  private var filePanel: NSSavePanel?
+  private var navigationGeneration = 0
 
   #if RELAY_SPARKLE
     private var updates: SPUStandardUpdaterController?
@@ -88,13 +94,138 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 
   private func showWorkspace() {
     guard !failed && !quitting else { return }
-    let view = WKWebView(frame: window.contentView!.bounds)
+    let configuration = WKWebViewConfiguration()
+    configuration.userContentController.addScriptMessageHandler(
+      self, contentWorld: .page, name: Self.saveDraftMessage)
+    let view = WKWebView(frame: window.contentView!.bounds, configuration: configuration)
     view.navigationDelegate = self
+    view.uiDelegate = self
     web = view
     window.contentView = view
     window.makeFirstResponder(view)
     // Start in Today on first use and honor the last selected workspace on return.
     view.load(URLRequest(url: URL(string: "#start", relativeTo: RelayOrigin.url)!.absoluteURL))
+  }
+
+  private func trustsFileFrame(_ frame: WKFrameInfo, in view: WKWebView) -> Bool {
+    guard !failed, !quitting, let server, server.ready, server.running, !server.stopping,
+      view === web, view.window === window, window.isVisible, RelayOrigin.accepts(view.url)
+    else { return false }
+    let origin = frame.securityOrigin
+    return RelayOrigin.acceptsFrame(
+      frame.request.url, main: frame.isMainFrame, scheme: origin.protocol, host: origin.host,
+      port: origin.port)
+  }
+
+  func webView(
+    _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
+  ) {
+    guard trustsFileFrame(frame, in: webView), !parameters.allowsDirectories,
+      filePanel == nil, window.attachedSheet == nil
+    else {
+      completionHandler(nil)
+      return
+    }
+
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.resolvesAliases = false
+    filePanel = panel
+    let generation = navigationGeneration
+    panel.beginSheetModal(for: window) { [weak self, weak webView, weak panel] response in
+      guard let self, let panel, filePanel === panel else {
+        completionHandler(nil)
+        return
+      }
+      filePanel = nil
+      guard response == .OK, let webView, generation == navigationGeneration,
+        trustsFileFrame(frame, in: webView), panel.urls.count == 1, let url = panel.url,
+        url.isFileURL,
+        let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+        values.isRegularFile == true, values.isSymbolicLink == false
+      else {
+        completionHandler(nil)
+        return
+      }
+      completionHandler([url])
+    }
+  }
+
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping @MainActor (Any?, String?) -> Void
+  ) {
+    guard message.name == Self.saveDraftMessage, let view = message.webView,
+      controller === view.configuration.userContentController, trustsFileFrame(message.frameInfo, in: view)
+    else {
+      replyHandler(nil, "This page cannot export a draft.")
+      return
+    }
+    guard filePanel == nil, window.attachedSheet == nil else {
+      replyHandler(nil, "Finish the open file dialog first.")
+      return
+    }
+    guard let draft = RelayDraftExport(message.body) else {
+      replyHandler(nil, "Use a .txt or .md filename and valid text up to 100,000 characters.")
+      return
+    }
+
+    let panel = NSSavePanel()
+    panel.title = "Export a Copy"
+    panel.message = "Choose a new filename for this copy."
+    panel.nameFieldStringValue = draft.name
+    let ext = (draft.name as NSString).pathExtension.lowercased()
+    panel.allowedContentTypes = [UTType(filenameExtension: ext, conformingTo: .text) ?? .plainText]
+    panel.isExtensionHidden = false
+    panel.delegate = self
+    filePanel = panel
+    let generation = navigationGeneration
+    let frame = message.frameInfo
+    panel.beginSheetModal(for: window) { [weak self, weak view, weak panel] response in
+      guard let self, let panel, filePanel === panel else {
+        replyHandler(nil, "The draft export was interrupted.")
+        return
+      }
+      filePanel = nil
+      guard let view, generation == navigationGeneration, trustsFileFrame(frame, in: view) else {
+        replyHandler(nil, "The workspace changed before saving the copy.")
+        return
+      }
+      guard response == .OK else {
+        replyHandler(false, nil)
+        return
+      }
+      guard let destination = panel.url else {
+        replyHandler(nil, "Choose a location for the draft copy.")
+        return
+      }
+      do {
+        try draft.writeNewCopy(to: destination)
+        replyHandler(true, nil)
+      } catch let error as CocoaError where error.code == .fileWriteFileExists {
+        replyHandler(nil, "A file with that name already exists. Choose a new filename.")
+      } catch {
+        replyHandler(nil, "Could not save the draft copy. Choose a writable location and try again.")
+      }
+    }
+  }
+
+  func panel(_ sender: Any, validate url: URL) throws {
+    if FileManager.default.fileExists(atPath: url.path) {
+      throw NSError(
+        domain: NSCocoaErrorDomain, code: CocoaError.fileWriteFileExists.rawValue,
+        userInfo: [NSLocalizedDescriptionKey: "A file with that name already exists. Choose a new filename."])
+    }
+  }
+
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    if webView === web {
+      navigationGeneration += 1
+      filePanel?.cancel(nil)
+    }
   }
 
   func webView(
@@ -136,6 +267,9 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 
   private func serverExited() {
     web?.stopLoading()
+    filePanel?.cancel(nil)
+    web?.configuration.userContentController.removeScriptMessageHandler(
+      forName: Self.saveDraftMessage, contentWorld: .page)
     window.contentView = nil
     web = nil
     if quitting {
@@ -284,6 +418,7 @@ final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard let server, server.running else { return .terminateNow }
     quitting = true
+    filePanel?.cancel(nil)
     web?.stopLoading()
     window.orderOut(nil)
     server.stop()

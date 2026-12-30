@@ -55,8 +55,68 @@ enum RelayOrigin {
       && request.user == nil && request.password == nil
   }
 
+  static func acceptsFrame(_ request: URL?, main: Bool, scheme: String, host: String, port: Int)
+    -> Bool
+  {
+    main && accepts(request) && scheme == url.scheme && host == url.host && port == Self.port
+  }
+
   static func isReady(_ line: String) -> Bool {
     line == "Relay available at http://127.0.0.1:\(port)"
+  }
+}
+
+struct RelayDraftExport {
+  let name: String
+  private let data: Data
+
+  init?(_ body: Any) {
+    guard let fields = body as? [String: Any], fields.count == 2,
+      let name = Self.validatedString(fields["name"], maxUnits: 200), Self.acceptsName(name),
+      let text = Self.validatedString(fields["text"], maxUnits: 100_000)
+    else { return nil }
+    self.name = name
+    data = Data(text.utf8)
+  }
+
+  private static func validatedString(_ input: Any?, maxUnits: Int) -> String? {
+    // Check the bridge's raw UTF-16 before converting to Swift String, which
+    // can otherwise repair an unpaired surrogate.
+    guard let value = input as? NSString, value.length <= maxUnits else { return nil }
+    if value.length == 0 { return "" }
+    var units = [UInt16](repeating: 0, count: value.length)
+    value.getCharacters(&units, range: NSRange(location: 0, length: units.count))
+    var needsLowSurrogate = false
+    for unit in units {
+      let lowSurrogate = (0xDC00...0xDFFF).contains(unit)
+      if needsLowSurrogate {
+        guard lowSurrogate else { return nil }
+        needsLowSurrogate = false
+      } else {
+        guard unit != 0, !lowSurrogate else { return nil }
+        needsLowSurrogate = (0xD800...0xDBFF).contains(unit)
+      }
+    }
+    return needsLowSurrogate ? nil : value as String
+  }
+
+  private static func acceptsName(_ name: String) -> Bool {
+    let invalid = CharacterSet(charactersIn: "/\\:")
+      .union(.controlCharacters).union(.newlines)
+    let path = name as NSString
+    return path.length <= 200 && !name.hasPrefix(".")
+      && name == name.trimmingCharacters(in: .whitespacesAndNewlines)
+      && name.rangeOfCharacter(from: invalid) == nil
+      && ["txt", "md"].contains(path.pathExtension.lowercased())
+  }
+
+  func writeNewCopy(to destination: URL) throws {
+    guard destination.isFileURL, !destination.hasDirectoryPath,
+      Self.acceptsName(destination.lastPathComponent)
+    else { throw CocoaError(.fileWriteInvalidFileName) }
+    // The exclusive write also protects against a destination created while
+    // the save panel was open, including a file or symbolic link.
+    try data.write(to: destination, options: .withoutOverwriting)
   }
 }
 

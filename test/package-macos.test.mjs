@@ -73,6 +73,7 @@ test('macOS app builds without installing, waits for its child and closes only t
       timeout: 15000,
       env: { ...process.env, PORT: '32123', NODE_OPTIONS: '--invalid-flag' },
     })
+  run('files')
   const entry = join(root, 'server/index.mjs')
   writeFileSync(entry, `console.log('Relay available at http://127.0.0.1:4321'); process.exit(1)`)
   run('failed')
