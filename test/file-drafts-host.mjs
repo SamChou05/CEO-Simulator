@@ -1,0 +1,202 @@
+// Desktop Chromium, real browser file handling and persistence, scripted AI responses.
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { chromium } from 'playwright'
+import { relayServer } from './helpers/relay-server.mjs'
+
+const unsent = 'An unsent question from the previous chat'
+const filename = 'agenda.md'
+const original =
+  '# Private agenda\n\n**Review notes** stay on this device.\n<em>Read this tag literally.</em>\n'
+const excerpt = 'Publish the schedule on Tuesday.'
+const edited = original + '\nEditorial note 🧭\n' + excerpt + '\n'
+const revisedExcerpt = 'Send the schedule to the team on Tuesday.'
+const revised = edited.replace(excerpt, revisedExcerpt)
+const instructions = 'Say who should receive the schedule.'
+const firstPrompt = 'What is the next step?'
+const followUp = 'Who should check it?'
+const answer = (text) => ({ text, kind: 'answer', name: '', instructions: '', fields: [] })
+const firstReply = answer('Confirm the owner first.')
+const followUpReply = answer('Ask the project lead to check.')
+
+const button = (root, name) => root.getByRole('button', { name, exact: typeof name === 'string' })
+const click = (root, name) => button(root, name).click()
+const textbox = (root, name) => root.getByRole('textbox', { name, exact: true })
+const composer = (page) => textbox(page, 'Message Relay')
+const workingDraft = (page) => page.getByRole('region', { name: 'Working draft', exact: true })
+const draftText = (page) => textbox(workingDraft(page), 'Draft text')
+const conversation = (page) => page.getByRole('log', { name: 'Conversation', exact: true })
+const chats = (page) => page.getByRole('navigation', { name: 'Chat history', exact: true })
+const exactText = (root, text) => root.getByText(text, { exact: true })
+
+async function fixture(t) {
+  const relay = relayServer('file-drafts', { built: !process.argv.includes('--dev') })
+  let browser
+  t.after(() => relay.cleanup(browser))
+  const url = await relay.start()
+  browser = await chromium.launch()
+  const page = await browser.newPage({ viewport: { width: 1320, height: 900 }, acceptDownloads: true })
+  page.setDefaultTimeout(12000)
+  const requests = []
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.route(url + '/api/desks/routine-assist', (route) => {
+    const request = route.request().postDataJSON()
+    requests.push(request)
+    if (request.mode === 'chat' && request.prompt === firstPrompt)
+      return route.fulfill({ json: { result: firstReply } })
+    if (request.mode === 'chat' && request.prompt === followUp)
+      return route.fulfill({ json: { result: followUpReply } })
+    if (request.mode === 'rewrite' && request.prompt === instructions)
+      return route.fulfill({ json: { result: { text: revisedExcerpt } } })
+    return route.fulfill({ status: 422, json: { error: 'Unexpected test request.' } })
+  })
+  await page.goto(url + '/#start')
+  await composer(page).waitFor()
+  return { page, requests, errors }
+}
+
+async function openFile(page, file) {
+  await click(page, 'Open file')
+  const dialog = page.getByRole('dialog', { name: 'Open a draft', exact: true })
+  await dialog.locator('input[type=file]').setInputFiles(file)
+  return dialog
+}
+
+async function assertFilePreview(dialog, expected) {
+  const preview = dialog.locator('pre')
+  await preview.waitFor()
+  assert.equal(await preview.textContent(), expected)
+}
+
+async function savedDraft(page) {
+  await exactText(workingDraft(page), 'Saved in this chat').waitFor()
+}
+
+async function restore(page, choice, text) {
+  await click(workingDraft(page), 'Draft history')
+  const history = page.getByRole('dialog', { name: 'Draft history', exact: true })
+  const versions = history.getByRole('combobox', { name: 'Draft version', exact: true })
+  const value = await versions.locator('option').filter({ hasText: choice }).getAttribute('value')
+  await versions.selectOption({ value })
+  assert.equal(await history.locator('pre').textContent(), text)
+  await click(history, 'Restore version')
+  await history.waitFor({ state: 'hidden' })
+  assert.equal(await draftText(page).inputValue(), text)
+  await savedDraft(page)
+}
+
+function withoutAccount(request) {
+  const { account, ...body } = request
+  assert.ok(account === undefined || typeof account === 'string')
+  return body
+}
+
+async function sendChat(page, prompt, reply) {
+  await composer(page).fill(prompt)
+  await composer(page).press('Enter')
+  await exactText(conversation(page), reply.text).waitFor()
+}
+
+test('opens a Markdown file as a separate local draft and exports an exact copy', async (t) => {
+  const { page, requests, errors } = await fixture(t)
+  const directory = await mkdtemp(join(tmpdir(), 'relay-file-draft-test-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const source = join(directory, filename)
+  await writeFile(source, original, 'utf8')
+  await composer(page).fill(unsent)
+  const opened = await openFile(page, source)
+  await assertFilePreview(opened, original)
+  assert.equal(await opened.getByRole('heading', { name: 'Private agenda', exact: true }).count(), 0)
+  assert.equal(await opened.locator('pre em').count(), 0)
+  assert.deepEqual(requests, [])
+  await click(opened, 'Open copy')
+  await opened.waitFor({ state: 'hidden' })
+  await draftText(page).waitFor()
+  assert.equal(await draftText(page).inputValue(), original)
+  const fileChat = button(chats(page), /^agenda\.md(?:\s|$)/)
+  await fileChat.waitFor()
+  assert.equal(await fileChat.getAttribute('aria-current'), 'page')
+  await button(chats(page), /^An unsent question from the previous chat/).waitFor()
+  assert.equal(await composer(page).inputValue(), '')
+  assert.deepEqual(requests, [])
+
+  await draftText(page).fill(edited)
+  await savedDraft(page)
+  await page.reload()
+  await draftText(page).waitFor()
+  assert.equal(await draftText(page).inputValue(), edited)
+  assert.equal(await fileChat.getAttribute('aria-current'), 'page')
+  assert.deepEqual(requests, [])
+
+  await draftText(page).evaluate((field, selected) => {
+    const start = field.value.indexOf(selected)
+    field.focus()
+    field.setSelectionRange(start, start + selected.length)
+  }, excerpt)
+  await click(workingDraft(page), 'Revise')
+  const review = page.getByRole('dialog', { name: 'Revise draft', exact: true })
+  await exactText(review, excerpt).waitFor()
+  await textbox(review, 'Revision instructions').fill(instructions)
+  await click(review, 'Suggest changes')
+  await click(review, 'Preview')
+  await exactText(review, revisedExcerpt).waitFor()
+  assert.equal(requests.length, 1)
+  assert.deepEqual(withoutAccount(requests[0]), { mode: 'rewrite', text: excerpt, prompt: instructions })
+  await click(review, 'Apply revision')
+  await review.waitFor({ state: 'hidden' })
+  assert.equal(await draftText(page).inputValue(), revised)
+  await savedDraft(page)
+
+  await restore(page, /^Original draft/, original)
+  await restore(page, /^Before restore/, revised)
+  const save = page.getByRole('dialog', { name: 'Save a copy', exact: true })
+  await click(workingDraft(page), 'Save a copy')
+  const [download] = await Promise.all([page.waitForEvent('download'), click(save, 'Save copy')])
+  assert.equal(download.suggestedFilename(), 'agenda-copy.md')
+  assert.deepEqual(await readFile(await download.path()), Buffer.from(revised, 'utf8'))
+  assert.deepEqual(await readFile(source), Buffer.from(original, 'utf8'))
+  await save.waitFor({ state: 'hidden' })
+  assert.equal(requests.length, 1)
+
+  await sendChat(page, firstPrompt, firstReply)
+  await sendChat(page, followUp, followUpReply)
+  assert.deepEqual(requests.slice(1).map(withoutAccount), [
+    { mode: 'chat', prompt: firstPrompt, history: [] },
+    { mode: 'chat', prompt: followUp, history: [{ prompt: firstPrompt, reply: firstReply }] },
+  ])
+  assert.deepEqual(errors, [])
+})
+
+test('invalid files and a cancelled import leave the previous unsent message alone', async (t) => {
+  const { page, requests, errors } = await fixture(t)
+  await composer(page).fill(unsent)
+  const input = (name, buffer) => ({ name, mimeType: 'text/plain', buffer })
+  for (const [file, message] of [
+    [input('broken.txt', Buffer.from([0xc3, 0x28])), /UTF.?8/i],
+    [input('too-long.txt', Buffer.from('a'.repeat(100001))), /100[,. ]?000/],
+  ]) {
+    const dialog = await openFile(page, file)
+    await dialog.getByRole('alert').filter({ hasText: message }).waitFor()
+    const open = button(dialog, 'Open copy')
+    if (await open.isVisible()) assert.ok(await open.isDisabled())
+    await click(dialog, 'Cancel')
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await composer(page).inputValue(), unsent)
+    assert.equal(await workingDraft(page).count(), 0)
+  }
+
+  const sample = 'Plain text can be inspected without opening a copy.\n'
+  const dialog = await openFile(page, input('notes.txt', Buffer.from(sample, 'utf8')))
+  await assertFilePreview(dialog, sample)
+  await click(dialog, 'Cancel')
+  await dialog.waitFor({ state: 'hidden' })
+  await page.reload()
+  assert.equal(await composer(page).inputValue(), unsent)
+  assert.equal(await workingDraft(page).count(), 0)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(errors, [])
+})
