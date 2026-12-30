@@ -46,6 +46,23 @@
   font-weight: 600;
 }
 
+.linked-draft-recovery,
+.linked-draft-warning {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.linked-draft-warning {
+  color: light-dark(#a12e39, #ffadb8);
+}
+.linked-draft-recovery .btn {
+  font-size: 12px;
+  white-space: normal;
+  height: auto;
+}
+
 .linked-request textarea {
   box-sizing: border-box;
   width: 100%;

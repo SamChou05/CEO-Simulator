@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, SendHorizontal } from 'lucide-react'
-import { deskRequest, useSession } from '../desks/data'
+import { deskRequest } from '../desks/data'
+import { useQuestionDraft } from './questionDraft'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import type { Account } from '../types'
 import type { Change, Item, Project, Proposal, View } from './model'
@@ -112,7 +113,8 @@ function ViewList({ title, views, compared }: { title: string; views: View[]; co
 }
 
 function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: Props) {
-  const [prompt, writePrompt, temporary] = useSession('relay:linked-prompt:v1:' + project.id, '', validPrompt)
+  const draft = useQuestionDraft(project.id)
+  const { text: prompt, write: writePrompt } = draft
   const account = useDesignAccount(project.id, accounts)
   const [scope, setScope] = useState<ReadonlySet<string>>(() => new Set())
   const response = useRef<HTMLElement>(null)
@@ -134,7 +136,14 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
     return { items, tooLarge: JSON.stringify(items).length > scopeLimit }
   }, [project.items, scope])
   const canAsk =
-    !asking && !applying && !tooLarge && !account.problem && validPrompt(prompt) && !!prompt.trim()
+    draft.ready &&
+    !draft.blocked &&
+    !asking &&
+    !applying &&
+    !tooLarge &&
+    !account.problem &&
+    validPrompt(prompt) &&
+    !!prompt.trim()
 
   const proposal = review?.proposal
   const viewChanges =
@@ -229,10 +238,11 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
           Ask about this workspace
           <textarea
             rows={3}
+            autoComplete="off"
             value={prompt}
             maxLength={promptLimit}
             placeholder="Ask about launch risks or propose changes…"
-            readOnly={asking || applying}
+            readOnly={!draft.ready || asking || applying}
             onChange={(event) => writePrompt(event.target.value)}
             onKeyDown={(event) => {
               if (
@@ -246,6 +256,44 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
             }}
           />
         </label>
+        {draft.error && (
+          <div className="linked-draft-warning" role="alert">
+            <p>{draft.error}</p>
+            {!draft.blocked && (
+              <button
+                type="button"
+                className="btn"
+                disabled={!draft.ready || asking || applying}
+                onClick={() => void draft.retry()}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+        {!prompt && draft.copies.length > 0 && (
+          <div className="linked-draft-recovery">
+            <p>Unsent questions from closed windows. Resume with no records selected.</p>
+            {draft.copies.map((copy) => (
+              <button
+                key={copy.key}
+                type="button"
+                className="btn"
+                disabled={!draft.ready || asking || applying}
+                onClick={async () => {
+                  if (!(await draft.resume(copy))) return
+                  setScope(new Set())
+                  setSelected(new Set())
+                  setSelectViews(false)
+                  setReview(undefined)
+                  setError('')
+                }}
+              >
+                Resume question · {new Date(copy.at).toLocaleString()}
+              </button>
+            ))}
+          </div>
+        )}
         <fieldset disabled={asking || applying}>
           <legend>Records to send</legend>
           <p>
@@ -288,7 +336,11 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
           <details className="linked-preview">
             <summary>Preview data for Codex</summary>
             <pre tabIndex={0}>
-              {JSON.stringify({ prompt: prompt.trim(), items, views: project.views }, null, 2)}
+              {JSON.stringify(
+                { prompt: draft.blocked ? '' : prompt.trim(), items, views: project.views },
+                null,
+                2,
+              )}
             </pre>
           </details>
         </fieldset>
@@ -298,7 +350,6 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
           </p>
         )}
         {account.problem && <p role="alert">{account.problem}</p>}
-        {temporary && <p role="status">Browser storage couldn’t keep this prompt for reload.</p>}
         <div className="linked-conversation-actions">
           <DesignAccount selection={account} disabled={asking || applying} />
           {asking ? (
