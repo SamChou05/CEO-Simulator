@@ -188,6 +188,9 @@ test('Coding keeps a draft by project and quota failure leaves the latest copy a
   assert.equal(await canQuit(), true)
   await page.evaluate(() => {
     const original = Storage.prototype.setItem
+    window.resumeSaving = () => {
+      Storage.prototype.setItem = original
+    }
     Storage.prototype.setItem = function (key, value) {
       if (key.startsWith('relay:frontend-draft:')) throw new DOMException('Full', 'QuotaExceededError')
       return original.call(this, key, value)
@@ -196,6 +199,17 @@ test('Coding keeps a draft by project and quota failure leaves the latest copy a
   await field(page, 'Notes').fill('Not on disk')
   await page.getByText(/only in this tab/).waitFor()
   assert.equal(await canQuit(), false)
+  await drafts(page)
+  await box.getByText('Not on disk', { exact: true }).waitFor()
+  await click(box, 'Retry save')
+  await box.getByText(/Could not save/).waitFor()
+  assert.equal(await canQuit(), false)
+  await page.evaluate(() => window.resumeSaving())
+  await click(box, 'Retry save')
+  await box.getByText('Draft saved in this browser.').waitFor()
+  assert.equal(await canQuit(), true)
+  await page.reload()
+  await field(page, 'Notes').waitFor()
   await drafts(page)
   await box.getByText('Not on disk', { exact: true }).waitFor()
   await click(box, 'Remove this draft')

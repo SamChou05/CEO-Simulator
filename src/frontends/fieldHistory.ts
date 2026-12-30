@@ -57,10 +57,16 @@ export function removeDraft(space: string, draft: AppDraft) {
   const fallback = temporary.get(space)
   if (fallback?.has(draft.id)) {
     if (fallback.get(draft.id) !== draft) return false
-    const prior = getDraft(space, draft.id)
-    if (prior && !deleteDraft(space, prior)) return false
     fallback.delete(draft.id)
   } else if (!deleteDraft(space, draft)) return false
+  refresh(space)
+  return true
+}
+
+export function retryDraft(space: string, draft: AppDraft) {
+  const memory = temporary.get(space)
+  if (draft.reviewed || memory?.get(draft.id) !== draft || !writeDraft(space, draft)) return false
+  memory.delete(draft.id)
   refresh(space)
   return true
 }
@@ -94,7 +100,7 @@ export function fieldRecorder(space: string, app: string, privateMode = false) {
     preview: boolean,
     stamp: number,
   ) {
-    if (current && !onlyInMemory(space, current.id) && !getDraft(space, current.id)) separate()
+    if (current && !available(current)) separate()
     const { key, label, kind } = control
     const field: DraftField = {
       key,
@@ -125,10 +131,10 @@ export function fieldRecorder(space: string, app: string, privateMode = false) {
       fields,
       ...(privateMode ? { reviewed: true as const } : {}),
     }
-    persist(draft)
+    const recordedId = persist(draft)
     if (!prior) return
     return (controls: DraftControl[]) => {
-      if (current?.id !== draft.id || !available(current)) return
+      if (current?.id !== recordedId || !available(current)) return
       const candidates = new Map<string, DraftField>()
       for (const previous of pending)
         if (available(previous)) {
@@ -151,17 +157,31 @@ export function fieldRecorder(space: string, app: string, privateMode = false) {
     }
   }
   function available(draft: AppDraft) {
-    return onlyInMemory(space, draft.id) || !!getDraft(space, draft.id)
+    const memory = temporary.get(space)?.get(draft.id)
+    if (memory) return memory === draft
+    const saved = getDraft(space, draft.id)
+    return (
+      saved?.updated === draft.updated &&
+      saved.reviewed === draft.reviewed &&
+      saved.app === draft.app &&
+      saved.stamp === draft.stamp &&
+      JSON.stringify(saved.fields) === JSON.stringify(draft.fields)
+    )
   }
   function persist(draft: AppDraft) {
     lastUpdate = draft.updated
-    current = draft
     if (!privateMode && writeDraft(space, draft)) temporary.get(space)?.delete(draft.id)
     else {
+      // A failed write leaves the old value on disk. Split the two copies
+      // now so deleting or retrying this one can never replace the other.
+      if (current?.id === draft.id && !onlyInMemory(space, draft.id))
+        draft = { ...draft, id: crypto.randomUUID() }
       if (!temporary.has(space)) temporary.set(space, new Map())
       temporary.get(space)!.set(draft.id, draft)
     }
+    current = draft
     refresh(space, draft)
+    return draft.id
   }
   function pause() {
     separate()

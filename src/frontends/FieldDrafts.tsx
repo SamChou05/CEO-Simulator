@@ -1,7 +1,14 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Clipboard, History, X } from 'lucide-react'
 import { acceptsDraftField, matchDraftField, type DraftControl } from './draftFields'
-import { keepReviewedFields, localHistory, onlyInMemory, removeDraft, useFieldHistory } from './fieldHistory'
+import {
+  keepReviewedFields,
+  localHistory,
+  onlyInMemory,
+  removeDraft,
+  retryDraft,
+  useFieldHistory,
+} from './fieldHistory'
 import type { AppDraft, DraftField } from './draftStore'
 import { visibleJSON } from './reviewValues'
 import './field-drafts.css'
@@ -134,7 +141,7 @@ function Recovery({
               )}
               {drafts.map((d, i) => (
                 <option key={d.id} value={d.id}>
-                  {i + 1} · {d.reviewed && (onlyInMemory(space, d.id) ? 'This tab · ' : 'Reviewed · ')}
+                  {i + 1} · {onlyInMemory(space, d.id) ? 'This tab · ' : d.reviewed ? 'Reviewed · ' : ''}
                   {d.app}
                   {d.preview ? ' (preview)' : ''} · {new Date(d.updated).toLocaleString()} ·{' '}
                   {d.fields[0]?.label}
@@ -157,6 +164,27 @@ function Recovery({
             wait={wait}
             inform={inform}
           />
+          {!draft.reviewed && !deleting && onlyInMemory(space, draft.id) && (
+            <div className="session-manual">
+              <small>
+                These edits are only in this tab. Free up browser storage or copy the values before leaving.
+              </small>
+              <button
+                className="btn"
+                type="button"
+                disabled={busy || stale}
+                onClick={() => {
+                  inform(
+                    retryDraft(space, draft)
+                      ? 'Draft saved in this browser.'
+                      : 'Could not save. Your edits are still in this tab.',
+                  )
+                }}
+              >
+                Retry save
+              </button>
+            </div>
+          )}
           {draft.reviewed && !deleting && onlyInMemory(space, draft.id) && (
             <div className="session-manual">
               <small>
@@ -189,7 +217,11 @@ function Recovery({
           )}
           {deleting ? (
             <footer>
-              <strong>Delete this copy of the draft?</strong>
+              <strong>
+                {onlyInMemory(space, draft.id)
+                  ? 'Delete only this tab’s copy? Saved drafts will stay.'
+                  : 'Delete this copy of the draft?'}
+              </strong>
               <button className="btn" onClick={() => confirm(false)}>
                 Cancel
               </button>
