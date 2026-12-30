@@ -144,6 +144,81 @@ async function waitForFocusedRequest(page, label, value) {
   )
 }
 
+test('Today distinguishes long report titles and finds their endings after restart', async (t) => {
+  const { page, restart, requests, mutations, errors } = await fixture(t)
+  const prefix =
+    'Weekly steering committee update for the city centre redevelopment programme and supplier readiness review · '
+  const first = prefix + 'Limehouse'
+  const second = prefix + 'Paddington'
+  await click(page, 'Writing routine')
+  await click(page, /^Client update/)
+  await click(page, 'Create workspace')
+  await field(page, 'Entry title').fill(first)
+  await field(page, 'Decisions needed').fill(privateInput)
+  await click(workspaceList(page), 'Today')
+  const other = await page.context().newPage()
+  await other.goto(page.url())
+  await click(workspaceList(other), workspace)
+  await field(other, 'Entry title').fill(second)
+  await field(other, 'Decisions needed').fill('Private supplier quote')
+  await click(workspaceList(other), 'Today')
+  await button(recent(other), /^Entry ·/)
+    .nth(1)
+    .waitFor()
+  const reopened = await restart()
+  await reopened.setViewportSize({ width: 840, height: 560 })
+  const cards = recent(reopened)
+  await button(cards, /^Entry ·/)
+    .nth(1)
+    .waitFor()
+  await reopened.evaluate(() => document.fonts.ready.then(() => undefined))
+  for (const title of [first, second]) {
+    const card = button(cards, 'Entry · ' + title + ' · ' + workspace)
+    assert.equal(await card.count(), 1)
+    assert.equal(await card.locator('strong').getAttribute('title'), title)
+    assert.ok(
+      await card.evaluate((el) => {
+        const heading = el.querySelector('strong')
+        const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT)
+        let last
+        while (walker.nextNode()) last = walker.currentNode
+        const end = document.createRange()
+        end.selectNodeContents(last)
+        end.setStart(last, last.length - 1)
+        const bounds = heading.getBoundingClientRect()
+        const letter = end.getBoundingClientRect()
+        return (
+          el.scrollWidth <= el.clientWidth && letter.left >= bounds.left && letter.right <= bounds.right + 1
+        )
+      }),
+    )
+  }
+  assert.doesNotMatch(await cards.ariaSnapshot(), /Bluejay|supplier quote|Earlier|Most recent/)
+  const { list, search, options } = await searchDrafts(reopened)
+  await search.fill('steering committee')
+  assert.equal(await options.count(), 2)
+  assert.doesNotMatch(await list.ariaSnapshot(), /Bluejay|supplier quote|Earlier|Most recent/)
+  await search.fill('Bluejay')
+  await list.getByText('No matching drafts.', { exact: true }).waitFor()
+  for (const ending of ['Paddington', 'Limehouse']) {
+    await search.fill(ending.toLowerCase())
+    assert.equal(await options.count(), 1)
+    assert.ok((await options.innerText()).includes(ending))
+    assert.equal(await search.getAttribute('aria-activedescendant'), await options.getAttribute('id'))
+  }
+  await search.press('Enter')
+  const review = dialog(reopened, 'Review browser draft')
+  await review.getByRole('heading', { name: first, exact: true }).waitFor()
+  assert.equal(await field(review, 'Decisions needed').inputValue(), privateInput)
+  await click(review, 'Reopen draft')
+  await review.waitFor({ state: 'hidden' })
+  assert.equal(await field(reopened, 'Entry title').inputValue(), first)
+  assert.equal(await field(reopened, 'Decisions needed').inputValue(), privateInput)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(mutations, ['create'])
+  assert.deepEqual(errors, [])
+})
+
 test('Today finds drafts across workspaces after a full quit and reveals private text only when opened', async (t) => {
   const { page, restart, requests, mutations, errors } = await fixture(t)
   await prepareDrafts(page)

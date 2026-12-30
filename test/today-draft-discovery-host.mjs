@@ -261,3 +261,54 @@ test('split panes keep drafts accessible independently of the desktop width', as
   await button(page, 'Drafts').press('Enter')
   await page.getByRole('option').filter({ hasText: title }).waitFor()
 })
+
+test('search finds another window’s saved message without replacing the open text or losing a competing edit', async (t) => {
+  const { page, restart } = await today(t)
+  const first = 'Cedar needs a budget check.'
+  const replacement = 'Maple has a visitor briefing on Thursday.'
+  const next = 'Oak needs a translator by Monday.'
+  const local = 'Keep my local agenda instead.'
+  async function typeIn(tab, text) {
+    await field(tab).fill(text)
+    await tab
+      .locator('.relay-meta')
+      .getByText(/Chats stay/)
+      .waitFor()
+  }
+  async function find(tab, mode, query) {
+    await button(tab, mode).press('Enter')
+    const dialog = tab.getByRole('dialog', { name: mode })
+    const search = dialog.getByRole('combobox')
+    await search.fill(query)
+    await dialog.getByRole('option').filter({ hasText: query }).waitFor()
+    assert.equal(await dialog.getByRole('option').count(), 1)
+    return search
+  }
+  await typeIn(page, first)
+  const other = await page.context().newPage()
+  await other.goto(new URL(page.url()).origin + '/#start')
+  await (await find(other, 'Drafts', 'Cedar')).press('Enter')
+  assert.equal(await field(other).inputValue(), first)
+  await typeIn(other, replacement)
+  await (await find(page, 'Drafts', 'Maple')).press('Escape')
+  assert.equal(await field(page).inputValue(), first)
+  await button(page, 'Open latest').press('Enter')
+  assert.equal(await field(page).inputValue(), replacement)
+  assert.ok(await field(page).evaluate((element) => element === document.activeElement))
+  await typeIn(other, 'Review the Library agenda')
+  await (await find(page, 'Search chats', 'Library')).press('Enter')
+  assert.equal(await field(page).inputValue(), 'Review the Library agenda')
+  await typeIn(other, next)
+  await (await find(page, 'Search chats', 'translator')).press('Escape')
+  assert.equal(await field(page).inputValue(), 'Review the Library agenda')
+  await typeIn(page, local)
+  await page.getByText(/separate copy/).waitFor()
+  const reopened = await restart()
+  for (const [query, text] of [
+    ['translator', next],
+    ['agenda', local],
+  ]) {
+    await (await find(reopened, 'Drafts', query)).press('Enter')
+    assert.equal(await field(reopened).inputValue(), text)
+  }
+})

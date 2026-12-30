@@ -47,6 +47,25 @@ export function draftLabels(drafts: TodayDraft[]) {
   )
 }
 
+const graphemes = new Intl.Segmenter()
+
+// Keep the ending in view when a long entry title shares its first words with other reports.
+function recentTitle(draft: TodayDraft) {
+  const { title } = draft
+  if (draft.target !== 'workspace' || draft.kind !== 'entry' || title.length <= 32) return title
+  const space = title.lastIndexOf(' ', title.length - 12)
+  const cut =
+    space >= title.length - 22 ? space : graphemes.segment(title).containing(title.length - 18)!.index
+  return (
+    <>
+      <span>{title.slice(0, cut)}</span>
+      <bdi dir="rtl">
+        <bdi>{title.slice(cut)}</bdi>
+      </bdi>
+    </>
+  )
+}
+
 export function DraftIcon(draft: TodayDraft) {
   if (draft.target === 'workspace') {
     const Icon =
@@ -120,7 +139,7 @@ export function ContinueWorking({ drafts, open, browse }: Props) {
           >
             <DraftIcon {...draft} />
             <strong dir="auto" title={draft.title}>
-              {draft.title}
+              {recentTitle(draft)}
             </strong>
             {draft.attached && <Paperclip size={14} role="img" aria-label="Attachment" />}
             {workspace && (

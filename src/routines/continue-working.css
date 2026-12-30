@@ -50,7 +50,20 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.continue-working strong:has(> bdi) {
+  display: flex;
+}
+.continue-working strong > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.continue-working strong > bdi {
+  flex: none;
+  max-width: 65%;
+}
 .continue-working .continue-workspace {
+  flex: none;
   max-width: 28%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -60,7 +73,7 @@
   text-align: end;
 }
 .continue-working time,
-.continue-working span {
+.continue-working > button > span {
   white-space: nowrap;
 }
 .continue-working time {
@@ -91,7 +104,7 @@
   .continue-working strong:has(+ svg) {
     grid-column-end: -2;
   }
-  .continue-working span {
+  .continue-working > button > span {
     grid-area: 2 / 2;
     min-width: 0;
   }

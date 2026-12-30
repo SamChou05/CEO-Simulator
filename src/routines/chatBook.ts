@@ -10,6 +10,7 @@ type Thread = {
   chat: Chat
   editor?: number | 'file'
   saved?: Chat
+  newer?: Thread
   saving?: boolean
   removing?: boolean
   job?: AbortController
@@ -52,6 +53,12 @@ function remember() {
 }
 function select(thread?: Thread, turn?: number) {
   if (thread?.removing) return
+  // Search can select the saved revision while its predecessor is still in
+  // the editor. Never keep both under the same ID after leaving the old one.
+  if (current?.newer && current !== thread) {
+    const replacement = current.newer
+    threads = threads.map((t) => (t === current ? replacement : t))
+  }
   threads = threads.filter((t) => t.chat.updated || t === thread)
   current = thread ?? blank()
   current.editor = turn ?? (current.chat.file ? 'file' : undefined)
@@ -83,6 +90,12 @@ async function refresh() {
     // against its previous version will fork if the two tabs have diverged.
     if (revision !== start) return
     unavailable = false
+    if (current?.saved && !current.job && !current.saving && !current.removing && !current.temporary) {
+      const latest = rows.find((row) => row.id === current?.chat.id)
+      // Revisions strictly increase on each successful write. Keep the open
+      // text and its original write baseline until an explicit selection.
+      current.newer = latest && latest.updated > current.saved.updated ? restored(latest) : undefined
+    }
     const keep = threads.filter((t) => t === current || t.job || t.saving || t.removing || t.temporary)
     const ids = new Set(keep.map((t) => t.chat.id))
     threads = [...keep, ...rows.filter((row) => !ids.has(row.id)).map(restored)]
@@ -137,6 +150,7 @@ function update(
     chat.messageUpdated = chat.draft || chat.source ? edited : undefined
   if (patch.file) chat.file = { ...patch.file, edited }
   t.chat = chat
+  t.newer = undefined
   t.error = ''
   if (t.saving) changed()
   else void save(t)
@@ -144,6 +158,7 @@ function update(
 async function remove(t: Thread) {
   if (t.saving || t.job || t.removing) return
   t.removing = true
+  t.newer = undefined
   changed()
   try {
     if (t.saved && !(await deleteChat(t.saved))) {
@@ -164,6 +179,7 @@ async function send(t: Thread, account?: string) {
   if (t.job || t.removing || !prompt.trim() || prompt.length > 4000) return
   const job = new AbortController()
   t.job = job
+  t.newer = undefined
   t.error = ''
   changed()
   try {

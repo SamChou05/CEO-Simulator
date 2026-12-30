@@ -301,7 +301,8 @@ export function RelayChat({
   const connectedAgain = needsConnection && status && !status.issue
   const showConnection = connection ? () => connect(true) : openConnection
   const home = !active && !chat.updated
-  const available = chats.filter((t) => !t.removing)
+  const newer = current.newer
+  const available = chats.filter((t) => !t.removing).map((t) => t.newer ?? t)
   const draftCount = available.reduce(
     (total, { chat, job }) =>
       total +
@@ -412,9 +413,9 @@ export function RelayChat({
         )}
         {search && (
           <ChatSearch
-            chats={chats.map((t) => t.chat)}
+            chats={available.map((t) => t.chat)}
             drafts={search === 'drafts' ? drafts : undefined}
-            active={chat.id}
+            active={newer ? '' : chat.id}
             close={closeSearch}
             open={openResult}
             openDraft={openDraft}
@@ -585,6 +586,14 @@ export function RelayChat({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+          {newer && (
+            <div role="status" className="chat-connection">
+              <span>Another window saved a newer version. Editing here creates a separate copy.</span>
+              <button className="btn" type="button" onClick={() => choose(newer, turn)}>
+                Open latest
+              </button>
             </div>
           )}
           {current.conflict && (

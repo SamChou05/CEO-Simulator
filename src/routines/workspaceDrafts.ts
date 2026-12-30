@@ -36,8 +36,12 @@ const customId = /^custom-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}
 const builtIns = (['today', 'content', 'operations'] as const).map((id) => ({ id, name: deskNames[id] }))
 const empty = { drafts: [], unavailable: false }
 
+function cleanTitle(value: string) {
+  return value.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, ' ').trim()
+}
+
 function title(value: string, fallback: string) {
-  const name = value.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, ' ').trim()
+  const name = cleanTitle(value)
   return name.length <= 100
     ? name || fallback
     : name
@@ -103,7 +107,7 @@ function visibleEntries(rows: Iterable<RoutineDraftMetadata>, spaces: ReadonlyMa
   return copies.flatMap((row) => {
     const workspace = spaces.get(row.space)
     return workspace && !replaced.has(copyKey(row.space, row.id))
-      ? [workspaceDraft(workspace, 'entry', row.id, title(row.title, 'Untitled entry'), row.updatedAt)]
+      ? [workspaceDraft(workspace, 'entry', row.id, cleanTitle(row.title) || 'Untitled entry', row.updatedAt)]
       : []
   })
 }

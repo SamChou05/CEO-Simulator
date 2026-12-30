@@ -4,6 +4,7 @@ import type { Chat } from './chatStore'
 import { DraftIcon, draftKind, draftLabels, type TodayDraft } from './ContinueWorking'
 import { duplicateLabels } from './draftLabels'
 import type { ResumableDraft } from './resumeDrafts'
+import { titleLimit } from './workbench/model'
 import './chat-search.css'
 
 type Props = {
@@ -259,7 +260,11 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
                 </span>
                 <span className="chat-search-copy">
                   <span className="chat-search-title">
-                    <strong dir="auto">{displayTitle(title)}</strong>
+                    <strong dir="auto">
+                      {draft?.target === 'workspace' && draft.kind === 'entry' && title.length <= titleLimit
+                        ? title
+                        : displayTitle(title)}
+                    </strong>
                     {labels.has(key) && <small>{labels.get(key)}</small>}
                     {!draft && chat.id === active && <small>Current</small>}
                     {draft && (

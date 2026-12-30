@@ -13,6 +13,9 @@
 .chat-connection .btn {
   color: var(--text);
 }
+.relay-compose > .chat-connection {
+  margin-bottom: 8px;
+}
 .relay-toolbar button.chat-offline {
   display: inline-flex;
   height: auto;
