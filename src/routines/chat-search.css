@@ -115,12 +115,6 @@
 }
 
 .chat-search-snippet {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-search-workspace {
   white-space: normal;
   overflow-wrap: anywhere;
 }

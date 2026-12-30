@@ -1,5 +1,5 @@
 import { FileText, MessageSquare, Search } from 'lucide-react'
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Chat } from './chatStore'
 import { DraftIcon, draftKind, draftLabels, type TodayDraft } from './ContinueWorking'
 import { duplicateLabels } from './draftLabels'
@@ -85,6 +85,21 @@ function context(chat: Chat, query?: RegExp): ChatMatch | undefined {
       return { ...found, target: { index: i, reply: found.source === 'Reply', text: found.match } }
     if (found) return found
   }
+}
+
+// Count the rows that fit, since a wrapped title or preview changes each row's height.
+function pageIndex(list: HTMLElement, index: number, step: 1 | -1) {
+  const rows = list.children
+  if (index < 0) return step === 1 ? 0 : rows.length - 1
+  // Overlap pages by one row where possible, and always allow a single step.
+  let remaining = list.clientHeight - rows[index].getBoundingClientRect().height
+  let next = index
+  while (rows[next + step]) {
+    remaining -= rows[next + step].getBoundingClientRect().height
+    if (remaining < 0 && next !== index) break
+    next += step
+  }
+  return next
 }
 
 export function ChatSearch({ chats, drafts, active, open, openDraft, close, notice }: Props) {
@@ -174,16 +189,13 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
     list.current?.children[index]?.scrollIntoView({ block: 'nearest' })
   }, [index, term, matched])
 
-  function choose(key: string) {
-    const result = results.find((item) => item.key === key)
-    if (!result) return
-    const { chat, draft, snippet } = result
-    if (draft) {
-      openDraft(draft)
-      return
-    }
-    open(chat.id, snippet?.target)
-  }
+  const choose = useCallback(
+    ({ chat, draft, snippet }: Result) => {
+      if (draft) openDraft(draft)
+      else open(chat.id, snippet?.target)
+    },
+    [open, openDraft],
+  )
 
   return (
     <dialog
@@ -223,7 +235,15 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
               if (event.nativeEvent.isComposing) return
               if (event.key === 'Enter') {
                 event.preventDefault()
-                if (matched && !event.repeat) choose(matched)
+                if (matched && !event.repeat) choose(results[index])
+              } else if (
+                results.length &&
+                list.current &&
+                (event.key === 'PageDown' || event.key === 'PageUp')
+              ) {
+                event.preventDefault()
+                const next = pageIndex(list.current, index, event.key === 'PageDown' ? 1 : -1)
+                select(results[next].key)
               } else if (results.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                 event.preventDefault()
                 const next =
@@ -254,78 +274,18 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
           aria-label="Search results"
           hidden={!results.length}
         >
-          {results.map(({ key, chat, draft, title, snippet }) => {
-            const date = new Date(draft ? draft.updated : chat.updated)
-            const label = labels.get(chat?.id ?? key)
-            const repeated = !term && snippet?.source === 'Draft' && title === snippet.after
-            return (
-              <button
-                key={key}
-                id={`${id}-${key}`}
-                role="option"
-                type="button"
-                tabIndex={-1}
-                aria-selected={key === matched}
-                aria-current={!draft && chat.id === active ? 'page' : undefined}
-                onClick={() => choose(key)}
-              >
-                <span className="chat-search-icon" aria-hidden="true">
-                  {draft ? (
-                    <DraftIcon {...draft} />
-                  ) : chat.file ? (
-                    <FileText size={16} />
-                  ) : (
-                    <MessageSquare size={16} />
-                  )}
-                </span>
-                <span className="chat-search-copy">
-                  <span className="chat-search-title">
-                    <strong dir="auto">
-                      {draft?.target === 'workspace' && draft.kind === 'entry' && title.length <= titleLimit
-                        ? title
-                        : displayTitle(title)}
-                    </strong>
-                    {label && <small>{label}</small>}
-                    {!draft && chat.id === active && <small>Current</small>}
-                    {draft && (
-                      <small>
-                        {draftKind(draft)}
-                        {draft.attached ? ' · Attachment' : ''}
-                      </small>
-                    )}
-                    {!draft && (!!chat.draft.trim() || !!chat.source) && (
-                      <small className="chat-search-draft">Draft</small>
-                    )}
-                  </span>
-                  {draft?.target === 'workspace' && (
-                    <span className="chat-search-snippet chat-search-workspace" dir="auto">
-                      {draft.workspace}
-                    </span>
-                  )}
-                  {snippet && !repeated && (
-                    <span className="chat-search-snippet">
-                      {chat?.file && snippet.target === 'message' ? 'Message draft' : snippet.source} ·{' '}
-                      <bdi>
-                        {snippet.before}
-                        {snippet.match && <mark>{snippet.match}</mark>}
-                        {snippet.after}
-                      </bdi>
-                    </span>
-                  )}
-                </span>
-                {Number.isFinite(date.getTime()) && (
-                  <time dateTime={date.toISOString()} title={date.toLocaleString()}>
-                    {dateFormat.format(date)}
-                    {draft?.target === 'workspace' && (
-                      <span className="draft-time">
-                        {date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-                      </span>
-                    )}
-                  </time>
-                )}
-              </button>
-            )
-          })}
+          {results.map((result) => (
+            <SearchOption
+              key={result.key}
+              id={id}
+              active={active}
+              result={result}
+              selected={result.key === matched}
+              label={labels.get(result.chat?.id ?? result.key)}
+              searching={!!term}
+              choose={choose}
+            />
+          ))}
         </div>
         {!results.length && !notice && (
           <p className="chat-search-empty" role="status">
@@ -357,3 +317,87 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
     </dialog>
   )
 }
+
+// Arrow keys only change the old and new selections. Keep date formatting,
+// icons and previews for the rest of a large history out of that update.
+const SearchOption = memo(function SearchOption({
+  id,
+  active,
+  result,
+  selected,
+  label,
+  searching,
+  choose,
+}: {
+  id: string
+  active: string
+  result: Result
+  selected: boolean
+  label?: string
+  searching: boolean
+  choose: (result: Result) => void
+}) {
+  const { key, chat, draft, title, snippet } = result
+  const date = new Date(draft ? draft.updated : chat.updated)
+  const repeated = !searching && snippet?.source === 'Draft' && title === snippet.after
+  return (
+    <button
+      id={`${id}-${key}`}
+      role="option"
+      type="button"
+      tabIndex={-1}
+      aria-selected={selected}
+      aria-current={!draft && chat.id === active ? 'page' : undefined}
+      onClick={() => choose(result)}
+    >
+      <span className="chat-search-icon" aria-hidden="true">
+        {draft ? <DraftIcon {...draft} /> : chat.file ? <FileText size={16} /> : <MessageSquare size={16} />}
+      </span>
+      <span className="chat-search-copy">
+        <span className="chat-search-title">
+          <strong dir="auto">
+            {draft?.target === 'workspace' && draft.kind === 'entry' && title.length <= titleLimit
+              ? title
+              : displayTitle(title)}
+          </strong>
+          {label && <small>{label}</small>}
+          {!draft && chat.id === active && <small>Current</small>}
+          {draft && (
+            <small>
+              {draftKind(draft)}
+              {draft.attached ? ' · Attachment' : ''}
+            </small>
+          )}
+          {!draft && (!!chat.draft.trim() || !!chat.source) && (
+            <small className="chat-search-draft">Draft</small>
+          )}
+        </span>
+        {draft?.target === 'workspace' && (
+          <span className="chat-search-snippet" dir="auto">
+            {draft.workspace}
+          </span>
+        )}
+        {snippet && !repeated && (
+          <span className="chat-search-snippet">
+            {chat?.file && snippet.target === 'message' ? 'Message draft' : snippet.source} ·{' '}
+            <bdi>
+              {snippet.before}
+              {snippet.match && <mark>{snippet.match}</mark>}
+              {snippet.after}
+            </bdi>
+          </span>
+        )}
+      </span>
+      {Number.isFinite(date.getTime()) && (
+        <time dateTime={date.toISOString()} title={date.toLocaleString()}>
+          {dateFormat.format(date)}
+          {draft?.target === 'workspace' && (
+            <span className="draft-time">
+              {date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+            </span>
+          )}
+        </time>
+      )}
+    </button>
+  )
+})
