@@ -51,6 +51,30 @@ const write = (page, next, expected) =>
   page.evaluate(({ next, expected }) => chatStore.writeChat(next, expected), { next, expected })
 const remove = (page, expected) => page.evaluate((chat) => chatStore.deleteChat(chat), expected)
 const list = (page) => page.evaluate(() => chatStore.listChats())
+const writeRaw = (page, rows, version) =>
+  page.evaluate(
+    ({ rows, version }) =>
+      new Promise((resolve, reject) => {
+        const request = version ? indexedDB.open('relay-chat', version) : indexedDB.open('relay-chat')
+        request.onupgradeneeded = () => request.result.createObjectStore('chats', { keyPath: 'id' })
+        request.onerror = () => reject(request.error)
+        request.onsuccess = () => {
+          const db = request.result
+          const tx = db.transaction('chats', 'readwrite')
+          tx.onabort = () => {
+            db.close()
+            reject(tx.error)
+          }
+          tx.oncomplete = () => {
+            db.close()
+            resolve()
+          }
+          const store = tx.objectStore('chats')
+          for (const row of rows) store.put(row)
+        }
+      }),
+    { rows, version },
+  )
 
 test('keeps complete conversations and exact draft text across a browser restart', async (t) => {
   const profile = await mkdtemp(join(tmpdir(), 'relay-chat-store-'))
@@ -79,20 +103,32 @@ test('keeps complete conversations and exact draft text across a browser restart
     },
     { prompt: 'Work on my repository', reply: { ...answer, kind: 'coding' } },
   )
-  const prior = Array.from({ length: 12 }, (_, index) => chat({ updated: index, turns: [] }))
-  const latest = chat({ updated: 20, draft: atLimit(4000), turns })
+  const prior = Array.from({ length: 12 }, (_, index) => chat({ updated: index }))
+  const latest = chat({
+    updated: 20,
+    draft: atLimit(4000),
+    turns,
+    documents: [
+      { turn: turns.length - 1, text: '🧪'.repeat(50000) },
+      { turn: 0, text: '' },
+      { turn: 2, text: '  Saved edit\r\n\t\0\ud800 ' },
+    ],
+  })
   try {
     await prepare(context)
-    const page = await chatPage(context)
-    assert.deepEqual(
-      await Promise.all([...prior, latest].map((item) => write(page, item))),
-      Array(13).fill(true),
-    )
+    const [page, oldTab] = await Promise.all([chatPage(context), chatPage(context)])
+    await writeRaw(oldTab, prior, 1)
+    assert.deepEqual(await list(page), prior.toReversed())
+    assert.equal(await write(page, latest), true)
+    await assert.rejects(writeRaw(oldTab, [{ ...prior[0], updated: 21 }], 1), /VersionError/)
     await context.close()
     context = await open()
     await prepare(context)
     const reopened = await chatPage(context)
     assert.deepEqual(await list(reopened), [latest, ...prior.toReversed()])
+    const upgraded = { ...prior[0], updated: 21, documents: [{ turn: 0, text: 'Edited legacy answer' }] }
+    assert.equal(await write(reopened, upgraded, prior[0]), true)
+    assert.deepEqual(await list(reopened), [upgraded, latest, ...prior.slice(1).toReversed()])
   } finally {
     await context.close()
   }
@@ -137,11 +173,50 @@ test('compares the complete chat revision and resolves competing edits or delete
   assert.equal(await remove(second, winner), false)
 })
 
+test('includes document drafts and their ordering in exact write and delete revision checks', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const [first, second] = await Promise.all([chatPage(context), chatPage(context)])
+  const base = chat({ turns: [exchange, { ...exchange, prompt: 'Keep this follow-up' }] })
+  assert.equal(await write(first, { ...base, documents: undefined }), true)
+  assert.deepEqual(await list(first), [base])
+
+  const documents = [
+    { turn: 1, text: 'Second answer draft' },
+    { turn: 0, text: '' },
+  ]
+  const withDocuments = { ...base, updated: 2, documents }
+  assert.equal(await write(first, withDocuments, base), true)
+  const update = {
+    ...withDocuments,
+    updated: 3,
+    documents: [{ ...documents[0], text: 'First tab' }, documents[1]],
+  }
+  const competitor = { ...update, documents: [{ ...documents[0], text: 'Second tab' }, documents[1]] }
+  const missing = { ...base, updated: 2 }
+  const reordered = { ...withDocuments, documents: documents.toReversed() }
+  for (const stale of [missing, reordered, { ...withDocuments, documents: [] }]) {
+    assert.equal(await write(second, update, stale), false)
+    assert.equal(await remove(second, stale), false)
+  }
+
+  const written = await Promise.all([
+    write(first, update, withDocuments),
+    write(second, competitor, withDocuments),
+  ])
+  assert.equal(written.filter(Boolean).length, 1)
+  const [current, stale] = written[0] ? [update, competitor] : [competitor, update]
+  assert.deepEqual(await list(second), [current])
+  assert.equal(await remove(second, stale), false)
+  assert.equal(await remove(second, current), true)
+  assert.deepEqual(await list(first), [])
+})
+
 test('rejects malformed chats and reports storage failures without changing prior data', async (t) => {
   const context = await browserContext(t)
   if (!context) return
   const page = await chatPage(context)
-  const base = chat()
+  const base = chat({ turns: [exchange, exchange] })
   const replyWith = (partial) => ({ ...base, turns: [{ ...exchange, reply: { ...answer, ...partial } }] })
   const routine = { kind: 'routine', name: 'Routine', fields: ['One', 'Two'], instructions: 'Write a memo.' }
   for (const malformed of [
@@ -153,6 +228,23 @@ test('rejects malformed chats and reports storage failures without changing prio
     { ...base, turns: Array(1) },
     { ...base, turns: [{ ...exchange, prompt: ' ' }] },
     { ...base, turns: [{ ...exchange, prompt: 'x'.repeat(4001) }] },
+    { ...base, documents: null },
+    { ...base, documents: {} },
+    { ...base, documents: Array(1) },
+    { ...base, documents: [{ turn: -1, text: '' }] },
+    { ...base, documents: [{ turn: 0.5, text: '' }] },
+    { ...base, documents: [{ turn: 2, text: '' }] },
+    { ...base, documents: [{ turn: '0', text: '' }] },
+    { ...base, documents: [{ turn: 0, text: false }] },
+    { ...base, documents: [{ turn: 0, text: '', extra: true }] },
+    {
+      ...base,
+      documents: [
+        { turn: 0, text: '' },
+        { turn: 0, text: 'duplicate' },
+      ],
+    },
+    { ...base, documents: [{ turn: 0, text: '🧪'.repeat(50000) + 'x' }] },
     replyWith({ text: '' }),
     replyWith({ text: 'x'.repeat(8001) }),
     replyWith({ instructions: 'Unexpected instruction' }),
@@ -192,27 +284,7 @@ test('rejects malformed chats and reports storage failures without changing prio
   assert.deepEqual(await list(page), [base])
 
   const corrupt = chat()
-  await page.evaluate(
-    (row) =>
-      new Promise((resolve, reject) => {
-        const request = indexedDB.open('relay-chat', 1)
-        request.onerror = () => reject(request.error)
-        request.onsuccess = () => {
-          const db = request.result
-          const tx = db.transaction('chats', 'readwrite')
-          tx.onabort = () => {
-            db.close()
-            reject(tx.error)
-          }
-          tx.oncomplete = () => {
-            db.close()
-            resolve()
-          }
-          tx.objectStore('chats').put({ ...row, draft: false })
-        }
-      }),
-    corrupt,
-  )
+  await writeRaw(page, [{ ...corrupt, documents: [{ turn: 1, text: '' }] }])
   await assert.rejects(list(page), /saved Relay chat could not be read/)
   await assert.rejects(write(page, corrupt), /saved Relay chat could not be read/)
   await assert.rejects(remove(page, corrupt), /saved Relay chat could not be read/)

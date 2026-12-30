@@ -6,7 +6,14 @@ export type Reply = {
   instructions: string
 }
 export type Exchange = { prompt: string; reply: Reply }
-export type Chat = { id: string; updated: number; draft: string; turns: Exchange[] }
+type ChatDocument = { turn: number; text: string }
+export type Chat = {
+  id: string
+  updated: number
+  draft: string
+  turns: Exchange[]
+  documents?: ChatDocument[]
+}
 
 const storeName = 'chats'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -16,14 +23,12 @@ function dataProperty(value: object, key: PropertyKey) {
   return !!descriptor?.enumerable && Object.hasOwn(descriptor, 'value')
 }
 
-function record(value: unknown, keys: string[]): value is Record<string, unknown> {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    Object.getPrototypeOf(value) === Object.prototype &&
-    Reflect.ownKeys(value).length === keys.length &&
-    keys.every((key) => dataProperty(value, key))
-  )
+function record(value: unknown, keys: string[], optional?: string): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype)
+    return false
+  const count = Reflect.ownKeys(value).length
+  const hasOptional = count === keys.length + 1 && optional !== undefined && dataProperty(value, optional)
+  return (count === keys.length || hasOptional) && keys.every((key) => dataProperty(value, key))
 }
 
 function list(value: unknown): value is unknown[] {
@@ -72,9 +77,32 @@ function readReply(value: unknown): Reply | undefined {
   return { text: reply, kind, name, fields: labels, instructions }
 }
 
+function readDocuments(value: unknown, turnCount: number): ChatDocument[] | undefined {
+  if (!list(value) || value.length > turnCount) return
+  const documents: ChatDocument[] = []
+  const seen = new Set<number>()
+  for (const document of value) {
+    if (!record(document, ['turn', 'text'])) return
+    const { turn, text } = document
+    if (
+      typeof turn !== 'number' ||
+      !Number.isInteger(turn) ||
+      turn < 0 ||
+      turn >= turnCount ||
+      seen.has(turn) ||
+      typeof text !== 'string' ||
+      text.length > 100000
+    )
+      return
+    seen.add(turn)
+    documents.push({ turn, text })
+  }
+  return documents
+}
+
 // Return an independent copy in a fixed property order for exact revision comparison.
 function readChat(value: unknown): Chat | undefined {
-  if (!record(value, ['id', 'updated', 'draft', 'turns'])) return
+  if (!record(value, ['id', 'updated', 'draft', 'turns'], 'documents')) return
   const { id, updated, draft, turns } = value
   if (
     typeof id !== 'string' ||
@@ -93,7 +121,10 @@ function readChat(value: unknown): Chat | undefined {
     if (!reply) return
     exchanges.push({ prompt: turn.prompt, reply })
   }
-  return { id, updated, draft, turns: exchanges }
+  const chat = { id, updated, draft, turns: exchanges }
+  if (!Object.hasOwn(value, 'documents') || value.documents === undefined) return chat
+  const documents = readDocuments(value.documents, exchanges.length)
+  if (documents) return { ...chat, documents }
 }
 
 function inputChat(value: Chat) {
@@ -104,15 +135,16 @@ function inputChat(value: Chat) {
 
 function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('relay-chat', 1)
+    // Protect document drafts from older tabs while keeping the existing store.
+    const request = indexedDB.open('relay-chat', 2)
     let blocked = false
     request.onblocked = () => {
       blocked = true
       reject(new Error('Relay chat storage is busy.'))
     }
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = ({ oldVersion }) => {
       if (blocked) request.transaction?.abort()
-      else request.result.createObjectStore(storeName, { keyPath: 'id' })
+      else if (oldVersion === 0) request.result.createObjectStore(storeName, { keyPath: 'id' })
     }
     request.onerror = () => reject(request.error ?? new Error('Could not open Relay chat storage.'))
     request.onsuccess = () => {
