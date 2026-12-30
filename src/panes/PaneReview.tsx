@@ -1,3 +1,4 @@
+import { usePasteLimit } from '../usePasteLimit'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
@@ -275,6 +276,7 @@ function Review({
   beforeSend,
 }: Props) {
   const account = useDesignAccount(space, accounts)
+  const { onPasteCapture, pasteWarning } = usePasteLimit()
   const box = useRef<HTMLDialogElement>(null)
   const question = useRef<HTMLTextAreaElement>(null)
   const job = useRef<AbortController | null>(null)
@@ -419,6 +421,7 @@ function Review({
     <dialog
       ref={box}
       className="pane-review"
+      onPasteCapture={onPasteCapture}
       aria-label="Ask across panes"
       onKeyDown={(e) => e.stopPropagation()}
       onCancel={(e) => {
@@ -427,6 +430,7 @@ function Review({
         else dismiss()
       }}
     >
+      {pasteWarning}
       <div className="pr-title">
         <PanelsTopLeft size={19} aria-hidden="true" />
         <h2>Ask across panes</h2>

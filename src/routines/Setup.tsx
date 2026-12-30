@@ -21,6 +21,7 @@ import { deskRequest } from '../desks/data'
 import type { CustomId } from '../desks/types'
 import type { Navigation } from '../desks/Switcher'
 import type { Account } from '../types'
+import { usePasteLimit } from '../usePasteLimit'
 import { useSetupBook } from './setupBook'
 import type { Routine, Setup } from './setupStore'
 import './setup.css'
@@ -87,6 +88,7 @@ export function RoutineSetup({
   startApp: (id: CustomId, text: string) => void
 }) {
   const selection = useDesignAccount('today', accounts)
+  const { onPasteCapture, pasteWarning } = usePasteLimit()
   const book = useSetupBook()
   const { editor, write } = book
   const setup: Setup = editor?.row.setup ?? { prompt: '' }
@@ -386,11 +388,13 @@ export function RoutineSetup({
       )}
       <form
         inert={removing}
+        onPasteCapture={onPasteCapture}
         onSubmit={(e) => {
           e.preventDefault()
           void submit()
         }}
       >
+        {pasteWarning}
         <h2>{routine ? 'Make it yours' : 'What should Relay build for you?'}</h2>
         {routine ? (
           <>

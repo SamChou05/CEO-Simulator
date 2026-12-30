@@ -206,6 +206,96 @@ async function fixture(
   }
 }
 
+test('long pastes never truncate or approve a correction, plan or next run', async (t) => {
+  const job = {
+    id: other,
+    generation: 3,
+    revision: 1,
+    dueAt: Date.now() + 60_000,
+    status: 'needs-input',
+    plan: { instructions: 'Write a weekly report.', preference: '', inputs: [], account: '' },
+    runs: [],
+  }
+  const app = await fixture(t, {
+    learning: { enabled: true, observations: [observation] },
+    suggestion,
+    jobs: [job],
+  })
+  if (!app) return
+  const { page, dialog, writes, errors, poll } = app
+  await page.setViewportSize({ width: 1024, height: 600 })
+  await page.context().grantPermissions(['clipboard-write'], { origin })
+  // Use Chromium's paste command so native maxLength applies if the guard is missing.
+  async function paste(text) {
+    await page.evaluate((value) => navigator.clipboard.writeText(value), text)
+    await page.keyboard.press('ControlOrMeta+v')
+  }
+  await dialog.getByRole('region', { name: 'Learning' }).getByText('Report May').click()
+  await field(dialog, 'Correction for Report May').fill('Use weekly figures.')
+  await checkbox(dialog, 'Include preference').check()
+  await field(dialog, 'Fresh Figures').fill('13 requests')
+  await field(dialog, 'Fresh Blockers').fill('No blockers')
+  await field(dialog, 'Next run Figures').fill('18 requests')
+  await field(dialog, 'Next run Blockers').fill('Pending review')
+  await dialog.getByLabel('Next run', { exact: true }).fill('2099-01-07T10:00')
+  for (const name of ['Save correction', 'Run once', 'Approve weekly schedule', 'Supply fresh inputs'])
+    assert.ok(await button(dialog, name).isEnabled())
+
+  const warning = page.getByRole('alertdialog', { name: 'Paste too long' })
+  for (const [name, limit, key] of [
+    ['Correction for Report May', 300, 'Enter'],
+    ['Reusable instructions', 2000, 'Escape'],
+    ['Preference', 2000, 'Enter'],
+    ['Fresh Figures', 8000, 'Enter'],
+    ['Next run Blockers', 8000, 'Enter'],
+  ]) {
+    const input = field(dialog, name)
+    const before = await input.inputValue()
+    await input.focus()
+    await input.evaluate((el) => el.setSelectionRange(1, el.value.length - 1))
+    await paste('x'.repeat(limit - 1))
+    await warning.waitFor()
+    if (name === 'Fresh Figures') await poll()
+    assert.match(await warning.innerText(), /shorten the paste by 1 character/i)
+    assert.ok(await button(warning, 'Back to editing').evaluate((el) => el === document.activeElement))
+    await page.keyboard.press(key)
+    await warning.waitFor({ state: 'hidden' })
+    assert.deepEqual(
+      await input.evaluate((el) => [
+        el === document.activeElement,
+        el.value,
+        el.selectionStart,
+        el.selectionEnd,
+      ]),
+      [true, before, 1, before.length - 1],
+      name,
+    )
+    assert.deepEqual(writes(), [])
+  }
+
+  // The restored selection accepts a replacement that fits exactly.
+  const replacement = 'z'.repeat(7998)
+  await paste(replacement)
+  const accepted = 'P' + replacement + 'w'
+  assert.equal(await field(dialog, 'Next run Blockers').inputValue(), accepted)
+  await button(dialog, 'Supply fresh inputs').press('Enter')
+  await button(dialog, 'Supply fresh inputs').waitFor({ state: 'hidden' })
+  await button(dialog, 'Run once').press('Enter')
+  await dialog.getByText('Ready to review', { exact: true }).waitFor()
+  assert.deepEqual(
+    writes().map(({ action }) => action),
+    ['supply', 'once'],
+  )
+  assert.deepEqual(writes()[0].inputs, ['18 requests', accepted])
+  assert.deepEqual(writes()[1].plan, {
+    instructions: 'Write a weekly report.',
+    preference: authored,
+    inputs: ['13 requests', 'No blockers'],
+    account: '',
+  })
+  assert.deepEqual(errors, [])
+})
+
 test('learning is opt-in and local, and a run once does not approve a weekly schedule', async (t) => {
   const fixtureState = {
     learning: {

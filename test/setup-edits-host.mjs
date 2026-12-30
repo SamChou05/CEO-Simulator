@@ -34,6 +34,88 @@ async function fixture(t) {
   return { relay, page: await open(), open }
 }
 
+// A dispatched paste event skips Chromium's native maxLength handling. Exercise
+// the real paste shortcut with the isolated headless browser's clipboard.
+async function pasteAtLimit(page, label, limit, dismiss) {
+  const input = field(page, label)
+  const original = 'A old Z'
+  const replacement = 'x'.repeat(limit - 'A 📎 Z'.length) + '📎'
+  const tooLong = replacement + '!'
+  const warning = page.getByRole('alertdialog', { name: 'Paste too long' })
+  const paste = async (text) => {
+    await page.evaluate((text) => navigator.clipboard.writeText(text), text)
+    await page.keyboard.press('ControlOrMeta+v')
+  }
+  await input.fill(original)
+  await saved(page)
+  await input.evaluate((el) => el.setSelectionRange(2, 5, 'backward'))
+  await paste(tooLong)
+  await warning.waitFor()
+  assert.match(await warning.innerText(), /Shorten the paste by 1 character /)
+  assert.ok(
+    await warning.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      return rect.top >= 0 && rect.bottom <= innerHeight && el.contains(document.activeElement)
+    }),
+  )
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), tooLong)
+  if (dismiss === 'click') await click(warning, 'Back to editing')
+  else await page.keyboard.press(dismiss)
+  await warning.waitFor({ state: 'hidden' })
+  await input.and(page.locator(':focus')).waitFor()
+  assert.equal(await input.inputValue(), original)
+  assert.deepEqual(await input.evaluate((el) => [el.selectionStart, el.selectionEnd]), [2, 5])
+  await paste(replacement)
+  const expected = 'A ' + replacement + ' Z'
+  assert.equal(await input.inputValue(), expected)
+  assert.equal(await warning.count(), 0)
+  await saved(page)
+  return expected
+}
+
+test('switching to an app and back keeps the whole routine prompt beyond the app limit', async (t) => {
+  const { page } = await fixture(t)
+  await click(page, 'Writing routine')
+  const prompt = 'Use these notes.\n'.repeat(235) + 'Done.'
+  await field(page, 'Describe your routine').fill(prompt)
+  await click(page, 'Custom app')
+  assert.equal(await field(page, 'Describe your app').inputValue(), prompt)
+  await field(page, 'App name').fill('Project review')
+  await page.getByText('Shorten your request to 2,400 characters.').waitFor()
+  assert.equal(await button(page, 'Continue to designer').isDisabled(), true)
+  await saved(page)
+  await page.reload()
+  assert.equal(await field(page, 'Describe your app').inputValue(), prompt)
+  await click(page, 'Writing routine')
+  assert.equal(await field(page, 'Describe your routine').inputValue(), prompt)
+})
+
+test('setup rejects a whole oversized paste and accepts exact-fit replacements', async (t) => {
+  const { page } = await fixture(t)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: page.url() })
+  await page.setViewportSize({ width: 840, height: 560 })
+  await click(page, 'Writing routine')
+  await pasteAtLimit(page, 'Describe your routine', 4000, 'Escape')
+  await click(page, 'Custom app')
+  await pasteAtLimit(page, 'App name', 48, 'click')
+  await pasteAtLimit(page, 'Describe your app', 2400, 'Enter')
+  assert.equal(await button(page, 'Continue to designer').isEnabled(), true)
+})
+
+test('manual setup protects names, fields and instructions from truncated pastes', async (t) => {
+  const { page } = await fixture(t)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: page.url() })
+  await page.setViewportSize({ width: 840, height: 560 })
+  await click(page, 'Start from scratch')
+  const name = await pasteAtLimit(page, 'Workspace name', 48, 'Enter')
+  const label = await pasteAtLimit(page, 'Field 1', 60, 'Escape')
+  const steps = await pasteAtLimit(page, 'Draft instructions', 2000, 'click')
+  await page.reload()
+  assert.equal(await field(page, 'Workspace name').inputValue(), name)
+  assert.equal(await field(page, 'Field 1').inputValue(), label)
+  assert.equal(await field(page, 'Draft instructions').inputValue(), steps)
+})
+
 test('a stale discard leaves the other change intact and parallel edits save independent setups', async (t) => {
   const { page, open } = await fixture(t)
   await click(page, 'Custom app')

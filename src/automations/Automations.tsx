@@ -6,6 +6,7 @@ import { useDesignAccount } from '../design/DesignAccount'
 import { protectWork } from '../protectWork'
 import { inputLimit, validText, type Version } from '../routines/workbench/model'
 import type { Account, Snapshot } from '../types'
+import { usePasteLimit } from '../usePasteLimit'
 import { accountProblem } from '../work/loginChange.mjs'
 import type { Action, Job, Plan, Run, State } from './model'
 import './automations.css'
@@ -453,6 +454,7 @@ function JobCard({
 }
 
 export default function Automations({ space, version, accounts, close, useDraft }: Props) {
+  const { onPasteCapture, pasteWarning } = usePasteLimit()
   const dialog = useRef<HTMLDialogElement>(null)
   const instructions = useRef<HTMLTextAreaElement>(null)
   const history = useRef<HTMLHeadingElement>(null)
@@ -791,6 +793,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
       ref={dialog}
       className="automation-dialog"
       aria-label="Automations"
+      onPasteCapture={onPasteCapture}
       onKeyDown={(event) => event.stopPropagation()}
       onCancel={(event) => {
         event.preventDefault()
@@ -798,6 +801,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
         else requestExit('close')
       }}
     >
+      {pasteWarning}
       <header className="automation-header">
         <span className="automation-icon">
           <Repeat2 size={21} aria-hidden="true" />

@@ -1,3 +1,4 @@
+import { usePasteLimit } from '../usePasteLimit'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -133,6 +134,7 @@ export function RelayChat({
   recentSetup,
   openSetup,
 }: Props) {
+  const { onPasteCapture, pasteWarning } = usePasteLimit()
   const book = useChatBook()
   const workspace = useWorkspaceDrafts(customSpaces, visible)
   const { current, chats } = book
@@ -566,11 +568,13 @@ export function RelayChat({
             </details>
           )}
           <form
+            onPasteCapture={onPasteCapture}
             onSubmit={(e) => {
               e.preventDefault()
               if (!contextError) void book.send(current, selection.account)
             }}
           >
+            {pasteWarning}
             {chat.source && !waiting && (
               <PendingAttachment
                 source={chat.source}
@@ -584,18 +588,6 @@ export function RelayChat({
               ref={input}
               rows={active ? 2 : 3}
               aria-label="Message Relay"
-              onPaste={(e) => {
-                const el = e.currentTarget
-                const length = e.clipboardData.getData('text/plain').replace(/\r\n/g, '\n').length
-                if (length + el.value.length - (el.selectionEnd - el.selectionStart) > 4000) {
-                  e.preventDefault()
-                  el.setCustomValidity(
-                    'Paste a shorter excerpt. Messages can contain up to 4,000 characters.',
-                  )
-                  el.reportValidity()
-                  el.setCustomValidity('')
-                }
-              }}
               maxLength={4000}
               placeholder={
                 waiting

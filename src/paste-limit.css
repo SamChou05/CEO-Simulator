@@ -1,0 +1,26 @@
+dialog.paste-limit {
+  width: min(380px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--popup);
+}
+.paste-limit::backdrop {
+  background: #14152552;
+}
+.paste-limit h2 {
+  font-size: 17px;
+  margin: 0;
+}
+.paste-limit p {
+  color: var(--secondary);
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 8px 0 18px;
+}
+.paste-limit .btn {
+  display: block;
+  margin-left: auto;
+}
