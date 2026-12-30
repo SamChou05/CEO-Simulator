@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright'
 import { isolated } from './helpers/codex-loopback.mjs'
@@ -20,24 +21,32 @@ test('scheduled weekly report uses only fresh inputs and approved preferences wi
   assert.doesNotMatch(JSON.stringify(requests[0]), /EXCLUDED/)
 })
 
-test('two windows can approve a reopened review only once and keep the competing edits', async (t) => {
+async function reviewHost(t) {
   const { root, requests } = await isolated(t, () =>
     JSON.stringify({ title: 'Report', output: offlineOutput }),
   )
   const relay = relayServer('competing-reviews', { built: true })
-  let browser
-  t.after(() => relay.cleanup(browser))
+  let context
+  t.after(() => relay.cleanup(context))
   Object.assign(relay.env, { CODEX_BIN: 'codex', CODEX_HOME: root })
   for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'OPENAI_BASE_URL'])
     relay.env[key] = process.env[key]
   const url = await relay.start()
-  await poll(async () => {
-    const state = await relay.state()
-    return state.online && state.signedIn
-  }, 'loopback account')
-  browser = await chromium.launch()
-  const context = await browser.newContext()
-  context.setDefaultTimeout(9500)
+  async function launch() {
+    await poll(async () => {
+      const state = await relay.state()
+      return state.online && state.signedIn
+    }, 'loopback account')
+    context = await chromium.launchPersistentContext(join(relay.home, 'profile'))
+    context.setDefaultTimeout(9500)
+    return context
+  }
+  return { url, relay, requests, launch }
+}
+
+test('two windows can approve a reopened review only once and keep the competing edits', async (t) => {
+  const { url, requests, launch } = await reviewHost(t)
+  const context = await launch()
   const a = await context.newPage()
   await a.goto(url + '/#start')
   await button(a, 'Writing routine').click()
@@ -96,4 +105,102 @@ test('two windows can approve a reopened review only once and keep the competing
   assert.equal(jobs[0].dueAt, jobs[1].dueAt)
   assert.deepEqual(jobs[0].plan, jobs[1].plan)
   assert.equal(requests.length, 0)
+})
+
+test('an excluded preference survives a late approval, Keep for later and a full restart without disclosure', async (t) => {
+  const { url, relay, requests, launch } = await reviewHost(t)
+  const space = 'custom-' + crypto.randomUUID()
+  const endpoint = url + '/api/desks/automations'
+  async function post(body, path = endpoint) {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: url },
+      body: JSON.stringify({ space, ...body }),
+    })
+    assert.equal(response.status, 200)
+    return (await response.json()).result
+  }
+  const routine = {
+    name: 'Weekly report',
+    instructions: 'Summarize the figures.',
+    fields: ['Client', 'Figures'],
+  }
+  const routines = url + '/api/desks/routines'
+  await post({ action: 'create', routine }, routines)
+  await post({ action: 'learning', enabled: true })
+  for (const week of [1, 2]) {
+    const id = crypto.randomUUID()
+    const entry = { id, title: 'Week ' + week, inputs: ['Fern', String(week)], output: 'Total ' + week }
+    await post({ action: 'save', revision: 1, entry }, routines)
+    await post({ action: 'correct', id, correction, expected: '' })
+  }
+
+  const open = async (context) => {
+    const page = await context.newPage()
+    await page.addInitScript((id) => sessionStorage.setItem('relay:desk', id), space)
+    await page.goto(url)
+    await button(page, 'Automations').click()
+    return page
+  }
+  const figures = (page) => page.getByRole('textbox', { name: 'Fresh Figures' })
+  const include = (page) => page.getByRole('checkbox', { name: 'Include preference' })
+  const preference = (page) => page.getByRole('textbox', { name: 'Preference', exact: true })
+  const reopen = (page) => page.getByRole('button', { name: /^Reopen review/ })
+  const context = await launch()
+  const a = await open(context)
+  const release = Promise.withResolvers()
+  const once = (req) => req.url() === endpoint && req.postDataJSON().action === 'once'
+  await a.route(endpoint, async (route) => {
+    if (once(route.request())) await release.promise
+    await route.continue()
+  })
+  await a.getByRole('textbox', { name: 'Fresh Client' }).fill('Fern')
+  await figures(a).fill('Third week')
+  const sent = a.waitForRequest(once)
+  await button(a, 'Run once').click()
+  await sent
+  const b = await open(context)
+  const privateNote = '  EXCLUDED draft for next week\nKeep the appendix.  '
+  try {
+    await reopen(b).click()
+    await include(b).check()
+    await preference(b).fill(privateNote)
+    await include(b).uncheck()
+  } finally {
+    release.resolve()
+  }
+  await button(b, 'Start a separate review').waitFor()
+  await poll(async () => (await post({ action: 'inspect' })).jobs[0]?.status === 'complete', 'first report')
+  await button(b, 'Close automations').click()
+  await button(b, 'Keep for later').click()
+  await button(b, 'Automations').click()
+  await reopen(b).click()
+  assert.equal(await figures(b).inputValue(), '')
+  assert.equal(await include(b).isChecked(), false)
+  await button(b, 'Close automations').click()
+  await button(b, 'Keep for later').click()
+  await context.close()
+  await relay.stop()
+  assert.equal(await relay.start(), url)
+  const restored = await open(await launch())
+  await reopen(restored).click()
+  assert.equal(await include(restored).isChecked(), false)
+  await include(restored).check()
+  assert.equal(await preference(restored).inputValue(), privateNote)
+  await include(restored).uncheck()
+  await restored.getByRole('textbox', { name: 'Fresh Client' }).fill('Fern')
+  await figures(restored).fill('Fourth week')
+  await button(restored, 'Run once').click()
+  await poll(async () => {
+    const { jobs } = await post({ action: 'inspect' })
+    return jobs.length === 2 && jobs.every((job) => job.status === 'complete' && job.plan.preference === '')
+  }, 'two completed reports without a preference')
+  assert.equal(requests.length, 2)
+  assert.doesNotMatch(JSON.stringify(requests), /EXCLUDED/)
+  await button(restored, 'Close automations').click()
+  await button(restored, 'Discard and close').click()
+  await button(restored, 'Automations').click()
+  await include(restored).check()
+  assert.equal(await preference(restored).inputValue(), correction)
+  assert.equal(await reopen(restored).count(), 0)
 })

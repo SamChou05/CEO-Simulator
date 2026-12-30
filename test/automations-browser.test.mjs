@@ -376,6 +376,54 @@ test('learning is opt-in and local, and a run once does not approve a weekly sch
   assert.deepEqual(errors, [])
 })
 
+test('weekly approval keeps only the edited, excluded preference in an unfinished review', async (t) => {
+  const app = await fixture(t, {
+    learning: {
+      enabled: true,
+      observations: [observation, { ...observation, id: other, title: 'Report June' }],
+    },
+    suggestion,
+    jobs: [],
+  })
+  if (!app) return
+  const { dialog, launch, requests, writes, errors } = app
+  const include = checkbox(dialog, 'Include preference')
+  // Looking at a suggestion and opting out leaves no unfinished review.
+  await include.check()
+  await include.uncheck()
+  await button(dialog, 'Close automations').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await launch()
+  const reopen = dialog.getByRole('button', { name: /^Reopen review/ })
+  assert.equal(await reopen.count(), 0)
+
+  const privateNote = 'EXCLUDED: keep this note for the next review.'
+  await include.check()
+  await field(dialog, 'Preference').fill(privateNote)
+  await include.uncheck()
+  await field(dialog, 'Fresh Figures').fill('Ten requests')
+  await field(dialog, 'Fresh Blockers').fill('None')
+  const due = dialog.getByLabel('Next run', { exact: true })
+  await due.fill('2099-02-09T10:00')
+  await button(dialog, 'Approve weekly schedule').click()
+  await dialog.getByRole('heading', { name: 'Weekly automation' }).waitFor()
+  assert.equal(writes()[0].plan.preference, '')
+  assert.deepEqual(writes()[0].plan.inputs, ['Ten requests', 'None'])
+
+  // Simulate a reload before the user can explicitly keep the draft.
+  await launch()
+  await reopen.click()
+  assert.equal(await field(dialog, 'Fresh Figures').inputValue(), '')
+  assert.equal(await field(dialog, 'Fresh Blockers').inputValue(), '')
+  assert.equal(await due.inputValue(), '')
+  assert.equal(await include.isChecked(), false)
+  await include.check()
+  assert.equal(await field(dialog, 'Preference').inputValue(), privateNote)
+  assert.equal(writes().length, 1)
+  assert.doesNotMatch(JSON.stringify(requests), /EXCLUDED/)
+  assert.deepEqual(errors, [])
+})
+
 test('reopens an unfinished review without approving it and keeps the modal open if opening a run fails', async (t) => {
   const job = {
     id: example,

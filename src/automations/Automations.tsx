@@ -570,7 +570,9 @@ export default function Automations({ space, version, accounts, close, useDraft 
     setReviewId(crypto.randomUUID())
     const next = { ...form, inputs: fresh(fields), due: submitted.action === 'schedule' ? '' : form.due }
     setForm(next)
-    setClean({ ...next, due: '' })
+    // A receipt covers only what was approved. Keep an excluded preference
+    // recoverable even when the receipt arrives after reopening the review.
+    setClean({ ...next, preference: planFor(next).preference, due: '' })
   }, [approvedReview, snapshot, pending, form, fields])
   const currentJob =
     approvedReview ??
@@ -1216,8 +1218,8 @@ export default function Automations({ space, version, accounts, close, useDraft 
             <section aria-label="Review a plan" className="automation-section automation-plan">
               <h2>Review a plan</h2>
               <p>
-                Codex receives the field labels, approved instructions and preference, and the fresh inputs
-                below. Results return here as drafts for review.
+                Codex receives the field labels, instructions and fresh inputs. Include a preference to send
+                it with the instructions. Results return here as drafts for review.
               </p>
               <fieldset disabled={!!pending || stale}>
                 <label>
@@ -1239,16 +1241,24 @@ export default function Automations({ space, version, accounts, close, useDraft 
                       <input
                         type="checkbox"
                         checked={form.includePreference}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const includePreference = event.target.checked
+                          const suggested = suggestion?.preference ?? ''
                           patchForm({
-                            includePreference: event.target.checked,
-                            ...(event.target.checked &&
-                              !form.preference && { preference: suggestion?.preference ?? '' }),
+                            includePreference,
+                            preference: includePreference
+                              ? form.preference || suggested
+                              : form.preference === suggested
+                                ? ''
+                                : form.preference,
                           })
-                        }
+                        }}
                       />
                       Include preference
                     </label>
+                    {!form.includePreference && form.preference && (
+                      <p>Your preference stays in this review. It won’t be sent to Codex.</p>
+                    )}
                     {form.includePreference && (
                       <label>
                         <span>Preference</span>
