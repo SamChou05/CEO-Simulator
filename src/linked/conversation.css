@@ -229,7 +229,14 @@
 }
 
 .linked-conversation [role='alert'] {
-  color: var(--danger, var(--ink));
+  color: var(--danger, light-dark(#a12e39, #ffadb8));
+}
+
+.linked-apply [role='alert'] {
+  padding: 8px 10px;
+  background: var(--surface);
+  border-inline-start: 3px solid currentColor;
+  border-radius: 4px;
 }
 
 .linked-apply {

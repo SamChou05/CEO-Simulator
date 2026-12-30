@@ -213,6 +213,7 @@ test('an additive linked redesign rolls back a failed save, preserves records an
   await conversation(page)
     .getByText(/Owner label.*Contact/)
     .waitFor()
+  await page.setViewportSize({ width: 840, height: 560 })
 
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put
@@ -230,10 +231,20 @@ test('an additive linked redesign rolls back a failed save, preserves records an
   })
   await replace(page).check()
   await apply(page).click()
-  await conversation(page)
+  const failure = conversation(page)
     .getByRole('alert')
     .filter({ hasText: 'Could not complete the change in local project storage.' })
-    .waitFor()
+  await failure.waitFor()
+  for (const target of [failure, apply(page)]) {
+    assert.ok(
+      await target.evaluate((el) => {
+        const { x, width, top, bottom } = el.getBoundingClientRect()
+        return [top + 2, bottom - 2].every((y) => el.contains(document.elementFromPoint(x + width / 2, y)))
+      }),
+      'Keep the storage error and retry action in view together',
+    )
+  }
+  assert.ok(await failure.evaluate((el) => el === document.activeElement))
   assert.equal(await page.evaluate(() => window.failedLinkedWrites), 1)
   await assertViews(page, firstViews)
   assert.equal(await button(nav(page), 'Announcement checklist').count(), 0)
@@ -242,8 +253,20 @@ test('an additive linked redesign rolls back a failed save, preserves records an
   assert.equal(await replace(page).isChecked(), true)
 
   await page.evaluate(() => window.restoreLinkedPut())
-  await apply(page).click()
+  await page.keyboard.press('Tab')
+  assert.ok(await apply(page).evaluate((el) => el === document.activeElement))
+  await page.keyboard.press('Enter')
   await assertViews(page, nextViews)
+  assert.ok(
+    await nav(page).evaluate((el) => {
+      const bounds = el.getBoundingClientRect()
+      return [...el.querySelectorAll('button')].every((button) => {
+        const { left, right } = button.getBoundingClientRect()
+        return left >= bounds.left && right <= bounds.right && button.scrollWidth <= button.clientWidth
+      })
+    }),
+    'All four view names fit the compact workspace without horizontal scrolling',
+  )
   const after = await readSaved(page)
   assert.equal(after.project.revision, before.project.revision + 1)
   assert.deepEqual(after.project.views, nextViews)

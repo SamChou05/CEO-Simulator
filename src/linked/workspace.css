@@ -80,10 +80,10 @@
 }
 .lk-canvas nav {
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 0 18px;
   padding: 0;
   border-bottom: 1px solid var(--line);
-  overflow: auto;
   margin-bottom: 24px;
 }
 .lk-canvas nav button,
@@ -100,18 +100,23 @@
 .lk-canvas nav button {
   flex: none;
   width: auto;
-  white-space: nowrap;
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
   border-radius: 0;
-  height: 45px;
+  min-height: 40px;
+  height: auto;
   color: var(--secondary);
   border-bottom: 2px solid transparent;
-  padding-inline: 2px;
+  padding: 7px 2px;
 }
 .lk-canvas nav button[aria-pressed='true'] {
   color: var(--accent);
   border-color: currentColor;
 }
 .lk-canvas nav button svg {
+  flex: none;
   color: inherit;
 }
 .lk-canvas nav button:hover,
@@ -374,6 +379,10 @@
   padding-top: 15px;
 }
 @container (width < 560px) {
+  .lk-canvas nav {
+    column-gap: 12px;
+    margin-bottom: 16px;
+  }
   .lk-cols {
     display: none;
   }

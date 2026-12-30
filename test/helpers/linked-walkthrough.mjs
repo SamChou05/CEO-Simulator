@@ -246,6 +246,13 @@ export async function walkthrough({ live = false } = {}) {
       await button(editor, 'Save changes').click()
       await page.getByText(/workspace changed since the request/).waitFor()
       assert.equal(await button(page, 'Apply selected').isDisabled(), true)
+      assert.equal(await edit(0).isChecked(), false)
+      await click('Reuse question')
+      const composer = page.getByRole('textbox', { name: 'Ask about this workspace' })
+      assert.equal(await composer.inputValue(), delay)
+      assert.ok(await composer.evaluate((el) => el === document.activeElement))
+      assert.ok(await button(page, 'Ask Relay').isDisabled())
+      assert.deepEqual(prompts, [reshaping, delay, delay])
 
       await button(editor, 'Open North gallery').click()
       await editor.evaluate(() => {

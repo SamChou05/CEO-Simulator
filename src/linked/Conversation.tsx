@@ -128,6 +128,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
   const [scope, setScope] = useState<ReadonlyMap<string, number>>(() => new Map())
   const [knownViews, setKnownViews] = useState(project.views)
   const preview = useRef<HTMLDetailsElement>(null)
+  const composer = useRef<HTMLTextAreaElement>(null)
   const labels = useMemo(() => recordLabels(project.items), [project.items])
   const response = useRef<HTMLElement>(null)
   const [review, setReview] = useState<Review>()
@@ -139,6 +140,8 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
   const [asking, setAsking] = useState(false)
   const [applying, setApplying] = useState(false)
   const [error, setError] = useState('')
+  const [applyError, setApplyError] = useState('')
+  const retryNotice = useRef<HTMLParagraphElement>(null)
   const job = useRef<AbortController | null>(null)
   const committing = useRef(false)
   const opening = useRef(0)
@@ -182,6 +185,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
   const proposal = review?.proposal
   const viewChanges =
     proposal?.views && review && !sameViews(proposal.views, review.base.views) ? proposal.views : undefined
+  const hasProposal = !!(proposal?.changes.length || viewChanges)
   const changes = proposal?.changes.filter(({ id }) => selected.has(id)) ?? []
   const dirty = new Set(dirtyIds)
   const blocked = changes.find(({ id }) => dirty.has(id))
@@ -197,6 +201,15 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
 
   const reasonId = useId()
   const actions = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const notice = retryNotice.current
+    if (!notice || !applyError) return
+    // A failed write can finish after the user has moved to another editor.
+    const active = document.activeElement
+    if (active !== document.body && !actions.current?.contains(active)) return
+    notice.focus({ preventScroll: true })
+    actions.current?.scrollIntoView({ block: 'nearest' })
+  }, [applyError])
   const actionVisible = useRef(false)
   useLayoutEffect(() => {
     const button = actions.current?.querySelector('button')
@@ -218,6 +231,25 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
     : target
       ? `“${reviewLabels.get(target.id) ?? target.title}” has an unfinished draft. Finish it or uncheck this record above.`
       : ''
+  const returnToQuestion = review && stale && !review.applied && (
+    <button
+      type="button"
+      className="btn"
+      disabled={!draft.ready || asking || applying}
+      onClick={() => {
+        opening.current++
+        if (!prompt) writePrompt(review.question)
+        setSelected(new Set())
+        setSelectViews(false)
+        setApplyError('')
+        setError('')
+        composer.current?.focus()
+        composer.current?.scrollIntoView({ block: 'center' })
+      }}
+    >
+      {prompt ? 'Return to draft' : 'Reuse question'}
+    </button>
+  )
   useLayoutEffect(() => {
     // A peer can block Apply after the reviewer has scrolled past a long note.
     // Keep the reason and button together only if the action was in view.
@@ -259,6 +291,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
     setSelectViews(false)
     setReview(undefined)
     setError('')
+    setApplyError('')
     try {
       // Broadcasts can be delayed or missed while another window edits the plan.
       const saved = await latest()
@@ -285,7 +318,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
       // question available for retry and show which links can still be used.
       const current = await latest()
       if (signal.aborted) return
-      setReview({ question, base, items, proposal })
+      setReview({ question: prompt, base, items, proposal })
       if (currentProposal(base, current, items)) writePrompt('')
     } catch (cause) {
       if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not ask Relay.')
@@ -302,6 +335,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
     committing.current = true
     setApplying(true)
     setError('')
+    setApplyError('')
     try {
       if (selectViews && viewChanges) {
         await approve(review.base, changes, viewChanges)
@@ -311,7 +345,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
       setSelected(new Set())
       setSelectViews(false)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not apply the selected changes.')
+      setApplyError(cause instanceof Error ? cause.message : 'Could not apply the selected changes.')
     } finally {
       committing.current = false
       setApplying(false)
@@ -331,6 +365,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
         <label>
           Ask about this workspace
           <textarea
+            ref={composer}
             rows={3}
             autoComplete="off"
             value={prompt}
@@ -493,12 +528,13 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
 
       {review && (
         <section className="linked-answer" aria-label="Relay response" key={review.question} ref={response}>
-          <p className="linked-question">{review.question}</p>
+          <p className="linked-question">{review.question.trim()}</p>
           {stale && !review.applied && (
             <p role="alert">
               This workspace changed since the request. Ask again to review the latest records and views.
             </p>
           )}
+          {!hasProposal && returnToQuestion}
           {review.proposal.uncertainty === 'conflict' ? (
             <strong>Sources disagree</strong>
           ) : review.proposal.uncertainty === 'insufficient' ? (
@@ -533,12 +569,16 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
           {review.applied ? (
             <p role="status">{receipt(review.base, project, review.applied)}</p>
           ) : (
-            (review.proposal.changes.length > 0 || viewChanges) && (
-              <section className="linked-proposal" aria-label="Review proposed changes">
+            hasProposal && (
+              <section
+                className="linked-proposal"
+                aria-label="Review proposed changes"
+                onChange={() => setApplyError('')}
+              >
                 <h4>Review proposed changes</h4>
                 {review.proposal.changes.map((change) => {
                   const item = review.base.items.find(({ id }) => id === change.id)!
-                  const checked = selected.has(item.id)
+                  const checked = !stale && selected.has(item.id)
                   const draft = dirty.has(item.id)
                   return (
                     <div key={change.id} className="linked-record-proposal">
@@ -563,7 +603,7 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
                     <label>
                       <input
                         type="checkbox"
-                        checked={selectViews}
+                        checked={!stale && selectViews}
                         disabled={asking || applying || stale}
                         onChange={(event) => setSelectViews(event.target.checked)}
                       />
@@ -576,11 +616,17 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
                   </div>
                 )}
                 <div className="linked-apply" ref={actions}>
+                  {applyError && !reason && (
+                    <p ref={retryNotice} tabIndex={-1} className="linked-conversation-error" role="alert">
+                      {applyError}
+                    </p>
+                  )}
                   {reason && (
                     <p role="status" id={reasonId}>
                       {reason}
                     </p>
                   )}
+                  {returnToQuestion}
                   <button
                     type="button"
                     className="btn primary"

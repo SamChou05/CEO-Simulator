@@ -232,6 +232,36 @@ test('linked question scope across two offline windows', async (t) => {
     })
   }
 
+  for (const followup of ['', '  Keep this new draft instead.  ']) {
+    await t.test(
+      'stale reply returns to ' + (followup ? 'the current draft' : 'the original question'),
+      async (t) => {
+        const { left, right, sent } = await fixture(t, browser)
+        const original = '  Check the proof date.\nIs Friday still accurate?  '
+        await question(left).fill(original)
+        await deliver(left, await submit(left, sent))
+        assert.equal(await question(left).inputValue(), '')
+        if (followup) await question(left).fill(followup)
+        await edit(right, 'Proofs due Monday')
+        await staleAlert(left).waitFor()
+        await button(left, followup ? 'Return to draft' : 'Reuse question').click()
+        assert.equal(await question(left).inputValue(), followup || original)
+        assert.ok(await question(left).evaluate((el) => el === document.activeElement))
+        assert.equal(await ask(left).isDisabled(), true)
+        assert.equal(sent.length, 1)
+        await review(left).click()
+        const updated = JSON.parse(await preview(left).innerText())
+        assert.equal(updated.items[0].body, 'Proofs due Monday')
+        assert.doesNotMatch(JSON.stringify(updated), /Cedar|Unselected estimate/)
+        assert.equal(sent.length, 1)
+        const next = await submit(left, sent)
+        assert.equal(next.body.prompt, (followup || original).trim())
+        assert.deepEqual(next.body, updated)
+        await deliver(left, next)
+      },
+    )
+  }
+
   await t.test('an answer without citations or edits still warns about a stale source', async (t) => {
     const { left, right, sent } = await fixture(t, browser)
     const request = await submit(left, sent)
