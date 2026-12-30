@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { blockedPaneText } from '../../server/pane-sharing.mjs'
 import { digest } from '../digest'
 import { draftTransactions } from '../linked/draftTransactions'
@@ -79,7 +79,13 @@ function claim(key: string) {
   })
 }
 
-function backup(scope: string, project: string, issue: string, existing?: Copy, unlock?: () => void) {
+function backup(
+  scope: string,
+  project: string,
+  issue: string,
+  existing?: Copy & { multiple: boolean },
+  unlock?: () => void,
+) {
   const key = existing?.key ?? crypto.randomUUID()
   const protect = protectWork()
   let status: Status = existing ? 'saved' : 'saving'
@@ -135,7 +141,17 @@ function backup(scope: string, project: string, issue: string, existing?: Copy, 
 
   return {
     state: () => status,
-    retry: flush,
+    multiple: existing?.multiple,
+    leave() {
+      if (writing || !persisted || status !== 'saved' || !release) return false
+      release()
+      backups.delete(scope)
+      notify()
+      return true
+    },
+    retry() {
+      if (status === 'failed' || status === 'uncleared') void flush()
+    },
     change(next: typeof latest) {
       latest = next
       void flush()
@@ -155,7 +171,11 @@ export function clearFeedback(scope: string) {
 
 // Inspect a closed window's copy only after acquiring its lock. Reject stale
 // lists, changed results, expired copies and any edit made during the read.
-async function restore(scope: string, copy: Copy, accept: (text: string, expires: number) => boolean) {
+async function restore(
+  scope: string,
+  copy: Copy & { multiple: boolean },
+  accept: (text: string, expires: number) => boolean,
+) {
   const release = await claim(copy.key)
   let kept = false
   try {
@@ -275,8 +295,10 @@ async function copies(scope: string) {
 export function useFeedbackRecovery(
   scope: string,
   empty: boolean,
-  accept: (text: string, expires: number) => boolean,
+  unchanged: () => boolean,
+  accept: (text: string, expires: number) => void,
 ) {
+  const restoring = useRef(false)
   const status = useSyncExternalStore(subscribe, () => backups.get(scope)?.state())
   const [options, setOptions] = useState<Copy[]>([])
   const [problem, report] = useState('')
@@ -309,10 +331,25 @@ export function useFeedbackRecovery(
   }, [scope, empty, status, attempt])
 
   async function resume(copy: Copy) {
+    if (restoring.current || !unchanged()) return false
+    restoring.current = true
     try {
-      if (await restore(scope, copy, accept)) return true
-    } catch {}
-    report('This draft changed or is open in another window.')
+      if (
+        await restore(scope, { ...copy, multiple: options.length > 1 }, (text, expires) => {
+          if (!unchanged()) return false
+          accept(text, expires)
+          return true
+        })
+      )
+        return true
+    } catch {
+      // A second window can claim the copy between listing and clicking.
+    } finally {
+      restoring.current = false
+    }
+    // Clearing a newer edit may have listed copies while the abandoned
+    // restore still held its lock. Recheck now without refilling the field.
+    if (unchanged()) report('This draft changed or is open in another window.')
     refresh((n) => n + 1)
     return false
   }
@@ -321,5 +358,16 @@ export function useFeedbackRecovery(
     if (status) void backups.get(scope)?.retry()
     else refresh((n) => n + 1)
   }
-  return { status, options, resume, problem, retry }
+  const current = backups.get(scope)
+  return {
+    status,
+    options,
+    resume,
+    problem,
+    retry,
+    leave:
+      status === 'saved' && current?.multiple
+        ? () => backups.get(scope) === current && current.leave()
+        : undefined,
+  }
 }

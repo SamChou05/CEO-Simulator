@@ -783,6 +783,18 @@ function ReviewFeedback({
                 : 'Feedback is only in this tab.'}
         </span>
       )}
+      {!textOnly && !feedback.sending && feedback.recovery.leave && (
+        <button
+          type="button"
+          className="rd-link"
+          onClick={() => {
+            feedback.chooseAnother()
+            editor.current?.focus()
+          }}
+        >
+          Choose another draft
+        </button>
+      )}
       {!textOnly && (problem || status === 'failed' || status === 'uncleared') && (
         <div className="rd-inline rd-wrap" role="alert">
           {problem ||

@@ -238,13 +238,31 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
     }
   }, [scope, request, foreground])
 
-  const recovery = useFeedbackRecovery(scope, !draft.text && pendingScope === undefined, (text, expires) => {
-    if (!visible.current || current.current.text || pending.has(request) || drafts.has(scope)) return false
-    const next = { text }
-    keep(scope, p.id, i.id, next, expires)
-    notify(scope, next)
-    return true
-  })
+  const recovery = useFeedbackRecovery(
+    scope,
+    !draft.text && pendingScope === undefined,
+    // A field cleared after typing is a new edit even when it looks empty.
+    () =>
+      visible.current &&
+      current.current === draft &&
+      !draft.text &&
+      !pending.has(request) &&
+      !drafts.has(scope),
+    (text, expires) => {
+      const next = { text }
+      keep(scope, p.id, i.id, next, expires)
+      notify(scope, next)
+    },
+  )
+
+  // Release the window lock and keep the committed copy on disk. An
+  // explicit clear in the editor still removes the selected draft.
+  function chooseAnother() {
+    if (pending.has(request) || current.current !== draft || drafts.get(scope)?.draft !== draft) return
+    if (!recovery.leave?.()) return
+    forget(scope, false)
+    notify(scope, { text: '' })
+  }
 
   function edit(text: string) {
     if (pending.get(request) === scope) return
@@ -304,6 +322,7 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
     checking,
     checkRequired,
     recovery,
+    chooseAnother,
     localOnly: !scope || unsafeFeedback(draft.text),
   }
 }

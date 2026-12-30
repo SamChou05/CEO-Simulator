@@ -619,6 +619,124 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     assert.deepEqual(await savedFeedback(page), [])
   }
 
+  async function closedFeedback(t) {
+    const ui = await reviewFixture(t)
+    const { page, feedback, dialog, review, button } = ui
+    const text = 'DRAFT_ONLY Inspect the March totals.'
+    const saved = dialog.getByText(/Feedback saved on this device/)
+    const restore = button('Restore feedback')
+    await review()
+    await feedback.fill(text)
+    await saved.waitFor()
+    await page.reload()
+    await page.locator('header h1').waitFor()
+    await review()
+    await restore.waitFor()
+    return { ...ui, text, saved, restore }
+  }
+
+  // Hold only delivery of the restore read. The real transaction finishes,
+  // so newer edits can commit and the original copy stays locked.
+  async function delayRestore({ page, restore, feedback }) {
+    await page.evaluate(() => {
+      const get = IDBObjectStore.prototype.get
+      IDBObjectStore.prototype.get = function (...args) {
+        const tx = this.transaction
+        if (this.name === 'feedback' && tx.mode === 'readonly') {
+          IDBObjectStore.prototype.get = get
+          const complete = tx.oncomplete
+          tx.oncomplete = (event) => {
+            window.finishRestore = () => complete.call(tx, event)
+          }
+        }
+        return get.apply(this, args)
+      }
+    })
+    await restore.press('Enter')
+    await page.waitForFunction(() => !!window.finishRestore)
+    assert.equal(await feedback.inputValue(), '')
+    return () =>
+      page.evaluate(async () => {
+        // An alert can be announced even if a later render immediately removes it.
+        const alerts = []
+        const observer = new MutationObserver((records) => {
+          for (const record of records)
+            for (const node of record.addedNodes)
+              if (node instanceof Element && node.matches('[role="alert"]')) alerts.push(node.textContent)
+        })
+        observer.observe(document.body, { childList: true, subtree: true })
+        window.finishRestore()
+        delete window.finishRestore
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        observer.disconnect()
+        return alerts
+      })
+  }
+
+  for (const clear of [false, true]) {
+    await t.test(
+      'a delayed feedback restore respects a newer ' + (clear ? 'edit cleared back to empty' : 'edit'),
+      async (t) => {
+        const ui = await closedFeedback(t)
+        const { page, feedback, dialog, text, saved, actions, checkStorage } = ui
+        const release = await delayRestore(ui)
+        const newer = 'DRAFT_ONLY Keep the original chart.\nReview the newer figures.'
+        await feedback.fill(newer)
+        await saved.waitFor()
+        if (clear) {
+          await feedback.fill('')
+          await page.waitForFunction(() =>
+            window.dispatchEvent(new Event('relay:can-quit', { cancelable: true })),
+          )
+        }
+        const alerts = await release()
+        assert.equal(await feedback.inputValue(), clear ? '' : newer)
+        assert.deepEqual(alerts, [])
+        assert.equal(await dialog.getByRole('alert').count(), 0)
+        assert.deepEqual(
+          (await savedFeedback(page)).map((row) => row.text).sort(),
+          clear ? [text] : [text, newer].sort(),
+        )
+        if (clear) {
+          await ui.restore.waitFor()
+          assert.equal(await feedback.inputValue(), '')
+          await ui.restore.press('Enter')
+          await saved.waitFor()
+          assert.equal(await feedback.inputValue(), text)
+        }
+        assert.deepEqual(actions, [])
+        await checkStorage()
+      },
+    )
+  }
+
+  await t.test('two tabs cannot restore the same feedback while a read is pending', async (t) => {
+    const ui = await closedFeedback(t)
+    const sibling = await ui.tab()
+    await sibling.quick('Atlas', 'Inspect result')
+    const restore = sibling.button('Restore feedback')
+    const field = sibling.dialog.getByLabel('Request changes')
+    await restore.waitFor()
+    const release = await delayRestore(ui)
+    await restore.press('Enter')
+    await sibling.dialog
+      .getByRole('alert')
+      .filter({ hasText: /open in another window/ })
+      .waitFor()
+    assert.equal(await field.inputValue(), '')
+    assert.ok(await sibling.button('Send back').isDisabled())
+    await release()
+    await ui.saved.waitFor()
+    assert.equal(await ui.feedback.inputValue(), ui.text)
+    await ui.page.close()
+    await sibling.button('Retry').click()
+    await restore.click()
+    await sibling.dialog.getByText(/Feedback saved on this device/).waitFor()
+    assert.equal(await field.inputValue(), ui.text)
+    assert.deepEqual(ui.actions, [])
+    await sibling.checkStorage()
+  })
+
   await t.test(
     'reopening requires explicit restore and a changed recipient retires closed feedback even across reversal',
     async (t) => {
