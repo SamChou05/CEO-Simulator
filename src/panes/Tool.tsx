@@ -202,6 +202,10 @@ function PaneChat({ space, tab, content, change, accounts, chatStore }: ToolProp
         { id: tab.threadId ?? tab.id, updated: 0, draft: prompt, turns: recentTurns(messages) },
         selection.account,
       )
+      // Send is about to unmount. Hand the keyboard back now, before the
+      // storage checks, so typing replaces the prompt while it is still visible.
+      compose.current?.focus()
+      compose.current?.select()
       await job.run(async (request) => {
         const { signal } = request.controller
         const release = chatStore?.retain()

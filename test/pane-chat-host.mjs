@@ -215,3 +215,85 @@ test(
     }
   },
 )
+
+// Keep both requests inside the browser. Only the second receives a reply.
+test('typing immediately after keyboard Send survives a move and an interrupted pane chat', async (t) => {
+  const relay = relayServer('pane-chat-typing', { built: true })
+  const prompt = 'Schedule a review for Cedar?'
+  const followUp = 'Check the inventory first.'
+  const rest = ' Include the late delivery.'
+  const other = 'Private hotel notes'
+  const reply = 'Include the late delivery in the inventory.'
+  const calls = []
+  const interrupt = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  let context, page
+  t.after(async () => {
+    interrupt.resolve()
+    finish.resolve()
+    await relay.cleanup(context)
+  })
+  const pane = (n) => page.getByRole('region', { name: 'Pane ' + n, exact: true })
+  const message = (n) => pane(n).getByRole('textbox', { name: 'Message', exact: true })
+  const transcript = (n) => pane(n).getByRole('list', { name: 'Chat messages' })
+  const focused = (field) => field.evaluate((el) => el === document.activeElement)
+  async function launch(url) {
+    context = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
+      viewport: { width: 1160, height: 720 },
+    })
+    context.setDefaultTimeout(6500)
+    await context.route('**/*', async (route) => {
+      const request = route.request()
+      const target = new URL(request.url())
+      if (target.origin !== url) return route.abort()
+      if (target.pathname !== '/api/desks/routine-assist') return route.continue()
+      calls.push(request.postDataJSON())
+      if (calls.length === 1) return interrupt.promise
+      await finish.promise
+      return route.fulfill({ json: { result: { text: reply } } })
+    })
+    page = context.pages()[0] ?? (await context.newPage())
+    await page.goto(url + '/#personal')
+  }
+  const url = await relay.start()
+  await launch(url)
+  await button(page, 'Open panes').click()
+  await button(pane(1), 'Split right').click()
+  await message(2).fill(prompt)
+  await page.keyboard.press('Tab')
+  assert.ok(await focused(button(pane(2), 'Send')))
+  await page.keyboard.press('Enter')
+  await page.keyboard.type(followUp)
+  await poll(() => calls.length === 1, 'the submitted prompt')
+  assert.equal(await message(2).inputValue(), followUp)
+  assert.ok(await focused(message(2)))
+  await button(pane(2), 'Tab actions').click()
+  await pane(2)
+    .getByRole('button', { name: /Move to pane 1/ })
+    .click()
+  await button(pane(1), 'Cancel request').waitFor()
+  await button(pane(1), 'Tab actions').press('Tab')
+  assert.ok(await focused(message(1)))
+  await page.keyboard.press('End')
+  await page.keyboard.type(rest)
+  await page.locator('.pane-saving').waitFor({ state: 'hidden' })
+  await context.close()
+  interrupt.resolve()
+  await relay.stop()
+  assert.equal(await relay.start(), url)
+  await launch(url)
+  await transcript(1).getByText('No reply received').waitFor()
+  assert.deepEqual(await transcript(1).locator('li p').allTextContents(), [prompt])
+  assert.equal(await message(1).inputValue(), followUp + rest)
+  assert.deepEqual(calls, [{ mode: 'chat', prompt, history: [] }])
+
+  await button(pane(1), 'Send').click()
+  await poll(() => calls.length === 2, 'the deliberate follow-up')
+  await button(pane(1), 'Split right').click()
+  await message(2).fill(other)
+  finish.resolve()
+  await transcript(1).getByText(reply).waitFor()
+  assert.ok(await focused(message(2)))
+  assert.equal(await message(2).inputValue(), other)
+  assert.deepEqual(calls.slice(1), [{ mode: 'chat', prompt: followUp + rest, history: [] }])
+})

@@ -59,7 +59,8 @@ async function trial(interrupt) {
     await poll(async () => (await message(detached).inputValue()) === prompt, 'prompt in both windows')
     const sender = interrupt ? detached : pane(page)
     const observer = interrupt ? pane(page) : detached
-    await button(sender, 'Send').click()
+    await button(sender, 'Send').press('Enter')
+    assert.ok(await message(sender).evaluate((el) => document.activeElement === el))
     await observer
       .getByText('Waiting for Codex in another window…', { exact: true })
       .waitFor({ timeout: 10000 })

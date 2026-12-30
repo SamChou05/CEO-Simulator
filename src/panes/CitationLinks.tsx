@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { passageContext } from '../quoteExcerpt'
 import type { Message } from './model'
@@ -47,6 +47,15 @@ function findMatches(source: Props['source'], quote: string, offset: number) {
 
 export function CitationLinks({ source, title, quote, disabled, open }: Props) {
   const [offset, setOffset] = useState(0)
+  const first = useRef<HTMLButtonElement>(null)
+  const previous = useRef(offset)
+  useLayoutEffect(() => {
+    // Paging can disable the current button and leave the next document in
+    // view. Follow only an explicit page change, never the initial render.
+    if (previous.current === offset) return
+    previous.current = offset
+    first.current?.focus()
+  }, [offset])
   const { shown, total } = useMemo(() => findMatches(source, quote, offset), [source, quote, offset])
   return (
     <>
@@ -56,7 +65,13 @@ export function CitationLinks({ source, title, quote, disabled, open }: Props) {
         const { before, after } = passageContext(text, start, end)
         const role = message === undefined ? '' : source.messages?.[message].role === 'user' ? 'You' : 'Relay'
         return (
-          <button key={offset + i} type="button" disabled={disabled} onClick={() => open(passage)}>
+          <button
+            key={offset + i}
+            ref={i === 0 ? first : undefined}
+            type="button"
+            disabled={disabled}
+            onClick={() => open(passage)}
+          >
             {title} <ArrowUpRight size={13} aria-hidden="true" />
             {(role || total > 1) && (
               <small>
@@ -75,11 +90,17 @@ export function CitationLinks({ source, title, quote, disabled, open }: Props) {
       })}
       {total > pageSize && (
         <div className="pr-pages">
-          <button type="button" disabled={disabled || !offset} onClick={() => setOffset(offset - pageSize)}>
+          <button
+            type="button"
+            aria-description={title}
+            disabled={disabled || !offset}
+            onClick={() => setOffset(offset - pageSize)}
+          >
             Previous matches
           </button>
           <button
             type="button"
+            aria-description={title}
             disabled={disabled || offset + pageSize >= total}
             onClick={() => setOffset(offset + pageSize)}
           >
