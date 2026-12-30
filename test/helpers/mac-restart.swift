@@ -37,7 +37,7 @@ extension Relay {
   fileprivate func startProbe() -> Bool {
     let args = CommandLine.arguments
     guard args.count == 4, let id = UUID(uuidString: args[1]), RelayOrigin.port != 14321,
-      ["write", "abrupt", "read", "cleanup"].contains(args[2])
+      ["write", "abrupt", "read", "recovered", "cleanup"].contains(args[2])
     else { probeFailure("A private origin, WebKit store and restart phase are required.") }
     let cleanup = args[2] == "cleanup"
     Task {

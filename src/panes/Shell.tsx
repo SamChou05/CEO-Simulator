@@ -74,20 +74,42 @@ function showQuote(tab: string, { text, start, end, message }: Passage) {
 function Recovery({
   copies,
   discard,
+  keep,
   close,
 }: {
-  copies: (ReturnType<typeof usePaneContents>['copies'][number] & { title: string })[]
+  copies: (ReturnType<typeof usePaneContents>['copies'][number] & { title: string; canKeep: boolean })[]
   discard: ReturnType<typeof usePaneContents>['discard']
+  keep: (key: string) => Promise<void>
   close: () => void
 }) {
   const box = useRef<HTMLDialogElement>(null)
-  const [problem, report] = useState<{ key: string; message: string }>()
+  const [problem, report] = useState('')
+  const [busy, saving] = useState(false)
   const done = useRef<HTMLButtonElement>(null)
-  async function remove(key: string, button: HTMLButtonElement) {
-    const message = await discard(key)
-    report(message ? { key, message } : undefined)
-    if (!message && (document.activeElement === button || document.activeElement === document.body))
-      done.current?.focus()
+  // A peer can replace the whole list by switching projects, or remove
+  // one row under the pointer. Never put a different action in its place.
+  const [keys] = useState(() => copies.map((copy) => copy.key))
+  const changed = keys.some((key) => !copies.some((copy) => copy.key === key))
+  const feedback = useRef<HTMLParagraphElement>(null)
+  useLayoutEffect(() => {
+    if (problem) feedback.current?.focus()
+  }, [problem, busy])
+  async function act(key: string, restore: boolean) {
+    if (busy || changed) return
+    saving(true)
+    report('')
+    try {
+      if (restore) await keep(key)
+      else {
+        const message = await discard(key)
+        if (message) report(message)
+        else done.current?.focus()
+      }
+    } catch (error) {
+      report(reason(error))
+    } finally {
+      saving(false)
+    }
   }
   useLayoutEffect(() => {
     const dialog = box.current!
@@ -95,27 +117,72 @@ function Recovery({
     return () => dialog.close()
   }, [])
   return (
-    <dialog className="pane-recovery" aria-label="Pane recovery" ref={box} onCancel={close}>
+    <dialog
+      className="pane-recovery"
+      aria-label="Pane recovery"
+      ref={box}
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!busy) close()
+      }}
+    >
       <h2>Pane recovery</h2>
-      <p>Copy any work you need before discarding a local copy. Saved versions stay in their tabs.</p>
-      {copies.map(({ key, content, title }) => (
-        <section key={key}>
-          <h3>{title}</h3>
-          <textarea
-            aria-label="Local copy"
-            readOnly
-            rows={7}
-            value={[...content.messages.map((m) => m.text), content.url, content.text]
-              .filter(Boolean)
-              .join('\n\n')}
-          />
-          {problem?.key === key && <p role="alert">{problem.message}</p>}
-          <button className="btn" onClick={(event) => void remove(key, event.currentTarget)}>
-            Discard local copy
-          </button>
-        </section>
-      ))}
-      <button className="btn primary" ref={done} onClick={close}>
+      <p>
+        {copies.some((copy) => copy.canKeep)
+          ? 'Keep a separate tab in the project to continue editing. The original tab stays unchanged.'
+          : 'Copy any text you need before discarding a draft. Open Recovery in the main project window to keep a separate tab.'}
+      </p>
+      {keys.map((key) => {
+        const copy = copies.find((item) => item.key === key)
+        if (!copy)
+          return (
+            <section key={key}>
+              <p role="status">This copy is no longer in this list.</p>
+            </section>
+          )
+        const { content, title, canKeep } = copy
+        return (
+          <section key={key}>
+            <h3>{title}</h3>
+            <textarea
+              aria-label="Local copy"
+              readOnly
+              rows={7}
+              value={[...content.messages.map((m) => m.text), content.url, content.text]
+                .filter(Boolean)
+                .join('\n\n')}
+            />
+            {!changed && (
+              <div>
+                {canKeep && (
+                  <button className="btn primary" disabled={busy} onClick={() => void act(key, true)}>
+                    Keep as new tab
+                  </button>
+                )}
+                <button className="btn" disabled={busy} onClick={() => void act(key, false)}>
+                  Discard local copy
+                </button>
+              </div>
+            )}
+          </section>
+        )
+      })}
+      {changed && copies.length > 0 && (
+        <p role="status">The list changed. Reopen Recovery to review the remaining copies.</p>
+      )}
+      {problem && (
+        <p role="alert" ref={feedback} tabIndex={-1}>
+          {problem}
+        </p>
+      )}
+      <button
+        className="btn"
+        ref={done}
+        aria-disabled={busy}
+        onClick={() => {
+          if (!busy) close()
+        }}
+      >
         Done
       </button>
     </dialog>
@@ -323,6 +390,47 @@ export default function Shell({
     session.failure ||
     error ||
     (waitingForSave && !settled ? 'Save or recover your edits before sharing panes.' : '')
+  const recovered = useRef<string>(undefined)
+  useLayoutEffect(() => {
+    if (recovery || !recovered.current) return
+    const id = recovered.current
+    recovered.current = undefined
+    // Tool portals mount on their second layout pass. Focus before the
+    // next keystroke, and only if this tab is still visible.
+    queueMicrotask(() => {
+      const slot = document.querySelector('[data-tool-slot="' + id + '"]')
+      const editor = slot?.querySelector('textarea')
+      if (editor) {
+        editor.setSelectionRange(editor.value.length, editor.value.length)
+        editor.focus()
+      } else if (slot) document.getElementById('pane-tab-' + id)?.focus()
+    })
+  }, [recovery])
+  async function keepCopy(key: string) {
+    if (applying.current || !layout)
+      throw Error('Open this project in the main window to keep a separate tab.')
+    const protect = protectWork()
+    protect(true)
+    applying.current = true
+    work(true)
+    try {
+      await chain.current
+      if (current.current !== layout) throw Error('The layout changed. Check Recovery again.')
+      const next = await session.recover(key, layout)
+      saved(next)
+      const owner = next.projects.find((p) => p.id === next.current)!
+      if (!detached) recovered.current = panes(owner.root).find((p) => p.id === owner.focus)?.active
+      showRecovery(false)
+      fail('')
+    } catch (error) {
+      await refresh()
+      throw error
+    } finally {
+      protect(false)
+      applying.current = false
+      work(false)
+    }
+  }
   const copies = session.copies.flatMap((copy) => {
     if (!layout || (detached && copy.content.tab !== detached)) return []
     for (const p of layout.projects) {
@@ -330,9 +438,11 @@ export default function Shell({
         (t) => t.id === copy.content.tab,
       )
       if (tab)
-        return detached || layout.current === p.id ? [{ ...copy, title: p.name + ' · ' + tab.title }] : []
+        return detached || layout.current === p.id
+          ? [{ ...copy, title: p.name + ' · ' + tab.title, canKeep: layout.current === p.id }]
+          : []
     }
-    return detached ? [] : [{ ...copy, title: 'Unassigned local draft' }]
+    return detached ? [] : [{ ...copy, title: 'Unassigned local draft', canKeep: false }]
   })
   const utilities = (
     <>
@@ -404,7 +514,14 @@ export default function Shell({
           </button>
         </div>
       )}
-      {recovery && <Recovery discard={session.discard} copies={copies} close={() => showRecovery(false)} />}
+      {recovery && (
+        <Recovery
+          keep={keepCopy}
+          discard={session.discard}
+          copies={copies}
+          close={() => showRecovery(false)}
+        />
+      )}
       {!layout || !project || !session.ready ? (
         <div className="pane-opening">
           <p>{!status && 'Opening panes…'}</p>

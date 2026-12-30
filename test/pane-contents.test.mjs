@@ -563,3 +563,89 @@ test('a partial approval cannot write an excluded document or ignore a newly sav
   await call(peer, 'undoReview', approved)
   assert.deepEqual((await call(page, 'loadContents', space))[source.id], saved)
 })
+
+test('recovering a parked chat is atomic, project-scoped and cannot duplicate an interrupted save', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const peer = await open(context)
+  const base = await start(page, 'chat')
+  const chat = byKind(base, 'chat')
+  const original = await call(page, 'saveContent', space, content(chat, { text: 'Current editor' }))
+  const copy = content(chat, {
+    text: '  Wait for approval.  ',
+    messages: [
+      { role: 'user', text: 'Which proof?' },
+      { role: 'assistant', text: 'The second one.' },
+    ],
+  })
+  const target = randomUUID()
+  const parked = await saveCommand(page, base, { type: 'close', tab: chat.id })
+  const other = await saveCommand(peer, parked, { type: 'project', name: 'Other client' })
+  await reject(page, 'recoverContent', parked, target, copy)
+  await reject(page, 'recoverContent', other, target, copy)
+  const current = await saveCommand(peer, other, { type: 'switch', project: base.current })
+  await reject(page, 'recoverContent', current, target, { ...copy, url: 'https://example.org' })
+  assert.deepEqual(await call(page, 'loadContents', space), { [chat.id]: original })
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'layouts') {
+        IDBObjectStore.prototype.put = put
+        throw Error('Simulated layout write failure')
+      }
+      return put.apply(this, args)
+    }
+  })
+  await reject(page, 'recoverContent', current, target, copy)
+  assert.deepEqual(await call(peer, 'loadLayout', space), current)
+  assert.deepEqual(await call(peer, 'loadContents', space), { [chat.id]: original })
+  const race = await Promise.all([page, peer].map((p) => attempt(p, 'recoverContent', current, target, copy)))
+  assert.equal(race.filter((r) => r.ok).length, 1)
+  const next = await call(page, 'loadLayout', space)
+  const saved = byKind(next, 'chat')
+  assert.equal(saved.id, target)
+  assert.notEqual(saved.threadId, chat.threadId)
+  assert.deepEqual(activeProject(next).parked, [chat])
+  await reject(peer, 'recoverContent', next, target, copy)
+  assert.deepEqual(await call(page, 'loadLayout', space), next)
+  assert.deepEqual(await call(peer, 'loadContents', space), {
+    [chat.id]: original,
+    [target]: { ...copy, tab: target, revision: 1 },
+  })
+})
+
+test('recovery preserves a reviewed layout undo and keeps later changes to the recovered tab', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const base = await start(page, 'document')
+  const doc = byKind(base, 'document')
+  const original = await call(page, 'saveContent', space, content(doc, { text: 'Original date' }))
+  const commands = [{ type: 'split', pane: activeProject(base).focus, axis: 'row', kind: 'chat' }]
+  const applied = await call(
+    page,
+    'applyReview',
+    base,
+    commands,
+    [edit(original, 'Revised date')],
+    [original],
+  )
+  const id = randomUUID()
+  const copy = { ...original, text: 'Private competing edit' }
+  const next = await call(page, 'recoverContent', applied, id, copy)
+  const saved = await call(page, 'loadContents', space)
+  assert.equal(saved[doc.id].text, 'Revised date')
+  assert.equal(saved[id].text, copy.text)
+  const latest = await call(page, 'saveContent', space, { ...saved[id], text: 'Edited after recovery' })
+  const reopened = await open(context)
+  assert.equal(await call(reopened, 'canUndoReview', space), true)
+  const undone = await call(reopened, 'undoReview', next)
+  assert.equal(activeProject(undone).root.type, 'pane')
+  assert.equal(activeProject(undone).parked.filter((t) => t.id === id).length, 1)
+  const restored = await saveCommand(reopened, undone, { type: 'restore', tab: id })
+  assert.equal(activeProject(restored).root.active, id)
+  const contents = await call(reopened, 'loadContents', space)
+  assert.equal(contents[doc.id].text, original.text)
+  assert.deepEqual(contents[id], latest)
+})

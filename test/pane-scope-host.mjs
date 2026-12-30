@@ -490,6 +490,9 @@ test('undo and a missed storage notification cannot strand a competing pane edit
   const local = (window) => recovery(window).getByLabel('Local copy')
   await button(page, 'Recovery (1)').click()
   assert.equal(await local(page).inputValue(), pending)
+  await button(recovery(page), 'Keep as new tab').press('Enter')
+  await recovery(page).getByRole('alert').filter({ hasText: 'open in another window' }).waitFor()
+  assert.equal(await local(page).inputValue(), pending)
   await button(recovery(page), 'Discard local copy').press('Enter')
   await recovery(page).getByRole('alert').filter({ hasText: 'open in another window' }).waitFor()
   assert.equal(await local(page).inputValue(), pending)
@@ -597,4 +600,100 @@ test('closing a paused review during an undo conflict keeps the unfinished reque
   assert.equal(await reopened.getByRole('textbox').inputValue(), question)
   assert.equal(await reopened.locator('input:checked').count(), 0)
   assert.equal(requests.length, 2)
+})
+
+test('a conflict can be edited in its own tab across restart without overwriting either client', async (t) => {
+  const { page, dialog, missedEdit, reopen, requests } = await fixture(t)
+  await button(dialog, 'Close pane review').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await missedEdit(2)
+  const draft = '  My venue change.\nHold for approval 👋  '
+  await doc(page, 2).fill(draft)
+  await page.getByRole('alert').filter({ hasText: 'Another window changed' }).waitFor()
+  await page.setViewportSize({ width: 840, height: 560 })
+  const recovery = page.getByRole('dialog', { name: 'Pane recovery' })
+  await button(page, 'Recovery (1)').press('Enter')
+  assert.equal(await recovery.getByLabel('Local copy').inputValue(), draft)
+  const keep = button(recovery, 'Keep as new tab')
+  assert.equal(await keep.count(), 1, 'a recoverable copy should be editable without manual copying')
+  await keep.press('Enter')
+  await recovery.waitFor({ state: 'hidden' })
+  const recovered = pane(page, 2).getByRole('tab', { name: /Recovered/ })
+  await recovered.waitFor()
+  assert.equal(await doc(page, 2).inputValue(), draft)
+  assert.ok(
+    await doc(page, 2).evaluate(
+      (el) => el === document.activeElement && el.selectionStart === el.value.length,
+    ),
+  )
+  await page.keyboard.type('OK')
+  await saved(page)
+  const next = await reopen()
+  assert.equal(await doc(next, 2).inputValue(), draft + 'OK')
+  assert.equal(await doc(next, 1).inputValue(), 'EXCLUDED other client')
+  assert.equal(await button(next, 'Recovery (1)').count(), 0)
+  await pane(next, 2).getByRole('tab', { name: 'Document', exact: true }).click()
+  await poll(async () => (await doc(next, 2).inputValue()) === revised, 'peer version unchanged')
+  assert.deepEqual(requests, [])
+})
+
+test('a recovered copy survives a failed write and interrupted cleanup without a duplicate tab', async (t) => {
+  const { page, dialog, missedEdit, reopen, requests } = await fixture(t)
+  await button(dialog, 'Close pane review').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await missedEdit(2)
+  const draft = 'Private unfinished schedule.\n  Recheck hours.'
+  await doc(page, 2).fill(draft)
+  await page.getByRole('alert').filter({ hasText: 'Another window changed' }).waitFor()
+  const next = await reopen()
+  await button(next, 'Recovery (1)').click()
+  const recovery = next.getByRole('dialog', { name: 'Pane recovery' })
+  const keep = button(recovery, 'Keep as new tab')
+  await next.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'layouts') {
+        IDBObjectStore.prototype.put = put
+        throw Error('Local write interrupted.')
+      }
+      return put.apply(this, args)
+    }
+  })
+  await keep.click()
+  await recovery.getByRole('alert').filter({ hasText: 'Local write interrupted.' }).waitFor()
+  assert.equal(await recovery.getByLabel('Local copy').inputValue(), draft)
+  await next.evaluate(() => {
+    const remove = Storage.prototype.removeItem
+    Storage.prototype.removeItem = function (key) {
+      if (key.startsWith('relay:pane-content:')) throw Error('Interrupted cleanup')
+      return remove.call(this, key)
+    }
+  })
+  await keep.press('Enter')
+  await recovery.waitFor({ state: 'hidden' })
+  assert.equal(await doc(next, 2).inputValue(), draft)
+  const restarted = await reopen()
+  assert.equal(await doc(restarted, 2).inputValue(), draft)
+  assert.equal(
+    await pane(restarted, 2)
+      .getByRole('tab', { name: /Recovered/ })
+      .count(),
+    1,
+  )
+  assert.equal(await button(restarted, 'Recovery (1)').count(), 0)
+  await pane(restarted, 2).getByRole('tab', { name: 'Document', exact: true }).click()
+  await poll(
+    async () => (await doc(restarted, 2).inputValue()) === revised,
+    'saved original after interrupted cleanup',
+  )
+  await pane(restarted, 2)
+    .getByRole('tab', { name: /Recovered/ })
+    .click()
+  await poll(async () => (await doc(restarted, 2).inputValue()) === draft, 'recovered copy active')
+  await doc(restarted, 2).fill('Further change after restart')
+  await saved(restarted)
+  const edited = await reopen()
+  assert.equal(await doc(edited, 2).inputValue(), 'Further change after restart')
+  assert.equal(await button(edited, 'Recovery (1)').count(), 0, 'the obsolete backup stays retired')
+  assert.deepEqual(requests, [])
 })

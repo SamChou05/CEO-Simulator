@@ -14,6 +14,8 @@ test(
         // Only pass the tab's identity across the process boundary, never its edits.
         const second = await launch('read', route)
         assert.match(second, /Verified both unsent chats and the edited document/)
+        const third = await launch('recovered', route)
+        assert.match(third, /Verified recovered draft and independent popout after another quit/)
       })
     }),
 )

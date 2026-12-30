@@ -302,6 +302,60 @@ export async function saveContent(space: string, content: Content): Promise<Cont
   })
 }
 
+// The immutable backup key doubles as the new tab ID. Retrying after a
+// crash between commit and backup cleanup cannot create another tab.
+export async function recoverContent(base: Layout, copyId: string, content: Content): Promise<Layout> {
+  const { space, baseRevision, project } = baseIdentity(base)
+  if (!id(copyId) || !validContent(content)) throw new Error('Check the local copy before opening it.')
+  const copy = structuredClone(content)
+  return transact([layouts, contents, undo], 'readwrite', (tx, watch, finish) => {
+    const store = tx.objectStore(layouts)
+    watch(store.get(space), (raw) => {
+      const layout = reviewedLayout(raw, space, baseRevision, project)
+      const owner = layout.projects.find((p) => p.id === project)!
+      const source = projectTabs(owner).find((tab) => tab.id === copy.tab)
+      if (!source || !matchesKind(copy, source.kind))
+        throw new Error('This copy does not match a tab in this project.')
+      if (allTabs(layout).has(copyId))
+        throw new Error('This copy already has a tab. Check the saved tabs before discarding it.')
+      const target =
+        panes(owner.root).find((pane) => pane.tabs.some((t) => t.id === source.id))?.id ?? owner.focus
+      const title =
+        'Recovered · ' + Array.from(source.title).slice(0, 68).join('') + ' · ' + copyId.slice(0, 8)
+      const next = applyCommand(layout, { type: 'add', pane: target, kind: source.kind, title })
+      if (next === layout) throw new Error('There is no room for another tab. Your copy is still here.')
+      // Only the new leaf and its new tab are mutated. The original chat
+      // keeps its thread ID and the new chat starts with a distinct ID.
+      const leaf = panes(next.projects.find((p) => p.id === project)!.root).find((p) => p.id === target)!
+      leaf.tabs.at(-1)!.id = leaf.active = copyId
+      next.revision = nextRevision(layout.revision)
+      if (!validLayout(next, space)) throw staleLayout()
+      const history = tx.objectStore(undo)
+      watch(history.get(space), (batch) => {
+        // Keep a still-current review undoable. Only extend the verified
+        // structure with this new tab, leaving the reviewed navigation and
+        // document revisions intact. Undo parks the new tab with its edits.
+        if (batch && batch.applied !== null) {
+          const review = readUndo(batch, space)
+          if (review?.applied && matchesReview(review, layout)) {
+            // IndexedDB preserves shared references between the original
+            // and reviewed layout. Never modify the original tab list.
+            const applied = structuredClone(review.applied)
+            const prior = applied.projects.find((p) => p.id === project)!
+            const destination = panes(prior.root).find((p) => p.id === target)!
+            destination.tabs.push(leaf.tabs.at(-1)!)
+            destination.active ||= copyId
+            history.put({ ...review, applied }, space)
+          } else history.delete(space)
+        }
+        tx.objectStore(contents).add({ ...copy, tab: copyId, revision: 1 }, [space, copyId])
+        store.put(next)
+        finish(next)
+      })
+    })
+  })
+}
+
 function readTargets(
   store: IDBObjectStore,
   watch: Watch,

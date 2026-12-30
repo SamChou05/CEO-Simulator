@@ -2,10 +2,26 @@
 private let paneMessage = "textarea[aria-label='Message']"
 private let unfinished = "Do not send.\n  Draft in the other tab — café ☕️  "
 
+private let moved = "Monday delivery.\nConfirm artwork."
+private let localCopy = "  Keep this separate.\nFollow up after lunch. ☕️  "
+
 extension Relay {
   fileprivate func runScenario(_ today: PanePage, phase: String, route: String) async throws {
     if phase == "write" {
       try await writeBeforeQuit(today)
+    } else if phase == "recovered" {
+      try await today.expectDocument(localCopy + "OK")
+      try await today.wait("only one recovered document", """
+        const tabs = [...document.querySelectorAll(scope + ' [role=tab]')]
+        return tabs.filter(tab => tab.textContent.includes('Recovered')).length === 1 &&
+          !document.querySelector('.pane-alert') &&
+          ![...document.querySelectorAll('button')].some(b => b.textContent.startsWith('Recovery ('))
+        """, ["scope": right])
+      try await today.click("Document", in: right)
+      try await today.expectDocument(moved)
+      _ = try await popDocument(from: today, route: route, text: moved)
+      try await checkOffline()
+      print("Verified recovered draft and independent popout after another quit")
     } else {
       try await readAfterRestart(today, route: route)
     }
@@ -66,8 +82,31 @@ extension Relay {
       """, ["selector": paneMessage, "text": unfinished])
     try await today.click("Document", in: right)
     try await today.expectDocument(revision)
-    _ = try await popDocument(from: today, route: route, text: revision)
+    let peer = try await popDocument(from: today, route: route, text: revision)
     try await checkOffline()
     print("Verified both unsent chats and the edited document in its original popout route")
+    // Delay the peer's notification. Both editors still commit through the real store.
+    try await peer.wait("suppress the popout notification", """
+      const post = BroadcastChannel.prototype.postMessage
+      BroadcastChannel.prototype.postMessage = function(message) {
+        if (!this.name.startsWith('relay:pane-')) return post.call(this, message)
+      }
+      return true
+      """)
+    try await peer.edit(documentField, moved)
+    try await peer.saved()
+    try await today.edit(documentField, localCopy)
+    try await today.click("Recovery (1)")
+    try await today.wait("the exact conflicting text", """
+      return document.querySelector('.pane-recovery textarea')?.value === text
+      """, ["text": localCopy])
+    try await today.click("Keep as new tab", in: ".pane-recovery")
+    try await today.wait("a recovered tab ready to continue typing", """
+      const el = document.activeElement
+      return el?.matches(selector) && el.value === text && el.selectionStart === text.length
+      """, ["selector": documentField, "text": localCopy])
+    try await today.edit(documentField, localCopy + "OK")
+    try await peer.expectDocument(moved)
+    try await checkOffline()
   }
 }

@@ -1,8 +1,8 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { holdBackup, retireBackup } from '../backupLock'
 import { protectWork } from '../protectWork'
-import { loadContents, saveContent } from './contents'
-import type { Content } from './model'
+import { loadContents, recoverContent, saveContent } from './contents'
+import type { Content, Layout } from './model'
 
 type Patch = Partial<Pick<Content, 'text' | 'url' | 'messages'>>
 type Copy = { key: string; content: Content }
@@ -90,15 +90,21 @@ function createSession(space: string) {
         const content = readCopy(localStorage.getItem(key))
         if (!content) continue
         // A crash may have interrupted cleanup after the transaction committed.
-        const row = saved[content.tab]
-        if (
-          row &&
-          row.revision > content.revision &&
+        const original = saved[content.tab]
+        const recovered = saved[key.slice(prefix.length)]
+        const identical = (row: Content) =>
           row.text === content.text &&
           row.url === content.url &&
           JSON.stringify(row.messages) === JSON.stringify(content.messages)
-        )
+        if (recovered && identical(recovered)) {
+          // Retry interrupted cleanup while the durable copy still matches.
+          // Removing keys during enumeration can skip the next draft.
+          queueMicrotask(() => {
+            void retireBackup({ key, raw: JSON.stringify(content) }).catch(() => {})
+          })
           continue
+        }
+        if (original?.revision > content.revision && identical(original)) continue
         copies.push({ key, content })
       }
       recovery = copies
@@ -206,7 +212,7 @@ function createSession(space: string) {
           const latest = pending.get(tab)!
           if (!conflict && latest !== submitted) continue
           latest.failure = conflict
-            ? 'Another window changed this tab. Copy your edits before discarding the local copy to see the saved version.'
+            ? 'Another window changed this tab. Open Recovery to keep both versions or return to the saved one.'
             : 'Could not save pane edits. Retry or copy your work before discarding it.'
           backup(latest)
           break
@@ -266,6 +272,49 @@ function createSession(space: string) {
     }
     publish()
     void refresh()
+  }
+
+  async function recover(key: string, base: Layout) {
+    const copy = snapshot.copies.find((item) => item.key === key)
+    if (!copy || !key.startsWith(prefix) || base.space !== space)
+      throw new Error('This copy changed. Check Recovery again.')
+    const { content } = copy
+    const { tab } = content
+    const local = pending.get(tab)
+    const own = local?.key === key
+    async function commit() {
+      if (own) {
+        if (writing.has(tab) || pending.get(tab) !== local)
+          throw new Error('This editor changed. Check Recovery again.')
+      } else if (localStorage.getItem(key) !== JSON.stringify(content)) {
+        void refresh()
+        throw new Error('The local copy changed. Check Recovery again.')
+      }
+      const id = key.slice(prefix.length)
+      const next = await recoverContent(base, id, content)
+      // Keep the committed text visible even if the next read fails.
+      saved[id] ??= { ...content, tab: id, revision: 1 }
+      // Only retire the exact version that committed. The editor can have
+      // changed again while the storage transaction was pending.
+      if (own && pending.get(tab) === local && !writing.has(tab)) {
+        if (local.backupKey) remove(local.backupKey)
+        local.release?.()
+        pending.delete(tab)
+      } else if (!own) {
+        remove(key)
+        recovery = recovery.filter((item) => item.key !== key)
+      }
+      publish()
+      announce()
+      await refresh()
+      return next
+    }
+    if (own || !navigator.locks) return commit()
+    return navigator.locks.request(key, { ifAvailable: true }, (lock) => {
+      if (!lock)
+        throw new Error('This draft is open in another window. Recover it there or close that window first.')
+      return commit()
+    })
   }
 
   async function discard(key: string) {
@@ -357,6 +406,7 @@ function createSession(space: string) {
     refresh,
     retry,
     change,
+    recover,
     discard,
     settled: () => snapshot.ready && !pending.size && !readFailure,
   }
@@ -367,5 +417,14 @@ export function usePaneContents(space: string) {
   const session = useMemo(() => sessions.get(space) ?? createSession(space), [space])
   const snapshot = useSyncExternalStore(session.subscribe, session.snapshot)
   const { change, refresh, retry, discard, settled } = session
-  return { ...snapshot, change, refresh, retry, discard, settled, chatStore: session.chatStore }
+  return {
+    ...snapshot,
+    change,
+    refresh,
+    retry,
+    discard,
+    recover: session.recover,
+    settled,
+    chatStore: session.chatStore,
+  }
 }
