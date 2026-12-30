@@ -12,7 +12,9 @@ type Props = {
   open: (id: string, target?: ResumableDraft['target']) => void
   close: () => void
 }
-type Result = { key: string; chat: Chat; draft?: ResumableDraft; snippet?: ReturnType<typeof context> }
+type Result = { key: string; snippet?: ReturnType<typeof context> } & (
+  { chat: Chat; draft?: never } | { draft: ResumableDraft; chat?: never }
+)
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const singleLine = (value: string) => value.trim().replace(/\s+/g, ' ')
@@ -70,9 +72,13 @@ export function ChatSearch({ chats, drafts, active, open, close }: Props) {
     if (drafts) {
       const byId = new Map(chats.map((chat) => [chat.id, chat]))
       return drafts.flatMap((draft) => {
+        const target = draft.target
+        if (target === 'routine' || target === 'app') {
+          const snippet = excerpt(draft.text, 'Draft', pattern)
+          return pattern && !snippet ? [] : [{ key: draft.id, draft, snippet }]
+        }
         const chat = byId.get(draft.chatId)
         if (!chat) return []
-        const target = draft.target
         const title =
           typeof target === 'number'
             ? chat.turns[target].prompt
@@ -80,7 +86,7 @@ export function ChatSearch({ chats, drafts, active, open, close }: Props) {
         const snippet =
           excerpt(draft.text, 'Draft', pattern) ??
           (pattern && excerpt(title, target === 'file' ? 'File' : 'Message', pattern))
-        return pattern && !snippet ? [] : [{ key: draft.id, chat, draft, snippet }]
+        return pattern && !snippet ? [] : [{ key: draft.id, draft, snippet }]
       })
     }
     return [...chats]
@@ -108,8 +114,12 @@ export function ChatSearch({ chats, drafts, active, open, close }: Props) {
     const result = results.find((item) => item.key === key)
     if (!result) return
     const { chat, draft, snippet } = result
+    if (draft) {
+      open(draft.chatId, draft.target)
+      return
+    }
     const turn = snippet && 'turn' in snippet && typeof snippet.turn === 'number' ? snippet.turn : undefined
-    open(chat.id, draft?.target ?? turn)
+    open(chat.id, turn)
   }
 
   return (
@@ -181,11 +191,10 @@ export function ChatSearch({ chats, drafts, active, open, close }: Props) {
           hidden={!results.length}
         >
           {results.map(({ key, chat, draft, snippet }) => {
-            const date = new Date(draft?.updated ?? chat.updated)
-            const title =
-              draft?.title ||
-              singleLine(chat.file?.name ?? chat.turns[0]?.prompt ?? chat.draft) ||
-              'Untitled chat'
+            const date = new Date(draft ? draft.updated : chat.updated)
+            const title = draft
+              ? draft.title
+              : singleLine(chat.file?.name ?? chat.turns[0]?.prompt ?? chat.draft) || 'Untitled chat'
             return (
               <button
                 key={key}

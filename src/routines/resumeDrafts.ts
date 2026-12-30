@@ -1,9 +1,10 @@
 import type { Chat } from './chatStore'
+import type { SetupDraft } from './setupStore'
 
 export type ResumableDraft = {
   id: string
   chatId: string
-  target: number | 'file' | 'message'
+  target: number | 'file' | 'message' | 'routine' | 'app'
   title: string
   text: string
   updated: number
@@ -25,7 +26,7 @@ function draftTitle(value: string, fallback: string) {
 
 const tieOrder = (target: ResumableDraft['target']) => (target === 'message' ? 0 : target === 'file' ? 2 : 1)
 
-export function resumeDrafts(chats: Chat[]): ResumableDraft[] {
+export function resumeDrafts(chats: Chat[], setups: SetupDraft[] = []): ResumableDraft[] {
   const drafts: ResumableDraft[] = []
   for (const chat of chats) {
     function add(
@@ -63,6 +64,22 @@ export function resumeDrafts(chats: Chat[]): ResumableDraft[] {
       add(turn, draftTitle(chat.turns[turn]?.prompt ?? '', 'Untitled draft'), text, edited)
     }
     if (chat.file) add('file', draftTitle(chat.file.name, 'Untitled file'), chat.file.text, chat.file.edited)
+  }
+  for (const { id, updated, setup } of setups) {
+    const { appName, routine, prompt } = setup
+    const isApp = appName !== undefined
+    const name = isApp ? appName : routine?.name
+    drafts.push({
+      id: `${id}:setup`,
+      chatId: id,
+      target: isApp ? 'app' : 'routine',
+      title: draftTitle(name?.trim() || prompt, isApp ? 'Untitled app setup' : 'Untitled routine setup'),
+      text: [prompt, appName, routine?.name, routine?.instructions, ...(routine?.fields ?? [])]
+        .filter(Boolean)
+        .join('\n'),
+      updated,
+      attached: false,
+    })
   }
   return drafts.sort((a, b) => b.updated - a.updated || tieOrder(a.target) - tieOrder(b.target))
 }

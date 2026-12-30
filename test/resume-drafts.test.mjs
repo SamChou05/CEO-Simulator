@@ -180,3 +180,71 @@ test('IDs stay stable as text and timestamps change and distinguish matching tar
   assert.equal(new Set(first).size, 6)
   assert.deepEqual(first.sort(), later.sort())
 })
+
+test('mixes routine and app setups with chat drafts, keeping each setup UUID and its own timestamp', () => {
+  const pending = chat('one', { draft: 'Unsent follow-up', updated: 15 })
+  const routine = {
+    id: 'one',
+    updated: 16,
+    setup: {
+      prompt: 'Brief from office notes',
+      routine: {
+        name: '  Weekly\t brief ',
+        instructions: 'Summarize decisions',
+        fields: ['Client', 'Next steps'],
+      },
+      proposal: true,
+      space: 'custom-35352a96-24c6-45dd-964d-45f46523e582',
+    },
+  }
+  const app = {
+    id: 'two',
+    updated: 12,
+    setup: { appName: 'Task tracker', prompt: 'Group open items by date' },
+  }
+  const drafts = resumeDrafts([pending], [app, routine])
+  assert.deepEqual(
+    drafts.map(({ target }) => target),
+    ['routine', 'message', 'app'],
+  )
+  assert.deepEqual(drafts[0], {
+    id: 'one:setup',
+    chatId: 'one',
+    target: 'routine',
+    title: 'Weekly brief',
+    text: 'Brief from office notes\n  Weekly\t brief \nSummarize decisions\nClient\nNext steps',
+    updated: 16,
+    attached: false,
+  })
+  assert.deepEqual(drafts[2], {
+    id: 'two:setup',
+    chatId: 'two',
+    target: 'app',
+    title: 'Task tracker',
+    text: 'Group open items by date\nTask tracker',
+    updated: 12,
+    attached: false,
+  })
+  assert.equal(new Set(drafts.map(({ id }) => id)).size, 3)
+})
+
+test('includes every setup passed in and uses a prompt or setup-kind fallback for blank names', () => {
+  const setups = [
+    { id: 'blank-app', updated: 4, setup: { appName: '', prompt: '\t' } },
+    { id: 'blank-routine', updated: 3, setup: { proposal: true, prompt: '' } },
+    { id: 'app-prompt', updated: 2, setup: { appName: ' ', prompt: '  Plan\n events  ' } },
+    { id: 'routine-prompt', updated: 1, setup: { prompt: 'Morning checklist' } },
+  ]
+  const drafts = resumeDrafts([], setups)
+  assert.deepEqual(
+    drafts.map(({ target, title }) => [target, title]),
+    [
+      ['app', 'Untitled app setup'],
+      ['routine', 'Untitled routine setup'],
+      ['app', 'Plan events'],
+      ['routine', 'Morning checklist'],
+    ],
+  )
+  const renamed = { ...setups[0], updated: 100, setup: { appName: 'New name', prompt: 'Edited prompt' } }
+  assert.equal(resumeDrafts([], [renamed])[0].id, drafts[0].id)
+})

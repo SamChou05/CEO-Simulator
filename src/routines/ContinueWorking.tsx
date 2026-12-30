@@ -1,16 +1,26 @@
-import { ArrowUpRight, FileText, MessageSquare, Paperclip, PenLine } from 'lucide-react'
+import {
+  ArrowUpRight,
+  FileText,
+  ListChecks,
+  MessageSquare,
+  PanelsTopLeft,
+  Paperclip,
+  PenLine,
+} from 'lucide-react'
 import type { ResumableDraft } from './resumeDrafts'
 import './continue-working.css'
 
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+const kinds = { file: 'File', message: 'Message', routine: 'Routine setup', app: 'App setup' }
+const icons = { file: FileText, message: MessageSquare, routine: ListChecks, app: PanelsTopLeft }
 
 export function draftKind({ target }: ResumableDraft) {
-  return typeof target === 'number' ? 'Reply ' + (target + 1) : target === 'file' ? 'File' : 'Message'
+  return typeof target === 'number' ? 'Reply ' + (target + 1) : kinds[target]
 }
 
 export function DraftIcon({ target }: ResumableDraft) {
-  const Icon = typeof target === 'number' ? PenLine : target === 'file' ? FileText : MessageSquare
+  const Icon = typeof target === 'number' ? PenLine : icons[target]
   return <Icon size={16} aria-hidden="true" />
 }
 
@@ -46,9 +56,11 @@ export function ContinueWorking({ drafts, open, browse }: Props) {
             </strong>
             {draft.attached && <Paperclip size={14} role="img" aria-label="Attachment" />}
             <span>{draftKind(draft)}</span>
-            <time dateTime={when.toISOString()} title={when.toLocaleString()}>
-              {when.toDateString() === today ? time.format(when) : date.format(when)}
-            </time>
+            {Number.isFinite(when.getTime()) && (
+              <time dateTime={when.toISOString()} title={when.toLocaleString()}>
+                {when.toDateString() === today ? time.format(when) : date.format(when)}
+              </time>
+            )}
           </button>
         )
       })}
