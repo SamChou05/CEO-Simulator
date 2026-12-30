@@ -15,7 +15,21 @@ export function blockedPaneText(text) {
 // Add is no guarantee because every command can be unchecked separately.
 export function keepsPaneTargets(commands, panes) {
   const moved = new Set()
+  const replaced = new Set()
+  let split = false
+  let toggled = false
   for (const command of commands) {
+    // Maximize toggles the original view. A later navigation can cancel it
+    // or show a different tab, even when other steps are unchecked.
+    if (toggled && command.type !== 'resize') return false
+    if (command.type === 'maximize') {
+      // Only one pane is visible in full view. Splitting it restores all
+      // panes, so a subsequent "Restore all panes" would maximize it again.
+      if ((split && panes.length === 1) || replaced.has(command.pane)) return false
+      toggled = true
+    }
+    if (command.type === 'split') split = true
+    if (command.type === 'add' || command.type === 'move') replaced.add(command.pane)
     if (command.type === 'move') moved.add(command.tab)
     if (command.type === 'focus' || command.type === 'maximize') {
       const target = panes.find((source) => source.pane === command.pane)

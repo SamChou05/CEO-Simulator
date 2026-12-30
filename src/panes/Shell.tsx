@@ -466,7 +466,7 @@ export default function Shell({
           onClick={() => void commit().catch((e) => fail(reason(e)))}
         >
           <RotateCcw size={14} />
-          Undo changes
+          {undo.partial ? 'Undo text only' : 'Undo changes'}
         </button>
       )}
       {review?.suspended && (

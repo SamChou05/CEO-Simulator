@@ -555,6 +555,45 @@ test('a layout reply cannot redirect focus to an unshared chat after moving its 
   }
 })
 
+test('a maximized review rejects inverted restore actions and can still restore and undo', async (t) => {
+  const { page, dialog, ask, apply, source } = await fixture(t)
+  let attempt = 0
+  await page.route('**/api/desks/pane-assist', (route) => {
+    const { panes } = route.request().postDataJSON()
+    const pane = panes[0].pane
+    const toggle = { type: 'maximize', pane }
+    const split = { type: 'split', pane, kind: 'chat', axis: 'row' }
+    const commands = [[toggle], [split, toggle], [toggle, toggle], [toggle]][attempt++]
+    return route.fulfill({
+      json: { result: { answer: 'Review the layout.', commands, edits: [], citations: [] } },
+    })
+  })
+  await dialog.getByRole('textbox').fill('Maximize the launch document.')
+  await ask.click()
+  await dialog.getByRole('checkbox', { name: /Maximize Pane 2/ }).check()
+  await apply.click()
+  await dialog.waitFor({ state: 'hidden' })
+  await pane(page, 1).waitFor({ state: 'hidden' })
+  await button(page, 'Ask across panes').click()
+  await dialog.getByRole('textbox').fill('Restore all panes.')
+  await source.check()
+  for (let i = 0; i < 2; i++) {
+    await ask.click()
+    await dialog.getByRole('alert').filter({ hasText: 'proposal did not match' }).waitFor()
+    assert.equal(await apply.count(), 0)
+    assert.equal(await doc(page, 2).inputValue(), original)
+  }
+  await ask.click()
+  await dialog.getByRole('checkbox', { name: 'Restore all panes' }).check()
+  await apply.click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await doc(page, 1).inputValue(), 'EXCLUDED other client')
+  await button(page, 'Undo changes').click()
+  await pane(page, 1).waitFor({ state: 'hidden' })
+  assert.equal(await doc(page, 2).inputValue(), original)
+  assert.equal(attempt, 4)
+})
+
 test('closing a paused review during an undo conflict keeps the unfinished request', async (t) => {
   const { page, other, dialog, ask, cite, apply, reopen, requests } = await fixture(t)
   await ask.click()

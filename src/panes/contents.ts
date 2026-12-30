@@ -1,4 +1,12 @@
-import { applyCommand, openDatabase, panes, sameStructure, validLayout } from './layout'
+import {
+  applyCommand,
+  openDatabase,
+  panes,
+  sameStructure,
+  validLayout,
+  validReviewLayout,
+  reviewKey,
+} from './layout'
 import type { Command, Content, Edit, Kind, Layout, Message, Project, Tab } from './model'
 
 const tabLimit = 240
@@ -20,6 +28,7 @@ type UndoBatch = {
   previous: Layout
   // A text-only review needs no second layout. Older batches lack this field.
   applied?: Layout | null
+  partial?: true
   edits: UndoEdit[]
 }
 
@@ -331,11 +340,11 @@ export async function recoverContent(base: Layout, copyId: string, content: Cont
       next.revision = nextRevision(layout.revision)
       if (!validLayout(next, space)) throw staleLayout()
       const history = tx.objectStore(undo)
-      watch(history.get(space), (batch) => {
+      watchReview(history, watch, layout, (batch, key) => {
         // Keep a still-current review undoable. Only extend the verified
         // structure with this new tab, leaving the reviewed navigation and
         // document revisions intact. Undo parks the new tab with its edits.
-        if (batch && batch.applied !== null) {
+        if (plain(batch) && batch.applied !== null) {
           const review = readUndo(batch, space)
           if (review?.applied && matchesReview(review, layout)) {
             // IndexedDB preserves shared references between the original
@@ -345,8 +354,8 @@ export async function recoverContent(base: Layout, copyId: string, content: Cont
             const destination = panes(prior.root).find((p) => p.id === target)!
             destination.tabs.push(leaf.tabs.at(-1)!)
             destination.active ||= copyId
-            history.put({ ...review, applied }, space)
-          } else history.delete(space)
+            history.put({ ...review, applied }, key)
+          } else history.delete(key)
         }
         tx.objectStore(contents).add({ ...copy, tab: copyId, revision: 1 }, [space, copyId])
         store.put(next)
@@ -415,6 +424,27 @@ function sameSnapshot(saved: Content, expected: Content) {
   )
 }
 
+function watchReview(
+  store: IDBObjectStore,
+  watch: Watch,
+  layout: Layout,
+  use: (raw: unknown, key: IDBValidKey) => void,
+) {
+  watch(store.get(layout.space), (legacy) => {
+    const key = reviewKey(legacy, layout.space, layout.current)
+    if (key === layout.space) use(legacy, key)
+    else watch(store.get(key), (raw) => use(raw, key))
+  })
+}
+
+function owner(layout: Layout) {
+  return layout.projects.find((p) => p.id === layout.current)!
+}
+
+function snapshot(layout: Layout) {
+  return { ...layout, projects: [owner(layout)] }
+}
+
 export async function applyReview(
   base: Layout,
   commands: Command[],
@@ -463,21 +493,36 @@ export async function applyReview(
         })
         let next = previous
         for (const command of approved.commands) {
+          if (command.type === 'project' || command.type === 'switch') throw staleLayout()
           const changed = applyCommand(next, command)
+          // A prior step or the user may already have focused this pane.
+          if (
+            changed === next &&
+            command.type === 'focus' &&
+            command.pane === owner(next).focus &&
+            record(command, ['type', 'pane'])
+          )
+            continue
           if (changed === next) throw new Error('A reviewed pane command no longer applies.')
           next = changed
         }
+        const layoutChanged = next !== previous
+        if (!layoutChanged && !changes.length) return finish(previous)
         next = { ...next, revision: nextRevision(previous.revision) }
         const batch: UndoBatch = {
           revision: next.revision,
-          previous,
-          applied: approved.commands.length ? next : null,
+          previous: snapshot(previous),
+          applied: layoutChanged ? snapshot(next) : null,
           edits: changes.map(({ tab, revision }) => ({ tab, revision, before: values.get(tab)!.text })),
         }
         for (const content of changes) contentStore.put(content, [space, content.tab])
         layoutStore.put(next)
-        tx.objectStore(undo).put(batch, space)
-        finish(next)
+        const history = tx.objectStore(undo)
+        watch(history.get(space), (legacy) => {
+          if (reviewKey(legacy, space, project) === space) history.delete(space)
+          history.put(batch, [space, project])
+          finish(next)
+        })
       })
     })
   })
@@ -499,9 +544,12 @@ function readUndo(value: unknown, space: string): UndoBatch | undefined {
   if (
     !(
       record(value, ['revision', 'previous', 'edits']) ||
-      record(value, ['revision', 'previous', 'applied', 'edits'])
+      record(value, ['revision', 'previous', 'applied', 'edits']) ||
+      (record(value, ['revision', 'previous', 'applied', 'edits', 'partial']) &&
+        value.partial === true &&
+        value.applied === null)
     ) ||
-    !validLayout(value.previous, space) ||
+    !validReviewLayout(value.previous, space) ||
     !revision(value.revision) ||
     value.revision !== value.previous.revision + 1 ||
     !list(value.edits, tabLimit) ||
@@ -515,23 +563,28 @@ function readUndo(value: unknown, space: string): UndoBatch | undefined {
     throw new Error('The last pane review is invalid.')
   const batch = { previous, edits, revision: appliedRevision }
   if (!Object.hasOwn(value, 'applied')) return batch
-  if (value.applied === null && edits.length) return { ...batch, applied: null }
-  if (!validLayout(value.applied, space) || value.applied.revision !== appliedRevision)
+  if (value.applied === null && edits.length)
+    return { ...batch, applied: null, ...(value.partial === true && { partial: true as const }) }
+  if (
+    !validReviewLayout(value.applied, space) ||
+    value.applied.revision !== appliedRevision ||
+    value.applied.current !== previous.current
+  )
     throw new Error('The applied pane layout is invalid.')
   return { ...batch, applied: value.applied }
 }
 
 function matchesReview(batch: UndoBatch, current: Layout) {
+  if (current.current !== batch.previous.current) return false
   if (batch.applied === undefined) return batch.revision === current.revision
   if (current.revision < batch.revision) return false
   // Text-only undo writes no layout fields. Verify ownership here and the
   // saved content revisions in the same transaction before restoring text.
   if (batch.applied === null) {
-    if (current.current !== batch.previous.current) return false
     const tabs = currentTabs(current)
     return batch.edits.every(({ tab }) => tabs.get(tab) === 'document')
   }
-  return current.current === batch.applied.current && sameStructure(batch.applied, current)
+  return sameStructure(owner(batch.applied), owner(current))
 }
 
 // Restore the reviewed structure, then carry over navigation that changed
@@ -556,29 +609,16 @@ function keepNavigation(restored: Project, applied: Project, current: Project) {
 }
 
 function restoredLayout(previous: Layout, current: Layout, applied = current) {
-  const priorTabs = allTabs(previous)
-  const priorProjects = new Set(previous.projects.map(({ id }) => id))
-  const projects = structuredClone(previous.projects)
-  for (const project of projects) {
-    const latest = current.projects.find(({ id }) => id === project.id)
-    const reviewed = applied.projects.find(({ id }) => id === project.id)
-    if (!latest || !reviewed) continue
-    keepNavigation(project, reviewed, latest)
-    project.parked.push(...projectTabs(latest).filter(({ id }) => !priorTabs.has(id)))
-  }
-  // A new tab may have a draft in a window that has not saved yet. Keep its ID recoverable.
-  for (const project of current.projects) {
-    if (priorProjects.has(project.id)) continue
-    projects.push({
-      id: project.id,
-      name: project.name,
-      focus: project.focus,
-      root: { type: 'pane', id: project.focus, tabs: [], active: '' },
-      parked: projectTabs(project),
-    })
-  }
+  // Restore only the reviewed project. Other projects may have been created,
+  // rearranged or independently reviewed since this approval.
+  const restoredProject = structuredClone(owner(previous))
+  const latest = owner(current)
+  keepNavigation(restoredProject, owner(applied), latest)
+  const priorTabs = currentTabs(previous)
+  restoredProject.parked.push(...projectTabs(latest).filter(({ id }) => !priorTabs.has(id)))
+  const projects = current.projects.map((project) => (project === latest ? restoredProject : project))
   const collapsed = current.collapsed === applied.collapsed ? previous.collapsed : current.collapsed
-  const restored = { ...previous, projects, collapsed, revision: nextRevision(current.revision) }
+  const restored = { ...current, projects, collapsed, revision: nextRevision(current.revision) }
   if (!validLayout(restored, current.space))
     throw new Error('The pane layout can no longer be restored safely.')
   return restored
@@ -592,7 +632,7 @@ export async function undoReview(base: Layout): Promise<Layout> {
     const history = tx.objectStore(undo)
     watch(layoutStore.get(space), (raw) => {
       const current = reviewedLayout(raw, space, baseRevision, project)
-      watch(history.get(space), (raw) => {
+      watchReview(history, watch, current, (raw, key) => {
         const batch = readUndo(raw, space)
         if (!batch) throw new Error('There is no pane review to undo.')
         if (!matchesReview(batch, current)) throw staleLayout()
@@ -613,7 +653,7 @@ export async function undoReview(base: Layout): Promise<Layout> {
             ])
           }
           layoutStore.put(restored)
-          history.delete(space)
+          history.delete(key)
           finish(restored)
         })
       })
@@ -621,14 +661,17 @@ export async function undoReview(base: Layout): Promise<Layout> {
   })
 }
 
-export async function undoDetails(space: string): Promise<{ revision: number; label: string } | undefined> {
+export async function undoDetails(
+  space: string,
+): Promise<{ revision: number; label: string; partial?: true } | undefined> {
   if (!validSpace(space)) throw new Error('Choose a valid workspace for the pane review.')
   return transact([layouts, contents, undo], 'readonly', (tx, watch, finish) => {
     watch(tx.objectStore(layouts).get(space), (raw) => {
       const layout = readLayout(raw, space)
-      watch(tx.objectStore(undo).get(space), (raw) => {
+      if (!layout) return finish(undefined)
+      watchReview(tx.objectStore(undo), watch, layout, (raw) => {
         const batch = readUndo(raw, space)
-        if (!layout || !batch || !matchesReview(batch, layout)) return finish(undefined)
+        if (!batch || !matchesReview(batch, layout)) return finish(undefined)
         const tabs = allTabs(layout)
         if (batch.edits.some(({ tab }) => tabs.get(tab) !== 'document')) return finish(undefined)
         const ids = new Set(batch.edits.map(({ tab }) => tab))
@@ -640,7 +683,16 @@ export async function undoDetails(space: string): Promise<{ revision: number; la
             .filter(({ id }) => ids.has(id))
             .map(({ title }) => title)
           if (batch.applied !== null) names.push('pane layout')
-          finish({ revision: layout.revision, label: 'Undo in ' + project.name + ' · ' + names.join(', ') })
+          finish({
+            revision: layout.revision,
+            label:
+              'Undo in ' +
+              project.name +
+              ' · ' +
+              names.join(', ') +
+              (batch.partial ? '. Keep the current pane layout.' : ''),
+            ...(batch.partial && { partial: batch.partial }),
+          })
         })
       })
     })

@@ -120,6 +120,16 @@ function axis(value: unknown): value is 'row' | 'column' {
 }
 
 export function validLayout(raw: unknown, space: string): raw is Layout {
+  return validateLayout(raw, space, false)
+}
+
+// A review can store just its owning project. Only the first project of a
+// full layout contains the workspace tab. Never accept a snapshot as a layout.
+export function validReviewLayout(raw: unknown, space: string): raw is Layout {
+  return validateLayout(raw, space, true)
+}
+
+function validateLayout(raw: unknown, space: string, review: boolean): raw is Layout {
   if (
     !validSpace(space) ||
     !shape(raw, ['space', 'revision', 'current', 'projects', 'collapsed']) ||
@@ -211,7 +221,7 @@ export function validLayout(raw: unknown, space: string): raw is Layout {
       return false
     if (project.id === raw.current) hasCurrent = true
   }
-  return hasCurrent && workspaces === 1
+  return hasCurrent && (workspaces === 1 || (review && raw.projects.length === 1))
 }
 
 function newTab(kind: Kind, title = titles[kind]): Tab {
@@ -473,14 +483,37 @@ export function applyCommand(layout: Layout, command: Command): Layout {
 const databaseName = 'relay-panes'
 const storeName = 'layouts'
 
-// Both layouts have passed validLayout. Switching projects, collapsing the
-// sidebar, focusing a pane and inspecting tabs do not change their structure.
-export function sameStructure(left: Layout, right: Layout) {
-  const structure = (layout: Layout) =>
-    JSON.stringify(layout.projects, (key, value) =>
+// Switching projects, collapsing the sidebar, focusing a pane and inspecting
+// tabs do not change the reviewed structure.
+export function sameStructure(left: Project, right: Project) {
+  const structure = (project: Project) =>
+    JSON.stringify(project, (key, value) =>
       key === 'focus' || key === 'active' || key === 'maximized' ? undefined : value,
     )
-  return left.space === right.space && structure(left) === structure(right)
+  return structure(left) === structure(right)
+}
+
+// Older builds stored one batch per workspace. Keep that record available
+// only to its owner, until it is replaced or consumed.
+export function reviewKey(legacy: unknown, space: string, project: string) {
+  const previous = plain(legacy) && property(legacy, 'previous')?.value
+  return plain(previous) && property(previous, 'current')?.value === project ? space : [space, project]
+}
+
+function retireLayout(store: IDBObjectStore, space: string, project: string) {
+  const legacy = store.get(space)
+  legacy.onsuccess = () => {
+    const key = reviewKey(legacy.result, space, project)
+    const batch = store.get(key)
+    batch.onsuccess = () => {
+      const review = batch.result
+      if (!review || review.applied === null) return
+      // Never revive layout undo after moving a split back. Text can still
+      // be restored after its own ownership and revision checks.
+      if (review.edits?.length) store.put({ ...review, applied: null, partial: true }, key)
+      else store.delete(key)
+    }
+  }
 }
 
 export function openDatabase(): Promise<IDBDatabase> {
@@ -530,15 +563,10 @@ async function changeLayout(space: string, prepare: (prior?: Layout) => Layout):
             throw new Error('The saved pane layout is unreadable.')
           result = prepare(prior)
           if (result !== prior) {
-            // Never revive a layout undo after a split changes and is moved
-            // back. Document-only reviews check tab ownership and revisions
-            // separately, so rearranging the workspace can leave them intact.
-            if (prior && !sameStructure(prior, result)) {
-              const history = tx.objectStore('undo')
-              const batch = history.get(space)
-              batch.onsuccess = () => {
-                if (batch.result && batch.result.applied !== null) history.delete(space)
-              }
+            for (const project of prior?.projects ?? []) {
+              const next = result.projects.find((item) => item.id === project.id)
+              if (!next || !sameStructure(project, next))
+                retireLayout(tx.objectStore('undo'), space, project.id)
             }
             store.put(result)
           }

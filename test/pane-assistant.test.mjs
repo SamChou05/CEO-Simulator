@@ -185,7 +185,6 @@ test('layout proposals target selected panes and dividers and cannot close, dupl
     { type: 'add', kind: 'document', pane: chat.pane },
     { type: 'resize', split: split.split, ratio: 0.6 },
     { type: 'focus', pane: chat.pane },
-    { type: 'maximize', pane: plan.pane },
     { type: 'move', pane: chat.pane, tab: plan.tab },
   ]
   const result = { ...layout, commands }
@@ -210,6 +209,27 @@ test('layout proposals target selected panes and dividers and cannot close, dupl
     { ...command, kind: 'browser', url: 'external' },
   ])
     await assert.rejects(scripted({ ...proposal, commands: [invalid] }).ask(request), /unsupported changes/)
+})
+
+test('maximize keeps its reviewed meaning for any selection of layout commands', async () => {
+  const maximize = { type: 'maximize', pane: plan.pane }
+  const resize = { type: 'resize', split: split.split, ratio: 0.6 }
+  const one = { prompt, panes: [plan], splits: [] }
+  const ask = (commands, scope = request) => scripted({ ...layout, commands }).ask(scope)
+  for (const commands of [
+    [maximize, maximize],
+    [maximize, resize, { type: 'maximize', pane: chat.pane }],
+    [maximize, command],
+    [maximize, { type: 'focus', pane: chat.pane }],
+    [{ type: 'add', pane: plan.pane, kind: 'chat' }, maximize],
+    [{ type: 'move', pane: plan.pane, tab: chat.tab }, maximize],
+    [maximize, { type: 'move', pane: chat.pane, tab: plan.tab }],
+  ])
+    await assert.rejects(ask(commands), /unsupported changes/)
+  // A single selected pane may be maximized. Splitting it already restores the full layout.
+  await assert.rejects(ask([command, maximize], one), /unsupported changes/)
+  assert.deepEqual((await ask([maximize], one)).commands, [maximize])
+  assert.deepEqual((await ask([command, maximize, resize])).commands, [command, maximize, resize])
 })
 
 test('a move cannot redirect a later focus or maximize to an unshared background tab', async () => {

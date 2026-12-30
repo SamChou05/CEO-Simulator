@@ -150,6 +150,7 @@ const baseInstructions = [
   'Give a concise answer up to 8,000 characters. Cite material facts with the exact tab UUID, revision and a nonblank verbatim quote of up to 240 characters from document text or a single completed message. Identify missing or conflicting information. Panes without a revision are for layout only.',
   'Propose edits only on request, one per saved document. Cite each changed nonempty document. Return its tab UUID, revision and complete replacement text in after, up to 48,000 characters. Preserve unrelated text. Never edit chats. Do not include URLs or credentials.',
   'Only when asked, propose up to eight layout commands using the supplied UUIDs. Positions identify panes in reading order. Add opens a blank tab. Split opens a blank tool to the right (row) or below (column). Move transfers a selected non-workspace tab to another selected pane. Do not focus or maximize the source pane after moving its tab. Focus selects a pane. Maximize toggles its full view. Resize changes the first group’s fraction of a supplied split, from 0.15 to 0.85. First and second list pane positions. Do not invent IDs.',
+  'Use maximize at most once, as the final command. Keep its original tab in place. Do not combine it with a split when only one pane is supplied.',
   'Use empty arrays for any citations, commands or edits that do not apply. Leave all proposals for review.',
 ].join('\n')
 

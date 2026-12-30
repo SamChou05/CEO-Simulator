@@ -168,7 +168,19 @@ export async function paneWalkthrough({ offlineHome, live = false } = {}) {
     await approve.click()
     await review.waitFor({ state: 'hidden' })
     await checkWorkspace(true)
+    // A separate client should neither inherit nor erase Main's review.
+    const projects = page.getByRole('navigation', { name: 'Projects' })
+    await click('New project')
+    await page.getByLabel('Project name').fill('Receiving')
+    await click('Create project')
+    const receiving = pane(1).getByLabel('Message', { exact: true })
+    const note = 'EXCLUDED Ask the driver for a time before sharing this.'
+    await receiving.fill(note)
+    await page.locator('.pane-saving').waitFor({ state: 'hidden' })
+    assert.equal(await button(page, 'Undo changes').count(), 0)
     await page.reload()
+    assert.equal(await receiving.inputValue(), note)
+    await button(projects, 'Main').click()
     await checkWorkspace(true)
     assert.equal(
       await button(page, 'Undo changes').getAttribute('title'),
@@ -179,6 +191,9 @@ export async function paneWalkthrough({ offlineHome, live = false } = {}) {
     await page.reload()
     await button(page, 'Ask across panes').waitFor()
     await checkWorkspace(false)
+    await button(projects, 'Receiving').click()
+    assert.equal(await receiving.inputValue(), note)
+    await button(projects, 'Main').click()
     await pane(2).getByRole('tab', { name: 'Chat', exact: true }).click()
     assert.equal(await message.inputValue(), draft)
     if (offlineHome) {
