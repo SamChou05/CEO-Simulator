@@ -3,6 +3,7 @@ import { recordDraft } from './recordDraft'
 import { FileText, Link2, X } from 'lucide-react'
 import { fieldKeys, fields, type Edit } from './edits'
 import type { Change, Fields, Item, Project, View } from './model'
+import { recordLabels } from './recordLabels'
 
 type Props = {
   project: Project
@@ -42,11 +43,24 @@ export default function RecordEditor({
   const stale = base !== item.revision
   const changed = fieldKeys.filter((key) => values[key] !== item[key])
   const related = project.items.filter((peer) => item.links.includes(peer.id) || peer.links.includes(item.id))
+  const references = related.length ? recordLabels(project.items) : undefined
   const label = { ...labels, ...view?.labels }
   useLayoutEffect(() => {
     const el = box.current!
+    const trigger = document.activeElement
+    const workspace = el.closest<HTMLDialogElement>('.linked-workspace')
     el.showModal()
-    return () => el.close()
+    return () => {
+      el.close()
+      // A new board column or timeline date remounts the trigger. Restore
+      // keyboard focus to the same record, even when titles are identical.
+      if (!workspace?.open || !trigger?.matches('.lk-item') || trigger.isConnected) return
+      const card = workspace.querySelector<HTMLButtonElement>(
+        '.lk-item[data-record-id="' + CSS.escape(item.id) + '"]',
+      )
+      card?.focus({ preventScroll: true })
+      card?.scrollIntoView({ block: 'center', inline: 'nearest' })
+    }
   }, [])
   function edit(next: Fields, revision = base) {
     setValues(next)
@@ -156,7 +170,7 @@ export default function RecordEditor({
           {related.map((peer) => (
             <button key={peer.id} disabled={!canLeave} onClick={() => reveal(peer.id)}>
               <Link2 size={14} />
-              {peer.title}
+              {references?.get(peer.id) ?? peer.title}
             </button>
           ))}
         </div>

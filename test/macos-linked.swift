@@ -147,8 +147,34 @@ private struct LinkedPage {
       """, ["details": details, "text": draftBody])
   }
 
+  // Calling click() or dispatching change on a clipped control still works.
+  // Check the actual WebKit hit targets before driving the import.
+  func reachable(_ label: String, _ selector: String, count: Int = 1) async throws {
+    try await wait(label, """
+      const controls = document.querySelectorAll(selector);
+      if (controls.length !== count || innerWidth !== 840 || innerHeight !== 560) return false;
+      return Array.from(controls).every(control => {
+        if (control.disabled) return false;
+        control.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        const box = control.getBoundingClientRect();
+        return box.width > 0 && box.height > 6 &&
+          [box.top + 3, box.top + box.height / 2, box.bottom - 3].every(y =>
+            control.contains(document.elementFromPoint(box.left + box.width / 2, y)));
+      });
+      """, ["selector": importing + " " + selector, "count": count], diagnose: """
+      return JSON.stringify({
+        viewport: [innerWidth, innerHeight],
+        formHeight: document.querySelector('.linked-import > form')?.clientHeight,
+        controls: Array.from(document.querySelectorAll(selector), el => el.getBoundingClientRect())
+      });
+      """)
+  }
+
   func write() async throws {
+    let previousSize = browser.frame.size
+    browser.setFrameSize(NSSize(width: 840, height: 560))
     try await click("button", named: "Import a plan")
+    try await reachable("the file chooser is reachable", ".linked-import-picker button.btn")
     try await wait("providing a local CSV in the import picker", """
       const picker = document.querySelector(selector);
       if (!picker || picker.disabled) return false;
@@ -158,8 +184,12 @@ private struct LinkedPage {
       picker.dispatchEvent(new Event('change', {bubbles: true}));
       return true;
       """, ["selector": importing + " input[type='file'][aria-label='Choose plan files']", "csv": csv])
+    try await reachable("workspace name is reachable", ".linked-import-name input")
     try await fill(importing + " .linked-import-name input", name)
+    try await reachable("all CSV mappings are reachable", ".linked-import-mapping select", count: 8)
+    try await reachable("Create workspace is reachable", "button[type='submit']")
     try await click(importing + " button", named: "Create workspace")
+    browser.setFrameSize(previousSize)
     try await dates("2026-06-12", "the imported plan and task have their original dates", requests: 0)
     try await click(workspace + " button", named: "Open " + update)
     try await fill(details + " textarea", draftBody)

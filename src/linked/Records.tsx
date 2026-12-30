@@ -1,5 +1,6 @@
 import { CalendarDays, FileText, ListChecks, Send, type LucideIcon } from 'lucide-react'
 import type { Item, View } from './model'
+import { recordLabels } from './recordLabels'
 
 const icons: Record<Item['kind'], LucideIcon> = { plan: FileText, task: ListChecks, update: Send }
 const kindLabel = { plan: 'Plan', task: 'Task', update: 'Update' }
@@ -22,6 +23,7 @@ export default function Records({
   dirtyIds: string[]
 }) {
   const visible = items.filter((item) => view.kinds.includes(item.kind))
+  const labels = recordLabels(items)
   function row(item: Item) {
     const Icon = icons[item.kind]
     return (
@@ -29,7 +31,8 @@ export default function Records({
         className="lk-item"
         key={item.id}
         type="button"
-        aria-label={'Open ' + item.title}
+        aria-label={'Open ' + (labels.get(item.id) ?? item.title)}
+        data-record-id={item.id}
         data-kind={item.kind}
         onClick={() => open(item.id)}
       >

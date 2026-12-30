@@ -35,7 +35,7 @@
 }
 .linked-import > form {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
 }
@@ -54,6 +54,17 @@
 .linked-import footer {
   justify-content: space-between;
   border-top: 1px solid var(--line);
+}
+.linked-import-review {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 0 0 100%;
+  max-height: 12dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .linked-import footer [role='alert'] {
   flex: 0 0 100%;

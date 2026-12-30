@@ -164,6 +164,7 @@ test('clears a rejected batch, accepts a replacement drop, and keeps that previe
   assert.equal(await name.inputValue(), 'My workspace')
 
   await page.keyboard.press('Escape')
+  await dialog.getByRole('button', { name: 'Discard import' }).click()
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(
     await page
@@ -171,6 +172,41 @@ test('clears a rejected batch, accepts a replacement drop, and keeps that previe
       .evaluate((button) => document.activeElement === button),
     true,
   )
+})
+
+test('a failed file read keeps corrected mappings and guards unsaved import edits until discard', async (t) => {
+  const fixture = await launch(t)
+  if (!fixture) return
+  const { page, dialog, picker, preview, create } = fixture
+  const quitAllowed = () =>
+    page.evaluate(() => window.dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
+  const csv = (row) => file('Signs.csv', 'Name,Sign,Due date\n' + row)
+  await picker.setInputFiles(csv('Max,Survey,2027-05-18'))
+  await preview.waitFor()
+  assert.equal(await quitAllowed(), true)
+  await dialog.getByLabel('Map Name').selectOption('owner')
+  const column = dialog.getByLabel('Map Sign')
+  await column.selectOption('title')
+  assert.equal(await quitAllowed(), false)
+  await picker.setInputFiles(csv('"Missing close quote'))
+  await dialog.getByRole('alert').filter({ hasText: /quote/i }).waitFor()
+  assert.equal(await quitAllowed(), false)
+  await picker.setInputFiles(csv('Pia,Permit,2027-05-20'))
+  await preview.getByText('Permit', { exact: true }).waitFor()
+  assert.equal(await column.inputValue(), 'title')
+  assert.equal(await dialog.getByLabel('Map Name').inputValue(), 'owner')
+  assert.equal(await create.isEnabled(), true)
+  await column.focus()
+  await page.keyboard.press('Escape')
+  const keep = dialog.getByRole('button', { name: 'Keep editing' })
+  assert.ok(await keep.evaluate((el) => document.activeElement === el))
+  await page.keyboard.press('Escape')
+  assert.ok(await column.evaluate((el) => document.activeElement === el))
+  assert.equal(await column.inputValue(), 'title')
+  await page.keyboard.press('Escape')
+  await dialog.getByRole('button', { name: 'Discard import' }).click()
+  assert.equal(await quitAllowed(), true)
+  assert.deepEqual(await page.evaluate(() => globalThis.creates), [])
 })
 
 test('corrects missing and conflicting CSV mappings before creating the workspace', async (t) => {
@@ -381,5 +417,22 @@ test('a Markdown web link reports its actual line with a correction while preser
   assert.equal(await create.isDisabled(), true)
   await picker.setInputFiles(batch('Links: l\nWebsite: https://example.invalid'))
   await preview.getByText('Proof review', { exact: true }).waitFor()
+  assert.equal(await create.isEnabled(), true)
+})
+
+test('a repeated heading requires review on retry and never reuses an old row', async (t) => {
+  const fixture = await launch(t)
+  if (!fixture) return
+  const { dialog, picker, create, preview } = fixture
+  const csv = (row) => file('Activity.csv', 'Title,Team,Team\n' + row)
+  await picker.setInputFiles(csv('Proofread,Editing,Celia'))
+  const owner = dialog.getByLabel('Map Team · column 3')
+  await owner.selectOption('owner')
+  await picker.setInputFiles(csv('Publish,Delivery,Iris'))
+  await preview.getByText('Publish', { exact: true }).waitFor()
+  assert.equal(await owner.inputValue(), 'owner')
+  assert.equal(await create.isDisabled(), true)
+  assert.doesNotMatch(await preview.innerText(), /Proofread|Celia/)
+  await dialog.getByRole('checkbox', { name: /I checked.*Activity/ }).check()
   assert.equal(await create.isEnabled(), true)
 })

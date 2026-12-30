@@ -2,10 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Columns3, CalendarDays, LayoutList, Undo2 } from 'lucide-react'
 import type { Account } from '../types'
-import { applyChanges, loadProject, undoInfo, undoLast } from './store'
-import { editPrefix, type Edit } from './edits'
+import { displayId } from '../records'
+import { applyChanges, loadProject, undoInfo, undoLast, undoPreview } from './store'
+import { editPrefix, fieldKeys, type Edit } from './edits'
 import { drafts } from './recordDraft'
 import { kinds, type Change, type Project, type View } from './model'
+import { recordLabels } from './recordLabels'
+import { fieldLabels } from './request'
 import Conversation from './Conversation'
 import Records from './Records'
 import RecordEditor from './RecordEditor'
@@ -14,6 +17,88 @@ const icons = { list: LayoutList, timeline: CalendarDays, board: Columns3 }
 const all: View = { name: 'All records', kinds: [...kinds], layout: 'list' }
 type Props = { initial: Project; label: string; accounts?: Account[]; close: () => void }
 type Undo = Awaited<ReturnType<typeof undoInfo>>
+type Preview = NonNullable<Awaited<ReturnType<typeof undoPreview>>>
+
+function UndoField({ name, current, restore }: { name: string; current: string; restore: string }) {
+  return (
+    <div>
+      <dt>{name}</dt>
+      <dd>
+        <div>
+          <small>Current</small>
+          <span dir="auto">{current || <em>Empty</em>}</span>
+        </div>
+        <div>
+          <small>After undo</small>
+          <span dir="auto">{restore || <em>Empty</em>}</span>
+        </div>
+      </dd>
+    </div>
+  )
+}
+
+function viewSummary(views: View[]) {
+  return views
+    .map(({ name, layout, kinds, labels }) => {
+      const overrides = fieldKeys.flatMap((key) =>
+        labels?.[key] ? [fieldLabels[key] + ' → ' + labels[key]] : [],
+      )
+      return [name, layout, kinds.join(', '), ...overrides].join(' · ')
+    })
+    .join('\n')
+}
+
+function UndoDetails({ project, preview }: { project: Project; preview: Preview }) {
+  const patches = new Map(preview.changes.map(({ id, patch }) => [id, patch]))
+  const reference = displayId(project.items.map((item) => item.id))
+  const labels = recordLabels(project.items)
+  // A rename may create a collision in either direction. Qualify each
+  // title against the complete workspace on its own side of the reversal.
+  const restored = recordLabels(project.items.map((item) => ({ ...item, ...patches.get(item.id) })))
+  return (
+    <div className="lk-undo-details" role="region" aria-label="Changes to undo" tabIndex={0}>
+      {project.items.map((item) => {
+        const patch = patches.get(item.id)
+        if (!patch) return null
+        return (
+          <section key={item.id}>
+            <h3>
+              <bdi>{labels.get(item.id) ?? item.title}</bdi> <small>#{reference(item.id)}</small>
+            </h3>
+            {patch.title && restored.has(item.id) && (
+              <p>
+                Restores <bdi>{restored.get(item.id)}</bdi>
+              </p>
+            )}
+            <dl className="linked-field-changes">
+              {fieldKeys.map((key) => {
+                const value = patch[key]
+                if (value === undefined) return null
+                return (
+                  <UndoField
+                    key={key}
+                    name={key === 'body' ? 'Notes' : fieldLabels[key]}
+                    current={item[key]}
+                    restore={value}
+                  />
+                )
+              })}
+            </dl>
+          </section>
+        )
+      })}
+      {preview.views && (
+        <dl className="linked-field-changes">
+          <UndoField
+            name="Workspace views"
+            current={viewSummary(project.views)}
+            restore={viewSummary(preview.views)}
+          />
+        </dl>
+      )}
+    </div>
+  )
+}
 
 export default function Workspace({ initial, label, accounts, close }: Props) {
   const box = useRef<HTMLDialogElement>(null)
@@ -29,7 +114,7 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
   const [notice, report] = useState('')
   const [error, fail] = useState('')
   const [undo, setUndo] = useState<Undo>()
-  const [review, reviewUndo] = useState<Project>()
+  const [review, reviewUndo] = useState<Preview>()
   const [busy, wait] = useState(false)
   const notify = useRef<BroadcastChannel | null>(null)
   const id = project.id
@@ -109,11 +194,6 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
   useEffect(() => {
     let ignore = false
     setUndo(undefined)
-    if (review && review !== project) {
-      report('')
-      fail('The workspace changed after you opened Undo. Review the latest change before undoing it.')
-    }
-    reviewUndo(undefined)
     void undoInfo(project).then(
       (result) => {
         if (!ignore) setUndo(result)
@@ -127,11 +207,37 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
     }
   }, [project])
   useLayoutEffect(() => {
-    if (review && review === project) {
-      cancelUndo.current?.focus()
-      cancelUndo.current?.closest('.lk-undo')?.scrollIntoView({ block: 'nearest' })
+    if (!review) return
+    if (review.revision !== project.revision) {
+      reviewUndo(undefined)
+      report('')
+      fail('The workspace changed after you opened Undo. Review the latest change before undoing it.')
+      return
     }
+    cancelUndo.current?.focus()
+    cancelUndo.current?.closest('.lk-undo')?.scrollIntoView({ block: 'nearest' })
   }, [review, project])
+  async function openUndo() {
+    wait(true)
+    fail('')
+    report('')
+    try {
+      const preview = await undoPreview(project)
+      if (preview) reviewUndo(preview)
+      else {
+        refresh()
+        fail('The workspace changed. Review the latest change before undoing it.')
+      }
+    } catch {
+      fail('Could not load the changes to undo. Try again.')
+    } finally {
+      wait(false)
+    }
+  }
+  function cancelReview() {
+    reviewUndo(undefined)
+    undoButton.current?.focus()
+  }
   async function latestDirty() {
     try {
       return (await drafts(id)).dirty
@@ -178,7 +284,9 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
       onClick={(event) => event.stopPropagation()}
       onCancel={(e) => {
         e.preventDefault()
-        if (!busy && !opened) close()
+        if (busy || opened) return
+        if (review) cancelReview()
+        else close()
       }}
     >
       <div className="lk-top">
@@ -188,16 +296,7 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
         </button>
         <h1>{label}</h1>
         <span>{project.items.length} records</span>
-        <button
-          ref={undoButton}
-          className="btn"
-          disabled={!undo || busy}
-          onClick={() => {
-            fail('')
-            report('')
-            reviewUndo(project)
-          }}
-        >
+        <button ref={undoButton} className="btn" disabled={!undo || busy} onClick={openUndo}>
           <Undo2 size={15} /> Undo last change
         </button>
       </div>
@@ -228,25 +327,12 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
               {!error && notice && <p role="status">{notice}</p>}
             </div>
           )}
-          {review === project && undo && (
+          {review?.revision === project.revision && (
             <div className="lk-undo">
               <strong>Undo these changes?</strong>
-              <p>
-                {[
-                  ...project.items.filter((r) => undo.ids.includes(r.id)).map((r) => r.title),
-                  ...(undo.views ? ['Workspace views'] : []),
-                ].join(' · ')}
-              </p>
+              <UndoDetails project={project} preview={review} />
               <div className="lk-row">
-                <button
-                  ref={cancelUndo}
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => {
-                    reviewUndo(undefined)
-                    undoButton.current?.focus()
-                  }}
-                >
+                <button ref={cancelUndo} className="btn" disabled={busy} onClick={cancelReview}>
                   Cancel
                 </button>
                 <button
@@ -254,7 +340,7 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
                   disabled={busy}
                   onClick={() =>
                     void change(
-                      async () => undoLast(review, await latestDirty()),
+                      async () => undoLast(project, await latestDirty()),
                       'Last change undone.',
                     ).catch((e) => fail(e.message))
                   }

@@ -425,7 +425,14 @@ export async function undoLast(base: Project, dirtyIds: string[]): Promise<Proje
   )
 }
 
+// Keep the prior values out of the availability check's result. Only the
+// explicit confirmation needs the patch, read again at the reviewed revision.
 export async function undoInfo(base: Project): Promise<{ ids: string[]; views: boolean } | undefined> {
+  const undo = await undoPreview(base)
+  if (undo) return { ids: undo.changes.map(({ id }) => id), views: undo.views !== undefined }
+}
+
+export async function undoPreview(base: Project): Promise<Undo | undefined> {
   const expected = baseRevisions(base)
   return transact(
     'readonly',
@@ -434,7 +441,7 @@ export async function undoInfo(base: Project): Promise<{ ids: string[]; views: b
       const { project, undo } = saved(row)
       if (!undo || project.revision !== expected.revision || !currentTargets(project, expected, undo.changes))
         return
-      return { ids: undo.changes.map(({ id }) => id), views: undo.views !== undefined }
+      return undo
     },
   )
 }
