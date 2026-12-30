@@ -6,10 +6,20 @@ import { blank, restoreDraft, validDraft, type Editor, type StoredDraft, type Ve
 type SessionDraft = StoredDraft & { recoveryId?: string }
 export type BrowserDraft = { id: string; editor: Editor; updatedAt: number }
 type DraftCopy = Omit<BrowserDraft, 'id'> & { replaces?: string }
+export type RoutineDraftMetadata = {
+  space: string
+  id: string
+  title: string
+  updatedAt: number
+  replaces?: string
+}
 
-function readCopy(key: string) {
+const recoveryPrefix = 'relay:routine-recovery:v1:'
+export const routineDraftChanged = 'relay:routine-draft-changed'
+
+function decodeCopy(raw: string | null) {
   try {
-    const copy = JSON.parse(localStorage.getItem(key) ?? 'null') as DraftCopy | null
+    const copy = JSON.parse(raw ?? 'null') as DraftCopy | null
     if (
       copy &&
       validDraft(copy.editor) &&
@@ -18,6 +28,12 @@ function readCopy(key: string) {
       Math.abs(copy.updatedAt) <= 8.64e15
     )
       return copy
+  } catch {}
+}
+
+function readCopy(key: string) {
+  try {
+    return decodeCopy(localStorage.getItem(key))
   } catch {}
 }
 
@@ -44,8 +60,54 @@ function hasText(editor: Editor) {
   return !!(editor.title || editor.output || editor.fields.length)
 }
 
+function recoveryKeyId(id: unknown): id is string {
+  if (typeof id !== 'string') return false
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return true
+  const parts = id.split('-')
+  return (
+    parts.length === 4 && parts.every((part) => /^(0|[1-9]\d{0,9})$/.test(part) && Number(part) <= 4294967295)
+  )
+}
+
+export function routineDraftKey(key: string) {
+  if (!key.startsWith(recoveryPrefix)) return
+  const scope = key.slice(recoveryPrefix.length)
+  const separator = scope.indexOf(':')
+  if (separator < 1) return
+  const id = scope.slice(separator + 1)
+  if (recoveryKeyId(id)) return { space: scope.slice(0, separator), id }
+}
+
+export function readRoutineDraftMetadata(key: string): RoutineDraftMetadata | undefined {
+  const identity = routineDraftKey(key)
+  if (!identity) return
+  const copy = decodeCopy(localStorage.getItem(key))
+  if (!copy || !hasText(copy.editor) || !Number.isSafeInteger(copy.updatedAt) || copy.updatedAt <= 0) return
+  const { replaces } = copy
+  if (replaces !== undefined && (!recoveryKeyId(replaces) || replaces === identity.id)) return
+  return { ...identity, title: copy.editor.title, updatedAt: copy.updatedAt, replaces }
+}
+
+export function listRoutineDraftMetadata(spaces: ReadonlySet<string>) {
+  const rows = new Map<string, RoutineDraftMetadata>()
+  if (!spaces.size) return rows
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index)
+    if (!key) continue
+    const identity = routineDraftKey(key)
+    if (!identity || !spaces.has(identity.space)) continue
+    const row = readRoutineDraftMetadata(key)
+    if (row) rows.set(key, row)
+  }
+  return rows
+}
+
+function announceCopy(key: string) {
+  window.dispatchEvent(new CustomEvent(routineDraftChanged, { detail: key }))
+}
+
 export function useRoutineDraft(space: string, initial: Version) {
-  const prefix = 'relay:routine-recovery:v1:' + space + ':'
+  const prefix = recoveryPrefix + space + ':'
   const [stored, writeSession, temporary] = useSession<SessionDraft>(
     'relay:routine-draft:v1:' + space,
     blank,
@@ -76,6 +138,7 @@ export function useRoutineDraft(space: string, initial: Version) {
     // the same predecessor without either one overwriting the other's edits.
     const id = newIntentKey()
     localStorage.setItem(prefix + id, JSON.stringify({ editor: next, updatedAt: Date.now(), replaces }))
+    announceCopy(prefix + id)
     return id
   }
 
@@ -84,6 +147,7 @@ export function useRoutineDraft(space: string, initial: Version) {
     while (true) {
       const replaced = readCopy(key)?.replaces
       localStorage.removeItem(key)
+      announceCopy(key)
       if (!replaced) return
       key = prefix + replaced
     }
@@ -146,6 +210,7 @@ export function useRoutineDraft(space: string, initial: Version) {
 
   return {
     editor,
+    recoveryId,
     copies: copies.filter((copy) => copy.id !== recoveryId),
     temporary,
     backupError,

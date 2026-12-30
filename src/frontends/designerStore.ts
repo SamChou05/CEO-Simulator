@@ -17,6 +17,54 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const customScope = /^custom-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const codingPrefix = 'coding:'
 const fields = ['id', 'scope', 'kind', 'text', 'updated']
+type CopyChange = Pick<DesignerCopy, 'id' | 'scope'>
+type CopyListener = (change: CopyChange) => void
+const listeners = new Set<CopyListener>()
+let changes: BroadcastChannel | undefined
+
+function publish(change: CopyChange) {
+  for (const listener of listeners) {
+    try {
+      listener(change)
+    } catch {}
+  }
+}
+
+export function subscribeDesignerCopies(listener: CopyListener) {
+  if (!changes) {
+    try {
+      changes = new BroadcastChannel('relay:designer-copies')
+      changes.onmessage = ({ data }) => {
+        if (validScope(data?.scope) && typeof data.id === 'string' && uuid.test(data.id))
+          publish({ scope: data.scope, id: data.id })
+      }
+    } catch {}
+  }
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) {
+      changes?.close()
+      changes = undefined
+    }
+  }
+}
+
+function copyChanged({ scope, id }: CopyChange) {
+  const change = { scope, id }
+  try {
+    if (changes) changes.postMessage(change)
+    else {
+      const sender = new BroadcastChannel('relay:designer-copies')
+      try {
+        sender.postMessage(change)
+      } finally {
+        sender.close()
+      }
+    }
+  } catch {}
+  publish(change)
+}
 
 function validScope(scope: unknown): scope is string {
   if (typeof scope !== 'string') return false
@@ -125,6 +173,45 @@ export async function listCopies(scope: string): Promise<DesignerCopy[]> {
   })
 }
 
+// Project each row while traversing its scope, keeping draft bodies out of the index.
+export async function listCopyMetadata<T>(
+  scopes: readonly string[],
+  project: (copy: DesignerCopy) => T | undefined,
+) {
+  if (!scopes.every(validScope)) throw new Error('Invalid designer draft scope.')
+  return transact('readonly', (store) => {
+    const rows: T[] = []
+    const index = store.index(scopeIndex)
+    for (const scope of scopes) {
+      const request = index.openCursor(scope)
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        const copy = readCopy(cursor.value)
+        const metadata = copy?.scope === scope ? project(copy) : undefined
+        if (metadata !== undefined) rows.push(metadata)
+        cursor.continue()
+      }
+    }
+    return () => rows
+  })
+}
+
+export async function readCopyMetadata<T>(
+  scope: string,
+  id: string,
+  project: (copy: DesignerCopy) => T | undefined,
+) {
+  if (!validScope(scope) || !uuid.test(id)) return
+  return transact('readonly', (store) => {
+    const request = store.get(id)
+    return () => {
+      const copy = readCopy(request.result)
+      if (copy?.scope === scope) return project(copy)
+    }
+  })
+}
+
 function changeCopy(id: string, expected: DesignerCopy | undefined, next?: DesignerCopy) {
   return transact('readwrite', (store) => {
     const request = store.get(id)
@@ -170,10 +257,14 @@ export async function writeCopy(next: DesignerCopy, expected?: DesignerCopy): Pr
       copy.updated <= prior.updated)
   )
     return false
-  return changeCopy(copy.id, prior, copy)
+  const changed = await changeCopy(copy.id, prior, copy)
+  if (changed) copyChanged(copy)
+  return changed
 }
 
 export async function deleteCopy(expected: DesignerCopy): Promise<boolean> {
   const prior = inputCopy(expected)
-  return changeCopy(prior.id, prior)
+  const changed = await changeCopy(prior.id, prior)
+  if (changed) copyChanged(prior)
+  return changed
 }
