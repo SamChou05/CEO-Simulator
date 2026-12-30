@@ -1,18 +1,59 @@
-// Production UI and real offline Relay server. No provider or sign-in.
+// Production UI and Relay server. Any CLI traffic stays on scripted loopback.
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright'
+import { isolated } from './helpers/codex-loopback.mjs'
+import { loginHost } from './helpers/login-host.mjs'
+import { button, poll } from './helpers/loopback-host.mjs'
 import { relayServer } from './helpers/relay-server.mjs'
 
-const button = (page, name) => page.getByRole('button', { name, exact: true })
+const answer = 'Review the visitor list on Friday.'
 const focused = (field) => field.evaluate((node) => node === document.activeElement)
+const caret = (field) => field.evaluate((node) => [node.selectionStart, node.selectionEnd])
 
-async function fixture(t) {
+async function connectCli(t, relay, offline) {
+  const { root, c, requests } = await isolated(t, () =>
+    JSON.stringify({ kind: 'answer', text: answer, name: '', instructions: '', fields: [] }),
+  )
+  const stopped = once(c.proc, 'exit')
+  c.close()
+  await stopped
+  relay.env.CODEX_HOME = root
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'OPENAI_BASE_URL'])
+    relay.env[key] = process.env[key]
+  // Only interrupt the disposable CLI spawned by this Relay host. Keep the
+  // server, browser, and chat running through a real app-server disconnect.
+  writeFileSync(
+    relay.env.CODEX_BIN,
+    `#!/usr/bin/env node
+const { existsSync } = require('node:fs')
+const child = require('node:child_process').spawn('codex', process.argv.slice(2), { stdio: 'inherit' })
+process.on('SIGTERM', () => child.kill())
+setInterval(() => {
+  if (existsSync(${JSON.stringify(offline)})) child.kill()
+}, 50).unref()
+`,
+    { mode: 0o700 },
+  )
+  return requests
+}
+
+async function fixture(t, { connected = false } = {}) {
   const relay = relayServer('today-connection', { built: true })
   let browser
   t.after(() => relay.cleanup(browser))
+  const offline = join(relay.home, 'offline')
+  const calls = connected ? await connectCli(t, relay, offline) : []
   const url = await relay.start()
+  if (connected) await poll(async () => (await relay.state()).signedIn, 'loopback CLI connection')
   browser = await chromium.launch()
+  return { ...(await todayPage(browser, url)), url, relay, offline, calls }
+}
+
+async function todayPage(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1024, height: 620 } })
   page.setDefaultTimeout(8000)
   const requests = []
@@ -23,7 +64,8 @@ async function fixture(t) {
     return route.continue()
   })
   const message = page.getByRole('textbox', { name: 'Message Relay' })
-  return { page, url, message, requests }
+  const connection = page.getByRole('dialog', { name: 'Codex connection', exact: true })
+  return { page, message, requests, connection }
 }
 
 for (const viewport of [
@@ -69,12 +111,21 @@ for (const viewport of [
 }
 
 test('Today opens ready to type and keeps an offline message through Connection', async (t) => {
-  const { page, url, message, requests } = await fixture(t)
+  const { page, url, message, requests, connection } = await fixture(t)
   await page.goto(url + '/#start')
   await message.waitFor()
   assert.ok(await focused(message))
   const prompt = 'List the launch risks for Friday’s review.'
   await page.keyboard.insertText(prompt)
+  await page.keyboard.press('ArrowLeft')
+  await button(page, 'Connection settings').press('Enter')
+  await button(connection, 'Reconnect').waitFor()
+  await page.keyboard.press('Escape')
+  await connection.waitFor({ state: 'hidden' })
+  assert.ok(await focused(message))
+  assert.deepEqual(await caret(message), [prompt.length - 1, prompt.length - 1])
+  assert.equal(await message.inputValue(), prompt)
+  assert.deepEqual(requests, [])
   await page.keyboard.press('Enter')
   const alert = page.getByRole('alert').filter({ hasText: 'Connect the Default Codex account' })
   await alert.waitFor()
@@ -84,6 +135,7 @@ test('Today opens ready to type and keeps an offline message through Connection'
   const rect = await open.boundingBox()
   assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= page.viewportSize().height)
   await open.press('Enter')
+  await button(connection, 'Advanced settings').press('Enter')
   const settings = page.getByRole('dialog', { name: 'Settings' })
   await settings.getByText(/couldn’t find the Codex CLI/).waitFor()
   await button(settings, 'Reconnect').waitFor()
@@ -109,23 +161,100 @@ test('Today opens ready to type and keeps an offline message through Connection'
 })
 
 test('a missing profile stays selected until the user explicitly chooses another account', async (t) => {
-  const { page, url, message, requests } = await fixture(t)
+  const { page, url, message, requests, connection, calls } = await fixture(t, { connected: true })
+  await page.setViewportSize({ width: 840, height: 560 })
   await page.addInitScript(() => localStorage.setItem('relay:design-account:today', 'unavailable'))
   await page.goto(url + '/#start')
   const prompt = 'What are the next steps?'
   await message.fill(prompt)
+  await button(page, 'Connection settings').waitFor()
   await message.press('Enter')
   const alert = page.getByRole('alert').filter({ hasText: 'Connect the selected Codex account' })
   await button(alert, 'Connection settings').waitFor()
   const account = page.getByRole('combobox', { name: 'Codex account' })
   assert.equal(await account.inputValue(), 'unavailable')
+  await button(alert, 'Connection settings').click()
+  await button(connection, 'Reconnect').waitFor()
+  await button(connection, 'Back to chat').click()
+  assert.equal(await account.inputValue(), 'unavailable')
   await account.selectOption('default')
+  await alert.waitFor({ state: 'hidden' })
+  assert.equal(await button(page, 'Connection settings').count(), 0)
   assert.equal(await message.inputValue(), prompt)
   assert.deepEqual(requests, [{ mode: 'chat', prompt, history: [], account: 'unavailable' }])
-  await page.setViewportSize({ width: 840, height: 565 })
-  await button(alert, 'Connection settings').click()
-  await button(page.getByRole('dialog', { name: 'Settings' }), 'Reconnect').waitFor()
+  assert.deepEqual(calls, [])
+})
+
+test('Today warns about a changed sign-in even with a healthy default account', async (t) => {
+  const host = loginHost(t, 'today-login')
+  const work = await host.boot()
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const { page, message, requests, connection } = await todayPage(browser, host.url)
+  await page.goto(host.url + '/#start')
+  const account = page.getByRole('combobox', { name: 'Codex account' })
+  await account.selectOption(work.id)
+  const prompt = 'Review only with the original Work login.'
+  await message.fill(prompt)
+  host.login('replacement')
+  await host.call('reconnect')
+  const open = button(page, 'Connection settings')
+  await open.filter({ hasText: 'Sign-in changed' }).waitFor()
+  await open.press('Enter')
+  await connection
+    .getByRole('status')
+    .getByText(/Sign-in changed/)
+    .waitFor()
+  await button(connection, 'Back to chat').press('Enter')
+  assert.equal(await account.inputValue(), work.id)
+  assert.equal(await message.inputValue(), prompt)
+  assert.deepEqual(requests, [])
+  assert.equal(host.trace(), '')
+})
+
+test('Today reconnects a lost CLI in place and retries only on a deliberate Send', async (t) => {
+  const { page, url, message, requests, connection, relay, offline, calls } = await fixture(t, {
+    connected: true,
+  })
+  await page.setViewportSize({ width: 840, height: 560 })
+  await page.goto(url + '/#start')
+  const prompt = 'Friday visit 🌷\nWhat should we review?'
+  await message.fill(prompt)
+  assert.equal(await button(page, 'Connection settings').count(), 0)
+  writeFileSync(offline, '')
+  await poll(async () => !(await relay.state()).online, 'CLI disconnect')
+  await button(page, 'Connection settings').waitFor()
+  assert.ok(await button(page, 'Send message').isEnabled())
+  await message.press('Enter')
+  const alert = page.getByRole('alert').filter({ hasText: 'Connect the Default Codex account' })
+  const open = button(alert, 'Connection settings')
+  await open.waitFor()
+  assert.deepEqual(requests, [{ mode: 'chat', prompt, history: [] }])
+  await message.press('End')
+  await message.press('ArrowLeft')
+  const selection = await caret(message)
+  assert.deepEqual(selection, [prompt.length - 1, prompt.length - 1])
+  await open.press('Enter')
+  await connection.waitFor()
+  rmSync(offline)
+  await button(connection, 'Reconnect').press('Enter')
+  await connection
+    .getByRole('status')
+    .getByText(/Ready to send/)
+    .waitFor()
+  await button(connection, 'Back to chat').press('Enter')
+  await connection.waitFor({ state: 'hidden' })
+  assert.ok(await focused(message))
+  assert.deepEqual(await caret(message), selection)
+  assert.equal(await message.inputValue(), prompt)
+  assert.equal(await alert.count(), 0)
+  assert.equal(await button(page, 'Connection settings').count(), 0)
   assert.equal(requests.length, 1)
+  assert.deepEqual(calls, [])
+  await page.keyboard.press('Enter')
+  await page.getByRole('log').getByText(answer, { exact: true }).waitFor()
+  assert.deepEqual(requests, [requests[0], requests[0]])
+  assert.equal(calls.length, 1)
 })
 
 test('late Today startup respects keyboard navigation and unrelated failures have no connection advice', async (t) => {

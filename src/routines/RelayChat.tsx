@@ -36,13 +36,14 @@ import type { CustomSpace } from '../desks/types'
 import { ContinueWorking, type TodayDraft } from './ContinueWorking'
 import { resumeDrafts, type ResumableDraft } from './resumeDrafts'
 import { ChatSearch } from './ChatSearch'
+import { ChatConnectionDialog, selectedConnection, type ChatConnection } from './ChatConnection'
 import './relay-chat.css'
-import './chat-connection.css'
 
 const Message = memo(Rich)
 
 type Props = {
   openConnection: () => void
+  connection?: ChatConnection
   focusAfterSetup: React.RefObject<boolean>
   sidebar: HTMLElement | null
   selection: ReturnType<typeof useDesignAccount>
@@ -122,6 +123,7 @@ function Answer({
 
 export function RelayChat({
   openConnection,
+  connection,
   focusAfterSetup,
   sidebar,
   selection,
@@ -139,6 +141,16 @@ export function RelayChat({
   const workspace = useWorkspaceDrafts(customSpaces, visible)
   const { current, chats } = book
   const [deleting, confirm] = useState(false)
+  const [connecting, connect] = useState(false)
+  const backToMessage = useRef(false)
+  const submitted = useRef<{
+    thread: typeof current
+    prompt: string
+    start: number
+    end: number
+    direction: HTMLTextAreaElement['selectionDirection']
+  }>(undefined)
+  const status = connection && selectedConnection(connection, selection)
   const [search, find] = useState<'chats' | 'drafts'>()
   const [attachment, inspect] = useState<AttachmentReview>()
   const [opening, open] = useState<File[]>()
@@ -148,6 +160,11 @@ export function RelayChat({
   const lastFocus = useRef<HTMLElement | null>(null)
   const restoreAfterSearch = useRef(false)
   const input = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (connecting || !backToMessage.current) return
+    backToMessage.current = false
+    if (visible) input.current?.focus()
+  }, [connecting, visible])
   const pendingFocus = useRef<typeof current>(undefined)
   // Chat storage opens asynchronously. Only offer initial focus once, and
   // yield to anyone who has already started navigating while it opened.
@@ -186,6 +203,15 @@ export function RelayChat({
   const previousEditor = useRef<string>(undefined)
   const chat = current?.chat
   const waiting = !!current?.job
+  // The read-only composer is empty while the prompt appears in the
+  // transcript. A failed or cancelled send must restore its insertion point.
+  useLayoutEffect(() => {
+    const cursor = submitted.current
+    if (!cursor || (waiting && cursor.thread === current)) return
+    submitted.current = undefined
+    if (cursor.thread === current && chat?.draft === cursor.prompt)
+      input.current?.setSelectionRange(cursor.start, cursor.end, cursor.direction)
+  }, [current, waiting, chat?.draft])
   const { context, contextError } = useMemo(() => {
     try {
       return { context: chat ? chatRequest(chat, selection.account).history : [] }
@@ -272,6 +298,8 @@ export function RelayChat({
   const needsConnection =
     current.error === 'Connect the Default Codex account to continue.' ||
     current.error === 'Connect the selected Codex account or choose another one.'
+  const connectedAgain = needsConnection && status && !status.issue
+  const showConnection = connection ? () => connect(true) : openConnection
   const home = !active && !chat.updated
   const available = chats.filter((t) => !t.removing)
   const draftCount = available.reduce(
@@ -343,6 +371,19 @@ export function RelayChat({
   return (
     <div className={turn === undefined ? 'relay-single' : 'relay-pair'}>
       <section className={'relay-chat' + (active ? ' has-turns' : '')} aria-label="Chat with Relay">
+        {connecting && connection && status && (
+          <ChatConnectionDialog
+            connection={connection}
+            status={status}
+            name={selection.label}
+            multiple={!selection.single}
+            close={(advanced) => {
+              backToMessage.current = !advanced
+              connect(false)
+              if (advanced) openConnection()
+            }}
+          />
+        )}
         {attachment && (
           <ReviewAttachment
             info={attachment}
@@ -527,18 +568,19 @@ export function RelayChat({
               {contextError}
             </div>
           )}
-          {current.error && (
+          {connectedAgain && <div role="status">Message not sent. Press Send when you’re ready.</div>}
+          {current.error && !connectedAgain && (
             <div role="alert" className="desk-error">
               <div>{current.error}</div>
               {needsConnection && (
                 <div className="chat-connection">
                   <span>
-                    After connecting, return to Today and press Send.
+                    After connecting, press Send to try again.
                     {!current.temporary &&
                       !current.saving &&
                       ' After a restart, find your message in Drafts.'}
                   </span>
-                  <button type="button" className="btn" onClick={openConnection}>
+                  <button type="button" className="btn" onClick={showConnection}>
                     Connection settings <ArrowRight size={14} />
                   </button>
                 </div>
@@ -584,7 +626,17 @@ export function RelayChat({
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              if (!contextError) void book.send(current, selection.account)
+              if (contextError || waiting || !chat.draft.trim()) return
+              const field = input.current
+              if (field)
+                submitted.current = {
+                  thread: current,
+                  prompt: chat.draft,
+                  start: field.selectionStart,
+                  end: field.selectionEnd,
+                  direction: field.selectionDirection,
+                }
+              void book.send(current, selection.account)
             }}
           >
             {chat.source && !waiting && (
@@ -632,10 +684,24 @@ export function RelayChat({
               }}
             />
             <div className="relay-toolbar">
-              <span className="relay-provider">
-                <img src="/relay.svg" width={16} alt="" />
-                Codex
-              </span>
+              {status?.issue && !current.error && !waiting ? (
+                <button
+                  type="button"
+                  className="relay-provider chat-offline"
+                  aria-label="Connection settings"
+                  aria-description={status.issue}
+                  title="Connection settings"
+                  onClick={showConnection}
+                >
+                  <img src="/relay.svg" width={16} alt="" />
+                  {status.issue} <ArrowRight size={13} />
+                </button>
+              ) : (
+                <span className="relay-provider">
+                  <img src="/relay.svg" width={16} alt="" />
+                  Codex
+                </span>
+              )}
               <DesignAccount selection={selection} disabled={waiting} />
               {chat.draft.length >= 3600 && <small>{chat.draft.length}/4000</small>}
               {waiting ? (

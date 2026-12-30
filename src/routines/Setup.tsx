@@ -16,6 +16,7 @@ import {
 import { saveDesignerRequest } from '../frontends/designerBook'
 import type { WorkspaceDraft } from './workspaceDrafts'
 import { RelayChat } from './RelayChat'
+import type { ChatConnection } from './ChatConnection'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { deskRequest } from '../desks/data'
 import type { CustomId } from '../desks/types'
@@ -70,6 +71,7 @@ const starters = [
 
 export function RoutineSetup({
   openConnection,
+  connection,
   startApp,
   visible,
   openWorkspaceDraft,
@@ -81,6 +83,7 @@ export function RoutineSetup({
 }: Navigation & {
   sidebar: HTMLElement | null
   openConnection: () => void
+  connection?: ChatConnection
   visible: boolean
   openWorkspaceDraft: (draft: WorkspaceDraft) => void
   accounts?: Account[]
@@ -267,6 +270,7 @@ export function RoutineSetup({
         )}
         <RelayChat
           openConnection={openConnection}
+          connection={connection}
           focusAfterSetup={focusAfterSetup}
           visible={visible}
           customSpaces={customSpaces}

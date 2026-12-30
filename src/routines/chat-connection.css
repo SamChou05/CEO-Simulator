@@ -13,3 +13,29 @@
 .chat-connection .btn {
   color: var(--text);
 }
+.relay-toolbar button.chat-offline {
+  display: inline-flex;
+  height: auto;
+  width: auto;
+  margin: 0;
+  padding: 5px 8px;
+  color: var(--text);
+  background: var(--subtle);
+  border-radius: 7px;
+}
+.relay-toolbar button.chat-offline:hover {
+  background: var(--hover);
+}
+.chat-connection-dialog {
+  width: min(460px, calc(100% - 32px));
+}
+.chat-connection-dialog p {
+  margin: 5px 0 0;
+  font-size: 13px;
+}
+.chat-connection-dialog footer .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: auto;
+}

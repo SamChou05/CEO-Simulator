@@ -1962,6 +1962,9 @@ function App() {
                   online: s.online && !disconnected,
                   signedIn: s.signedIn,
                   accountChanged: s.accountChanged,
+                  error: s.error,
+                  disconnected,
+                  reconnect: () => act('reconnect'),
                 }}
                 accounts={s.accounts}
                 refreshSnapshot={refreshSnapshot}

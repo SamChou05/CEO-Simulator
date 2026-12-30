@@ -9,7 +9,8 @@ import {
   useWorkspaceDesign,
 } from '../design/WorkspaceDesign'
 import { WorkspacePrompt } from '../WorkspacePrompt'
-import type { Project, Account, Snapshot } from '../types'
+import type { Project, Account } from '../types'
+import type { ChatConnection } from '../routines/ChatConnection'
 import { DeskAssistant } from './DeskAssistant'
 import { useDeskViews, capital, views } from './DeskViews'
 import { useDeskData, useSession } from './data'
@@ -28,7 +29,7 @@ const RoutineHome = onDemand(() => import('../routines/RoutineHome'), 'Opening w
 
 type Props = Navigation & {
   accounts?: Account[]
-  connection?: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>
+  connection?: ChatConnection
   active: Destination
   revision?: number
   projects: Project[]
@@ -516,6 +517,7 @@ function SpaceHome({
   projects,
   decision,
   openConnection,
+  connection,
   disconnected,
   desks,
   initialApp,
@@ -694,6 +696,7 @@ function SpaceHome({
                   setup={
                     <RoutineSetup
                       openConnection={openConnection}
+                      connection={connection}
                       sidebar={chatSidebar}
                       visible={visible}
                       openWorkspaceDraft={openDraft}
