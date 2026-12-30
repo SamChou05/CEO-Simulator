@@ -4,7 +4,8 @@ import { deskRequest } from '../desks/data'
 import { onDemand } from '../onDemand'
 import type { Job, Run } from '../automations/model'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
-import type { Account, Snapshot } from '../types'
+import type { Account } from '../types'
+import type { ChatConnection } from './ChatConnection'
 import {
   blank,
   entryFields,
@@ -49,7 +50,7 @@ type Props = {
   entries: Entry[]
   historyRevision?: number
   accounts?: Account[]
-  connection?: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>
+  connection?: ChatConnection
   active: boolean
   versions?: Version[]
   suggested?: boolean

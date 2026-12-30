@@ -63,7 +63,7 @@ test('losing the single Codex connection while reviewing blocks approval and pre
   )
   await run.click()
   assert.equal((await rejected).status(), 409)
-  await page.getByText('Choose a connected Codex account. Offline.').waitFor()
+  await page.getByText('Default Codex is offline.', { exact: true }).waitFor()
   await page.getByText(/inputs have not been submitted/).waitFor()
   assert.ok((await run.isDisabled()) && (await schedule.isDisabled()))
   assert.deepEqual(await fields.evaluateAll((inputs) => inputs.map((input) => input.value)), fresh)
@@ -73,14 +73,32 @@ test('losing the single Codex connection while reviewing blocks approval and pre
   await button(page, 'Automations').click()
   await page.getByRole('button', { name: /^Reopen review/ }).click()
   assert.ok((await run.isDisabled()) && (await schedule.isDisabled()))
-  rmSync(offline)
-  const response = await fetch(url + '/api/action', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: url },
-    body: JSON.stringify({ type: 'reconnect', key: crypto.randomUUID() }),
+  await page.setViewportSize({ width: 840, height: 560 })
+  const reconnect = button(page, 'Reconnect Codex')
+  await button(page.getByRole('dialog', { name: 'Automations' }), 'Connection').press('Enter')
+  await reconnect.and(page.locator(':focus')).waitFor()
+  const checks = []
+  await page.route(url + '/api/action', (route) => {
+    const body = route.request().postDataJSON()
+    if (body.type === 'reconnect') {
+      checks.push(body)
+      if (checks.length === 1)
+        return route.fulfill({ status: 503, json: { error: 'Trial CLI unavailable.' } })
+    }
+    return route.continue()
   })
-  assert.ok(response.ok)
+  await page.keyboard.press('Enter')
+  await page.getByText(/Couldn’t reconnect/).waitFor()
+  assert.ok((await run.isDisabled()) && (await schedule.isDisabled()))
+  assert.deepEqual(await fields.evaluateAll((inputs) => inputs.map((input) => input.value)), fresh)
+  rmSync(offline)
+  await reconnect.press('Enter')
   await run.and(page.locator(':enabled')).waitFor()
+  await page.getByRole('combobox', { name: 'Codex account' }).and(page.locator(':focus')).waitFor()
+  assert.equal(checks.length, 2)
+  for (const value of fresh) assert.ok(!JSON.stringify(checks).includes(value))
+  assert.equal(await page.getByText(/Couldn’t reconnect/).count(), 0)
+  assert.match(await page.getByLabel('Next run', { exact: true }).inputValue(), /^2099-02-09T10:00/)
   assert.ok(await schedule.isEnabled())
   assert.deepEqual(await fields.evaluateAll((inputs) => inputs.map((input) => input.value)), fresh)
   assert.deepEqual(writes, ['once'])

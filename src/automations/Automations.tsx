@@ -6,6 +6,7 @@ import { useDesignAccount } from '../design/DesignAccount'
 import { protectWork } from '../protectWork'
 import { displayId } from '../records'
 import { inputLimit, validText, type Version } from '../routines/workbench/model'
+import type { ChatConnection } from '../routines/ChatConnection'
 import type { Account, Snapshot } from '../types'
 import { accountProblem } from '../work/loginChange.mjs'
 import type { Action, Job, Plan, ReportDecision, Run, State } from './model'
@@ -15,7 +16,7 @@ type Props = {
   space: string
   version: Version
   accounts?: Account[]
-  connection?: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>
+  connection?: ChatConnection
   close: () => void
   useDraft: (job: Job, run: Run) => void
   historyNote?: (job: Job, run: Run) => string | undefined
@@ -44,7 +45,11 @@ const reviewIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}
 const pollInterval = 2000
 const requestTimeout = 15000
 
-function defaultProblem({ online, signedIn, accountChanged }: NonNullable<Props['connection']>) {
+function defaultProblem({
+  online,
+  signedIn,
+  accountChanged,
+}: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>) {
   return accountProblem({
     provider: 'codex',
     id: 'default',
@@ -678,6 +683,10 @@ export default function Automations({
   const [snapshot, setSnapshot] = useState<State>()
   const [readError, setReadError] = useState('')
   const [failure, setError] = useState<string | { attempted: ReportAction; message: string }>('')
+  const [reconnection, setReconnection] = useState<'checking' | 'checked' | 'connected'>()
+  const checking = reconnection === 'checking'
+  const accountSelect = useRef<HTMLSelectElement>(null)
+  const reconnectButton = useRef<HTMLButtonElement>(null)
   const error = typeof failure === 'string' ? failure : failure.message
   const [pending, setPending] = useState<Action['action']>()
   const [learningChoice, chooseLearning] = useState<boolean>()
@@ -951,6 +960,7 @@ export default function Automations({
     writable.current = controller
     const timer = window.setTimeout(() => controller.abort(), requestTimeout)
     let recheck = false
+    if (!checking) setReconnection(undefined)
     setPending(action.action)
     setError('')
     try {
@@ -1033,12 +1043,34 @@ export default function Automations({
   const accountLabel = workspaceAccount.accountLabel
   const account = codex.find(({ id }) => id === (form.account || 'default'))
   function accountIssue(id: string) {
+    if (connection?.disconnected) return 'Reconnecting to Relay'
     if (!accounts?.length && (!id || id === 'default'))
       return connection ? defaultProblem(connection) : fallback.problem
     return accountProblem(codex.find((item) => item.id === (id || 'default')))
   }
   const problem = accountIssue(form.account)
+  const canReconnect = !!connection?.reconnect && (problem === 'Offline' || problem === 'Signed out')
+  async function reconnect() {
+    if (!connection || !canReconnect || checking) return
+    setReconnection('checking')
+    setError('')
+    try {
+      await connection.reconnect()
+    } catch {
+      // Refreshing all profiles can fail or partially succeed. The selected
+      // account's live state is authoritative in either case.
+    }
+    setReconnection('checked')
+  }
+  useLayoutEffect(() => {
+    if (problem && reconnection === 'connected') setReconnection(undefined)
+    if (reconnection !== 'checked' || canReconnect) return
+    setReconnection(problem ? undefined : 'connected')
+    // Return to the account, never to a button that would run or schedule work.
+    if (!exit && document.activeElement === document.body) accountSelect.current?.focus()
+  }, [reconnection, canReconnect, exit, problem])
   const ready =
+    !checking &&
     !stale &&
     !approvedReview &&
     !pending &&
@@ -1129,6 +1161,19 @@ export default function Automations({
               Run history
               {blocked ? ' · ' + blocked + (blocked === 1 ? ' needs attention' : ' need attention') : ''}
             </button>
+            {canReconnect && (
+              <button
+                type="button"
+                className="btn"
+                disabled={!!pending || stale || checking}
+                onClick={() => {
+                  reconnectButton.current?.focus({ preventScroll: true })
+                  reconnectButton.current?.scrollIntoView({ block: 'center' })
+                }}
+              >
+                Connection
+              </button>
+            )}
             {currentJob && (
               <button type="button" className="link" onClick={jumpToJob}>
                 {pendingReport ? 'Review report' : 'View run'}
@@ -1150,8 +1195,11 @@ export default function Automations({
         )}
         {snapshot && !pending && !currentJob && !error && !readError && problem && (
           <p role="status">
-            Codex · {problem}.{' '}
-            {problem !== 'Checking connection' && 'Check the account in your plan before approving a run.'}
+            {checking
+              ? 'Reconnecting…'
+              : canReconnect
+                ? accountLabel(form.account) + ' · ' + problem
+                : 'Codex · ' + problem}
           </p>
         )}
         {!snapshot && !readError && <p role="status">Opening automations…</p>}
@@ -1557,8 +1605,13 @@ export default function Automations({
                 <label>
                   <span>Codex account</span>
                   <select
+                    ref={accountSelect}
                     value={form.account}
-                    onChange={(event) => patchForm({ account: event.target.value })}
+                    disabled={checking}
+                    onChange={(event) => {
+                      setReconnection(undefined)
+                      patchForm({ account: event.target.value })
+                    }}
                   >
                     <option value="">{accountLabel('')}</option>
                     {form.account && !account && (
@@ -1573,21 +1626,50 @@ export default function Automations({
                       ))}
                   </select>
                 </label>
-                {problem && problem !== 'Checking connection' && (
+                {connection?.disconnected ? (
+                  <p role="status">Reconnecting to Relay. Your notes stay in this review.</p>
+                ) : (
+                  problem &&
+                  problem !== 'Checking connection' &&
+                  !checking && (
+                    <div className="automation-row">
+                      <p role="alert">
+                        {canReconnect
+                          ? accountLabel(form.account) + ' is ' + problem.toLowerCase() + '.'
+                          : 'Choose a connected Codex account. ' + problem + '.'}
+                        {problem === 'Sign-in changed' && ' Review the sign-in in Settings → Connection.'}
+                        {problem === 'Signed out' && ' Sign in to Codex before reconnecting.'}
+                      </p>
+                      {!accounts?.length && !form.account && !connection && (
+                        <button type="button" className="link" onClick={fallback.recheck}>
+                          Recheck connection
+                        </button>
+                      )}
+                    </div>
+                  )
+                )}
+                {(canReconnect || checking) && (
                   <div className="automation-row">
-                    <p role="alert">
-                      Choose a connected Codex account. {problem}.
-                      {connection &&
-                        !accounts?.length &&
-                        !form.account &&
-                        ' Open Settings → Connection to reconnect or review your sign-in.'}
+                    <p>
+                      {accounts?.length ? 'Reconnect checks all configured accounts. ' : ''}
+                      Queued work may resume. These inputs stay here until you approve a run.
                     </p>
-                    {!accounts?.length && !form.account && !connection && (
-                      <button type="button" className="link" onClick={fallback.recheck}>
-                        Recheck connection
-                      </button>
-                    )}
+                    <button
+                      ref={reconnectButton}
+                      type="button"
+                      className="btn"
+                      aria-disabled={checking}
+                      onClick={reconnect}
+                    >
+                      {checking ? 'Reconnecting…' : 'Reconnect Codex'}
+                    </button>
                   </div>
+                )}
+                {canReconnect && reconnection === 'checked' && (
+                  <p role="status">Couldn’t reconnect. Check Settings → Connection and try again.</p>
+                )}
+                {reconnection === 'connected' && (
+                  <p role="status">Connected. Review your inputs before approving a run.</p>
                 )}
                 <div className="automation-trigger">
                   <button type="button" className="btn" disabled={!ready} onClick={() => run('once')}>

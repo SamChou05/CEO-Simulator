@@ -916,6 +916,61 @@ test('live default connection changes block approvals and retry without fetching
   assert.deepEqual(errors, [])
 })
 
+test('reconnecting respects the selected profile, a changed login and a disconnected host', async (t) => {
+  const app = await fixture(t, undefined, 'work')
+  if (!app) return
+  const { dialog, page, writes, errors } = app
+  const change = (work, disconnected = false) =>
+    page.evaluate(
+      ({ work, disconnected }) => {
+        const online = { online: true, signedIn: true, provider: 'codex' }
+        window.updateConnection({
+          accounts: [
+            { ...online, name: 'Default', id: 'default' },
+            { ...online, name: 'Work', id: 'work', ...work },
+          ],
+          connection: {
+            ...online,
+            disconnected,
+            reconnect: async () => {
+              window.checks = (window.checks ?? 0) + 1
+            },
+          },
+        })
+      },
+      { work, disconnected },
+    )
+  await change({ online: false })
+  const picker = dialog.getByRole('combobox', { name: 'Codex account' })
+  const reconnect = button(dialog, 'Reconnect Codex')
+  const run = button(dialog, 'Run once')
+  const figures = field(dialog, 'Fresh Figures')
+  await figures.fill('Ridge workshop · 85 chairs')
+  await field(dialog, 'Fresh Blockers').fill('Verify supplier')
+  await reconnect.press('Enter')
+  await dialog.getByText(/Couldn’t reconnect/).waitFor()
+  assert.ok(await run.isDisabled())
+  await change({ accountChanged: true })
+  await dialog
+    .getByText(/Sign-in changed/)
+    .first()
+    .waitFor()
+  assert.equal(await reconnect.count(), 0)
+  assert.equal(await picker.inputValue(), 'work')
+  assert.ok(await run.isDisabled())
+  await change({}, true)
+  await dialog.getByText(/Reconnecting to Relay. Your notes/).waitFor()
+  assert.ok(await run.isDisabled())
+  assert.equal(await reconnect.count(), 0)
+  await change({})
+  await run.and(page.locator(':enabled')).waitFor()
+  assert.equal(await figures.inputValue(), 'Ridge workshop · 85 chairs')
+  assert.equal(await picker.inputValue(), 'work')
+  assert.equal(await page.evaluate(() => window.checks), 1)
+  assert.deepEqual(writes(), [])
+  assert.deepEqual(errors, [])
+})
+
 test('duplicate Codex labels remain distinguishable in the picker and the approved job after switching', async (t) => {
   const app = await fixture(t)
   if (!app) return
