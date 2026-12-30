@@ -908,3 +908,46 @@ test('resume an exact answer, an unsent message or an older file without sharing
   assert.equal(calls.length, 1)
   assert.deepEqual(errors, [])
 })
+
+test('a closed file stays closed on reload and typing resumes in the correct window’s message', async (t) => {
+  const { page, ctx, url, calls, errors } = await fixture(t, (route) => route.abort())
+  const text = 'Studio doors open at 09:30. Meet the floor manager at the west door.'
+  const question = 'Please check the time'
+  await click(page, 'Open file')
+  await page
+    .getByRole('dialog')
+    .locator('input[type=file]')
+    .setInputFiles({
+      name: 'Site plan.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from(text),
+    })
+  await click(page, 'Open copy')
+  await click(page, 'Attach to chat')
+  await click(page, 'Attach to message')
+  await field(page).fill(question)
+  await field(page, 'Draft text').focus()
+  await done(page)
+  const other = await ctx.newPage()
+  await other.goto(url + '/#personal')
+  await click(other, /^Site plan\.md/)
+  await click(other, 'Close draft')
+  await other.reload()
+  await button(other, 'Review attachment').waitFor()
+  assert.ok(await field(other).evaluate((el) => el === document.activeElement))
+  await other.keyboard.type('!')
+  await done(other)
+  assert.equal(await field(other).inputValue(), question + '!')
+  assert.equal(await field(other, 'Draft text').count(), 0)
+  await click(other, 'Review attachment')
+  assert.equal(await other.locator('dialog pre').textContent(), text)
+  await click(other, 'Close')
+  await click(other, 'New chat')
+  assert.equal(await button(other, 'Review attachment').count(), 0)
+  await page.reload()
+  assert.equal(await field(page, 'Draft text').inputValue(), text)
+  assert.ok(await field(page, 'Draft text').evaluate((el) => el === document.activeElement))
+  assert.equal(await field(page).inputValue(), question + '!')
+  assert.deepEqual(calls, [])
+  assert.deepEqual(errors, [])
+})

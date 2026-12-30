@@ -13,7 +13,7 @@ import {
 } from './chatStore'
 
 // Keep requests and writes attached to their conversation while a different
-// thread or workspace is on screen. Tab storage holds only a chat ID and reply index.
+// thread or workspace is on screen. Tab storage holds only a chat ID and editor location.
 type Thread = {
   chat: Chat
   editor?: number | 'file'
@@ -55,12 +55,18 @@ function changed() {
 function remember() {
   try {
     if (current) {
-      const suffix = typeof current.editor === 'number' ? ':' + current.editor : ''
+      // A bare ID opens the file by default, including in older sessions.
+      const suffix =
+        typeof current.editor === 'number'
+          ? ':' + current.editor
+          : current.chat.file && current.editor === undefined
+            ? ':message'
+            : ''
       sessionStorage.setItem(pointer, current.chat.id + suffix)
     } else sessionStorage.removeItem(pointer)
   } catch {}
 }
-function select(thread?: Thread, turn?: number) {
+function select(thread?: Thread, turn?: number | 'message') {
   if (thread?.removing) return
   // Search can select the saved revision while its predecessor is still in
   // the editor. Never keep both under the same ID after leaving the old one.
@@ -70,7 +76,7 @@ function select(thread?: Thread, turn?: number) {
   }
   threads = threads.filter((t) => t.chat.updated || t === thread)
   current = thread ?? blank()
-  current.editor = turn ?? (current.chat.file ? 'file' : undefined)
+  current.editor = turn === 'message' ? undefined : (turn ?? (current.chat.file ? 'file' : undefined))
   if (!thread) threads.unshift(current)
   remember()
   changed()
@@ -130,7 +136,7 @@ async function refresh() {
     } catch {}
     const thread = threads.find((t) => t.chat.id === location[0])
     const doc = thread?.chat.documents?.find((d) => String(d.turn) === location[1])
-    select(thread, doc?.turn)
+    select(thread, thread?.chat.file && location[1] === 'message' ? 'message' : doc?.turn)
   } else changed()
 }
 
