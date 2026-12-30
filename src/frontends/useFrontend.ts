@@ -110,7 +110,8 @@ export function useFrontend(space?: string, projectId?: string) {
   const invalid = !!stored.text && !saved
   const base = invalid ? 'unavailable' : designBase(saved)
   const draftStale = !!design.draft && design.draft.base !== base
-  const recovery = design.paused || (!preview && draftStale) ? design.draft : undefined
+  const recovery =
+    design.paused || (!preview && (draftStale || design.draft?.preview)) ? design.draft : undefined
   const draftCode = recovery ? undefined : design.draft?.code
   const conflict = 'This workspace changed. Discard any stale preview and try again.'
   const latestPreview = () => (latest.current?.storage === storage ? latest.current : undefined)
@@ -176,7 +177,6 @@ export function useFrontend(space?: string, projectId?: string) {
       enabled: !!design.key,
       recovery,
       invalid: design.invalid,
-      temporary: design.temporary,
       stale: draftStale,
       code: draftCode,
       edit(code: DraftCode) {
@@ -214,7 +214,7 @@ export function useFrontend(space?: string, projectId?: string) {
           readConversation(options?.recovery?.preview?.conversation) ?? turns.slice(-conversationLimit),
       }
       stage(next)
-      design.write({
+      return design.write({
         base,
         preview: { app, conversation: next.conversation },
         code: options?.recovery?.code ?? options?.code,

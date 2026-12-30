@@ -1,0 +1,47 @@
+.designer-drafts {
+  margin: 0 0 16px;
+  color: var(--secondary);
+  font-size: 12px;
+  display: grid;
+  gap: 6px;
+}
+.designer-drafts [role='alert'] {
+  color: light-dark(#a52e27, #fdaba3);
+}
+.designer-copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.designer-copy > div {
+  display: grid;
+  flex: 1 1 170px;
+  min-width: 0;
+  gap: 3px;
+}
+.designer-copy strong {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.designer-title {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+.designer-copy > svg {
+  color: var(--accent);
+}
+.designer-copy > button.btn {
+  min-width: 138px;
+}
+.designer-copy .icon-btn {
+  color: var(--secondary);
+}

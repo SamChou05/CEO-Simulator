@@ -9,6 +9,7 @@ import { FrontendSurface } from '../frontends/Surface'
 import Workbench from './Workbench'
 import AppRecovery from '../desks/AppRecovery'
 import type { Version } from './workbench/model'
+import { DesignerDrafts } from '../frontends/DesignerDrafts'
 import ChangeRoutine from './ChangeRoutine'
 
 const Editor = onDemand(() => import('../frontends/Editor'), 'Opening designer…')
@@ -122,6 +123,12 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
                     Full workspace
                   </button>
                 </div>
+                <DesignerDrafts
+                  mode={full ? 'full' : 'routine'}
+                  busy={working || generating || busy}
+                  locked={dirty}
+                  select={customize}
+                />
                 <div hidden={full}>
                   {custom && (
                     <p className="change-note">

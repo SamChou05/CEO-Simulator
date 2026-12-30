@@ -1,4 +1,5 @@
-import { useSession } from '../desks/data'
+import { LegacyPrompt } from './LegacyPrompt'
+import { useDesignerRequest, designerBook } from './designerBook'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useDesign } from '../design/WorkspaceDesign'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
@@ -35,21 +36,16 @@ function WorkspaceEditor({
   const recoveryBlocked = !!(design.recovery || design.invalid)
   const personal = space?.startsWith('custom-')
   const selection = useDesignAccount(space ?? 'coding', accounts)
-  const [text, write, unsaved] = useSession(
-    'relay:frontend-prompt:' + f.draftScope,
-    '',
-    (value) => typeof value === 'string' && value.length <= 4000,
-  )
+  const [text, writePrompt, clearSubmitted] = useDesignerRequest(f.draftScope, 'full')
   const [error, fail] = useState('')
   const [phase, label] = useState('')
   const [source, edit] = useState<string>()
   const [handlers, apis] = useState<string>()
-  const [showCode, inspect] = useState(false)
+  const [showCode, inspect] = useState(!!design.code?.pending)
   const candidate = f.preview?.app ?? f.current
   const sourceText = design.code?.source ?? source ?? candidate?.source ?? ''
   const definitions = design.code?.definitions ?? handlers ?? JSON.stringify(candidate?.apis ?? [], null, 2)
   const job = useRef<AbortController | null>(null)
-  const draft = useRef({ text, revision: 0 })
   const dirty = design.code?.pending || source !== undefined || handlers !== undefined
   useLayoutEffect(() => dirtyChanged(dirty), [dirty, dirtyChanged])
   const working = !!phase
@@ -63,16 +59,12 @@ function WorkspaceEditor({
   useLayoutEffect(() => {
     if (!dirty) baseline.current = base
   }, [base.raw, base.preview, dirty])
-  function writePrompt(value: string) {
-    draft.current = { text: value, revision: draft.current.revision + 1 }
-    write(value)
-  }
   useLayoutEffect(() => {
     const seed = prompt?.text
       .replace(/^full(?:\s+|$)/i, '')
       .trim()
       .slice(0, 2400)
-    if (seed && !draft.current.text && !job.current && !dirty) writePrompt(seed)
+    if (seed && !text && !job.current && !dirty) writePrompt(seed)
   }, [prompt])
   useLayoutEffect(
     () => () => {
@@ -119,8 +111,7 @@ function WorkspaceEditor({
     code?: DraftCode
     recovery?: DesignDraft
   }) {
-    const submitted = draft.current
-    const request = submitted.text.trim()
+    const request = text.trim()
     if (
       job.current ||
       f.stale ||
@@ -180,11 +171,15 @@ function WorkspaceEditor({
         const turns = manual
           ? manual.conversation
           : [...f.conversation, { request, change: app.summary || app.name }]
-        f.propose(app, turns, { code: manual?.code, recovery: manual?.recovery })
+        const saving = f.propose(app, turns, { code: manual?.code, recovery: manual?.recovery })
         edit(undefined)
         apis(undefined)
         inspect(!!manual?.recovery?.code?.pending)
-        if (!manual && draft.current.revision === submitted.revision) writePrompt('')
+        if (!manual) {
+          await saving
+          const book = designerBook(f.draftScope)
+          if (!signal.aborted && !book.slot('design').failed) clearSubmitted()
+        }
         return
       }
     } catch (e) {
@@ -220,11 +215,7 @@ function WorkspaceEditor({
   }
   return (
     <section className="workspace-prompt front-editor" aria-label="Build a full workspace">
-      {!space && !text && <LegacyPrompt recover={writePrompt} />}
-      {unsaved && <p role="status">This prompt is only available until you reload.</p>}
-      {design.temporary && (
-        <p role="status">Browser storage is unavailable. This design draft may not survive a reload.</p>
-      )}
+      {!space && !text && <LegacyPrompt kind="full" />}
       {recoveryBlocked && (
         <div aria-label="Unfinished design" role="region">
           <p role={design.stale || design.invalid ? 'alert' : undefined}>
@@ -232,7 +223,7 @@ function WorkspaceEditor({
               ? 'This design draft could not be read.'
               : design.stale
                 ? 'The installed frontend changed since this draft. You can recover the code and review it before previewing.'
-                : 'You have an unfinished design in this tab.'}
+                : 'Your design is paused. Resume to check and preview it.'}
           </p>
           <div className="front-actions">
             {design.recovery && (
@@ -466,32 +457,5 @@ function ConversationTurn({ turn }: { turn: FrontendTurn }) {
         <strong>Codex</strong> {turn.change}
       </p>
     </div>
-  )
-}
-
-// Old versions saved a single unsent Coding request without a project ID.
-// Let its author claim it explicitly instead of displaying it in every project.
-function LegacyPrompt({ recover }: { recover: (text: string) => void }) {
-  const scope = useDesign()!.frontend.draftScope
-  const [old, clear] = useSession(
-    'relay:frontend-prompt:coding',
-    '',
-    (v) => typeof v === 'string' && v.length <= 4000,
-  )
-  if (!old) return null
-  return (
-    <button
-      className="btn"
-      type="button"
-      onClick={() => {
-        recover(old)
-        // Keep the original if session storage is full.
-        try {
-          if (sessionStorage.getItem('relay:frontend-prompt:' + scope) === JSON.stringify(old)) clear('')
-        } catch {}
-      }}
-    >
-      Recover earlier unassigned Coding prompt
-    </button>
   )
 }

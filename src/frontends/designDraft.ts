@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useMemo } from 'react'
+import { designerBook, useDesignerSlot } from './designerBook'
 
 export type DraftCode = { source: string; definitions: string; pending: boolean }
 export type DesignDraft = {
@@ -7,19 +8,9 @@ export type DesignDraft = {
   code?: DraftCode
 }
 
-type DraftState = {
-  key?: string
-  draft?: DesignDraft
-  paused?: boolean
-  invalid?: boolean
-  temporary?: boolean
-}
-
-function read(key?: string): DraftState {
-  if (!key) return {}
+export function readDesignDraft(raw: string): DesignDraft | undefined {
   try {
-    const raw = sessionStorage.getItem(key)
-    if (!raw) return { key }
+    if (!raw) return
     const draft = JSON.parse(raw)
     if (
       typeof draft?.base !== 'string' ||
@@ -30,11 +21,9 @@ function read(key?: string): DraftState {
           typeof draft.code.definitions !== 'string' ||
           typeof draft.code.pending !== 'boolean'))
     )
-      return { key, invalid: true }
-    return { key, draft, paused: true }
-  } catch (error) {
-    return { key, invalid: error instanceof SyntaxError, temporary: !(error instanceof SyntaxError) }
-  }
+      return
+    return draft
+  } catch {}
 }
 
 export function editablePreview(value: unknown): DraftCode | undefined {
@@ -44,23 +33,12 @@ export function editablePreview(value: unknown): DraftCode | undefined {
   }
 }
 
-export function useDesignDraft(space?: string) {
-  const key = space && space !== 'coding' ? 'relay:frontend-design-draft:v1:' + space : undefined
-  const [state, set] = useState(() => read(key))
-  const current = state.key === key ? state : read(key)
-  if (state.key !== key) set(current)
-
-  function write(draft?: DesignDraft, paused = false) {
-    if (!key) return
-    let temporary = false
-    try {
-      if (draft) sessionStorage.setItem(key, JSON.stringify(draft))
-      else sessionStorage.removeItem(key)
-    } catch {
-      temporary = true
-    }
-    set({ key, draft, paused, temporary })
+export function useDesignDraft(scope: string) {
+  const slot = useDesignerSlot(scope, 'design')
+  const draft = useMemo(() => readDesignDraft(slot.text), [slot.text])
+  const key = scope !== 'coding' ? slot.key : undefined
+  function write(next?: DesignDraft, paused = false) {
+    if (key) return designerBook(scope).write('design', next ? JSON.stringify(next) : '', paused)
   }
-
-  return { ...current, write }
+  return { key, draft, invalid: !!slot.text && !draft, paused: slot.paused, write }
 }

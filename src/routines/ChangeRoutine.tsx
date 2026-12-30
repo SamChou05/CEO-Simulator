@@ -1,7 +1,8 @@
 import { ArrowRight, ChevronDown, History, SendHorizontal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
-import { deskRequest, useSession } from '../desks/data'
+import { useDesignerRequest } from '../frontends/designerBook'
+import { deskRequest } from '../desks/data'
 import type { Account } from '../types'
 import './change.css'
 
@@ -36,11 +37,7 @@ function restore(current: Version, older: Version): Proposal {
 export default function ChangeRoutine({ space, accounts, versions, blocked, commit, working }: Props) {
   const current = versions[0]
   const [proposal, propose] = useState<Proposal>()
-  const [text, write, temporary] = useSession(
-    'relay:reshape:' + space,
-    '',
-    (v) => typeof v === 'string' && v.length <= 4000,
-  )
+  const [text, write, clearSubmitted] = useDesignerRequest(space, 'routine')
   const [asking, setAsking] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const [error, fail] = useState('')
@@ -85,7 +82,7 @@ export default function ChangeRoutine({ space, accounts, versions, blocked, comm
         throw Error('No usable setup returned. Please try again.')
       propose({ plan: result, base: current.revision })
       log((previous) => [...previous.slice(-3), text])
-      write('')
+      clearSubmitted()
     } catch (e) {
       if (!job.signal.aborted) fail(e instanceof Error ? e.message : 'Could not suggest changes.')
     } finally {
@@ -230,7 +227,6 @@ export default function ChangeRoutine({ space, accounts, versions, blocked, comm
           </div>
         </form>
       )}
-      {temporary && <p role="alert">Your request is temporary in this tab.</p>}
       {error && (
         <p className="desk-error" role="alert">
           {error}

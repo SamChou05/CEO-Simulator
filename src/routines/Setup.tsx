@@ -13,6 +13,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
+import { saveDesignerRequest } from '../frontends/designerBook'
 import { RelayChat } from './RelayChat'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { deskRequest } from '../desks/data'
@@ -146,7 +147,10 @@ export function RoutineSetup({
         if (result?.id !== id || !(await refreshSnapshot()))
           throw Error('Could not confirm the workspace. Retry to check.')
         if (controller.signal.aborted) return
-        await book.remove(true)
+        const savedRequest = await saveDesignerRequest(id, prompt)
+        if (controller.signal.aborted) return
+        if (savedRequest) await book.remove(true)
+        else book.close()
         if (controller.signal.aborted) return
         startApp(id, prompt)
         return

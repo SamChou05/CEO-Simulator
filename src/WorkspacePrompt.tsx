@@ -1,4 +1,6 @@
-import { useSession } from './desks/data'
+import { designerBook, useDesignerRequest } from './frontends/designerBook'
+import { LegacyPrompt } from './frontends/LegacyPrompt'
+import { DesignerDrafts } from './frontends/DesignerDrafts'
 import './frontends/frontend.css'
 import { useDesignAccount, DesignAccount } from './design/DesignAccount'
 import { generateDesign, type Failure, type GenerationPhase } from './design/generate'
@@ -27,7 +29,12 @@ export function WorkspacePrompt(props: PromptProps) {
   // Deliver a shortcut request once to its intended editor. Switching modes
   // later should restore that editor's draft, not replay the original shortcut.
   const manual = choice && choice.prompt === props.prompt
-  const seed = manual ? undefined : props.prompt
+  // A project switch can remount the editor while Settings still holds the
+  // earlier shortcut. Do not seed that request into the next project.
+  const owner = useRef({ prompt: props.prompt, scope: ctx?.frontend?.draftScope })
+  if (owner.current.prompt !== props.prompt)
+    owner.current = { prompt: props.prompt, scope: ctx?.frontend?.draftScope }
+  const seed = manual || owner.current.scope !== ctx?.frontend?.draftScope ? undefined : props.prompt
   const full = manual ? choice.full : seed?.text ? /^full(?:\s|$)/i.test(seed.text) : !!ctx?.frontend?.active
   function switchEditor(next: boolean) {
     if (next !== full) choose({ prompt: props.prompt, full: next })
@@ -54,12 +61,25 @@ export function WorkspacePrompt(props: PromptProps) {
           Full workspace
         </button>
       </div>
+      <DesignerDrafts
+        key={ctx.frontend.draftScope}
+        mode={full ? 'full' : 'tools'}
+        busy={working}
+        locked={dirty}
+        select={switchEditor}
+      />
       {full ? (
         <Suspense fallback={<p role="status">Opening editor…</p>}>
           <FullEditor dirtyChanged={markDirty} prompt={seed} close={props.close} busy={setWorking} />
         </Suspense>
       ) : (
-        <ToolsPrompt {...props} dirtyChanged={markDirty} prompt={seed} onBusy={setWorking} />
+        <ToolsPrompt
+          key={ctx.frontend.draftScope}
+          {...props}
+          dirtyChanged={markDirty}
+          prompt={seed}
+          onBusy={setWorking}
+        />
       )}
     </>
   )
@@ -125,7 +145,7 @@ function ToolsPrompt({
       })
       reject(undefined)
       setDirtyCode(false)
-      if (!edited) write('')
+      if (!edited) clearSubmitted()
       if (turns > 1)
         setNotice(
           (reviewed
@@ -145,11 +165,8 @@ function ToolsPrompt({
       }
     }
   }
-  const [request, write, unsaved] = useSession(
-    'relay:builder-prompt:' + (ctx?.space ?? 'coding'),
-    '',
-    (value) => typeof value === 'string' && value.length <= 4000,
-  )
+  const scope = ctx?.frontend?.draftScope ?? 'coding'
+  const [request, write, clearSubmitted] = useDesignerRequest(scope, 'tools')
   const [notice, setNotice] = useState('')
   const editor = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
@@ -157,7 +174,7 @@ function ToolsPrompt({
     reject(undefined)
     setError('')
     if (prompt) {
-      if (prompt.text) write(prompt.text)
+      if (prompt.text) designerBook(scope).seed('tools', prompt.text)
       setNotice('')
       editor.current?.focus()
       editor.current?.scrollIntoView({ block: 'nearest' })
@@ -182,6 +199,7 @@ function ToolsPrompt({
   }
   return (
     <section className="workspace-prompt" aria-label="Customize Relay">
+      {ctx?.project && !request && <LegacyPrompt kind="tools" />}
       <div className="layout-request">
         <textarea
           ref={editor}
@@ -260,7 +278,6 @@ function ToolsPrompt({
           : 'Codex receives the prompt, design code and redacted layout images. Component data stays local.'}
       </p>
       {ctx?.temporary && <p role="status">This design is only saved in memory.</p>}
-      {unsaved && <p role="status">This prompt is only available until you reload.</p>}
       {request.length > 2400 && (
         <p role="alert">Shorten the prompt to 2,400 characters to generate a design.</p>
       )}
