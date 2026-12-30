@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Store, makeProject, id } from '../server/store.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
+import { actionReceipt } from '../server/request-digest.mjs'
 
 const mismatch = /request key/i
 
@@ -98,6 +99,40 @@ test('an in-flight request coalesces exact duplicates only', async (t) => {
     assert.equal(row.status, 'rejected')
     assert.match(row.reason.message, mismatch)
   }
+})
+
+test('review lookups confirm only the exact durable action and never run it again', async (t) => {
+  const { c, p, boot, action } = fixture(t)
+  const check = action('runCheck', { task: 'task', review: 'preview', fingerprint: 'build' })
+  const reply = action('resolve', { id: 'review', revise: true, answer: 'Check zero quantities.' })
+  const other = action('task', { worker: 'A', title: 'Not a review' })
+  const lookup = (original) => action('readReviewReceipt', { original })
+  let executions = 0
+  c.checks.start = async () => {
+    executions++
+    return 'verification'
+  }
+  assert.equal(await c.action(lookup(check)), null)
+  assert.equal(await c.action(check), 'verification')
+  p.calls['action:' + reply.key] = actionReceipt(reply)
+  assert.equal(await c.action(lookup(reply)), null)
+  await c.action(other)
+  const next = boot()
+  const before = JSON.stringify(next.projects)
+  assert.deepEqual(await next.action(lookup(reply)), { key: reply.key, result: null })
+  assert.deepEqual(await next.action(lookup(check)), { key: check.key, result: 'verification' })
+  for (const mismatch of [
+    other,
+    { ...check, key: id() },
+    { ...check, fingerprint: 'different' },
+    { ...reply, project: id() },
+    { ...reply, answer: 'Revised' },
+    { ...reply, id: 'another review' },
+    { ...reply, revise: false, answer: 'Accept result' },
+  ])
+    assert.equal(await next.action(lookup(mismatch)), null)
+  assert.equal(JSON.stringify(next.projects), before)
+  assert.equal(executions, 1)
 })
 
 test('a grouped answer binds the receipt to all selected questions, even across restart', async (t) => {

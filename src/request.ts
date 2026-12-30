@@ -45,6 +45,19 @@ export async function request(type: string, project: string, data: Record<string
     json = await post(action)
     if (reviewed && !deliveryReport(json?.result, data.ids)) throw new Error('Unrecognized delivery report.')
   } catch (error) {
+    // Never resubmit a check or review decision to find out if it succeeded.
+    // A receipt lookup is local, read-only and bound to the exact action.
+    const decision = type === 'resolve' && (data.revise === true || data.answer === 'Accept result')
+    if ((decision || type === 'runCheck') && !(error as { rejected?: boolean })?.rejected) {
+      const receipt = await post({
+        type: 'readReviewReceipt',
+        key: crypto.randomUUID(),
+        project,
+        original: action,
+      }).catch(() => undefined)
+      if (receipt?.result?.key === key) return receipt.result.result
+      throw new Error('Relay could not confirm this action. Check the latest review before trying again.')
+    }
     // Keep only the identity of an uncertain, reviewed delivery. The
     // original panel can look up this receipt without retrying the write.
     if (reviewed && !(error as { rejected?: boolean })?.rejected) {

@@ -114,6 +114,15 @@ export class Store {
       .all()
       .map(({ data }) => JSON.parse(data))
   }
+  // A response can be lost while an in-memory change is still waiting for
+  // disk. Only the committed project can confirm that the action was saved.
+  savedAction(project, key) {
+    if (typeof key !== 'string' || !/^[0-9a-f-]{36}$/.test(key)) return
+    const row = this.db
+      .prepare('SELECT json_extract(data, ?) AS receipt FROM projects WHERE id=?')
+      .get('$.calls."action:' + key + '"', project)
+    if (row?.receipt) return JSON.parse(row.receipt)
+  }
   history(p) {
     return this.db
       .prepare('SELECT event FROM history WHERE project = ? ORDER BY sequence DESC')

@@ -268,6 +268,15 @@ export class Coordinator {
     this.readers.set('previewPullDelivery', (p, a) => this.delivery.preview(p, a))
     // An acknowledged provider answer can be ahead of the last saved prefix.
     this.readers.set('readGroupAnswer', (p, a) => (this.runtimeWrites.hold(p) ? null : readGroupAnswer(p, a)))
+    this.readers.set('readReviewReceipt', (p, { original }) => {
+      if (original?.project !== p.id) return null
+      const decision =
+        original.type === 'resolve' && (original.revise === true || original.answer === 'Accept result')
+      if (!decision && original.type !== 'runCheck') return null
+      const receipt = this.store.savedAction(p.id, original.key)
+      if (!receipt?.actionRequest || receipt.actionRequest !== actionDigest(original)) return null
+      return { key: original.key, result: receipt.result ?? null }
+    })
     this.readers.set('readMoveCheckout', (p, a) => readMoveCheckout(this, p, a))
     this.readers.set('reviewRecovery', (p, a) => reviewRecovery(this, p, a))
     this.readers.set('readRecovery', (p, a) => inspectRecovery(this, p, a))

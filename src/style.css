@@ -1243,14 +1243,13 @@ time {
   box-shadow: 0 5px 20px #24223f33;
   text-align: left;
 }
-/* A stale assignment can refresh while its warning is still visible.
-   Reserve space below the task instead of covering the review controls. */
-.panel-task:has(> .toast) {
+/* Reserve space for errors so the warning never covers the retry controls. */
+.shade:has(> .toast) {
   flex-direction: column;
   gap: 8px;
   padding-block: 8px max(8px, env(safe-area-inset-bottom));
 }
-.panel-task > .toast {
+.shade > .toast {
   position: static;
   transform: none;
   flex: none;

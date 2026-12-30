@@ -216,6 +216,7 @@ function App() {
   const [feedOverlay, setFeedOverlay] = useState(false)
   const [panels, setPanels] = useState<Frame[]>([])
   const [toast, setToast] = useState('')
+  const noticeOwner = useRef<string>(undefined)
 
   const [, update] = useState(0)
   const timer = useRef<number>(undefined)
@@ -329,7 +330,8 @@ function App() {
   const openIssues = all.flatMap((x) => x.issues.filter((i) => !i.closed))
   const repoInbox = p?.demo && real.length > 0
   const inboxScope = real.length ? 'Decisions across your repositories. Excludes the demo.' : 'Demo decisions'
-  function notify(text: string) {
+  function notify(text: string, owner?: string) {
+    noticeOwner.current = owner
     clearTimeout(timer.current)
     setToast(text)
     timer.current = window.setTimeout(() => setToast(''), 4800)
@@ -439,6 +441,11 @@ function App() {
   const actionFor =
     (project: string): Action =>
     async (type, data) => {
+      const owner =
+        type === 'resolve' || type === 'runCheck'
+          ? JSON.stringify([project, type, data?.id, data?.task, data?.finalReview])
+          : undefined
+      if (owner && noticeOwner.current === owner) setToast('')
       try {
         const result = await request(type, project, data)
         if (type === 'readGroupAnswer') {
@@ -469,7 +476,7 @@ function App() {
         }
         // The specialist review handles rejections inline without showing checkout paths.
         const inline = type === 'worker' && !!data?.specialistFor
-        if (!inline && !localReads.has(type) && type !== 'retryStorage') notify((e as Error).message)
+        if (!inline && !localReads.has(type) && type !== 'retryStorage') notify((e as Error).message, owner)
         throw e
       }
     }
@@ -927,13 +934,13 @@ function App() {
     )
   }
   const topProject = contextual
-  const taskNotice = layer === 'panel' && current?.kind === 'task'
+  const panelNotice = layer === 'panel' && (current?.kind === 'task' || current?.kind === 'issue')
   const notice = toast && (
     <button
       className="toast"
       role="alert"
       tabIndex={layer && layer !== 'dock' ? -1 : 0}
-      onMouseDown={taskNotice ? (event) => event.preventDefault() : undefined}
+      onMouseDown={panelNotice ? (event) => event.preventDefault() : undefined}
       onClick={() => setToast('')}
     >
       <TriangleAlert size={17} />
@@ -1335,7 +1342,7 @@ function App() {
             )}
           </PanelBoundary>
         </div>
-        {taskNotice && !pinned && showing && notice}
+        {panelNotice && !pinned && showing && notice}
       </div>
     )
   }
@@ -1902,7 +1909,7 @@ function App() {
         />
       )}
       {departure.dialog}
-      {!taskNotice && notice}
+      {!panelNotice && notice}
     </div>
   )
   return (

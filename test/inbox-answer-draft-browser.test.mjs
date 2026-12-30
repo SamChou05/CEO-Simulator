@@ -758,6 +758,55 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     await checkStorage()
   })
 
+  await t.test(
+    'an unconfirmed review leaves the text and retry controls available without a second send',
+    async (t) => {
+      const { page, review, feedback, button, dialog } = await reviewFixture(t)
+      await page.setViewportSize({ width: 1024, height: 640 })
+      const attempts = []
+      await page.route('**/api/action', async (route) => {
+        const action = route.request().postDataJSON()
+        attempts.push(action)
+        if (attempts.length === 1) return route.abort()
+        return route.fulfill({ json: { result: null } })
+      })
+      await review()
+      const text = 'Check the rounding for fractional quantities.'
+      await feedback.fill(text)
+      const retry = button('Send back')
+      await retry.click()
+      const warning = page.getByRole('alert').filter({ hasText: 'could not confirm this action' })
+      await warning.waitFor()
+      assert.equal(await feedback.inputValue(), text)
+      assert.ok(await feedback.isEditable())
+      assert.deepEqual(
+        attempts.map((a) => a.type),
+        ['resolve', 'readReviewReceipt'],
+      )
+      assert.deepEqual(attempts[1].original, attempts[0])
+      for (const [width, height] of [
+        [1024, 640],
+        [900, 650],
+        [1440, 900],
+        [1024, 768],
+      ]) {
+        await page.setViewportSize({ width, height })
+        const panel = await dialog.boundingBox()
+        const message = await warning.boundingBox()
+        assert.ok(panel.y + panel.height <= message.y + 1)
+        assert.ok(message.y + message.height <= height)
+        await retry.click({ trial: true, timeout: 1200 })
+      }
+      await retry.click({ timeout: 1500 })
+      await dialog.waitFor({ state: 'hidden' })
+      assert.equal(await warning.count(), 0)
+      assert.deepEqual(
+        attempts.map((a) => a.type),
+        ['resolve', 'readReviewReceipt', 'resolve'],
+      )
+    },
+  )
+
   await t.test('a live replacement retires the editor while a delayed request is pending', async (t) => {
     const { page, review, feedback, button, task, publish, dialog, issue } = await reviewFixture(t)
     await review()

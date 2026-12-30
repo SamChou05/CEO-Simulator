@@ -93,6 +93,25 @@ for (const failCI of [false, true])
         actions.some((a) => a.type === 'runCheck'),
         false,
       )
+      // Drop successful responses only after SQLite has committed the actions.
+      // The second walkthrough exercises the ordinary response path.
+      const confirmations = []
+      if (!failCI) {
+        await page.route('**/api/action', async (route) => {
+          const body = route.request().postDataJSON()
+          if (body.type === 'runCheck' || body.type === 'resolve') {
+            const response = await route.fetch()
+            if (!response.ok()) return route.fulfill({ response })
+            return route.abort()
+          }
+          if (body.type === 'readReviewReceipt') {
+            const response = await route.fetch()
+            confirmations.push((await response.json()).result)
+            return route.fulfill({ response })
+          }
+          return route.continue()
+        })
+      }
       await click('Run check')
       await dialog.getByText(/Passed\. Relay will check the revision/).waitFor()
       const checked = (await current()).issues.find((i) => i.id === pending.id)
@@ -108,6 +127,15 @@ for (const failCI of [false, true])
         async () => (await current()).issues.find((i) => i.id === pending.id)?.acceptance,
         'acceptance',
       )
+      if (!failCI) {
+        await poll(() => confirmations.length === 2, 'check and acceptance receipts')
+        await dialog.waitFor({ state: 'hidden' })
+        assert.deepEqual(confirmations, [
+          { key: actions.find((a) => a.type === 'runCheck').key, result: run.id },
+          { key: actions.find((a) => a.type === 'resolve').key, result: null },
+        ])
+        assert.equal(await page.locator('.toast').count(), 0)
+      }
       const remote = fakeGitHub(relay, original, revision)
       git('remote', 'add', 'origin', 'https://github.com/example/checkout.git')
       await relay.restart(page)
