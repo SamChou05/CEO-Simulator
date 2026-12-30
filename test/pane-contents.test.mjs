@@ -460,3 +460,106 @@ test('undo falls back to a surviving pane when the newly selected tab and maximi
     parked: [chat, byKind(applied, 'dashboard')],
   })
 })
+
+test('a partial approval checks every selected snapshot, including same-revision unsaved work', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const peer = await open(context)
+  const initial = await start(page, 'document')
+  const split = await saveCommand(page, initial, {
+    type: 'split',
+    pane: activeProject(initial).focus,
+    axis: 'row',
+    kind: 'document',
+  })
+  const base = await saveCommand(page, split, {
+    type: 'split',
+    pane: activeProject(split).focus,
+    axis: 'column',
+    kind: 'chat',
+  })
+  const [target, source] = openTabs(activeProject(base)).filter((tab) => tab.kind === 'document')
+  const chat = byKind(base, 'chat')
+  const draft = await call(page, 'saveContent', space, content(target, { text: 'Delivery date' }))
+  const reference = await call(peer, 'saveContent', space, content(source, { text: 'Friday' }))
+  const transcript = await call(
+    peer,
+    'saveContent',
+    space,
+    content(chat, {
+      messages: [
+        { role: 'user', text: 'Confirmed?' },
+        { role: 'assistant', text: 'Yes' },
+      ],
+    }),
+  )
+  const selected = [draft, reference, transcript]
+  const changes = [edit(draft, 'Deliver on Monday')]
+  const original = await call(peer, 'loadContents', space)
+  // Pending local work retains its last saved revision until IndexedDB commits.
+  const changed = [
+    [draft, { ...reference, text: 'Monday' }, transcript],
+    [
+      draft,
+      reference,
+      { ...transcript, messages: [transcript.messages[0], { role: 'assistant', text: 'No' }] },
+    ],
+  ]
+  for (const expected of changed) {
+    const error = await reject(page, 'applyReview', base, [], changes, expected)
+    assert.equal(error.name, 'StaleContentError')
+  }
+  assert.deepEqual(await call(peer, 'loadContents', space), original)
+  assert.deepEqual(await call(peer, 'loadLayout', space), base)
+  assert.equal(await call(peer, 'canUndoReview', space), false)
+  const versions = ['Deliver on Friday', 'Confirm for Friday']
+  const attempts = await Promise.all(
+    [page, peer].map((window, index) =>
+      attempt(window, 'applyReview', base, [], [edit(draft, versions[index])], selected),
+    ),
+  )
+  const winner = attempts.findIndex(({ ok }) => ok)
+  assert.notEqual(winner, -1)
+  assert.equal(attempts[1 - winner].name, 'StaleLayoutError')
+  const applied = attempts[winner].value
+  const after = await call(peer, 'loadContents', space)
+  assert.equal(after[draft.tab].text, versions[winner])
+  assert.deepEqual(after[reference.tab], reference)
+  assert.deepEqual(after[transcript.tab], transcript)
+  const newer = await call(peer, 'saveContent', space, { ...after[draft.tab], text: 'Edited elsewhere' })
+  assert.equal((await reject(page, 'undoReview', applied)).name, 'StaleContentError')
+  assert.deepEqual((await call(peer, 'loadContents', space))[draft.tab], newer)
+})
+
+test('a partial approval cannot write an excluded document or ignore a newly saved source', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const page = await open(context)
+  const peer = await open(context)
+  const initial = await start(page, 'document')
+  const base = await saveCommand(page, initial, {
+    type: 'split',
+    pane: activeProject(initial).focus,
+    axis: 'row',
+    kind: 'document',
+  })
+  const [target, source] = openTabs(activeProject(base)).filter((tab) => tab.kind === 'document')
+  const draft = await call(page, 'saveContent', space, content(target, { text: 'Original' }))
+  const { rows } = await call(page, 'loadReviewSources', space, [target.id, source.id])
+  const changes = [edit(draft, 'Updated')]
+  const commands = [{ type: 'add', pane: activeProject(base).focus, kind: 'chat' }]
+  await reject(page, 'applyReview', base, commands, changes, [rows[source.id]])
+  const saved = await call(peer, 'saveContent', space, content(source, { text: 'New source' }))
+  assert.equal(
+    (await reject(page, 'applyReview', base, commands, changes, Object.values(rows))).name,
+    'StaleContentError',
+  )
+  assert.deepEqual(await call(peer, 'loadContents', space), { [target.id]: draft, [source.id]: saved })
+  assert.deepEqual(await call(peer, 'loadLayout', space), base)
+  assert.equal(await call(peer, 'canUndoReview', space), false)
+  const approved = await call(page, 'applyReview', base, [], changes, [draft])
+  assert.equal((await call(peer, 'loadContents', space))[target.id].text, 'Updated')
+  await call(peer, 'undoReview', approved)
+  assert.deepEqual((await call(page, 'loadContents', space))[source.id], saved)
+})

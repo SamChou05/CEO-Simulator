@@ -347,6 +347,20 @@ export async function loadReviewSources(
   })
 }
 
+// An unsaved edit still carries the last saved revision. Compare the
+// selected snapshot itself, including sources with no approved edit.
+function sameSnapshot(saved: Content, expected: Content) {
+  return (
+    saved.revision === expected.revision &&
+    saved.text === expected.text &&
+    saved.url === expected.url &&
+    saved.messages.length === expected.messages.length &&
+    saved.messages.every(
+      ({ role, text }, i) => role === expected.messages[i].role && text === expected.messages[i].text,
+    )
+  )
+}
+
 export async function applyReview(
   base: Layout,
   commands: Command[],
@@ -382,11 +396,11 @@ export async function applyReview(
         )
           throw new Error('A reviewed source is outside the current project or invalid.')
       }
-      if (approved.edits.some(({ tab }) => tabs.get(tab) !== 'document'))
-        throw new Error('Review edits only apply to documents in the current project.')
-      const targets = new Set([...approved.expected, ...approved.edits].map(({ tab }) => tab))
+      const targets = new Set(approved.expected.map(({ tab }) => tab))
+      if (approved.edits.some(({ tab }) => !targets.has(tab) || tabs.get(tab) !== 'document'))
+        throw new Error('Review edits only apply to selected documents in the current project.')
       readTargets(contentStore, watch, space, tabs, targets, (values) => {
-        if (approved.expected.some(({ tab, revision }) => values.get(tab)!.revision !== revision))
+        if (approved.expected.some((source) => !sameSnapshot(values.get(source.tab)!, source)))
           throw staleContent()
         const changes = approved.edits.map(({ tab, revision, before, after }) => {
           const current = values.get(tab)!
