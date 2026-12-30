@@ -21,7 +21,6 @@ import { deskRequest } from '../desks/data'
 import type { CustomId } from '../desks/types'
 import type { Navigation } from '../desks/Switcher'
 import type { Account } from '../types'
-import { usePasteLimit } from '../usePasteLimit'
 import { useSetupBook } from './setupBook'
 import type { Routine, Setup } from './setupStore'
 import './setup.css'
@@ -88,7 +87,6 @@ export function RoutineSetup({
   startApp: (id: CustomId, text: string) => void
 }) {
   const selection = useDesignAccount('today', accounts)
-  const { onPasteCapture, pasteWarning } = usePasteLimit()
   const book = useSetupBook()
   const { editor, write } = book
   const setup: Setup = editor?.row.setup ?? { prompt: '' }
@@ -101,6 +99,7 @@ export function RoutineSetup({
   const job = useRef<AbortController | null>(null)
   const first = useRef<HTMLInputElement>(null)
   const description = useRef<HTMLTextAreaElement>(null)
+  const focusAfterSetup = useRef(false)
   const editing = !!routine
   const chat = !editor
   const [discarding, discard] = useState(false)
@@ -135,12 +134,16 @@ export function RoutineSetup({
     if (busy || removing) return
     discard(false)
     fail('')
+    focusAfterSetup.current = true
     if (!remove) return book.close()
     setRemoving(true)
     try {
-      if (!(await book.remove()))
+      if (!(await book.remove())) {
+        focusAfterSetup.current = false
         fail('This setup changed in another window. Return to chat to see the latest version.')
+      }
     } catch {
+      focusAfterSetup.current = false
       fail('Could not remove this setup. Your work is still here. Try again.')
     } finally {
       setRemoving(false)
@@ -264,6 +267,7 @@ export function RoutineSetup({
         )}
         <RelayChat
           openConnection={openConnection}
+          focusAfterSetup={focusAfterSetup}
           visible={visible}
           customSpaces={customSpaces}
           openWorkspaceDraft={openWorkspaceDraft}
@@ -388,13 +392,11 @@ export function RoutineSetup({
       )}
       <form
         inert={removing}
-        onPasteCapture={onPasteCapture}
         onSubmit={(e) => {
           e.preventDefault()
           void submit()
         }}
       >
-        {pasteWarning}
         <h2>{routine ? 'Make it yours' : 'What should Relay build for you?'}</h2>
         {routine ? (
           <>

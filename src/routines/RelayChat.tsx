@@ -1,4 +1,3 @@
-import { usePasteLimit } from '../usePasteLimit'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -44,6 +43,7 @@ const Message = memo(Rich)
 
 type Props = {
   openConnection: () => void
+  focusAfterSetup: React.RefObject<boolean>
   sidebar: HTMLElement | null
   selection: ReturnType<typeof useDesignAccount>
   review: (reply: Reply) => void
@@ -122,6 +122,7 @@ function Answer({
 
 export function RelayChat({
   openConnection,
+  focusAfterSetup,
   sidebar,
   selection,
   review,
@@ -134,7 +135,6 @@ export function RelayChat({
   recentSetup,
   openSetup,
 }: Props) {
-  const { onPasteCapture, pasteWarning } = usePasteLimit()
   const book = useChatBook()
   const workspace = useWorkspaceDrafts(customSpaces, visible)
   const { current, chats } = book
@@ -147,24 +147,30 @@ export function RelayChat({
   const editorKey = useMemo(() => current?.chat.id, [current])
   const lastFocus = useRef<HTMLElement | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const pendingFocus = useRef<typeof current>(undefined)
   // Chat storage opens asynchronously. Only offer initial focus once, and
   // yield to anyone who has already started navigating while it opened.
-  const firstVisit = useRef(visible)
+  const firstVisit = useRef(true)
   useLayoutEffect(() => {
     if (!firstVisit.current || (visible && !current)) return
     firstVisit.current = false
+    const returning = focusAfterSetup.current
+    focusAfterSetup.current = false
     if (
       visible &&
-      current?.chat.updated === 0 &&
+      current &&
+      current.editor === undefined &&
       document.activeElement === document.body &&
       !document.querySelector('dialog[open]') &&
-      input.current?.getClientRects().length
-    )
-      input.current.focus({ preventScroll: true })
-  }, [current, visible])
+      input.current?.getClientRects().length &&
+      !input.current.readOnly
+    ) {
+      if (returning) pendingFocus.current = current
+      else if (current.chat.updated === 0) input.current.focus({ preventScroll: true })
+    }
+  }, [current, visible, focusAfterSetup])
   // Move focus as the dialog closes. Waiting a frame can redirect an edit
   // back into the message after the user has already returned to the draft.
-  const pendingFocus = useRef<typeof current>(undefined)
   useLayoutEffect(() => {
     if (!pendingFocus.current) return
     const target = pendingFocus.current
@@ -568,13 +574,11 @@ export function RelayChat({
             </details>
           )}
           <form
-            onPasteCapture={onPasteCapture}
             onSubmit={(e) => {
               e.preventDefault()
               if (!contextError) void book.send(current, selection.account)
             }}
           >
-            {pasteWarning}
             {chat.source && !waiting && (
               <PendingAttachment
                 source={chat.source}

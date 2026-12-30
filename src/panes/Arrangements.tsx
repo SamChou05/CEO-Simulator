@@ -1,4 +1,3 @@
-import { usePasteLimit } from '../usePasteLimit'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { PanelsTopLeft, X } from 'lucide-react'
 import { panes, validLayout } from './layout'
@@ -148,7 +147,6 @@ async function shelf(layout: Layout, change?: Change): Promise<Shelf> {
 }
 
 function LayoutDialog({ layout, restore, close }: Props & { close: () => void }) {
-  const { onPasteCapture, pasteWarning } = usePasteLimit()
   const box = useRef<HTMLDialogElement>(null)
   const [name, setName] = useState('')
   const [saved, setSaved] = useState<Shelf>()
@@ -209,14 +207,12 @@ function LayoutDialog({ layout, restore, close }: Props & { close: () => void })
     <dialog
       ref={box}
       className="pane-arrangements"
-      onPasteCapture={onPasteCapture}
       aria-label="Layouts"
       onCancel={(event) => {
         event.preventDefault()
         if (!busy) close()
       }}
     >
-      {pasteWarning}
       <header>
         <h2>Layouts</h2>
         <button className="btn" type="button" aria-label="Close layouts" disabled={busy} onClick={close}>

@@ -1,4 +1,3 @@
-import { usePasteLimit } from '../usePasteLimit'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { protectWork } from '../protectWork'
 import { FileText, Link2, X } from 'lucide-react'
@@ -29,7 +28,6 @@ export default function RecordEditor({
   reveal,
   save,
 }: Props) {
-  const { onPasteCapture, pasteWarning } = usePasteLimit()
   const box = useRef<HTMLDialogElement>(null)
   const [base, setBase] = useState(draft?.base ?? item.revision)
   const [values, setValues] = useState(draft?.values ?? fields(item))
@@ -97,14 +95,12 @@ export default function RecordEditor({
     <dialog
       ref={box}
       className="linked-record"
-      onPasteCapture={onPasteCapture}
       aria-label="Record details"
       onCancel={(e) => {
         e.preventDefault()
         if (!busy && !temporary) close()
       }}
     >
-      {pasteWarning}
       <div className="lk-row">
         <h2>{item.title}</h2>
         <button className="icon-btn" disabled={temporary || busy} aria-label="Close record" onClick={close}>

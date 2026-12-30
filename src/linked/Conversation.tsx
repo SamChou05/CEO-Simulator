@@ -1,4 +1,3 @@
-import { usePasteLimit } from '../usePasteLimit'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, SendHorizontal } from 'lucide-react'
 import { deskRequest } from '../desks/data'
@@ -114,7 +113,6 @@ function ViewList({ title, views, compared }: { title: string; views: View[]; co
 }
 
 function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: Props) {
-  const { onPasteCapture, pasteWarning } = usePasteLimit()
   const draft = useQuestionDraft(project.id)
   const { text: prompt, write: writePrompt } = draft
   const account = useDesignAccount(project.id, accounts)
@@ -231,13 +229,11 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
       <h3>Workspace conversation</h3>
       <form
         className="linked-request"
-        onPasteCapture={onPasteCapture}
         onSubmit={(event) => {
           event.preventDefault()
           void ask()
         }}
       >
-        {pasteWarning}
         <label>
           Ask about this workspace
           <textarea

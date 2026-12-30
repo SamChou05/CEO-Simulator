@@ -1,3 +1,4 @@
+import PasteLimit from './PasteLimit'
 import { SpriteRoster } from './SpriteRoster'
 import { FrontendSurface } from './frontends/Surface'
 import { Activity } from 'react'
@@ -1970,4 +1971,9 @@ function App() {
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(location.hash.startsWith('#pane/') ? <Popout /> : <App />)
+createRoot(document.getElementById('root')!).render(
+  <>
+    <PasteLimit />
+    {location.hash.startsWith('#pane/') ? <Popout /> : <App />}
+  </>,
+)

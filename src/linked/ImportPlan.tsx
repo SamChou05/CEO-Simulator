@@ -1,4 +1,3 @@
-import { usePasteLimit } from '../usePasteLimit'
 import { Upload } from 'lucide-react'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -210,7 +209,6 @@ function ImportPreview({ preview, heading }: { preview: Preview; heading: string
 
 export default function ImportPlan({ close, create }: Props) {
   const id = useId()
-  const { onPasteCapture, pasteWarning } = usePasteLimit()
   const dialog = useRef<HTMLDialogElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const submit = useRef<HTMLButtonElement>(null)
@@ -321,7 +319,6 @@ export default function ImportPlan({ close, create }: Props) {
     <dialog
       ref={dialog}
       className="linked-import"
-      onPasteCapture={onPasteCapture}
       aria-labelledby={`${id}-title`}
       onKeyDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
@@ -345,7 +342,6 @@ export default function ImportPlan({ close, create }: Props) {
         void selectFiles(Array.from(event.dataTransfer.files))
       }}
     >
-      {pasteWarning}
       <header>
         <Upload aria-hidden="true" size={18} />
         <h2 id={`${id}-title`}>Import a plan</h2>

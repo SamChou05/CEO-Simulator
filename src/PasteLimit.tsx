@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import './paste-limit.css'
 
@@ -15,7 +15,7 @@ type Rejected = {
 // Browsers apply maxLength before onChange. Once that happens an apparently
 // valid message may already be missing its last instruction. Keep the editor
 // untouched and never copy clipboard contents into React state or storage.
-export function usePasteLimit() {
+export default function PasteLimit() {
   const [rejected, setRejected] = useState<Rejected>()
   const box = useRef<HTMLDialogElement>(null)
   const title = useId()
@@ -40,30 +40,36 @@ export function usePasteLimit() {
     setRejected(undefined)
   }
 
-  function onPasteCapture(event: ClipboardEvent<HTMLElement>) {
-    const field = event.target
-    if (
-      event.defaultPrevented ||
-      !(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) ||
-      !event.currentTarget.contains(field) ||
-      field.readOnly ||
-      field.disabled ||
-      field.maxLength < 0
-    )
-      return
-    const { value, selectionStart: start, selectionEnd: end, maxLength: limit } = field
-    if (start === null || end === null) return
-    // A single-line input may turn embedded newlines into spaces. Removing
-    // them from the count would allow the browser to truncate the last word.
-    const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n')
-    const excess = value.length - (end - start) + text.length - limit
-    if (!text || excess <= 0) return
-    event.preventDefault()
-    event.stopPropagation()
-    setRejected({ field, start, end, direction: field.selectionDirection, limit, excess })
-  }
+  // Handle paste once per window, including editors in portals. Let fields
+  // with their own validation handle the event first.
+  useLayoutEffect(() => {
+    function guard(event: ClipboardEvent) {
+      const field = event.target
+      if (
+        event.defaultPrevented ||
+        !(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) ||
+        !event.clipboardData ||
+        field.readOnly ||
+        field.disabled ||
+        field.maxLength < 0
+      )
+        return
+      const { value, selectionStart: start, selectionEnd: end, maxLength: limit } = field
+      if (start === null || end === null) return
+      // A single-line input may turn embedded newlines into spaces. Removing
+      // them from the count would allow the browser to truncate the last word.
+      const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n')
+      const excess = value.length - (end - start) + text.length - limit
+      if (!text || excess <= 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      setRejected({ field, start, end, direction: field.selectionDirection, limit, excess })
+    }
+    document.addEventListener('paste', guard)
+    return () => document.removeEventListener('paste', guard)
+  }, [])
 
-  const pasteWarning =
+  return (
     rejected &&
     createPortal(
       <dialog
@@ -92,5 +98,5 @@ export function usePasteLimit() {
       </dialog>,
       document.body,
     )
-  return { onPasteCapture, pasteWarning }
+  )
 }

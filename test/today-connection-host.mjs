@@ -26,6 +26,48 @@ async function fixture(t) {
   return { page, url, message, requests }
 }
 
+for (const viewport of [
+  { width: 1280, height: 800 },
+  { width: 840, height: 560 },
+]) {
+  test('Back to chat accepts the next keystrokes after a setup at ' + viewport.width, async (t) => {
+    const { page, url, message, requests } = await fixture(t)
+    await page.setViewportSize(viewport)
+    await page.goto(url + '/#start')
+    const prompt = 'Plan the spring visit 🌷'
+    await message.fill(prompt)
+    await button(page, 'Writing routine').press('Enter')
+    const description = page.getByRole('textbox', { name: 'Describe your routine' })
+    const setup = 'Turn my visitor notes into a briefing'
+    await description.fill(setup)
+    const back = button(page, 'Back to chat')
+    await back.press('Enter')
+    // Type without refocusing the composer or waiting for a later frame.
+    await page.keyboard.type(' on Friday')
+    assert.equal(await message.inputValue(), prompt + ' on Friday')
+    assert.ok(await focused(message))
+
+    // The saved setup remains available on reload, but the return action is over.
+    await page
+      .locator('.relay-meta')
+      .getByText(/Chats stay/)
+      .waitFor()
+    await page.reload()
+    assert.equal(await message.inputValue(), prompt + ' on Friday')
+    assert.equal(await focused(message), false)
+
+    await button(page, 'Drafts').press('Enter')
+    const search = page.getByRole('combobox', { name: 'Search drafts' })
+    await search.fill('visitor notes')
+    await search.press('Enter')
+    assert.equal(await description.inputValue(), setup)
+    await back.press('Enter')
+    await page.keyboard.type(' at noon')
+    assert.equal(await message.inputValue(), prompt + ' on Friday at noon')
+    assert.deepEqual(requests, [])
+  })
+}
+
 test('Today opens ready to type and keeps an offline message through Connection', async (t) => {
   const { page, url, message, requests } = await fixture(t)
   await page.goto(url + '/#start')

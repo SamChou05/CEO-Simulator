@@ -14,6 +14,7 @@ const { outputFiles } = await build({
       import './src/style.css'
       import './src/workspace.css'
       import './src/themes.css'
+      import PasteLimit from './src/PasteLimit'
       import Automations from './src/automations/Automations'
       const version = {
         revision: Number(sessionStorage.getItem('fixture-revision') || 1),
@@ -36,7 +37,7 @@ const { outputFiles } = await build({
             }} />}
         </>
       }
-      createRoot(document.getElementById('root')).render(<Harness />)
+      createRoot(document.getElementById('root')).render(<><PasteLimit /><Harness /></>)
     `,
     loader: 'tsx',
     resolveDir: root,
