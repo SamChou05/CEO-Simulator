@@ -7,6 +7,8 @@ import {
   Paperclip,
   PenLine,
 } from 'lucide-react'
+import { useState } from 'react'
+import { usePendingRoutineBackups } from './workbench/recovery'
 import type { ResumableDraft } from './resumeDrafts'
 import type { WorkspaceDraft } from './workspaceDrafts'
 import './continue-working.css'
@@ -56,17 +58,35 @@ type Props = {
   browse: () => void
 }
 
+function PendingBackups({ count, retry }: ReturnType<typeof usePendingRoutineBackups>) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <div className="desk-error" role="alert">
+      {count === 1 ? 'One routine draft has' : count + ' routine drafts have'} edits only in this window. The
+      draft list may show an older copy.{' '}
+      <button type="button" className="link" onClick={() => setFailed(!retry())}>
+        Retry backup
+      </button>
+      {failed && ' Backup failed. Reopen the routine to copy your edits before quitting.'}
+    </div>
+  )
+}
+
 export function ContinueWorking({ drafts, open, browse }: Props) {
-  if (!drafts.length) return null
+  const backups = usePendingRoutineBackups()
+  if (!drafts.length && !backups.count) return null
   const today = new Date().toDateString()
   return (
     <section className="continue-working" aria-label="Continue working">
       <div className="continue-title">
         <h3>Continue working</h3>
-        <button type="button" onClick={browse}>
-          All drafts <ArrowUpRight size={14} aria-hidden="true" />
-        </button>
+        {!!drafts.length && (
+          <button type="button" onClick={browse}>
+            All drafts <ArrowUpRight size={14} aria-hidden="true" />
+          </button>
+        )}
       </div>
+      {!!backups.count && <PendingBackups {...backups} />}
       {drafts.slice(0, 3).map((draft) => {
         const when = new Date(draft.updated)
         const workspace = draft.target === 'workspace' ? draft.workspace : undefined

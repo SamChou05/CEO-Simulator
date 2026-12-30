@@ -228,6 +228,8 @@ Open **Today** from the workspace switcher. If you have no projects, **Personal 
 
 Review the suggested steps, choose a linked Codex profile and fill in fresh values for every field. Try one draft or approve a weekly time. If you open the same review in two windows, only the first approval schedules work. Check run history before choosing **Start a separate review** to run it again. Keep Relay running. Each run needs new values, including after restarting Relay. Schedules and past results survive a restart, but queued values are cleared because Relay cannot confirm the previous sign-in. Open a result as a draft to edit it. Nothing is sent to a recipient. Disable the schedule to stop future runs.
 
+**If a routine backup fails**, keep Relay open. Choose **Retry backup** in the routine or in **Today → Continue working**. Until the warning clears, copy your latest text before quitting. The list may show an older version.
+
 **Pause a setup.** Choose **Back to chat** to keep working on something else. Edited setups save automatically in this Mac app or browser profile. Anyone using that profile can find them under **Today → Drafts** by name, description, field or instruction. Reopening a setup sends nothing and creates no workspace. An untouched chat proposal stays in the original chat when you go back.
 
 **Find and export a report.** In a routine, press ⌘F or Ctrl+F to search History by saved title or output. Use the matching passages to distinguish entries with similar titles. Search stays in this workspace and skips the input fields. Press Escape to clear it.

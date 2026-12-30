@@ -118,6 +118,8 @@ function RoutineEditor({
     copies,
     recoveryId,
     backupError,
+    backupPending,
+    retryBackup,
     ensureCopy,
     resume,
     discard,
@@ -153,6 +155,8 @@ function RoutineEditor({
   const saveCopy = useRef<HTMLButtonElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
   const saveError = useRef<HTMLParagraphElement>(null)
+  const backupWarning = useRef<HTMLParagraphElement>(null)
+  const [retryFailed, setRetryFailed] = useState(false)
   const preview = useRef<HTMLElement>(null)
   const reportBusy = useRef(onBusyChange)
   const selection = useDesignAccount(space, accounts)
@@ -189,6 +193,12 @@ function RoutineEditor({
   useEffect(() => {
     if (unfinished) ensureCopy()
   })
+
+  useEffect(() => {
+    if (!backupPending) setRetryFailed(false)
+    else if (active && !document.querySelector('dialog[open]'))
+      backupWarning.current?.scrollIntoView({ block: 'nearest' })
+  }, [active, backupPending])
 
   useEffect(() => {
     if (!active || !(stale || notice?.error) || document.querySelector('dialog[open]')) return
@@ -728,6 +738,24 @@ function RoutineEditor({
             {outputWarning?.message}
           </div>
         </div>
+        {backupPending && (
+          <p className="routine-message" role="alert" ref={backupWarning}>
+            {retryFailed
+              ? 'Backup failed again. Check available storage or copy your edits before quitting.'
+              : 'Edits are only in this window. Retry or copy them before quitting.'}{' '}
+            <button
+              type="button"
+              className="link"
+              disabled={saving}
+              onClick={() => {
+                if (!retryBackup()) setRetryFailed(true)
+                else if (!notice?.error) setNotice({ text: 'Draft backed up on this device.' })
+              }}
+            >
+              Retry backup
+            </button>
+          </p>
+        )}
         <div className="routine-actions routine-editor-actions">
           <button
             className="btn"
@@ -746,12 +774,12 @@ function RoutineEditor({
             <Save size={15} aria-hidden="true" /> {saving ? 'Saving…' : 'Save entry'}
           </button>
         </div>
-        {backupError && (
+        {backupError && !backupPending && (
           <p className="routine-message" role="status">
-            Browser storage could not keep the latest draft for recovery. Copy any text you want to keep.
+            Browser storage could not remove an older draft. Check Draft recovery.
           </p>
         )}
-        {temporary && !backupError && (
+        {temporary && !backupError && !backupPending && (
           <p className="routine-message" role="status">
             If you reload, reopen your draft from Draft recovery.
           </p>

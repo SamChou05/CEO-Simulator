@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { protectWork } from '../../protectWork'
 import { newIntentKey } from '../../useIntentKey'
 import {
   blank,
@@ -26,6 +27,7 @@ export type RoutineDraftMetadata = {
 }
 
 const recoveryPrefix = 'relay:routine-recovery:v1:'
+const sessionPrefix = 'relay:routine-draft:v1:'
 export const routineDraftChanged = 'relay:routine-draft-changed'
 
 function decodeCopy(raw: string | null) {
@@ -80,6 +82,50 @@ function readSession(key: string): SessionDraft {
     }
   } catch {}
   return blank
+}
+
+// A session copy survives reload but not Quit. Keep the latest edit and its
+// guard alive even when the editor is hidden, or both storage writes failed.
+const protect = protectWork()
+const unbacked = new Map<string, SessionDraft>()
+const listeners = new Set<() => void>()
+const editors = new Map<string, (draft: SessionDraft) => void>()
+
+function trackBackup(space: string, draft: SessionDraft) {
+  const count = unbacked.size
+  if (draft.pendingRecovery !== undefined && 'fields' in draft && hasText(draft)) unbacked.set(space, draft)
+  else unbacked.delete(space)
+  if (count === unbacked.size) return
+  protect(unbacked.size > 0)
+  for (const listener of listeners) listener()
+}
+
+// A reload can land directly in Today without mounting the affected routine.
+try {
+  for (let i = 0; i < sessionStorage.length; i++) {
+    const key = sessionStorage.key(i)
+    if (!key?.startsWith(sessionPrefix)) continue
+    const space = key.slice(sessionPrefix.length)
+    if (space.startsWith('custom-') && recoveryKeyId(space.slice(7))) trackBackup(space, readSession(key))
+  }
+} catch {
+  // Storage can be disabled. In-memory edits still get a quit guard.
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+export function usePendingRoutineBackups() {
+  const count = useSyncExternalStore(subscribe, () => unbacked.size)
+  return {
+    count,
+    retry() {
+      for (const space of [...unbacked.keys()]) retryBackup(space)
+      return unbacked.size === 0
+    },
+  }
 }
 
 function hasText(editor: Editor) {
@@ -186,10 +232,88 @@ function savedSnapshot(editor: Editor, entries: Entry[], initial: Version, versi
   )
 }
 
+function storeCopy(prefix: string, next: Editor, replaces?: string): NewCopy {
+  // The key belongs to this immutable snapshot. Duplicated tabs can replace
+  // the same predecessor without either one overwriting the other's edits.
+  const id = newIntentKey()
+  const key = prefix + id
+  const text = JSON.stringify({ editor: next, updatedAt: Date.now(), replaces })
+  if (localStorage.getItem(key) !== null) throw Error('This draft already exists.')
+  localStorage.setItem(key, text)
+  return { id, key, text }
+}
+
+function removeCopy(prefix: string, id: string) {
+  let key = prefix + id
+  while (true) {
+    const replaced = readCopy(key)?.replaces
+    localStorage.removeItem(key)
+    announceCopy(key)
+    if (!replaced) return
+    key = prefix + replaced
+  }
+}
+
+function failedPredecessor(draft: SessionDraft, available: ReturnType<typeof listCopies>) {
+  const { recoveryId, pendingRecovery } = draft
+  return available.find(
+    (copy) =>
+      copy.id === recoveryId && copy.updatedAt === pendingRecovery && validRecoveryCopy(copy.id, copy),
+  )?.id
+}
+
+// Today may be the first page after reload. Retry directly from this window's
+// pending editor even if its workbench has not mounted yet.
+function retryBackup(space: string) {
+  const draft = unbacked.get(space)
+  if (!draft) return true
+  const { recoveryId, pendingRecovery, ...editor } = draft
+  if (!('fields' in editor) || !hasText(editor)) return false
+  const prefix = recoveryPrefix + space + ':'
+  const available = listCopies(prefix)
+  const prior = failedPredecessor(draft, available)
+  const existing =
+    recoveryId &&
+    available.find(
+      (copy) =>
+        copy.replaces === recoveryId && validRecoveryCopy(copy.id, copy) && sameEditor(copy.editor, editor),
+    )
+  let id: string
+  try {
+    if (existing) id = existing.id
+    else {
+      const copy = storeCopy(prefix, editor, prior)
+      id = copy.id
+      announceCopy(copy.key)
+    }
+  } catch {
+    return false
+  }
+  const next = { ...editor, recoveryId: id }
+  const mounted = editors.get(space)
+  if (mounted) mounted(next)
+  else {
+    try {
+      sessionStorage.setItem(sessionPrefix + space, JSON.stringify(next))
+    } catch {
+      // The new copy is durable and can be opened through Draft recovery.
+    }
+    trackBackup(space, next)
+  }
+  if (prior) {
+    try {
+      removeCopy(prefix, prior)
+    } catch {
+      // The replacement already hides its predecessor from the draft list.
+    }
+  }
+  return true
+}
+
 export function useRoutineDraft(space: string, initial: Version, entries?: Entry[], versions?: Version[]) {
   const prefix = recoveryPrefix + space + ':'
-  const sessionKey = 'relay:routine-draft:v1:' + space
-  const [stored, setStored] = useState(() => readSession(sessionKey))
+  const sessionKey = sessionPrefix + space
+  const [stored, setStored] = useState(() => unbacked.get(space) ?? readSession(sessionKey))
   // A save writes a pending snapshot before awaiting the server. Its receipt
   // must retire that snapshot, even if the callback captured an older render.
   const latest = useRef(stored)
@@ -223,6 +347,7 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
       warn(true)
     }
     latest.current = next
+    trackBackup(space, next)
     setStored(next)
     return true
   }
@@ -233,6 +358,7 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
     if (!entries?.length) return
     if (stored === latest.current && editor.pending && savedSnapshot(editor, entries, initial, versions)) {
       writeSession({ ...editor, entryId: editor.pending.id, pending: undefined })
+      setBackupError(false)
     }
     let changed = false
     for (const copy of copies) {
@@ -251,40 +377,10 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
     if (changed) setCopies(listCopies(prefix))
   }, [entries, versions, prefix])
 
-  function storeCopy(next: Editor, replaces?: string): NewCopy {
-    // The key belongs to this immutable snapshot. Duplicated tabs can replace
-    // the same predecessor without either one overwriting the other's edits.
-    const id = newIntentKey()
-    const key = prefix + id
-    const text = JSON.stringify({ editor: next, updatedAt: Date.now(), replaces })
-    if (localStorage.getItem(key) !== null) throw Error('This draft already exists.')
-    localStorage.setItem(key, text)
-    return { id, key, text }
-  }
-
   function createCopy(next: Editor, replaces?: string) {
-    const { id, key } = storeCopy(next, replaces)
+    const { id, key } = storeCopy(prefix, next, replaces)
     announceCopy(key)
     return id
-  }
-
-  function removeCopy(id: string) {
-    let key = prefix + id
-    while (true) {
-      const replaced = readCopy(key)?.replaces
-      localStorage.removeItem(key)
-      announceCopy(key)
-      if (!replaced) return
-      key = prefix + replaced
-    }
-  }
-
-  function failedPredecessor(available: ReturnType<typeof listCopies>) {
-    const { recoveryId, pendingRecovery } = latest.current
-    return available.find(
-      (copy) =>
-        copy.id === recoveryId && copy.updatedAt === pendingRecovery && validRecoveryCopy(copy.id, copy),
-    )?.id
   }
 
   function failedBaseline() {
@@ -301,7 +397,8 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
 
   function write(next: Editor, keepCopy: boolean) {
     const { recoveryId, pendingRecovery } = latest.current
-    const predecessor = pendingRecovery === undefined ? recoveryId : failedPredecessor(listCopies(prefix))
+    const predecessor =
+      pendingRecovery === undefined ? recoveryId : failedPredecessor(latest.current, listCopies(prefix))
     const needsCopy = keepCopy && hasText(next)
     let nextId = recoveryId
     let wroteCopy = false
@@ -309,7 +406,7 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
       nextId = needsCopy ? createCopy(next, predecessor) : undefined
       wroteCopy = needsCopy
       writeSession({ ...next, recoveryId: nextId })
-      if (predecessor && predecessor !== nextId) removeCopy(predecessor)
+      if (predecessor && predecessor !== nextId) removeCopy(prefix, predecessor)
       setBackupError(false)
     } catch {
       // The session has newer text than its last backup. Remember which
@@ -328,22 +425,27 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
     if (
       backupError ||
       ensured.current === stored ||
+      stored !== latest.current ||
       (pendingRecovery === undefined && copies.some((copy) => copy.id === recoveryId))
     )
       return
     ensured.current = stored
-    if (pendingRecovery !== undefined && recoveryId) {
-      const recovered = listCopies(prefix).find(
-        (copy) =>
-          copy.replaces === recoveryId && validRecoveryCopy(copy.id, copy) && sameEditor(copy.editor, editor),
-      )
-      if (recovered) {
-        writeSession({ ...editor, recoveryId: recovered.id })
-        return
-      }
-    }
-    write(editor, true)
+    if (pendingRecovery !== undefined) {
+      if (!retryBackup(space)) setBackupError(true)
+    } else write(editor, true)
   }
+
+  useLayoutEffect(() => {
+    trackBackup(space, latest.current)
+    editors.set(space, (draft) => {
+      writeSession(draft)
+      setBackupError(false)
+      setCopies(listCopies(prefix))
+    })
+    return () => {
+      editors.delete(space)
+    }
+  }, [space])
 
   function startDraft(next: Editor, keepCurrent: boolean) {
     if (!validStart(next)) return false
@@ -355,7 +457,8 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
         const alreadySaved = available.some(
           (copy) => validRecoveryCopy(copy.id, copy) && sameEditor(copy.editor, editor),
         )
-        if (!alreadySaved) staged.push(storeCopy(editor, failedPredecessor(available)))
+        if (!alreadySaved)
+          staged.push(storeCopy(prefix, editor, failedPredecessor(latest.current, available)))
       }
       const draft: SessionDraft = {
         title: next.title,
@@ -364,7 +467,7 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
         ...(next.entryId !== undefined && { entryId: next.entryId }),
       }
       if (draft.entryId === undefined) {
-        const copy = storeCopy(draft)
+        const copy = storeCopy(prefix, draft)
         staged.push(copy)
         draft.recoveryId = copy.id
       }
@@ -400,7 +503,7 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
       if (!prior || JSON.stringify(prior.editor) !== JSON.stringify(editor)) {
         try {
           createCopy(editor)
-          if (recoveryId) removeCopy(recoveryId)
+          if (recoveryId) removeCopy(prefix, recoveryId)
           setCopies(listCopies(prefix))
         } catch {
           setCopies(listCopies(prefix))
@@ -415,7 +518,7 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
 
   function discard(id: string) {
     try {
-      removeCopy(id)
+      removeCopy(prefix, id)
       setCopies(listCopies(prefix))
       return true
     } catch {
@@ -429,6 +532,8 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
     copies: copies.filter((copy) => copy.id !== recoveryId),
     temporary,
     backupError,
+    backupPending: pendingRecovery !== undefined,
+    retryBackup: () => retryBackup(space),
     ensureCopy,
     write,
     startDraft,
