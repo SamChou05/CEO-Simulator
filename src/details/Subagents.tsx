@@ -95,6 +95,11 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
                     </button>
                   )}
                 </div>
+                {a.personal && (
+                  <span className="rd-muted">
+                    Checked models can answer automatically using this Claude subscription.
+                  </span>
+                )}
                 {!a.choices.length && <span className="rd-muted">{a.state}</span>}
                 {a.choices.map((r) => (
                   <label className="rd-check" key={r.key}>
@@ -111,14 +116,15 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
             )
           })}
           <div className="rd-inline rd-wrap">
-            {accounts.some((a) => a.provider === 'gemini') && (
+            {accounts.some((a) => a.provider === 'gemini' || a.personal) && (
               <button
                 type="button"
                 disabled={busy}
                 className="rd-link"
                 onClick={() => run('refreshSubagents')}
               >
-                <RefreshCw size={13} /> Refresh Gemini
+                <RefreshCw size={13} />{' '}
+                {accounts.some((a) => a.personal) ? 'Refresh models' : 'Refresh Gemini'}
               </button>
             )}
             <button

@@ -187,6 +187,7 @@ export type SubagentRoute = {
   effort?: string
 }
 export type SubagentAccount = Pick<SubagentRoute, 'provider' | 'account'> & {
+  personal?: boolean
   state: string
   choices: SubagentRoute[]
 }

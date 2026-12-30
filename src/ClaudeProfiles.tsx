@@ -91,8 +91,8 @@ export function ClaudeProfiles({ initial, checkout, onOpen }: Props) {
     <section className="claude-profiles" aria-label="Claude subscriptions">
       <strong>Claude Code · Interactive</strong>
       <small>
-        Use a separate profile for each subscription. You submit prompts and approve tools in Terminal. Relay
-        never submits a prompt automatically.
+        Use a separate profile for each subscription. You submit prompts and approve tools in Terminal.
+        Automatic text helpers use separate sessions and require approval in New task.
       </small>
       <div className="claude-choices">
         {names.length > 0 && (

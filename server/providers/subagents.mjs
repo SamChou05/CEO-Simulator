@@ -20,8 +20,9 @@ const validText = (s, n) =>
   !privateText(s)
 
 export class Subagents {
-  constructor(c, { gemini = [], claude = [] } = {}) {
+  constructor(c, { gemini = [], claude = [], personal } = {}) {
     this.c = c
+    this.personal = personal
     this.nonce = randomUUID()
     this.google = gemini.map((profile) => ({ profile, models: [], state: 'Checking' }))
     this.claude = new Map(claude.map(({ id, helper, helperModels }) => [id, { helper, helperModels }]))
@@ -58,8 +59,9 @@ export class Subagents {
   async refresh() {
     check(!this.signingIn && !this.closing, 'Wait for Google sign-in to finish.')
     if (this.loading) return this.loading
-    this.loading = Promise.all(
-      this.google.map(async (row) => {
+    this.loading = Promise.all([
+      this.personal?.refresh(this.c.projects),
+      ...this.google.map(async (row) => {
         try {
           const identity = await googleIdentity(row.profile)
           if (row.identity !== identity) row.generation = randomUUID()
@@ -72,7 +74,7 @@ export class Subagents {
           row.state = e.code === 'authentication_required' ? 'Sign in required' : 'Check CLI and sign-in'
         }
       }),
-    ).finally(() => {
+    ]).finally(() => {
       this.loading = undefined
       if (!this.closing) this.c.changed()
     })
@@ -93,6 +95,17 @@ export class Subagents {
     ]
     const accounts = [
       ...profiles,
+      ...(this.personal?.rows ?? []).map(({ id, name, models, state, generation }) => ({
+        id,
+        name: 'Subscription · ' + name,
+        provider: 'claude',
+        models,
+        state,
+        generation,
+        online: true,
+        signedIn: state === 'Ready',
+        personal: true,
+      })),
       ...this.google.map(({ profile, models, state }) => ({
         id: profile.accountId,
         name: profile.accountId,
@@ -104,8 +117,20 @@ export class Subagents {
       })),
     ]
     return accounts.map(
-      ({ id, name, provider = 'codex', online, signedIn, accountChanged, models, state }) => {
-        const ready = online && signedIn && !accountChanged && (provider !== 'claude' || this.claude.has(id))
+      ({
+        id,
+        name,
+        provider = 'codex',
+        online,
+        signedIn,
+        accountChanged,
+        models,
+        state,
+        personal,
+        generation,
+      }) => {
+        const ready =
+          online && signedIn && !accountChanged && (provider !== 'claude' || personal || this.claude.has(id))
         const offered =
           provider === 'claude' && this.claude.has(id)
             ? this.claude
@@ -127,9 +152,11 @@ export class Subagents {
                   this.nonce,
                   id,
                   route,
-                  provider === 'gemini'
-                    ? this.google.find((x) => x.profile.accountId === id)?.generation
-                    : c.connectionFor({ accountId: id }),
+                  personal
+                    ? generation
+                    : provider === 'gemini'
+                      ? this.google.find((x) => x.profile.accountId === id)?.generation
+                      : c.connectionFor({ accountId: id }),
                 ]).slice(0, 24)
                 return { ...route, key }
               })
@@ -139,6 +166,7 @@ export class Subagents {
           provider,
           account: name || id,
           accountId: id,
+          ...(personal && { personal: true }),
           state: state ?? (choices.length ? 'Ready' : accountChanged ? 'Review sign-in' : 'Unavailable'),
           choices,
         }
@@ -230,6 +258,19 @@ export class Subagents {
       })
     }
     check(route.provider === 'claude', stale)
+    const profile = this.personal?.rows.find((row) => row.id === route.accountId)
+    if (profile) {
+      try {
+        return await this.personal.answer(profile, this.c.projects, {
+          model: route.model,
+          prompt,
+          job,
+          confirm,
+        })
+      } finally {
+        if (!this.closing && profile.state !== 'Ready') this.c.changed()
+      }
+    }
     return inEmptyDirectory(this.c.projects, async (cwd) => {
       const adapter = this.claude.get(route.accountId).helper(route.model)
       confirm()
@@ -343,6 +384,7 @@ export class Subagents {
   }
   async close() {
     this.closing = true
+    this.personal?.close()
     for (const job of this.jobs) job.cancel?.()
     await Promise.allSettled([this.loading, ...[...this.jobs].map((j) => j.done)])
   }

@@ -34,7 +34,24 @@ test('only reviewed model keys go to the lead, a stale choice blocks submit and 
           online: true,
           signedIn: true,
           projects: [project],
-          subagentAccounts: [{ provider, account, state: 'Ready', choices }],
+          subagentAccounts: [
+            { provider, account, state: 'Ready', choices },
+            {
+              provider: 'claude',
+              account: 'Subscription · local',
+              personal: true,
+              state: 'Ready',
+              choices: [
+                {
+                  key: 'local-opus',
+                  provider: 'claude',
+                  account: 'Subscription · local',
+                  model: 'claude-opus-4-6',
+                  label: 'claude-opus-4-6',
+                },
+              ],
+            },
+          ],
         },
       ],
     )
@@ -50,9 +67,14 @@ test('only reviewed model keys go to the lead, a stale choice blocks submit and 
   assert(await send.isDisabled())
   await page.getByRole('button', { name: 'Clear selection' }).click()
   await group.getByRole('checkbox').check()
+  const local = page.getByRole('group', { name: 'Claude Code · Subscription · local' })
+  await local.getByText(/answer automatically using this Claude subscription/).waitFor()
+  const opus = local.getByRole('checkbox', { name: 'claude-opus-4-6' })
+  assert.equal(await opus.isChecked(), false)
+  await opus.check()
   await send.click()
   const action = await page.evaluate(() => window.events.find((e) => e.type === 'task'))
-  assert.deepEqual(action.data.subagentKeys, ['high'])
+  assert.deepEqual(action.data.subagentKeys, ['high', 'local-opus'])
   const task = {
     id: 'done',
     worker: 'lead',

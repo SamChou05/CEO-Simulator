@@ -60,7 +60,7 @@ Install the [standalone Claude Code CLI](https://code.claude.com/docs/en/setup) 
 2. From a local project, select the profile and choose **Open in Terminal**. Check the branch and folder, then choose **Start Claude Code**. Verify the intended account with `/status` before entering a prompt. The CLI has normal local tool access. Use a trusted checkout.
 3. In **Terminal → Claude Code**, start the second profile. Use the named tabs or click **Split** next to the other tab to work side by side. Both sessions can edit the same files. Select a separate checkout for independent changes.
 
-You enter prompts and review permissions directly in Claude Code. These profiles stay out of Relay’s automatic assignments, subagent picker and usage totals. Terminal sessions end when the host stops. Profile directories persist. See [profile storage and verification](server/providers/claude/INTEGRATION.md#interactive-subscriptions).
+You enter prompts and review permissions directly in Claude Code. By default these profiles stay out of automatic assignments, the subagent picker and usage totals. Terminal sessions end when the host stops. Profile directories persist. See [profile storage and verification](server/providers/claude/INTEGRATION.md#interactive-subscriptions).
 
 ### Return a Claude Code report to a waiting agent
 
@@ -72,6 +72,15 @@ After [signing in](#use-multiple-claude-subscriptions), you can do the whole han
 4. Select Claude’s answer in the terminal and choose **Review answer**, or paste the answer in the review field. Edit the report (up to 24,000 characters) and choose **Return to Astra**. The report stays in the original thread and Inbox history. Relay sends only the reviewed text back to the waiting turn and asks the agent to verify it.
 
 The handoff expires when the original request ends. Closing the panel leaves the request in Inbox while the turn is active. Reopen it there to continue. Stopping the agent does not stop the separate Claude Code terminal.
+
+### Try a personal Claude text helper
+
+The [local SDK experiment](server/providers/claude/INTEGRATION.md#personal-sdk-experiment) lets a lead such as Astra send text to Claude Code automatically after you approve the account and models for that task. It is off by default and has only been tested with simulated accounts.
+
+1. Use your own eligible Claude Code subscription and [set up a named profile](#use-multiple-claude-subscriptions). Leave credentials in Claude Code. Quit Relay before starting another host on the same database.
+2. In the checkout, run `npm ci --prefix scripts/claude-local --omit=optional --ignore-scripts` once and `npm run build`. Run `npm run start:claude -- personal` with your profile label. List additional labels separated by spaces. For a linked macOS build, launch `RELAY_PERSONAL_CLAUDE=personal .relay/Relay.app/Contents/MacOS/Relay` instead. Separate multiple labels in this variable with commas.
+3. In **Settings → Connection → Subagent models**, check **Subscription · personal** and refresh after signing in. On Astra’s **New task → Subagent models**, check the Claude models you allow. Leave the manual handoff unchecked. Try “Ask one approved Claude helper for the product of 37 and 19 and verify its answer.” Inspect the sent brief and reply on the task.
+4. Quit and launch normally to disable the experiment. Starting a new host invalidates old task approvals.
 
 ### Let a lead choose subagent models
 

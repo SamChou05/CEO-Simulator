@@ -20,6 +20,14 @@ import { mountTerminals } from './terminal/socket.mjs'
 import { startPhone } from './phone/index.mjs'
 
 const port = Number(process.env.PORT || 4321)
+// Source-only entry point for the account holder's own SDK automation.
+const personalNames = process.argv[2] === '--personal-claude'
+  ? process.argv.slice(3)
+  : process.env.RELAY_PERSONAL_CLAUDE?.split(',')
+delete process.env.RELAY_PERSONAL_CLAUDE
+const personal = personalNames
+  ? (await import('../scripts/claude-local/adapter.mjs')).personalClaude(personalNames)
+  : undefined
 const phonePort = process.env.RELAY_PHONE_PORT
 const phoneTailscale = process.env.RELAY_PHONE_TAILSCALE
 delete process.env.RELAY_PHONE_PORT
@@ -207,7 +215,7 @@ store = new Store(process.env.RELAY_DB || join(homedir(), '.relay', 'workspace.s
 process.umask(mask)
 workspace = new Coordinator(store, codex, events.publish, {
   antigravity,
-  subagents: { gemini, claude: textAccounts },
+  subagents: { gemini, claude: textAccounts, personal },
   terminalBusy: (cwd) => terminals.busy(cwd),
 })
 const askDesk = deskAssistant(workspace)
@@ -222,7 +230,7 @@ let phone
 server.listen(port, '127.0.0.1', () => {
   console.log('Relay available at http://127.0.0.1:' + port)
   workspace.ci.start()
-  if (gemini.length) void workspace.subagents.refresh()
+  if (gemini.length || personal) void workspace.subagents.refresh()
   phone = startPhone(workspace, phonePort, port, phoneTailscale)
   codex
     .connect()

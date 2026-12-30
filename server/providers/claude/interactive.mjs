@@ -6,7 +6,8 @@ import { requestDigest } from '../../request-digest.mjs'
 import { localClaude, privateFolder } from './local.mjs'
 import { checkClaudeStatus } from './probe.mjs'
 
-// Interactive profiles are never registered with the assignment coordinator.
+// Interactive terminals never receive automatic assignments. A personal
+// launcher may request a separate, verified SDK session for a named profile.
 // Only the native client handles credentials. Labels live in directory names.
 const nonce = randomUUID()
 const signingIn = new Set()
@@ -49,18 +50,41 @@ function profile(name) {
   }
 }
 
-async function check(name, local = profile(name)) {
+async function check(name, local = profile(name), onEmail) {
   if (signingIn.has(name)) return { status: 'busy' }
   if (!local) return { status: 'missing' }
   const { executable, env, binding } = local
   let identity, plan
   const result = await checkClaudeStatus(executable, env, 10000, false, (email, org, tier) => {
     identity = requestDigest([nonce, email, org, tier])
+    if (typeof email === 'string' && email.trim()) onEmail?.(email)
     if (['pro', 'max', 'team', 'enterprise', 'ultra', 'free'].includes(tier)) plan = tier
   })
   if (signingIn.has(name) || profile(name)?.binding !== binding) return { status: 'changed' }
   const review = requestDigest([nonce, binding, result, identity])
   return { ...result, plan, review }
+}
+
+// Host only. Never serialize a launch descriptor or the login identity.
+export async function personalClaudeProfile(name) {
+  const local = profile(name)
+  let email
+  const current = await check(name, local, (value) => {
+    email = value
+  })
+  if (current.status !== 'signed-in' || !email || !current.plan || current.plan === 'free')
+    throw new Error('Check your Claude Code subscription.')
+  return {
+    executable: local.executable,
+    env: local.env,
+    review: current.review,
+    matches: (account) =>
+      account?.email === email &&
+      (!account.subscriptionType || account.subscriptionType === current.plan) &&
+      (!account.apiProvider || account.apiProvider === 'firstParty') &&
+      (!account.apiKeySource || account.apiKeySource === 'none') &&
+      account.tokenSource !== 'none',
+  }
 }
 
 async function login(name, { executable, env }, signal) {

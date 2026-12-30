@@ -876,7 +876,7 @@ export function PreferencesPanel({
               <p>
                 Open New task on a project lead and choose Subagent models to approve accounts for that task.
               </p>
-              {subagentAccounts.map(({ provider, account, choices, state }) => (
+              {subagentAccounts.map(({ provider, account, choices, state, personal }) => (
                 <div className="pref-row" key={provider + ':' + account}>
                   <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                     {provider === 'gemini' ? 'Google' : provider === 'claude' ? 'Claude Code' : 'Codex'} ·{' '}
@@ -888,6 +888,16 @@ export function PreferencesPanel({
                       <small>{[...new Set(choices.map((c) => c.label))].join(', ')}</small>
                     )}
                   </div>
+                  {personal && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={pending || disconnected}
+                      onClick={() => run('refreshSubagents')}
+                    >
+                      Refresh models
+                    </button>
+                  )}
                   {provider === 'gemini' && (
                     <button
                       type="button"
@@ -928,7 +938,7 @@ export function PreferencesPanel({
               Use a different label for each Google account.
             </p>
             <p>
-              Automated Claude tasks require a dedicated API key and an approved model list in{' '}
+              Persistent Claude workers require a dedicated API key and an approved model list in{' '}
               <code>RELAY_CLAUDE_ACCOUNTS</code>. See the Claude integration guide in the repository. Never
               enter keys in chat.
             </p>
