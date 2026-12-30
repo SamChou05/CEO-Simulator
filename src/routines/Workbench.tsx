@@ -684,6 +684,10 @@ function RoutineEditor({
       dialog.current?.close()
       const row = document.getElementById(id + '-copy-' + confirm.copy.id)
       row?.focus()
+    } else if (active && sourceRemoved) {
+      // The history button that opened this dialog no longer exists.
+      dialog.current?.close()
+      titleInput.current?.focus()
     }
     setConfirm(undefined)
   }
@@ -746,6 +750,11 @@ function RoutineEditor({
   const replacing = confirm?.action === 'replace'
   const replacementTitle = hasWriting ? 'Replace title and output?' : 'Use earlier draft?'
   const replacementAction = hasWriting ? 'Replace with draft' : 'Use earlier draft'
+  // Unmount StartEntry and abort its check as soon as a newer history
+  // snapshot removes the source, even if an earlier response is in flight.
+  const sourceRemoved =
+    (confirm?.action === 'reuse' || confirm?.action === 'open' || confirm?.action === 'view') &&
+    !history.some((row) => row.id === confirm.entry.id)
   const removing = confirm?.action === 'remove'
   const opening = confirm?.action === 'open'
   const viewed = confirm?.action === 'view' ? confirm.entry : undefined
@@ -1159,7 +1168,19 @@ function RoutineEditor({
           closeConfirmation()
         }}
       >
-        {confirm?.action === 'reuse' ? (
+        {sourceRemoved ? (
+          <>
+            <h2 id={id + '-confirmation'}>
+              {confirm.action === 'reuse' ? 'Start next entry' : 'Saved entry'}
+            </h2>
+            <p role="alert">This saved entry was removed. Your current entry is unchanged.</p>
+            <div className="routine-actions">
+              <button type="button" className="btn" autoFocus onClick={closeConfirmation}>
+                Close
+              </button>
+            </div>
+          </>
+        ) : confirm?.action === 'reuse' ? (
           <StartEntry
             heading={id + '-confirmation'}
             entry={confirm.entry}

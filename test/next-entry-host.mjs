@@ -238,3 +238,92 @@ test('start the next entry from selected saved inputs and recover both drafts af
   assert.deepEqual(mutations, ['create', 'save', 'revise', 'save'])
   assert.deepEqual(errors, [])
 })
+
+test(
+  'a delayed reuse check cannot restore a client removed in another window',
+  { timeout: 30000 },
+  async (t) => {
+    const { page, restart, requests, mutations, errors } = await fixture(t)
+    await page.setViewportSize({ width: 840, height: 560 })
+    await setUpHistory(page)
+    const peer = await page.context().newPage()
+    await peer.goto(new URL(page.url()).origin)
+    const remove = 'Remove ' + original.title
+    await button(peer, remove).waitFor()
+    await button(page, 'Start next entry from ' + original.title).press('Enter')
+    const review = dialog(page, 'Start next entry')
+    await reuse(review, 'Client and project').check()
+
+    // The host answered before removal, but the history refresh reaches the editor first.
+    const checked = Promise.withResolvers()
+    await page.route(
+      '**/api/desks/routines',
+      async (route) => {
+        checked.resolve({ route, response: await route.fetch() })
+      },
+      { times: 1 },
+    )
+    await button(review, 'Start draft').press('Enter')
+    const { route, response } = await checked.promise
+    assert.equal(route.request().postDataJSON().action, 'inspect')
+    assert.equal((await response.json()).result.entries[0].title, original.title)
+    await click(peer, remove)
+    await click(peer, 'Remove entry')
+    await page.locator('.routine-history li').waitFor({ state: 'detached' })
+    await route.fulfill({ response })
+    await review
+      .getByRole('alert')
+      .filter({ hasText: /removed/ })
+      .waitFor()
+    assert.ok(await button(review, 'Close').evaluate((el) => el === document.activeElement))
+    await page.keyboard.press('Escape')
+    await review.waitFor({ state: 'hidden' })
+    assert.ok(await field(page, 'Entry title').evaluate((el) => el === document.activeElement))
+    assert.equal(await field(page, 'Customer').inputValue(), other.fields['Client and project'])
+    assert.equal(await field(page, 'Output').inputValue(), other.output)
+    const reopened = await restart()
+    const saved = await reopenDraft(reopened, other.title)
+    for (const [name, value] of Object.entries(other.fields))
+      assert.equal(await field(saved, name).inputValue(), value)
+    assert.equal(await field(saved, 'Output').inputValue(), other.output)
+    await click(saved, 'Reopen draft')
+    assert.equal(await field(reopened, 'Customer').inputValue(), other.fields['Client and project'])
+    assert.equal(await region(reopened, 'Draft recovery').count(), 0)
+    assert.deepEqual(mutations, ['create', 'save', 'revise', 'remove'])
+    assert.deepEqual(
+      requests.map(({ mode }) => mode),
+      ['revise'],
+    )
+    assert.deepEqual(errors, [])
+  },
+)
+
+test('Open entry cannot replace the active client draft after the selected report disappears', async (t) => {
+  const { page, requests, errors } = await fixture(t)
+  await click(page, 'Writing routine')
+  await click(page, /^Client update/)
+  await click(page, 'Create workspace')
+  await fillEntry(page, original)
+  await click(page, 'Save entry')
+  await button(page, 'Open ' + original.title).waitFor()
+  await click(page, 'Clear for next')
+  await fillEntry(page, other)
+  const peer = await page.context().newPage()
+  await peer.goto(new URL(page.url()).origin)
+  await click(page, 'Open ' + original.title)
+  const modal = page.getByRole('dialog')
+  await button(modal, 'Open entry').waitFor()
+  await click(peer, 'Remove ' + original.title)
+  await click(peer, 'Remove entry')
+  await page.locator('.routine-history li').waitFor({ state: 'detached' })
+  assert.equal(await button(modal, 'Open entry').count(), 0)
+  await modal
+    .getByRole('alert')
+    .filter({ hasText: /removed/ })
+    .waitFor()
+  await button(modal, 'Close').press('Enter')
+  assert.equal(await field(page, 'Entry title').inputValue(), other.title)
+  assert.equal(await field(page, 'Output').inputValue(), other.output)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(errors, [])
+})
