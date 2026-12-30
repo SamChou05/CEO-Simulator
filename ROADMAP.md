@@ -280,7 +280,7 @@ You inspect the relevant test, answer once, and both clients receive the same ve
 
 ## What has shipped
 
-**Pasting into an editor.** When a paste exceeds the field limit, Relay keeps your original text and selection and shows how much to shorten the paste. This applies across desktop windows, including [Today, linked plans, pane requests, Operations and the workspace designer](test/desktop-paste-host.mjs), [routine setup](test/setup-edits-host.mjs) and [automation inputs and corrections](test/automations-browser.test.mjs).
+**Pasting into an editor.** If another input method exceeds a [linked record limit](test/linked-record-recovery-host.mjs), Relay keeps the full draft and flags the field to shorten before saving. When a paste exceeds the field limit, Relay keeps your original text and selection and shows how much to shorten the paste. This applies across desktop windows, including [Today, linked plans, pane requests, Operations and the workspace designer](test/desktop-paste-host.mjs), [routine setup](test/setup-edits-host.mjs) and [automation inputs and corrections](test/automations-browser.test.mjs).
 
 **Finding the right draft.** [Keyboard selection](test/today-draft-identity-host.mjs) stays with the same client’s draft when a newer one arrives. If the selected draft disappears, press an arrow key to choose again. [Search in Today](test/today-draft-discovery-host.mjs) finds a newer saved chat from another window without replacing the message you’re editing. Choose **Open latest** or keep editing your copy. [Long report titles](test/today-workspace-drafts-host.mjs) are searchable through the last word. Private report fields stay out of the results.
 

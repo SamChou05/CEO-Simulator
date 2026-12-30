@@ -60,7 +60,10 @@ async function fixture(t) {
     } else {
       await page.getByRole('combobox', { name: 'Open linked workspace' }).selectOption({ label: 'Orchid' })
     }
-    await button(page, 'Open Send proof').waitFor()
+    await page
+      .getByRole('button', { name: /^Open .*Send proof$/ })
+      .first()
+      .waitFor()
     return page
   }
   await start()
@@ -395,4 +398,67 @@ test('a missing copy cannot be silently saved, and the editor can recover it aft
   await button(read, 'Close record').click()
   await copies(read).click()
   assert.equal(await notes(read).inputValue(), 'First text')
+})
+
+test('a long insertion survives restart in full without saving a truncated same-name record', async (t) => {
+  const { page, visit, restart } = await fixture(t)
+  const other = await visit()
+  await open(page)
+  await button(other, 'Open Send invite').click()
+  await record(other).getByRole('textbox', { name: 'Title' }).fill('Send proof')
+  await saved(other)
+  await button(other, 'Save changes').click()
+  await record(other).waitFor({ state: 'hidden' })
+
+  const long = 'Launch notes\n' + 'a'.repeat(15987) + '\nDo not publish yet.'
+  await notes(page).selectText()
+  await page.keyboard.insertText(long)
+  await saved(page)
+  assert.equal((await notes(page).inputValue()).length, long.length)
+  assert.equal(await notes(page).inputValue(), long)
+  assert.ok(await button(page, 'Save changes').isDisabled())
+  await record(page)
+    .getByRole('alert')
+    .filter({ hasText: /16,000/ })
+    .waitFor()
+  await button(page, 'Close record').click()
+
+  const read = await restart()
+  await copies(read).filter({ hasText: 'Line 2' }).click()
+  assert.equal(await notes(read).inputValue(), long)
+  assert.ok(await button(read, 'Save changes').isDisabled())
+  const shortened = long.slice(0, 15980) + long.slice(16000)
+  assert.equal(shortened.length, 16000)
+  await notes(read).fill(shortened)
+  await saved(read)
+  await button(read, 'Save changes').click()
+  await record(read).waitFor({ state: 'hidden' })
+  await read.getByRole('button', { name: /Open .*Line 2 · Send proof/ }).click()
+  assert.equal(await notes(read).inputValue(), shortened)
+  await button(read, 'Close record').click()
+  await read.getByRole('button', { name: /Open .*Line 3 · Send proof/ }).click()
+  assert.equal(await notes(read).inputValue(), 'Other text')
+})
+
+test('title, status and owner retain inserted endings and identify each field over its limit', async (t) => {
+  const { page } = await fixture(t)
+  await open(page)
+  for (const [name, limit] of [
+    ['Title', 160],
+    ['Status', 100],
+    ['Owner', 100],
+  ]) {
+    const input = record(page).getByRole('textbox', { name, exact: true })
+    const text = 'x'.repeat(limit) + ' signed'
+    await input.selectText()
+    await page.keyboard.insertText(text)
+    await saved(page)
+    assert.equal(await input.inputValue(), text)
+    assert.equal(await input.getAttribute('aria-invalid'), 'true')
+    assert.ok(await button(page, 'Save changes').isDisabled())
+    await input.fill(text.slice(-limit))
+    await saved(page)
+    assert.ok(await button(page, 'Save changes').isEnabled())
+    assert.equal(await record(page).getByRole('alert').count(), 0)
+  }
 })

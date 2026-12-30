@@ -50,11 +50,12 @@ export default function PasteLimit() {
         !(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) ||
         !event.clipboardData ||
         field.readOnly ||
-        field.disabled ||
-        field.maxLength < 0
+        field.disabled
       )
         return
-      const { value, selectionStart: start, selectionEnd: end, maxLength: limit } = field
+      const limit = field.maxLength >= 0 ? field.maxLength : Number(field.dataset.pasteLimit)
+      if (!Number.isSafeInteger(limit) || limit < 0) return
+      const { value, selectionStart: start, selectionEnd: end } = field
       if (start === null || end === null) return
       // A single-line input may turn embedded newlines into spaces. Removing
       // them from the count would allow the browser to truncate the last word.

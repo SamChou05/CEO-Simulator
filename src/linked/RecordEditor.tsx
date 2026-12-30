@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { recordDraft } from './recordDraft'
 import { FileText, Link2, X } from 'lucide-react'
 import { fieldKeys, fields, type Edit } from './edits'
@@ -16,6 +16,7 @@ type Props = {
   reveal: (id: string) => void
   save: (change: Change) => Promise<void>
 }
+const limits = { title: 160, status: 100, owner: 100, body: 16_000 }
 const labels = { title: 'Title', date: 'Date', status: 'Status', owner: 'Owner', body: 'Notes' }
 
 export default function RecordEditor({
@@ -43,6 +44,19 @@ export default function RecordEditor({
   const [busy, wait] = useState(false)
   const [discard, confirm] = useState(false)
   const stale = base !== item.revision
+  // Native maxLength silently drops the end of an insertion before onChange.
+  // Keep the complete draft and enforce record limits when committing.
+  const warning = useId()
+  const overLimit = fieldKeys
+    .filter((key) => key !== 'date')
+    .filter((key) => values[key].length > limits[key])
+  function validation(key: keyof Fields) {
+    if (key === 'date') return
+    return {
+      'data-paste-limit': limits[key],
+      ...(overLimit.includes(key) && { 'aria-invalid': true, 'aria-describedby': warning + key }),
+    }
+  }
   const changed = fieldKeys.filter((key) => values[key] !== item[key])
   const related = project.items.filter((peer) => item.links.includes(peer.id) || peer.links.includes(item.id))
   const references = related.length ? recordLabels(project.items) : undefined
@@ -81,8 +95,16 @@ export default function RecordEditor({
     if (await session.clear()) close()
     else wait(false)
   }
+  const canSave =
+    !busy &&
+    phase !== 'saving' &&
+    !unconfirmed &&
+    !stale &&
+    !overLimit.length &&
+    changed.length > 0 &&
+    !!values.title.trim()
   async function commit() {
-    if (busy || stale || !changed.length) return
+    if (!canSave) return
     wait(true)
     fail('')
     try {
@@ -154,7 +176,7 @@ export default function RecordEditor({
             {label[key]}
             {key === 'body' ? (
               <textarea
-                maxLength={16000}
+                {...validation(key)}
                 rows={7}
                 value={values.body}
                 onChange={(e) => edit({ ...values, body: e.target.value })}
@@ -162,7 +184,7 @@ export default function RecordEditor({
             ) : (
               <input
                 type={key === 'date' ? 'date' : 'text'}
-                maxLength={key === 'title' ? 160 : 100}
+                {...validation(key)}
                 value={values[key]}
                 onChange={(e) => edit({ ...values, [key]: e.target.value })}
               />
@@ -170,6 +192,12 @@ export default function RecordEditor({
           </label>
         ))}
       </fieldset>
+      {overLimit.map((key) => (
+        <p key={key} id={warning + key} role="alert">
+          {label[key]} has {values[key].length.toLocaleString('en-US')} characters. Shorten it to{' '}
+          {limits[key].toLocaleString('en-US')} or fewer to save the record.
+        </p>
+      ))}
       {!!related.length && (
         <div className="lk-relationships">
           <h3>Linked records</h3>
@@ -243,13 +271,7 @@ export default function RecordEditor({
             )}
             {phase === 'saving' && <span role="status">Saving draft…</span>}
             {saved && <span role="status">Draft on this device</span>}
-            <button
-              className="btn primary"
-              disabled={
-                busy || phase === 'saving' || unconfirmed || stale || !changed.length || !values.title.trim()
-              }
-              onClick={commit}
-            >
+            <button className="btn primary" disabled={!canSave} onClick={commit}>
               Save changes
             </button>
           </>

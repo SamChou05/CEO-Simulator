@@ -32,7 +32,10 @@ test('an oversized paste never replaces the selection with a partial request or 
   const warning = page.getByRole('alertdialog', { name: 'Paste too long' })
   async function exercise(name, escape = false) {
     const field = page.getByRole('textbox', { name, exact: true })
-    const limit = await field.evaluate((el) => el.maxLength)
+    const limit = await field.evaluate((el) =>
+      el.maxLength >= 0 ? el.maxLength : Number(el.dataset.pasteLimit),
+    )
+    if (name === 'Notes' || name === 'Title') assert.equal(limit, name === 'Notes' ? 16000 : 160)
     assert.ok(limit > 12)
     const original = 'A few notes.'
     await field.fill(original)
