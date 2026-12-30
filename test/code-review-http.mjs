@@ -79,9 +79,11 @@ test('both task inspection links reach the local reader without writing or relea
   // data_version also detects redundant saves or a persisted action key.
   db = new DatabaseSync(relay.db, { readOnly: true })
   const version = () => db.prepare('PRAGMA data_version').get().data_version
-  const before = version()
   const initial = await relay.state()
   assert.equal(initial.online, false)
+  // The first state read initializes local desk tables. Measure every
+  // write from here through navigation, both inspections and the refresh.
+  const before = version()
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: 'reduce' })
   page.setDefaultTimeout(8000)
   const errors = [],
