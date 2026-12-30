@@ -4,7 +4,8 @@ import { useMemo, useState } from 'react'
 import { ArrowLeft, Check, Library } from 'lucide-react'
 import { resolveTurnPlan, roleModel } from '../../server/turn-settings.mjs'
 import { useLocalText } from '../localDrafts'
-import { readPresets, resolveNames, starters, type Preset, type Role } from '../teams/presets.mjs'
+import { uniqueById } from '../records'
+import { readPresets, resolveNames, roleFields, starters, type Preset, type Role } from '../teams/presets.mjs'
 import type { Project, Snapshot } from '../types'
 import { usePanel } from './context'
 import './role-picker.css'
@@ -74,8 +75,28 @@ function option(preset: Preset, index: number, saved: boolean) {
     id: JSON.stringify([preset.id, index]),
     label: preset.name + ' · ' + member.name,
     member,
-    saved,
+    group: saved ? 'Saved' : 'Built in',
   }
+}
+
+// Reuse the same portable fields as a saved role. Project identity belongs to
+// the picker only, so changing projects invalidates an open selection.
+function projectRoles(p: Project) {
+  return uniqueById(p.workers)
+    .filter(
+      (w) =>
+        !w.archived &&
+        !w.threadAccountMismatch &&
+        (!w.provider || w.provider === 'codex') &&
+        w.role?.trim() &&
+        w.name?.trim(),
+    )
+    .map((w) => ({
+      id: JSON.stringify(['agent', p.id, p.cwd, w.id]),
+      group: 'This project',
+      label: w.name,
+      member: roleFields(w, null),
+    }))
 }
 
 export function RolePicker({
@@ -99,12 +120,12 @@ export function RolePicker({
 }) {
   const { p, snapshot, busy } = usePanel()
   const { text } = useLocalText(p.demo ? 'relay:teams:v1:demo' : 'relay:teams:v1')
-  const choices = useMemo(() => {
-    const saved = readPresets(text, true)
-    return [...saved, ...starters].flatMap((preset, i) =>
-      preset.members.map((_, j) => option(preset, j, i < saved.length)),
-    )
-  }, [text])
+  const saved = useMemo(() => readPresets(text, true), [text])
+  const choices = [
+    ...saved.flatMap((preset) => preset.members.map((_, i) => option(preset, i, true))),
+    ...projectRoles(p),
+    ...starters.flatMap((preset) => preset.members.map((_, i) => option(preset, i, false))),
+  ]
   // A cross-tab save can replace a member at the same index. Require a
   // fresh selection instead of silently applying that member's replacement.
   const [selected, select] = useState(() => (initial ? option(initial, 0, true) : choices[0]))
@@ -117,12 +138,15 @@ export function RolePicker({
   const { model, effort, warning, chooseModel } = roleSettings(member, p, snapshot, accountDefault, lead)
   const { settings: effective, hold } = resolveTurnPlan(p, { model, effort, accountId, lead }, snapshot)
   const managed = p.effortPolicy && p.effortPolicy !== 'off'
+  // A plain role supplies no access policy. Applying one should never
+  // silently discard a sandbox or skills already chosen in this draft.
+  const keepModules = !!draft.modules && !member.modules
   const values: RoleSelection = {
     name: draft.name.trim()
       ? draft.name
       : resolveNames([{ ...member, name: member.name.replace(/[\r\n]+/g, ' ') }], p.workers)[0].name,
     role: member.role.replace(/[\r\n]+/g, ' '),
-    modules: member.modules,
+    modules: member.modules ?? draft.modules,
     instructions: member.instructions.replace(/\r\n?/g, '\n'),
     model,
     effort,
@@ -135,9 +159,11 @@ export function RolePicker({
     )
   const [confirmed, confirm] = useState('')
   const review = JSON.stringify([selected.id, values, effective, warning, accountDefault])
-  const replacement = p.demo
-    ? 'Replace my role and instructions.'
-    : 'Replace my role, instructions, modules and model settings.'
+  const replacement = member.modules
+    ? 'Replace my role and settings, including skills, tools and sandbox.'
+    : p.demo
+      ? 'Replace my role and instructions.'
+      : 'Replace my role, instructions and model settings.'
   const fallback = chooseModel ? 'Apply without model settings.' : 'Use the defaults shown.'
   const needsConfirmation = replacing || !!warning
   return (
@@ -184,11 +210,11 @@ export function RolePicker({
                   Choose a role again
                 </option>
               )}
-              {[true, false].map((saved) => {
-                const group = choices.filter((c) => c.saved === saved)
+              {['Saved', 'This project', 'Built in'].map((label) => {
+                const group = choices.filter((c) => c.group === label)
                 return (
                   group.length > 0 && (
-                    <optgroup key={String(saved)} label={saved ? 'Saved' : 'Built in'}>
+                    <optgroup key={label} label={label}>
                       {group.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.label} · {c.member.role}
@@ -202,10 +228,18 @@ export function RolePicker({
           </label>
           {stale ? (
             <p className="rd-warn" role="alert">
-              This preset changed or was removed. Choose a role again.
+              {selected.group === 'This project'
+                ? 'This agent changed or is unavailable. Choose a role again.'
+                : 'This preset changed or was removed. Choose a role again.'}
             </p>
           ) : (
             <>
+              {selected.group === 'This project' && (
+                <p className="rd-muted">
+                  Reuse this agent’s role, instructions and settings in a fresh conversation. Chat history and
+                  assignments stay with the original agent.
+                </p>
+              )}
               <section className="rd-box" aria-label="Role preview">
                 <div>
                   <div className="rd-muted">{selected.label}</div>
@@ -252,6 +286,7 @@ export function RolePicker({
                   <div className="rd-name">Custom instructions</div>
                   <p className="rd-copy">{values.instructions || 'None'}</p>
                 </div>
+                {keepModules && <div className="rd-name">Keeping your draft’s skills, tools and sandbox</div>}
                 <ModuleSummary modules={values.modules} />
               </section>
               {differs && (

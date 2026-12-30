@@ -33,8 +33,6 @@ const tester = {
     'Reproduce the behavior with a focused test. Cover failure and boundary cases. Leave production code unchanged and report the commands and results.',
 }
 
-export const quickRoles = { reviewer, builder, tester }
-
 /** @type {Preset[]} */
 export const starters = [
   { id: 'reviewer', name: 'Independent reviewer', kind: 'role', members: [reviewer] },

@@ -114,6 +114,84 @@ test('Add agent role presets', async (t) => {
     apply = 'Apply role',
     create = 'Create agent'
   await scenario(
+    'create a custom role directly without picking a template or a skill',
+    async ({ page, field, button, click }) => {
+      assert.equal(await page.getByText('Start from').count(), 0)
+      for (const label of ['Code review', 'Implement', 'Write tests'])
+        assert.equal(await button(label).count(), 0)
+      await field('Agent name').fill('Indigo')
+      assert.ok(await button(create).isDisabled())
+      await field('Role or purpose').fill('Summarize customer interviews')
+      assert.ok(await button(create).isEnabled())
+      await field('Custom instructions').fill('Group recurring themes and cite the original notes.')
+      await click(create)
+      const [sent] = await page.evaluate(() => window.calls)
+      assert.equal(sent.role, 'Summarize customer interviews')
+      assert.equal(sent.instructions, 'Group recurring themes and cite the original notes.')
+      assert.equal(sent.modules, undefined)
+    },
+  )
+  await scenario(
+    'adapt a project agent without its identity, account or team permissions',
+    async ({ page, field, button, click }) => {
+      const modules = {
+        sandbox: 'read-only',
+        tools: ['relay_lookup'],
+        skills: [{ name: 'Evidence', version: 3, instructions: 'Cite each source.' }],
+      }
+      await page.evaluate((modules) => {
+        const p = window.props.p
+        Object.assign(p.workers[0], {
+          role: 'Research markets',
+          modules,
+          accountId: 'other',
+          instructions: 'Track demand.',
+          receiveDelegation: false,
+          cwd: '/private',
+          chat: [{ text: 'private discussion' }],
+        })
+        for (const [id, extra] of [
+          ['gone', { archived: true }],
+          ['other', { provider: 'claude' }],
+          ['wrong', { threadAccountMismatch: true }],
+          ['ambiguous', {}],
+          ['ambiguous', {}],
+        ])
+          p.workers.push({ id, name: id, role: 'Hidden', skin: 2, ...extra })
+        window.render()
+      }, modules)
+      await click(start)
+      const list = field('Team member or role preset')
+      const project = list.locator('optgroup[label="This project"] option')
+      assert.equal(await project.count(), 1)
+      const id = await project.getAttribute('value')
+      await list.selectOption(id)
+      const preview = page.getByRole('region', { name: 'Role preview' })
+      assert.match(await preview.innerText(), /Cite each source/)
+      assert.doesNotMatch(await preview.innerText(), /private discussion/)
+      await page.evaluate(() => {
+        window.props.p.workers[0].instructions = 'Track sales trends.'
+        window.render()
+      })
+      await page.getByRole('alert').waitFor()
+      assert.ok(await button(apply).isDisabled())
+      await list.selectOption(id)
+      await click(apply)
+      assert.equal(await field('Agent name').inputValue(), 'Ari 2')
+      assert.equal(await field('Custom instructions').inputValue(), 'Track sales trends.')
+      await field('Role or purpose').fill('Research new product categories')
+      await click(create)
+      const [sent] = await page.evaluate(() => window.calls)
+      assert.equal(sent.role, 'Research new product categories')
+      assert.equal(sent.lead, false)
+      assert.equal(sent.receiveDelegation, true)
+      assert.equal(sent.isolated, false)
+      assert.deepEqual(sent.modules, modules)
+      assert.doesNotMatch(JSON.stringify(sent), /private|other|chat|fork|parentThread/)
+    },
+    true,
+  )
+  await scenario(
     'compose a specialist, save the draft and use its downloaded YAML without sharing permissions',
     async ({ page, button, field, click }) => {
       const yaml = 'Agent YAML'
@@ -126,23 +204,34 @@ test('Add agent role presets', async (t) => {
         window.props.p.workers.push({ id: 'scout', name: 'Scout', skin: 1 })
         window.render()
       })
-      await click('Code review')
+      const pick = async (id, index = 0) => {
+        await click(start)
+        await field('Team member or role preset').selectOption(JSON.stringify([id, index]))
+      }
+      await pick('reviewer')
+      await click(apply)
       assert.equal(await field('Agent name').inputValue(), 'Scout 2')
       assert.match(await instructions.inputValue(), /without editing/)
       await click('Skills & tools')
       await field('Security').check()
       await click('Apply modules')
-      await click('Implement')
-      assert.equal(await field('Agent name').inputValue(), 'Rio')
+      await pick('feature', 1)
+      await page.getByRole('checkbox', { name: /Replace my role/ }).check()
+      await click(apply)
+      assert.equal(await field('Agent name').inputValue(), 'Scout 2')
       assert.match(await instructions.inputValue(), /agreed scope/)
       assert.doesNotMatch(await instructions.inputValue(), /input validation/)
       assert.match(await button('Skills & tools').innerText(), /Security v1/)
       await field('Agent name').fill('Audit')
-      await click('Write tests')
+      await pick('tester')
+      await page.getByRole('checkbox', { name: /Replace my role/ }).check()
+      await click(apply)
       assert.equal(await field('Agent name').inputValue(), 'Audit')
       assert.match(await instructions.inputValue(), /focused test/)
       await click('Undo role')
-      await click('Code review')
+      await pick('reviewer')
+      await page.getByRole('checkbox', { name: /Replace my role/ }).check()
+      await click(apply)
       await click('Skills & tools')
       await field('Performance').check()
       await field('Security').uncheck()
@@ -153,8 +242,9 @@ test('Add agent role presets', async (t) => {
       assert.doesNotMatch(brief, /input validation/)
       assert.doesNotMatch(brief, /costly operations/)
       await instructions.fill(brief + '\nCheck the cache.')
-      await click('Implement')
-      await click('Keep edits')
+      await pick('feature', 1)
+      assert.ok(await button(apply).isDisabled())
+      await click('Back to draft')
       assert.equal(await instructions.inputValue(), brief + '\nCheck the cache.')
       await field('Team lead').check()
       await field('Receive assignments from lead').uncheck()
@@ -241,7 +331,8 @@ test('Add agent role presets', async (t) => {
             .locator('.rd-body,.rd-foot')
             .evaluateAll((rows) => rows.every((el) => el.scrollWidth <= el.clientWidth + 1)),
         )
-      await click('Implement')
+      await field('Agent name').fill('Nova')
+      await field('Role or purpose').fill('Plan events')
       await fits()
       await click('Agent YAML')
       const editor = field('Agent definition')
@@ -266,7 +357,7 @@ test('Add agent role presets', async (t) => {
       await field('Agent name').fill('Later edit')
       await click('Undo role')
       assert.equal(await field('Agent name').inputValue(), 'Later edit')
-      assert.equal(await field('Role or purpose').inputValue(), 'Implement the feature')
+      assert.equal(await field('Role or purpose').inputValue(), 'Plan events')
       assert.deepEqual(await page.evaluate(() => window.calls), [])
       await fits()
     },
@@ -275,7 +366,8 @@ test('Add agent role presets', async (t) => {
   await scenario(
     'reusable skills pin revisions across agents and support updating or reverting explicitly',
     async ({ page, field, click, button }) => {
-      await click('Implement')
+      await field('Agent name').fill('Nova')
+      await field('Role or purpose').fill('Manage public APIs')
       await click('Skills & tools')
       await click('New skill')
       await field('Skill name').fill('API contracts')

@@ -8,7 +8,7 @@ import {
   type AgentModules,
 } from '../../server/agent-modules.mjs'
 import { readLocalText, useLocalText } from '../localDrafts'
-import { addVersion, builtInSkills, readSkills, sameSkill, skillKey } from '../teams/agentSkills'
+import { addVersion, readSkills, sameSkill, skillKey, skillLibrary } from '../teams/agentSkills'
 import { ModuleSummary } from '../teams/ModuleSummary'
 import { usePanel } from './context'
 import './agent-modules.css'
@@ -60,14 +60,19 @@ export function ModulesPanel({ value, change, revision, back }: Props & { back: 
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [preview, show] = useState<string>()
-  const library = [...builtInSkills]
+  let local: AgentSkill[] = []
   let problem = ''
   try {
-    library.push(...readSkills(store.text))
+    local = readSkills(store.text)
   } catch (e) {
     problem = (e as Error).message
   }
+  const library = skillLibrary(local)
+  // Keep user-created and imported skills above the built-in examples.
   const groups = new Map<string, AgentSkill[]>()
+  for (const skill of [...local, ...(value?.skills ?? [])]) {
+    groups.set(skillKey(skill), [])
+  }
   for (const skill of [...library, ...(value?.skills ?? []), ...choices.values()]) {
     const group = groups.get(skillKey(skill)) ?? []
     if (!group.some((s) => sameSkill(s, skill))) group.push(skill)
@@ -156,7 +161,7 @@ export function ModulesPanel({ value, change, revision, back }: Props & { back: 
                 value={editor.name}
                 readOnly={!!editor.previous}
                 onChange={(e) => edit({ ...editor, name: e.target.value })}
-                placeholder="API compatibility"
+                placeholder="e.g. Check sources"
               />
             </label>
             <label className="rd-field">
@@ -168,7 +173,7 @@ export function ModulesPanel({ value, change, revision, back }: Props & { back: 
                 maxLength={8000}
                 value={editor.instructions}
                 onChange={(e) => edit({ ...editor, instructions: e.target.value })}
-                placeholder="Compare the public API with the previous release. List breaking changes with migration examples."
+                placeholder="Cite a source for each claim. Flag conflicting evidence and list questions that still need an answer."
               />
             </label>
             <p className="rd-muted">
@@ -192,7 +197,9 @@ export function ModulesPanel({ value, change, revision, back }: Props & { back: 
                   New skill
                 </button>
               </div>
-              <p className="rd-muted">Selected versions add standing instructions to each assignment.</p>
+              <p className="rd-muted">
+                Write your own reusable instructions or select skills to use on every assignment.
+              </p>
               {Array.from(groups, ([id, versions]) => {
                 const selected = current.skills.find((s) => skillKey(s) === id)
                 const latest = library.filter((s) => skillKey(s) === id).at(-1)

@@ -28,7 +28,7 @@ import { AccountSelect, workerAccount } from './AccountSelect'
 import { submit, value, Head, Footer, Missing } from './Panel'
 import { onDemand } from '../onDemand'
 import { ModuleButton, ModulesPanel } from './AgentModules'
-import { RoleShortcuts, RoleInstructions } from './RoleBuilder'
+import './role-builder.css'
 import { RolePicker, roleSettings, type RoleDraft } from './RolePicker'
 import { SaveRolePreset } from './SaveRolePreset'
 import { ProfileChanges, type Profile } from './ProfileChanges'
@@ -286,6 +286,7 @@ function WorkerFields({
   }
   const keyboardSubmit = useRef(false)
   const delegationHint = useId()
+  const roleId = useId()
   const [discovery] = useState(() => panel.importThread && { ...panel.importThread })
   const requested = useRef(false)
   const prefillName = useRef(false)
@@ -561,12 +562,9 @@ function WorkerFields({
     (w.provider ?? 'codex') === 'codex' &&
     !w.threadAccountMismatch &&
     unique(p.workers, panel.id) === w
-  function applyRole(values: RoleDraft & { isolated?: boolean }, shortcut = false) {
+  function applyRole(values: RoleDraft & { isolated?: boolean }) {
     const undo: Partial<Draft> = {}
-    if (draft.name !== values.name) {
-      undo.name = draft.name
-      undo.nameEdited = draft.nameEdited
-    }
+    if (draft.name !== values.name) undo.name = draft.name
     for (const key of ['role', 'instructions'] as const)
       if (draft[key] !== values[key]) undo[key] = draft[key]
     if (JSON.stringify(draft.modules) !== JSON.stringify(values.modules)) undo.modules = draft.modules
@@ -581,7 +579,6 @@ function WorkerFields({
       ...values,
       modules: values.modules,
       fromPreset: true,
-      ...(draft.name !== values.name && { nameEdited: !shortcut }),
     })
     setPicking(false)
     setYaml(false)
@@ -826,10 +823,23 @@ function WorkerFields({
               The new thread inherits {fork.name}’s conversation. Its assignments stay separate.
             </div>
           )}
-          {creating && (
-            <div className="rd-stack rd-tight">
-              <div className="rd-inline rd-space rd-wrap">
-                <span className="rd-name">Start from</span>
+          <label className="rd-field">
+            Agent name
+            <input
+              required
+              autoFocus={!importing && !selection}
+              value={workerName}
+              onChange={(e) =>
+                change({ name: e.target.value, ...(importing && { nameEdited: !!e.target.value.trim() }) })
+              }
+              placeholder="e.g. Nova"
+              autoComplete="off"
+            />
+          </label>
+          <div className="rd-field">
+            <div className="rd-inline rd-space rd-wrap">
+              <label htmlFor={roleId}>Role or purpose</label>
+              {creating && (
                 <div className="rd-inline rd-wrap">
                   {roleUndo && (
                     <button
@@ -856,38 +866,34 @@ function WorkerFields({
                     <Library size={14} /> Use a role preset
                   </button>
                 </div>
-              </div>
-              <RoleShortcuts draft={draft} apply={(values) => applyRole(values, true)} />
+              )}
             </div>
-          )}
-          <div className="rd-agent-fields">
-            <label className="rd-field">
-              Agent name
-              <input
-                required
-                autoFocus={!importing && !selection}
-                value={workerName}
-                onChange={(e) => change({ name: e.target.value, nameEdited: !!e.target.value.trim() })}
-                placeholder="e.g. Nova"
-                autoComplete="off"
-              />
-            </label>
-            <label className="rd-field">
-              Role or purpose
-              <input
-                name="role"
-                required
-                value={draft.role}
-                onChange={(e) => change({ role: e.target.value })}
-                placeholder="e.g. Frontend development"
-              />
-            </label>
+            <input
+              id={roleId}
+              name="role"
+              required
+              value={draft.role}
+              onChange={(e) => change({ role: e.target.value })}
+              placeholder="e.g. Analyze customer feedback"
+            />
           </div>
           {creating && (
-            <RoleInstructions
-              value={draft.instructions}
-              change={(instructions) => change({ instructions })}
-            />
+            <label className="rd-field">
+              <span>
+                Custom instructions{' '}
+                <span aria-hidden="true" className="rd-muted">
+                  · Optional
+                </span>
+              </span>
+              <textarea
+                rows={3}
+                aria-label="Custom instructions"
+                name="instructions"
+                value={draft.instructions}
+                onChange={(e) => change({ instructions: e.target.value })}
+                placeholder="How should this agent work? Describe any rules to follow and how to share results."
+              />
+            </label>
           )}
           {(creating || draft.modules) && <ModuleButton {...moduleProps} open={() => setModulesOpen(true)} />}
           <AgentSettings

@@ -7,32 +7,6 @@
 .rd .rd-agent-form .rd-tabs {
   margin-top: -8px;
 }
-.rd .rd-shortcuts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 7px;
-}
-.rd .rd-shortcuts button {
-  padding: 9px 4px;
-  font-size: 12px;
-  gap: 6px;
-}
-.rd .rd-shortcuts svg {
-  color: var(--rd-accent);
-}
-.rd .rd-shortcuts button[aria-pressed='true'] {
-  background: var(--tint);
-  color: var(--rd-accent);
-  border-color: var(--rd-accent);
-}
-.rd .rd-agent-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  gap: 10px;
-}
-.rd .rd-agent-fields > * {
-  min-width: 0;
-}
 .rd .rd-agent-form .rd-box.rd-access {
   gap: 6px;
   padding: 10px 12px;
@@ -80,13 +54,4 @@
     12px/1.6 ui-monospace,
     monospace;
   background: var(--rd-soft);
-}
-@container (max-width: 380px) {
-  .rd .rd-shortcuts button {
-    flex-direction: column;
-    gap: 4px;
-  }
-  .rd .rd-agent-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }

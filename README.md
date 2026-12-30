@@ -249,9 +249,10 @@ If an automatic update is still waiting for an assignment, open its receipt. **D
 
 ### Reuse a role or team
 
-In **Add agent**, choose **Code review**, **Implement** or **Write tests** for an editable starting point. These shortcuts change the role and instructions. **Code review** asks the agent to leave files unchanged. To enforce this for Codex commands, open **Skills & tools** and choose **Read-only**.
+In **Add agent**, enter a name and describe any ongoing responsibility in **Role or purpose**. For example, an agent can summarize customer interviews. Use **Custom instructions** for standing guidance such as “Group feedback by theme and cite the original notes.” Give the agent its first assignment after creation.
 
-- Select **Security**, **Performance** or **Accessibility**, or use **New skill** to write your own reusable instructions. Expand a skill to inspect it or save a **New version**. Choose a version beside the skill, then **Apply modules**. The selected text accompanies each assignment. Switching roles keeps these selections.
+- **Use a role preset** is optional. Preview a saved role, a teammate under **This project** or a built-in example such as **Independent reviewer**. Reusing a teammate starts a fresh conversation and keeps the draft’s account, checkout and team permissions. A role with no modules keeps your selected skills, tools and sandbox.
+- Under **Skills & tools**, write reusable instructions with **New skill** or select an example such as **Source checks** or **Action items**. Expand a skill to inspect it or save a **New version**. Choose a version beside the skill, then **Apply modules**. The selected text accompanies each assignment. Choose **Read-only** to restrict Codex commands.
 - Choose which optional Relay tools the agent can use for searching project information, publishing findings and checking delivery receipts. These tools are separate from the command sandbox. Messaging, team roles and delegation still follow project rules.
 - **Save as role preset** keeps a draft for reuse. Once created, the thread and its forks keep the chosen skill versions, optional tools and sandbox. To change them, load the role on a new agent. Relay records a fingerprint of the modular definition on each attempt.
 

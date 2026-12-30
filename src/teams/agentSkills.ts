@@ -1,6 +1,18 @@
 import { validSkill, type AgentSkill } from '../../server/agent-modules.mjs'
 
-export const builtInSkills: AgentSkill[] = [
+const builtInSkills: AgentSkill[] = [
+  {
+    name: 'Source checks',
+    version: 1,
+    instructions:
+      'Trace important claims to the supplied sources. Cite the relevant passage or record and flag any gaps or contradictions.',
+  },
+  {
+    name: 'Action items',
+    version: 1,
+    instructions:
+      'List the agreed next steps, who owns each one and any deadlines. Mark missing owners and dates as unassigned. Separate proposals from commitments.',
+  },
   {
     name: 'Security',
     version: 1,
@@ -32,10 +44,16 @@ export function readSkills(raw: string): AgentSkill[] {
   return list
 }
 
+// A new example must not shadow a skill already authored in this browser.
+export function skillLibrary(local: AgentSkill[]) {
+  const names = new Set(local.filter((s) => s.version === 1).map(skillKey))
+  return [...builtInSkills.filter((s) => !names.has(skillKey(s))), ...local]
+}
+
 // Re-read under the browser lock before appending. A definition imported
 // from a file is a private snapshot until explicitly saved to this library.
 export function addVersion(list: AgentSkill[], name: string, instructions: string, previous?: AgentSkill) {
-  const matching = [...builtInSkills, ...list].filter((s) => skillKey(s) === name.trim().toLowerCase())
+  const matching = skillLibrary(list).filter((s) => skillKey(s) === name.trim().toLowerCase())
   if (previous) {
     if (!matching.some((s) => sameSkill(s, previous)) || matching.some((s) => s.version > previous.version))
       throw new Error('This skill has a newer version. Reopen it before saving.')
