@@ -191,6 +191,7 @@ export type SubagentAccount = Pick<SubagentRoute, 'provider' | 'account'> & {
   choices: SubagentRoute[]
 }
 export type Task = {
+  claudeHandoff?: true
   subagentGrant?: { worker: string; version: string; routes: SubagentRoute[] }
   subagents?: (SubagentRoute & {
     id: string
@@ -254,6 +255,7 @@ export type Task = {
   review?: boolean
 }
 export type Issue = {
+  claudeHandoff?: true
   claudeChange?: { cwd: string; branch: string; revision: string; attempt: string; paths: string[] }
   peerReply?: { id: string; decision: string | null }
   other?: string
@@ -600,6 +602,7 @@ export type Panel = {
   focusComposer?: boolean
   proposal?: { task: string; id: string }
   previewCheck?: { key: string; current: () => boolean; created: (id: string) => void }
+  claudeHandoff?: { issue: string; version: string; worker: string }
   claudeProfile?: string
   terminalCheckout?: { root: string; cwd: string }
   filePin?: import('./files/quickPins').QuickPin

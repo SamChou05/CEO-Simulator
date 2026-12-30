@@ -555,3 +555,16 @@
 .term-panes[data-split='true'] {
   flex-wrap: wrap;
 }
+
+.term-handoff textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.term-handoff small {
+  color: var(--secondary);
+  line-height: 1.45;
+}

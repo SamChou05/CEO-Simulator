@@ -33,6 +33,7 @@ export function assignmentVersion(task) {
     trackedRepair: task.trackedRepair,
     reviewedText: task.reviewedText,
     claudePatch: task.claudePatch,
+    claudeHandoff: task.claudeHandoff,
     review: task.review ?? false,
     checkAfterDelegation: task.checkAfterDelegation,
     requireCheck: task.requireCheck ?? false,

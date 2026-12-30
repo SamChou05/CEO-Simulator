@@ -14,6 +14,7 @@ export function plainQuestion(issue) {
   return issue.kind === 'question' &&
     !issue.closed &&
     !issue.peerQuestion &&
+    !issue.claudeHandoff &&
     issue.message == null &&
     issue.questions == null &&
     issue.permissions == null &&

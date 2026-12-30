@@ -21,6 +21,7 @@ export type Session = {
   openedAt: number
   exit: null | { exitCode: number; signal?: number }
   stopping: boolean
+  claudeProfile?: string
   action?: string
   purpose?: ProjectAction['purpose']
 }

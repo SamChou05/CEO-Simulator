@@ -35,6 +35,21 @@ export function newTask(p, w, a, repair) {
   const deps = validateDeps(p, a.deps || [], a.key)
   const codeDeps = codeDependencies(p, deps, a.codeDeps)
   check(a.planOnly === undefined || typeof a.planOnly === 'boolean', 'Invalid planning mode')
+  if (a.claudeHandoff !== undefined)
+    check(
+      a.claudeHandoff === true &&
+        a.type === 'task' &&
+        !p.demo &&
+        p.cwd &&
+        !w.imported &&
+        !w.archived &&
+        (w.provider == null || w.provider === 'codex') &&
+        w.id === a.worker &&
+        !a.parent &&
+        !a.planOnly &&
+        !repair,
+      'Request a Claude Code handoff on a new local Codex assignment.',
+    )
   if (a.planOnly) check(!p.demo && w.lead && !a.parent, 'Choose the project lead to draft a mission.')
   if (a.checkAfterDelegation !== undefined)
     check(
@@ -78,6 +93,7 @@ export function newTask(p, w, a, repair) {
     ...(a.parent && { delegatedByLead: false }),
     ...(repair ? { delegation: { mode: 'off' } } : delegationFields(p, w, a)),
     ...(a.planOnly && { planOnly: true }),
+    ...(a.claudeHandoff && { claudeHandoff: true }),
     ...(a.checkAfterDelegation && { checkAfterDelegation: true }),
     review: !!(a.planOnly || (a.review ?? p.defaultReview)),
   }

@@ -43,6 +43,7 @@ function issueResponse(c, p, w, q, request) {
   if (prior) {
     if (prior.signature !== ticket.signature) return conflict()
     if (prior.response) {
+      if (prior.claudeHandoff) return prior.run === w.run.key ? prior.response : conflict()
       const notes = p.notes.filter((n) => n.id === prior.note)
       const [note] = notes
       if (notes.length !== 1 || note.withdrawn || (note.revision ?? 1) !== prior.revision)

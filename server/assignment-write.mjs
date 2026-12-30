@@ -52,6 +52,11 @@ function apply(c, p, a, t, fields) {
 // Older writers could hash an unknown field without applying it. Require
 // explicit confirmation that the requested guard or limit was enforced.
 export function checkAssignmentReplay(a, receipt) {
+  if (receipt && (a.claudeHandoff || receipt.claudeHandoff))
+    check(
+      receipt.claudeHandoff && receipt.actionRequest === actionDigest(a),
+      'Review the Claude Code handoff before retrying this assignment.',
+    )
   if (receipt && (a.subagentKeys !== undefined || receipt.subagentApproval))
     check(
       receipt.subagentApproval && receipt.actionRequest === actionDigest(a),
@@ -243,6 +248,7 @@ export function writeAssignment(c, p, a, t, fields, request = a) {
     ...actionReceipt(request, t.id),
     ...(a.expectedTaskOwner !== undefined && { taskOwnerReviewed: true }),
     ...(target.subagentGrant && request.subagentKeys !== undefined && { subagentApproval: true }),
+    ...(request.claudeHandoff && target.claudeHandoff && { claudeHandoff: true }),
     ...(request.checkAfterDelegation && { checkAfterDelegation: true }),
     ...(turnCeiling !== undefined && { creationCeiling: turnCeiling }),
     ...(a.delegation?.mode === 'shortlist' && { shortlistRequest: requestDigest(a) }),

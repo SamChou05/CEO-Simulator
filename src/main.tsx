@@ -616,7 +616,7 @@ function App() {
       return notify('Use Back before opening another panel.')
     if (panel.kind === 'desk') return go(panel, contextual)
     if (panel.kind === 'terminal') {
-      if (docked && terminal.prefs.dock) return go(panel, contextual)
+      if (docked && terminal.prefs.dock && !panel.claudeHandoff && !panel.claudeProfile) return go(panel, contextual)
       terminal.close()
     }
     const next = frame(panel, contextual)

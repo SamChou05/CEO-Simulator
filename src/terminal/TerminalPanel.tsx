@@ -18,6 +18,7 @@ import {
 import type { DetailProps } from '../types'
 import { unique, uniqueById } from '../records'
 import { useDockedHandoff } from '../useDockedHandoff'
+import { ClaudeHandoff, type Handoff } from './ClaudeHandoff'
 import { ClaudeProfiles } from '../ClaudeProfiles'
 import ProjectShells from './ProjectShells'
 import { TerminalPanes, useTerminalPanes } from './TerminalPanes'
@@ -32,11 +33,17 @@ type TerminalProps = DetailProps & {
   onCheckout?: (worker: string) => void
 }
 type ShellProps = Pick<DetailProps, 'p' | 'open' | 'foreground' | 'act' | 'snapshot'> &
-  Checkout & { claudeProfile?: string; navigate(checkout: Checkout): void; docked: boolean }
+  Checkout & {
+    handoffTarget?: Handoff
+    claudeProfile?: string
+    navigate(checkout: Checkout): void
+    docked: boolean
+  }
 
 function Shell({
   p,
   claudeProfile,
+  handoffTarget,
   worker,
   initialSession,
   open,
@@ -64,7 +71,7 @@ function Shell({
     selection,
   } = view.current
   const [overview, setOverview] = useState(initialSession === null)
-  const [claude, setClaude] = useState(claudeProfile !== undefined)
+  const [claude, setClaude] = useState(claudeProfile !== undefined || !!handoffTarget)
   const [action, setAction] = useState('')
   useEffect(() => setAction(''), [catalog])
   const [stop, setStop] = useState('')
@@ -310,6 +317,16 @@ function Shell({
           {error}
         </div>
       )}
+      {handoffTarget && !claude && !chosen && !overview && !view.pair && (
+        <ClaudeHandoff
+          key={JSON.stringify([handoffTarget, active, session?.openedAt])}
+          p={p}
+          target={handoffTarget}
+          terminal={view.current}
+          act={act}
+          eligible={eligible}
+        />
+      )}
       <TerminalPanes
         view={view}
         canSplit={eligible && view.current.writable && !session?.exit}
@@ -448,7 +465,7 @@ export default function TerminalPanel({
           title={unavailable ? 'Agent unavailable' : owner?.cwd || p.cwd}
           aria-label="Terminal checkout"
           value={worker}
-          disabled={ambiguous || changed}
+          disabled={ambiguous || changed || !!panel.claudeHandoff}
           onChange={(e) => navigate({ worker: e.target.value })}
         >
           <option value="">{p.name} · Shared checkout</option>
@@ -514,6 +531,7 @@ export default function TerminalPanel({
           p={p}
           {...checkout}
           claudeProfile={panel.claudeProfile}
+          handoffTarget={panel.claudeHandoff}
           foreground={foreground}
           docked={!!onUndock}
           act={act}

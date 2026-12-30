@@ -59,6 +59,7 @@ export function answerVersion(p, i) {
     i.method,
     i.request,
     i.op,
+    ...(i.claudeHandoff ? ['claude-handoff', w?.accountId, w?.provider] : []),
     i.message,
     i.worker,
     w?.name,

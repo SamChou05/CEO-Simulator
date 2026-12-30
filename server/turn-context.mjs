@@ -1,3 +1,4 @@
+import { handoffDirection } from './providers/claude/handoff.mjs'
 import { answerSources } from './peer-answer-source.mjs'
 import { short } from './question-title.mjs'
 import { messageAuthor, nameOf, checkout, locationOf, sameCheckout } from './worker-location.mjs'
@@ -380,6 +381,7 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
     reviewing && 'Review delegated results. Delegation is disabled for this assignment.',
   ]
   const before = [
+    handoffDirection(p, w, t),
     workerGoalContext(w),
     planning
       ? 'Inspect only the ' + locationOf(p, w) + '.'

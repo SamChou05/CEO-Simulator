@@ -226,15 +226,17 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
         : dismissalNotice(p, i)
   const title = i.closed
     ? (outcome?.state ?? (closedDependency ? 'Prerequisite review' : 'Resolved'))
-    : check.confirmed
-      ? 'Peer question'
-      : permission
-        ? 'Permission request'
-        : overlap
-          ? 'File conflict'
-          : input || question
-            ? 'Decision needed'
-            : 'Review needed'
+    : i.claudeHandoff
+      ? 'Claude Code handoff'
+      : check.confirmed
+        ? 'Peer question'
+        : permission
+          ? 'Permission request'
+          : overlap
+            ? 'File conflict'
+            : input || question
+              ? 'Decision needed'
+              : 'Review needed'
   function resolve(answer: string) {
     if (!check.begin()) return
     run(
@@ -501,6 +503,42 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
             issue={i}
             task={t}
           />
+        ) : i.claudeHandoff && question ? (
+          <div className="rd-box rd-stack">
+            <strong>{agent?.name} is waiting for a report</strong>
+            <span className="rd-muted">
+              Review the brief above. Choose a subscription in Terminal and press Enter in Claude Code to send
+              it. Only the answer you return goes back to this turn.
+            </span>
+            <button
+              className="rd-primary"
+              disabled={busy || !agent || !i.answerVersion || !p.cwd}
+              onClick={() => {
+                if (!agent || !i.answerVersion || !p.cwd) return
+                open({
+                  kind: 'terminal',
+                  worker: agent.id,
+                  terminalCheckout: { root: p.cwd, cwd: agent.cwd || p.cwd },
+                  claudeHandoff: { issue: i.id, version: i.answerVersion, worker: agent.id },
+                })
+              }}
+            >
+              Review in Claude Code
+            </button>
+            <button
+              className="rd-btn"
+              disabled={busy || !i.answerVersion}
+              onClick={() =>
+                run(
+                  'resolve',
+                  { id: i.id, expectedAnswerVersion: i.answerVersion, claudeReply: 'skip', answer: 'Skip' },
+                  close,
+                )
+              }
+            >
+              Continue without Claude
+            </button>
+          </div>
         ) : check.confirmed && !draft.text ? (
           <form>{check.control}</form>
         ) : question || input ? (

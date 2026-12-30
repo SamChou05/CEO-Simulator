@@ -18,7 +18,7 @@ const delegate = {
   arguments: { to: 'Peer', goal: 'Check v3', context: 'API', expected: 'Report compatibility' },
 }
 
-async function fixture(t, review = false) {
+async function fixture(t, review = false, extra = {}) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const p = makeProject('Retry', '/fixture', 'main')
@@ -52,7 +52,7 @@ async function fixture(t, review = false) {
     await flush()
     return result
   }
-  const task = await act('task', { worker: 'Lead', title: 'Design API', review })
+  const task = await act('task', { worker: 'Lead', title: 'Design API', review, ...extra })
   const view = () => c.snapshot().projects[0]
   const turn = () => view().workers[0].run.turn
   const open = () => view().issues.filter((i) => !i.closed)
@@ -117,6 +117,59 @@ async function fixture(t, review = false) {
     },
   }
 }
+
+const handoff = {
+  tool: 'relay_decide',
+  arguments: {
+    question: 'Claude Code handoff',
+    reason: 'Review API compatibility.',
+    recommendation: 'Review or skip.',
+  },
+}
+
+test('skip resumes the waiting turn once and only replays to the original call', async (t) => {
+  const f = await fixture(t, false, { claudeHandoff: true })
+  f.fire('first', handoff)
+  const [issue] = f.open()
+  assert.ok(issue.claudeHandoff)
+  const skip = () =>
+    f.act('resolve', {
+      id: issue.id,
+      expectedAnswerVersion: issue.answerVersion,
+      claudeReply: 'skip',
+      answer: 'Skip',
+    })
+  await skip()
+  await assert.rejects(skip())
+  assert.match(f.success('first').contentItems[0].text, /skipped Claude Code/)
+  f.fire('retry', handoff)
+  assert.deepEqual(f.success('retry'), f.success('first'))
+  f.fire('another', handoff, 'new-call')
+  f.rejected('another')
+  assert.equal(f.view().tasks[0].status, 'working')
+  assert.deepEqual(f.open(), [])
+  assert.deepEqual(f.view().notes, [])
+  assert.deepEqual(f.starts, ['Lead'])
+})
+
+test('retiring the waiting request prevents a late Claude report', async (t) => {
+  const f = await fixture(t, false, { claudeHandoff: true })
+  f.fire('waiting', handoff)
+  const [issue] = f.open()
+  assert.ok(issue.claudeHandoff)
+  f.resolved('waiting', f.turn())
+  await assert.rejects(
+    f.act('resolve', {
+      id: issue.id,
+      expectedAnswerVersion: issue.answerVersion,
+      claudeReply: 'report',
+      answer,
+    }),
+  )
+  assert.deepEqual(f.open(), [])
+  assert.deepEqual(f.packets, [])
+  assert.deepEqual(f.view().notes, [])
+})
 
 test('two live RPC IDs share one decision, one note and one exact answer', async (t) => {
   const f = await fixture(t)

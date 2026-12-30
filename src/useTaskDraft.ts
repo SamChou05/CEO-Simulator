@@ -5,6 +5,7 @@ import { currentDraftProject, draftOwner, standaloneTask } from './taskDraftScop
 import type { TaskContent } from './TaskTemplates'
 
 type Draft = {
+  claudeHandoff?: boolean
   completionUpdate?: import('./details/taskUpdateChoice').UpdateChoice
   worker: string
   content: TaskContent
@@ -110,7 +111,7 @@ export function useTaskDraft(
   const update = (change: Partial<Draft>) => set((d) => ({ ...d, ...change }))
   const setWorker = (worker: string) => {
     const reviewedOwner = reviewOwner(worker)
-    set((d) => ({ ...d, worker, delegate: false, reviewedOwner }))
+    set((d) => ({ ...d, worker, delegate: false, claudeHandoff: false, reviewedOwner }))
   }
   const selected = draft.reviewedOwner
   const ownerChanged =

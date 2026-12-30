@@ -3,6 +3,8 @@ import { lstatSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { dispatchBranches } from '../git.mjs'
+import { answerVersion } from '../answer-version.mjs'
+import { validClaudeDraft } from '../providers/claude/handoff.mjs'
 import { interactiveLaunch } from '../providers/claude/interactive.mjs'
 import { actionCatalog } from './actions.mjs'
 
@@ -87,6 +89,7 @@ class Session {
       stopping: this.stopping,
       action: this.action?.launch,
       purpose: this.action?.purpose,
+      ...(this.action?.claudeProfile && { claudeProfile: this.action.claudeProfile }),
     }
   }
   stop() {
@@ -240,7 +243,11 @@ export class Terminals {
               )
                 throw new Error('Refresh and review the Claude Code checkout again.')
               interactive = await interactiveLaunch(message)
-              action = { name: 'Claude · ' + message.name, launch: 'Claude Code · ' + message.name }
+              action = {
+                claudeProfile: message.name,
+                name: 'Claude · ' + message.name,
+                launch: 'Claude Code · ' + message.name,
+              }
             } else {
               if (!approved?.offered.has(message.fingerprint))
                 throw new Error('This action changed. Refresh and review the new command.')
@@ -278,6 +285,43 @@ export class Terminals {
         case 'attach':
           validate()
           return attach(find(id))
+        case 'draftClaude': {
+          const projectRow = this.projects().find((row) => row.id === project)
+          const issues = projectRow.issues.filter((row) => row.id === message.issue)
+          const issue = issues[0]
+          const run = projectRow.workers.find((row) => row.id === worker)?.run
+          if (
+            !selected?.pty ||
+            selected.id !== id ||
+            selected.stopping ||
+            !selected.action?.claudeProfile ||
+            selected.action.claudeProfile !== message.profile ||
+            issues.length !== 1 ||
+            !issue.claudeHandoff ||
+            issue.closed ||
+            issue.worker !== worker ||
+            issue.kind !== 'question' ||
+            issue.method !== 'relay' ||
+            issue.request == null ||
+            !run?.turn ||
+            run.task !== issue.task ||
+            run.stop ||
+            run.finishing ||
+            !message.version ||
+            message.version !== answerVersion(projectRow, issue) ||
+            !validClaudeDraft(message.text)
+          )
+            throw new Error('Check the waiting handoff, Claude session and single-line brief again.')
+          if (
+            !review ||
+            review.checkout !== message.checkout ||
+            validate() !== review.branch ||
+            checkoutIdentity(scope.cwd) !== review.identity
+          )
+            throw new Error('The checkout changed. Review the handoff again.')
+          selected.pty.write(message.text)
+          return
+        }
         case 'input': {
           if (!selected || selected.id !== id || !selected.pty || selected.stopping)
             throw new Error('No live terminal selected.')

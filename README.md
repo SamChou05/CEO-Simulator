@@ -62,6 +62,17 @@ Install the [standalone Claude Code CLI](https://code.claude.com/docs/en/setup) 
 
 You enter prompts and review permissions directly in Claude Code. These profiles stay out of Relay’s automatic assignments, subagent picker and usage totals. Terminal sessions end when the host stops. Profile directories persist. See [profile storage and verification](server/providers/claude/INTEGRATION.md#interactive-subscriptions).
 
+### Return a Claude Code report to a waiting agent
+
+After [signing in](#use-multiple-claude-subscriptions), you can do the whole handoff inside Relay.
+
+1. Open a local Codex agent such as Astra. In **New task**, check **Prepare a Claude Code handoff** and assign the task. Relay asks Astra to draft a brief and wait for your response. This requires the agent to call `relay_decide`.
+2. Open **Inbox → Claude Code handoff → Review in Claude Code**. Choose a profile and start Claude Code. Verify the account and checkout. You can also choose **Continue without Claude** in Inbox.
+3. Review and edit the brief. Remove sensitive details and keep it to one line of up to 6,000 characters. Wait for an empty Claude Code prompt and choose **Insert brief**. Check the text in the terminal, then press **Enter** to submit it. Handle permission prompts there.
+4. Select Claude’s answer in the terminal and choose **Review answer**, or paste the answer in the review field. Edit the report (up to 24,000 characters) and choose **Return to Astra**. The report stays in the original thread and Inbox history. Relay sends only the reviewed text back to the waiting turn and asks the agent to verify it.
+
+The handoff expires when the original request ends. Closing the panel leaves the request in Inbox while the turn is active. Reopen it there to continue. Stopping the agent does not stop the separate Claude Code terminal.
+
 ### Let a lead choose subagent models
 
 A Codex lead can pick a new checkout worker on an approved Codex account or consult a Gemini or Claude text specialist. Use a native Relay thread in a real repository. The Orbit demo stays offline.

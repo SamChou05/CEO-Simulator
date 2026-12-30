@@ -264,6 +264,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent || repair)
   const delegatedReview = hasDelegatedReview(p.tasks, t)
   const check = useDelegationCheck(form, policy, !t && !parent)
+  const canHandoff = canSetCeiling && p.cwd && assigned && !assigned.imported && !textOnly && !repair
   const helpers = useSubagents(
     !t && !parent && policy.editable && form.policy.mode === 'project' && !assigned?.imported
       ? assigned?.id
@@ -303,6 +304,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     !parent &&
     !form.planOnly &&
     !form.delegate &&
+    !form.claudeHandoff &&
     !helpers.keys.length &&
     !('delegation' in policy.fields) &&
     form.completionUpdate?.mode !== 'once' &&
@@ -313,6 +315,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     people.length > 1 &&
     !!content.title.trim()
   const mission =
+    !form.claudeHandoff &&
     !helpers.keys.length &&
     standalone &&
     !uncertainProject &&
@@ -426,6 +429,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       ...githubAssignment.fields,
       ...(linkedDraft && githubOwner !== undefined && { expectedGitHubOwner: githubOwner }),
       ...policy.fields,
+      ...(canHandoff && form.claudeHandoff && { claudeHandoff: true }),
       ...(helpers.keys.length && { subagentKeys: helpers.keys }),
       ...(check?.checked && { checkAfterDelegation: true }),
       review: fixedReview || fields.has('review'),
@@ -837,6 +841,24 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                     </div>
                   </div>
                 )}
+              {canHandoff && (
+                <label className="rd-check">
+                  <input
+                    type="checkbox"
+                    checked={!!form.claudeHandoff}
+                    onChange={(event) => form.update({ claudeHandoff: event.target.checked })}
+                  />
+                  <span>
+                    Prepare a Claude Code handoff
+                    {form.claudeHandoff && (
+                      <span className="rd-muted" style={{ display: 'block' }}>
+                        {assigned.name} will be asked to draft a brief and wait in Inbox. You choose a
+                        subscription, submit in Claude Code and review the answer before returning it.
+                      </span>
+                    )}
+                  </span>
+                </label>
+              )}
               <SubagentPicker picker={helpers} />
               {canSetCeiling && (
                 <TaskCeiling text={form.turnCeiling} change={(turnCeiling) => form.update({ turnCeiling })} />
