@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
 import { blockedPaneText as blocked } from '../../server/pane-sharing.mjs'
@@ -254,7 +254,7 @@ function Review({
   const question = useRef<HTMLTextAreaElement>(null)
   const job = useRef<AbortController | null>(null)
   const committing = useRef(false)
-  const { prompt, write, copies, recover, notice, failure, sent } = useRequestDraft(
+  const { prompt, write, copies, recover, notice, failure, finish } = useRequestDraft(
     space,
     project.id,
     blocked,
@@ -286,28 +286,27 @@ function Review({
       : JSON.stringify(scope).length > 48000
         ? 'Choose fewer panes to stay within 48,000 characters.'
         : '')
-  const unsaved = (!proposal || stale) && !!prompt && (failure || blocked(prompt))
+  const unsaved = !!prompt && (failure || blocked(prompt))
   function dismiss() {
     if (committing.current) return
-    if (unsaved || (proposal && stale && !write(prompt))) confirm(true)
-    else close()
+    if (unsaved) return confirm(true)
+    // A reply can still be under review when the app quits or the user
+    // follows a citation. Only retire the question on an explicit decision.
+    if (proposal && !stale) finish()
+    close()
   }
   // A save in an excluded pane also pauses the snapshot. Only reconfirm
   // the set when a saved source is actually missing or has a new revision.
   const lostSource = !!contents && scope.panes.length !== selected.size
-  // Undo can invalidate a paused proposal without ever showing the dialog's
-  // close control. Keep the request recoverable, with no approval attached.
   const interrupted = !!(proposal && stale && !applying)
   const reselect = projectChanged || lostSource || interrupted
-  const saveRequest = useEffectEvent(() => write(prompt))
   useLayoutEffect(() => {
-    if (interrupted) saveRequest()
     if (reselect) {
       select(new Set())
       accept(new Set())
       remind(true)
     }
-  }, [reselect, interrupted])
+  }, [reselect])
   function choose(next: Set<string>) {
     select(next)
     remind(false)
@@ -324,19 +323,21 @@ function Review({
     const dialog = box.current!
     if (suspended) return
     dialog.showModal()
-    question.current?.focus()
     return () => {
       dialog.close()
     }
   }, [suspended])
+  useLayoutEffect(() => {
+    if (!suspended && !request) question.current?.focus()
+  }, [suspended, request])
   useLayoutEffect(() => () => job.current?.abort(), [])
 
   function reset() {
+    confirm(false)
     if (stale) {
       select(new Set())
       remind(true)
     }
-    if (proposal) write(prompt)
     setChecking(false)
     job.current?.abort()
     job.current = null
@@ -396,6 +397,7 @@ function Review({
 
   async function ask() {
     if (!canAsk || job.current || committing.current) return
+    confirm(false)
     const controller = new AbortController()
     job.current = controller
     const snapshot = { scope, maximized: project.maximized }
@@ -422,7 +424,6 @@ function Review({
       if (!verify(result, snapshot)) throw Error('The proposal did not match the selected panes. Ask again.')
       const valid = await current(snapshot, controller.signal)
       if (controller.signal.aborted) return
-      if (valid) sent()
       setRequest({ ...snapshot, proposal: result, outdated: !valid })
     } catch (cause) {
       if (!controller.signal.aborted) {
@@ -436,6 +437,7 @@ function Review({
 
   async function apply() {
     if (!proposal || locked || !accepted.size || committing.current) return
+    confirm(false)
     committing.current = true
     setApplying(true)
     fail('')
@@ -444,6 +446,7 @@ function Review({
         proposal.commands.filter((_, i) => accepted.has(String(i))),
         proposal.edits.filter((edit) => accepted.has(edit.tab)),
       )
+      finish()
       close()
     } catch (cause) {
       fail(cause instanceof Error ? cause.message : 'Could not apply the selection.')
@@ -545,21 +548,6 @@ function Review({
             </details>
           )}
           {notice && <div role="alert">{notice}</div>}
-          {failure && (
-            <div role="alert">
-              Storage is unavailable. Keep this window open until the request is saved.{' '}
-              {!blocked(prompt) && (
-                <button
-                  className="btn"
-                  onClick={() => {
-                    if (write(prompt)) confirm(false)
-                  }}
-                >
-                  Retry save
-                </button>
-              )}
-            </div>
-          )}
           <textarea
             ref={question}
             aria-label="Ask across panes"
@@ -681,6 +669,22 @@ function Review({
                 </>
               )}
             </>
+          )}
+        </div>
+      )}
+      {failure && (
+        <div role="alert">
+          Storage is unavailable. Keep this window open until the request is saved.{' '}
+          {!blocked(prompt) && (
+            <button
+              className="btn"
+              disabled={applying}
+              onClick={() => {
+                if (write(prompt)) confirm(false)
+              }}
+            >
+              Retry save
+            </button>
           )}
         </div>
       )}

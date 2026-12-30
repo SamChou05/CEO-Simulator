@@ -35,12 +35,54 @@ extension Relay {
       // Leave a fresh sharing selection in place when quitting. The next process
       // must require a new decision even though it can recover the same text.
       try await selectAllPanes(page)
+    } else if route == "review" {
+      try await pauseOnCitation(page)
     } else {
       try await page.edit(requestField, "")
       try await page.wait("no copies after clearing", "return !requestCopies().length && canQuit()")
       try await page.click("Close pane review")
     }
     try await checkOffline()
+  }
+
+  // Intercept one proposal locally. Keep the ordinary offline guard in place
+  // for any other request, including an accidental resubmission after restart.
+  private func pauseOnCitation(_ page: PanePage) async throws {
+    try await selectAllPanes(page)
+    _ = try await page.view.evaluateJavaScript("""
+      const offlineFetch = window.fetch
+      window.reviewCalls = 0
+      window.fetch = async (url, options) => {
+        if (url !== '/api/desks/pane-assist') return offlineFetch(url, options)
+        const {panes} = JSON.parse(options.body)
+        const {tab, revision, text} = panes.find(p => p.kind === 'document')
+        window.reviewCalls++
+        return Response.json({result: {
+          answer: 'Confirm coverage.',
+          citations: [{tab, revision, quote: text}],
+          edits: [{tab, revision, before: text, after: text + ' Check Friday.'}],
+          commands: []
+        }})
+      }
+      true
+      """)
+    try await page.click("Ask Relay", in: "dialog[open]")
+    try await page.wait("select edit and inspect citation before applying", """
+      const dialog = document.querySelector('dialog[open]')
+      const change = dialog?.querySelector('input[type=checkbox]')
+      const link = dialog?.querySelector('.pr-citations button')
+      if (!change || change.disabled || !link || link.disabled) return false
+      if (!change.checked) change.click()
+      if (!change.checked || dialog.querySelector('.pr-actions .primary')?.disabled) return false
+      link.click()
+      return true
+      """)
+    try await page.wait("paused review with one saved question", """
+      const field = document.querySelector(selector)
+      return document.activeElement === field && field.value === source &&
+        field.value.slice(field.selectionStart, field.selectionEnd) === source &&
+        reviewCalls === 1 && requestCopies().length === 1 && requestCopies()[0] === text && canQuit()
+      """, ["selector": documentField, "source": initial, "text": requestText])
   }
 
   private func selectAllPanes(_ page: PanePage) async throws {

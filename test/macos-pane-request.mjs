@@ -12,7 +12,7 @@ import { relayServer } from './helpers/relay-server.mjs'
 const run = promisify(execFile)
 
 test(
-  'Mac protects an unsent pane request during quota failure and restores only its text after retry and relaunch',
+  'Mac restores only the question after a failed save and retry, then again after quitting during citation review',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const { stdout: version } = await run('/usr/bin/sw_vers', ['-productVersion'])
@@ -72,8 +72,8 @@ test(
     })
     await run('/usr/bin/codesign', ['--force', '--sign', '-', app])
 
-    async function launch(phase) {
-      const { stdout } = await run(binary, [id, phase, ''], {
+    async function launch(phase, scenario = '') {
+      const { stdout } = await run(binary, [id, phase, scenario], {
         timeout: phase === 'cleanup' ? 20_000 : 75_000,
         env: { ...relay.env, CFFIXED_USER_HOME: relay.home },
       }).catch((error) => {
@@ -83,10 +83,12 @@ test(
       if (phase === 'cleanup') return
       t.diagnostic(stdout.trim())
       assert.match(stdout, /Verified exact unsent request without sharing or approval/)
+      if (scenario === 'review') assert.match(stdout, /Verified paused review with one saved question/)
       assert.match(stdout, /Relay server exited during normal quit/)
     }
     try {
       await launch('write')
+      await launch('read', 'review')
       await launch('read')
     } finally {
       await launch('cleanup')

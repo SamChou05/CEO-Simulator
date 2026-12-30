@@ -24,7 +24,10 @@ async function missNotifications(other) {
   })
 }
 
-async function fixture(t, { hold = false, before = original, after = 'Friday launch confirmed.' } = {}) {
+async function fixture(
+  t,
+  { hold = false, before = original, after = 'Friday launch confirmed.', blankFirst = false } = {},
+) {
   const relay = relayServer('pane-scope', { built: true })
   const gate = Promise.withResolvers()
   const requests = []
@@ -45,7 +48,7 @@ async function fixture(t, { hold = false, before = original, after = 'Friday lau
       if (request.url() !== url + '/api/desks/pane-assist') return route.continue()
       const body = request.postDataJSON()
       requests.push(body)
-      const { tab, revision, text } = body.panes[0]
+      const { tab, revision, text } = body.panes.find((p) => p.position === 2)
       if (hold) await gate.promise
       await route.fulfill({
         json: {
@@ -70,7 +73,12 @@ async function fixture(t, { hold = false, before = original, after = 'Friday lau
   for (const n of [1, 2]) {
     await button(pane(page, n), 'Open tab').click()
     await button(pane(page, n), 'Document').click()
-    await doc(page, n).fill(n === 1 ? 'EXCLUDED other client' : before)
+    if (n === 2 || !blankFirst) await doc(page, n).fill(n === 1 ? 'EXCLUDED other client' : before)
+    await saved(page)
+  }
+  if (blankFirst) {
+    // Focus must stay on this pane so the first save changes only its content.
+    await doc(page, 1).focus()
     await saved(page)
   }
   const other = await context.newPage()
@@ -109,12 +117,12 @@ async function fixture(t, { hold = false, before = original, after = 'Friday lau
     assert.deepEqual(requests, [selected])
     assert.equal(await doc(other, 2).inputValue(), revised)
   }
-  async function restart() {
+  async function restart(expected = revised) {
     await context.close()
     await relay.stop()
     await relay.start()
     const next = await launch()
-    assert.equal(await doc(next, 2).inputValue(), revised)
+    assert.equal(await doc(next, 2).inputValue(), expected)
     await button(next, 'Ask across panes').click()
     const reopened = review(next)
     await reopened.getByText('Unfinished requests (1)').click()
@@ -124,6 +132,7 @@ async function fixture(t, { hold = false, before = original, after = 'Friday lau
     assert.equal(await reopened.locator('input:checked').count(), 0)
     assert.ok(await button(reopened, 'Ask Relay').isDisabled())
     assert.deepEqual(requests, [selected])
+    return next
   }
   return {
     page,
@@ -142,6 +151,107 @@ async function fixture(t, { hold = false, before = original, after = 'Friday lau
     restart,
   }
 }
+
+test('restarting during citation review recovers the question without the selection or approval', async (t) => {
+  const { page, dialog, ask, cite, restart, requests } = await fixture(t)
+  await ask.click()
+  await dialog.getByRole('checkbox', { name: /Update Pane 2/ }).check()
+  await cite.click()
+  await button(page, 'Resume review').waitFor()
+  const next = await restart(original)
+  const reopened = review(next)
+  assert.equal(await button(reopened, 'Apply selected').count(), 0)
+  await reopened.getByRole('checkbox', { name: /Include Pane 2/ }).check()
+  await button(reopened, 'Ask Relay').click()
+  const change = reopened.getByRole('checkbox', { name: /Update Pane 2/ })
+  await change.waitFor()
+  assert.equal(await change.isChecked(), false)
+  await change.check()
+  await button(reopened, 'Apply selected').click()
+  await reopened.waitFor({ state: 'hidden' })
+  assert.equal(await doc(next, 2).inputValue(), 'Friday launch confirmed.')
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[1], requests[0])
+  assert.deepEqual(await savedQuestions(next), [])
+})
+
+async function savedQuestions(page) {
+  return page.evaluate(() =>
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith('relay:pane-request:'))
+      .map((key) => localStorage.getItem(key)),
+  )
+}
+
+test('closing a current review clears its question without applying checked changes', async (t) => {
+  const { page, dialog, ask } = await fixture(t)
+  await ask.click()
+  await dialog.getByRole('checkbox', { name: /Update Pane 2/ }).check()
+  assert.deepEqual(await savedQuestions(page), [question])
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await savedQuestions(page), [])
+  assert.equal(await doc(page, 2).inputValue(), original)
+})
+
+test('a reply cannot clear the quit guard on a question that failed to save', async (t) => {
+  const { page, dialog, ask } = await fixture(t)
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, text) {
+      if (key.startsWith('relay:pane-request:')) {
+        Storage.prototype.setItem = set
+        throw new DOMException('Full', 'QuotaExceededError')
+      }
+      return set.call(this, key, text)
+    }
+  })
+  const updated = question + 'Include the dependencies.'
+  await dialog.getByRole('textbox').fill(updated)
+  await dialog.getByText(/Storage is unavailable/).waitFor()
+  await ask.click()
+  await dialog.getByRole('checkbox', { name: /Update Pane 2/ }).waitFor()
+  const canQuit = () =>
+    page.evaluate(() => window.dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
+  assert.equal(await canQuit(), false)
+  assert.deepEqual(await savedQuestions(page), [question])
+  await page.keyboard.press('Escape')
+  await button(dialog, 'Keep editing').click()
+  await button(dialog, 'Retry save').click()
+  assert.equal(await canQuit(), true)
+  assert.deepEqual(await savedQuestions(page), [updated])
+  await button(dialog, 'Back to request').click()
+  const editor = dialog.getByRole('textbox')
+  assert.equal(await editor.inputValue(), updated)
+  assert.ok(await editor.evaluate((node) => document.activeElement === node))
+})
+
+test('a first save in a selected blank pane invalidates approval even without a notification', async (t) => {
+  const { page, other, dialog, ask, apply, missedEdit, requests } = await fixture(t, { blankFirst: true })
+  await dialog.getByRole('checkbox', { name: 'All panes' }).check()
+  await ask.click()
+  const change = dialog.getByRole('checkbox', { name: /Update Pane 2/ })
+  await change.check()
+  const blank = requests[0].panes[0]
+  assert.equal(blank.position, 1)
+  assert.equal(blank.revision, undefined)
+  assert.equal(blank.text, undefined)
+  await missedEdit(1)
+  assert.ok(await apply.isEnabled())
+  await apply.click()
+  await dialog
+    .getByRole('alert')
+    .filter({ hasText: /changed/i })
+    .waitFor()
+  assert.ok(await apply.isDisabled())
+  assert.equal(await change.isChecked(), false)
+  assert.equal(await doc(other, 1).inputValue(), 'EXCLUDED revised private note')
+  assert.equal(await doc(other, 2).inputValue(), original)
+  assert.equal(await doc(page, 2).inputValue(), original)
+  assert.deepEqual(await savedQuestions(page), [question])
+  assert.equal(requests.length, 1)
+  assert.doesNotMatch(JSON.stringify(requests), /EXCLUDED|HIDDEN/)
+})
 
 test('renaming a selected document in another window requires approval of its new title', async (t) => {
   const { other, dialog, source, ask, cite, preview, selected, requests } = await fixture(t)

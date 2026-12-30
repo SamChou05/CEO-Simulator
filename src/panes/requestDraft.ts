@@ -121,7 +121,7 @@ export function useRequestDraft(space: string, project: string, blocked: (value:
     }
   }
 
-  function sent() {
+  function finish() {
     try {
       localStorage.removeItem(key.current)
       fail(false)
@@ -132,5 +132,5 @@ export function useRequestDraft(space: string, project: string, blocked: (value:
       fail(true)
     }
   }
-  return { prompt, write, copies, recover, notice, failure, sent }
+  return { prompt, write, copies, recover, notice, failure, finish }
 }

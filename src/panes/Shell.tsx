@@ -272,7 +272,9 @@ export default function Shell({
       await session.refresh()
       return false
     }
-    expected.current = Object.values(rows).filter((row) => row.revision > 0)
+    // Revision zero means the selected tab had never been saved. Its first
+    // save must also invalidate this review if we miss the notification.
+    expected.current = Object.values(rows)
     return true
   }
   // PaneReview closes its own successful approval. Undo and layout restore
