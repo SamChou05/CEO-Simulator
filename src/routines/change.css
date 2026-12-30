@@ -62,6 +62,13 @@
 .change-actions {
   justify-content: flex-end;
 }
+.change-review .link {
+  display: inline-flex;
+  margin-left: 0;
+}
+.change-actions .change-later {
+  margin-right: auto;
+}
 .change-actions small {
   flex: 1 1 240px;
 }
@@ -73,6 +80,23 @@
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 8px;
+}
+.change-source.change-headings {
+  grid-template-columns: minmax(0, 1fr) 13px minmax(0, 1fr);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.change-stale {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  background: var(--tint);
+  padding: 12px;
+  border-radius: 10px;
+}
+.change-stale span {
+  flex: 1 1 240px;
 }
 .routine-stage .change-source select {
   width: 100%;

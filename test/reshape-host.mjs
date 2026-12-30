@@ -247,3 +247,160 @@ test('a stale tab cannot overwrite a new setup and recovers its own draft on rel
   assert.equal(await input('Output').inputValue(), 'Not yet saved')
   assert.equal(await other.getByRole('button', { name: 'Open Private work' }).count(), 0)
 })
+
+test('recheck field matches after another window replaced a field with the same name', async (t) => {
+  const { page, click, field, errors } = await setup(t)
+  await click(/^Client update/)
+  await click('Create workspace')
+  await field('Client and project').fill('Client A')
+  await field('Progress this week').fill('Work in progress')
+  await field('Decisions needed').fill('A private decision')
+  await page.route('**/api/desks/routine-assist', (r) => r.fulfill({ json: { result: plan } }))
+  await click('Talk to Relay')
+  await field('Tell Relay what to change').fill('Make this a Friday note.')
+  await click('Suggest changes')
+  const source = (name) => page.getByLabel('Source for ' + name, { exact: true })
+  await source('Budget').selectOption('2')
+  const saved = page.getByLabel('Saved designer drafts').getByText('Saved on this device', { exact: true })
+  await saved.waitFor()
+  const other = await page.context().newPage()
+  other.setDefaultTimeout(9000)
+  const replacement = {
+    ...plan,
+    routine: {
+      ...plan.routine,
+      name: 'Project news',
+      fields: ['Current progress', 'Decisions needed', 'Customer name'],
+    },
+    sources: [1, -1, 0],
+  }
+  await other.route('**/api/desks/routine-assist', (r) => r.fulfill({ json: { result: replacement } }))
+  await other.goto(page.url())
+  const press = (name) => other.getByRole('button', { name, exact: true }).click()
+  await press('Talk to Relay')
+  await other.getByLabel('Tell Relay what to change').fill('Start over with a new decision field.')
+  await press('Suggest changes')
+  await press('View unfinished entries')
+  assert.match(
+    await other.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+    /^Review draft:/,
+  )
+  await press('Apply changes')
+  await other.getByRole('textbox', { name: 'Current progress', exact: true }).waitFor()
+  const conflict = page.waitForResponse((r) => r.url().endsWith('/api/desks/routines') && r.status() === 409)
+  await click('Apply changes')
+  await conflict
+  await page.getByRole('button', { name: 'Review latest fields' }).waitFor()
+  assert.equal(await field('Current progress').inputValue(), 'Work in progress')
+  assert.equal(
+    await page.locator('.routine-layout').getByRole('textbox', { name: 'Decisions needed' }).inputValue(),
+    '',
+  )
+  await page.reload()
+  await click('Talk to Relay')
+  assert.equal(await source('Budget').inputValue(), '2')
+  assert.equal(await source('Budget').isDisabled(), true)
+  assert.equal(await page.getByRole('button', { name: 'Apply changes' }).isDisabled(), true)
+  await click('Review latest fields')
+  assert.deepEqual(
+    await Promise.all(['Highlights', 'Customer', 'Budget'].map((name) => source(name).inputValue())),
+    ['0', '2', '-1'],
+  )
+  await click('Apply changes')
+  assert.equal(await field('Budget').inputValue(), '')
+  assert.equal(await field('Highlights').inputValue(), 'Work in progress')
+  assert.equal(await field('Customer').inputValue(), 'Client A')
+  await page.getByText('A private decision', { exact: true }).waitFor()
+  await page.getByText(/Setup history/).click()
+  await click('Review v1')
+  await saved.waitFor()
+  await page.reload()
+  await click('Talk to Relay')
+  await click('Restore setup')
+  assert.equal(await field('Decisions needed').inputValue(), 'A private decision')
+  assert.deepEqual(errors, [])
+})
+
+test('a failed proposal save keeps the original request and protects the window until retry', async (t) => {
+  const { page, click, field, errors } = await setup(t)
+  await click(/^Client update/)
+  await click('Create workspace')
+  await click('Talk to Relay')
+  const ask = field('Tell Relay what to change')
+  const text = 'Make this a Friday note.'
+  await ask.fill(text)
+  const saved = page.getByLabel('Saved designer drafts').getByText('Saved on this device', { exact: true })
+  await saved.waitFor()
+  let calls = 0
+  await page.route('**/api/desks/routine-assist', async (r) => {
+    calls++
+    await page.evaluate(() => {
+      const open = indexedDB.open.bind(indexedDB)
+      indexedDB.open = (db, ...args) => {
+        if (db === 'relay-designer') throw Error('Storage unavailable')
+        return open(db, ...args)
+      }
+    })
+    await r.fulfill({ json: { result: plan } })
+  })
+  const canQuit = () =>
+    page.evaluate(() => window.dispatchEvent(new Event('relay:can-quit', { cancelable: true })))
+  await click('Suggest changes')
+  await page.getByText(/Couldn’t save designer changes/).waitFor()
+  assert.equal(await ask.inputValue(), text)
+  assert.equal(await canQuit(), false)
+  await page.evaluate(() => {
+    delete indexedDB.open
+  })
+  await click('Retry save')
+  await saved.waitFor()
+  assert.equal(await canQuit(), true)
+  await page.reload()
+  await click('Talk to Relay')
+  assert.equal(await ask.inputValue(), text)
+  assert.equal(await page.getByLabel('Source for Budget').inputValue(), '-1')
+  assert.equal(calls, 1)
+  assert.deepEqual(errors, [])
+})
+
+test('set a proposal aside and compare a second idea without carrying over the first plan', async (t) => {
+  const { page, click, field, errors } = await setup(t)
+  const requests = []
+  await page.route('**/api/desks/routine-assist', (r) => {
+    requests.push(r.request().postDataJSON())
+    const result =
+      requests.length === 1 ? plan : { ...plan, routine: { ...plan.routine, name: 'Monday notes' } }
+    return r.fulfill({ json: { result } })
+  })
+  await click(/^Client update/)
+  await click('Create workspace')
+  await click('Talk to Relay')
+  const ask = field('Tell Relay what to change')
+  await ask.fill('Write a Friday update')
+  await click('Suggest changes')
+  const budget = page.getByLabel('Source for Budget')
+  await budget.selectOption('2')
+  await click('Set aside')
+  await ask.fill('Write a Monday update instead')
+  await click('Suggest changes')
+  await click('Set aside')
+  await page.reload()
+  await click('Talk to Relay')
+  const openCopy = (title) =>
+    page
+      .locator('.designer-copy')
+      .filter({ hasText: title })
+      .getByRole('button', { name: 'Open proposal' })
+      .click()
+  await openCopy('Friday notes')
+  assert.equal(await budget.inputValue(), '2')
+  await click('Set aside')
+  await openCopy('Monday notes')
+  assert.equal(await budget.inputValue(), '-1')
+  await click('Discard changes')
+  await openCopy('Friday notes')
+  assert.equal(await budget.inputValue(), '2')
+  assert.equal(requests.length, 2)
+  assert.equal(requests[1].previous, undefined)
+  assert.deepEqual(errors, [])
+})

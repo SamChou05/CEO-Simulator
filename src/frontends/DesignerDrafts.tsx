@@ -11,7 +11,12 @@ function title(row: DesignerCopy) {
   if (row.kind !== 'design') {
     try {
       const draft = JSON.parse(row.text)
-      const name = row.kind === 'proposal' ? draft?.plan?.routine?.name : draft?.design?.name
+      const name =
+        row.kind === 'proposal'
+          ? draft?.plan?.routine?.name
+          : (draft?.design?.name ?? draft?.code?.design?.name)
+      if (row.kind === 'proposal' && Number.isSafeInteger(draft?.target) && typeof name === 'string')
+        return 'Restore version ' + draft.target + ' · ' + name
       if (typeof name === 'string' && name.trim()) return name
     } catch {}
     return row.kind === 'proposal' ? 'Routine changes' : 'Unfinished layout'

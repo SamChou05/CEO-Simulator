@@ -20,14 +20,26 @@ try {
     const s = await relay.state()
     return s.online && s.signedIn
   }, 'Default Codex')
-  browser = await chromium.launch()
-  const page = await browser.newPage({ viewport: { width: 1280, height: 850 } })
   const calls = [],
-    errors = []
-  page.on('pageerror', (e) => errors.push(e.message))
-  page.on('request', (r) => {
-    if (r.url().endsWith('/api/desks/routine-assist')) calls.push(r.postDataJSON().mode)
-  })
+    errors = [],
+    changes = []
+  async function launch() {
+    browser = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
+      viewport: { width: 1280, height: 850 },
+    })
+    const page = browser.pages()[0] ?? (await browser.newPage())
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('request', (r) => {
+      if (r.url().endsWith('/api/desks/routine-assist')) calls.push(r.postDataJSON().mode)
+      if (r.url().endsWith('/api/desks/routines') && r.method() === 'POST') {
+        const action = r.postDataJSON().action
+        if (action === 'revise' || action === 'restore') changes.push(action)
+      }
+    })
+    await page.goto(url + '/#start')
+    return page
+  }
+  let page = await launch()
   const click = (name) => button(page, name).click()
   const field = (name) => page.getByRole('textbox', { name, exact: true })
   async function waitForResult(locator, scope) {
@@ -35,8 +47,7 @@ try {
     await locator.or(error).first().waitFor({ timeout: 310000 })
     if (await error.count()) throw Error(await error.first().innerText())
   }
-  await page.goto(url)
-  await click('Personal workspaces')
+  await click('Writing routine')
   await page.getByRole('button', { name: /^Client update/ }).click()
   await click('Create workspace')
   await field('Client and project').fill('Project ABC-47')
@@ -85,7 +96,33 @@ try {
   await click('Refine proposal')
   await waitForResult(page.getByLabel('Source for Budget'), '.change-routine')
   assert.equal(await page.getByLabel('Source for Budget').inputValue(), '-1')
+  await page.getByLabel('Source for Budget').selectOption('2')
+  const followup = 'Keep the budget notes for review.'
+  await field('Tell Relay what to change').fill(followup)
+  await page.getByText('Saved on this device', { exact: true }).waitFor()
+  await browser.close()
+  await relay.stop()
+  assert.equal(await relay.start(), url)
+  page = await launch()
+  await click('Talk to Relay')
+  await click('Open proposal')
+  await click('View unfinished entries')
+  await page
+    .getByRole('button', { name: /^Review draft:/ })
+    .first()
+    .click()
+  await click('Reopen draft')
+  assert.equal(await field('Decisions needed').inputValue(), 'Keep this ABC-53')
+  assert.equal(await page.getByLabel('Source for Project', { exact: true }).inputValue(), '0')
+  assert.equal(await page.getByLabel('Source for Budget').inputValue(), '2')
+  await click('Reopen request')
+  assert.equal(await field('Tell Relay what to change').inputValue(), followup)
+  assert.deepEqual(calls, ['revise', 'revise'])
+  assert.deepEqual(changes, [])
+  await field('Tell Relay what to change').fill('')
+  console.log('Recovered both turns, manual field match, unsent follow-up and draft after a full restart.')
   await click('Apply changes')
+  assert.equal(await field('Budget').inputValue(), 'Keep this ABC-53')
   assert.equal(await field('Project').inputValue(), 'Unfinished project ABC-52')
   await relay.restart(page)
   assert.equal(await field('Project').inputValue(), 'Unfinished project ABC-52')
@@ -97,6 +134,7 @@ try {
   assert.equal(await field('Decisions needed').inputValue(), 'Keep this ABC-53')
   await button(page, 'Open First report').waitFor()
   assert.deepEqual(calls, ['revise', 'revise'])
+  assert.deepEqual(changes, ['revise', 'restore'])
   assert.deepEqual(errors, [])
   console.log('Two live turns, restart, restore and retained draft values passed.')
 } finally {

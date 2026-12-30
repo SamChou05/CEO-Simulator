@@ -144,6 +144,30 @@ class DesignerBook {
     slot.forked = true
     void this.write(slot.kind, slot.text, slot.paused)
   }
+  get canSetAsideProposal() {
+    const slot = this.slot('proposal')
+    return !!(
+      this.loaded &&
+      !this.unavailable &&
+      !slot.saving &&
+      !slot.failed &&
+      !slot.migrate &&
+      slot.saved?.text === slot.text &&
+      !this.stale(slot)
+    )
+  }
+  setAsideProposal() {
+    if (!this.canSetAsideProposal) return false
+    // Detach the editor without writing an empty draft over the saved copy.
+    const slot = this.slot('proposal')
+    slot.version++
+    slot.saved = undefined
+    slot.text = ''
+    slot.paused = false
+    slot.forked = false
+    this.notify(slot)
+    return true
+  }
   open(row: DesignerCopy) {
     const slot = this.slot(row.kind)
     if (

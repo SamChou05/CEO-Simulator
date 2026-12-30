@@ -36,6 +36,7 @@ type Props = {
   accounts?: Account[]
   active: boolean
   versions?: Version[]
+  draftListRef?: (list: HTMLUListElement | null) => void
   onBusyChange?: (busy: boolean) => void
 }
 type Confirm =
@@ -61,6 +62,7 @@ function RoutineEditor({
   accounts,
   active,
   versions,
+  draftListRef,
   onBusyChange,
 }: Props) {
   const id = useId()
@@ -588,7 +590,7 @@ function RoutineEditor({
         <section className="routine-recovery" aria-labelledby={id + '-recovery'}>
           <h2 id={id + '-recovery'}>Draft recovery</h2>
           {!!copies.length && (
-            <ul>
+            <ul ref={draftListRef}>
               {copies.map((copy) => {
                 const date = new Date(copy.updatedAt)
                 const title = copy.editor.title.trim() || 'Untitled draft'

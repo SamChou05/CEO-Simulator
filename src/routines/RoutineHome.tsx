@@ -28,6 +28,8 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
   const design = useWorkspaceDesign(space)
   const custom = !!design.frontend.active
   const [busy, block] = useState(false)
+  const [draftList, setDraftList] = useState<HTMLUListElement | null>(null)
+  const [asking, setAsking] = useState(false)
   const [working, setWorking] = useState(false)
   const [generating, generate] = useState(false)
   const [dirty, markDirty] = useState(false)
@@ -68,6 +70,17 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
         throw Error('Could not confirm the change. Reload to check.')
       setRecord(result)
       void navigation.refreshSnapshot()
+    } catch (error) {
+      // A concurrent edit or a lost response may have advanced the setup.
+      // Refresh without remounting the workbench or replaying the request.
+      try {
+        const { result } = await deskRequest('/routines', { action: 'inspect', space })
+        if (result?.versions?.[0]?.revision > body.revision && Array.isArray(result.entries)) {
+          setRecord(result)
+          void navigation.refreshSnapshot()
+        }
+      } catch {}
+      throw error
     } finally {
       setWorking(false)
     }
@@ -125,7 +138,7 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
                 </div>
                 <DesignerDrafts
                   mode={full ? 'full' : 'routine'}
-                  busy={working || generating || busy}
+                  busy={working || generating || busy || asking}
                   locked={dirty}
                   select={customize}
                 />
@@ -139,7 +152,10 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
                     space={space}
                     versions={record.versions}
                     accounts={accounts}
+                    draftList={custom ? null : draftList}
                     working={working}
+                    asking={asking}
+                    onAsking={setAsking}
                     blocked={busy}
                     commit={commit}
                   />
@@ -162,6 +178,7 @@ export default function RoutineHome({ workspace, visible, accounts, ...navigatio
                   routine={current.routine}
                   entries={record.entries}
                   versions={record.versions}
+                  draftListRef={setDraftList}
                   onBusyChange={block}
                   accounts={accounts}
                   active={visible && !custom}
