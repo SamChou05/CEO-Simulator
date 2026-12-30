@@ -109,7 +109,7 @@ async function save(t: Thread) {
     changed()
   }
 }
-function update(t: Thread, patch: Partial<Pick<Chat, 'draft' | 'turns'>>) {
+function update(t: Thread, patch: Partial<Pick<Chat, 'draft' | 'turns' | 'documents'>>) {
   t.chat = { ...t.chat, ...patch, updated: Math.max(Date.now(), t.chat.updated + 1) }
   t.error = ''
   if (t.saving) changed()
@@ -178,6 +178,12 @@ export function useChatBook() {
     remove,
     send,
     save,
+    editDocument: (turn: number, text: string) => {
+      if (!current || current.removing || !current.chat.turns[turn]) return
+      const documents = (current.chat.documents ?? []).filter((d) => d.turn !== turn)
+      documents.push({ turn, text })
+      update(current, { documents })
+    },
     type: (draft: string) => {
       if (current && !current.job && !current.removing) update(current, { draft })
     },

@@ -1,0 +1,202 @@
+.desk-body.today-body {
+  padding-top: 0;
+}
+.desk-stage:has(.relay-pair) {
+  container-type: size;
+}
+.relay-pair {
+  display: grid;
+  --pane-min: min(320px, calc(50% - 25px));
+  grid-template-columns:
+    minmax(var(--pane-min), var(--conversation-width, 1fr)) clamp(24px, 3vw, 50px)
+    minmax(var(--pane-min), var(--draft-width, 1fr));
+  flex: 1;
+  min-height: fit-content;
+}
+.relay-pair .relay-chat {
+  width: 100%;
+}
+.working-draft {
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 16px;
+  margin: 22px 0 0;
+  min-width: 0;
+  height: calc(100cqh - var(--head, 67px) - 44px);
+  min-height: 340px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 20px #24205209;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.working-draft :is(header, footer),
+.working-tools,
+.working-draft button,
+.relay-answer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.working-draft header {
+  padding: 12px 14px 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.working-draft header > svg {
+  color: var(--active);
+}
+.working-draft h2 {
+  font-size: 14px;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+.working-draft header span,
+.working-draft footer,
+.working-draft p {
+  font-size: 12px;
+  color: var(--secondary);
+  line-height: 1.5;
+}
+.working-draft button {
+  font-size: 12px;
+  font-weight: 520;
+  border-radius: 7px;
+  color: var(--text);
+  padding: 7px 9px;
+}
+.working-draft header button {
+  margin-left: auto;
+}
+.working-draft button:hover,
+.relay-answer-actions button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.working-tools {
+  padding: 6px 10px;
+  background: var(--bg);
+  flex-wrap: wrap;
+}
+.working-draft textarea {
+  flex: 1;
+  display: block;
+  min-height: 80px;
+  width: 100%;
+  padding: clamp(16px, 2vw, 34px);
+  background: transparent;
+  font-size: 15px;
+  line-height: 1.7;
+  resize: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--ink);
+}
+.working-draft textarea:focus {
+  outline: 0;
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.working-draft footer {
+  padding: 12px 18px 5px;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+}
+.working-draft p {
+  padding: 0 18px 12px;
+}
+.working-draft p[role='alert'] {
+  color: var(--ink);
+}
+.relay-answer-actions {
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.relay-history kbd {
+  margin-left: auto;
+  font: inherit;
+  color: var(--secondary);
+  font-size: 11px;
+}
+@media (max-width: 920px) {
+  .relay-pair .relay-mobile-history {
+    margin: 10px 0 0;
+  }
+  .relay-pair .relay-mobile-history select {
+    max-width: 47%;
+  }
+  .relay-pair .relay-transcript {
+    padding-top: 8px;
+  }
+  .relay-pair .relay-answer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .relay-pair .relay-answer > img {
+    display: none;
+  }
+  .working-draft header {
+    padding-block: 6px;
+  }
+  .working-draft {
+    margin-top: 12px;
+    height: calc(100cqh - 84px);
+  }
+}
+@media (max-width: 790px) {
+  .relay-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .working-draft {
+    position: relative;
+    top: auto;
+  }
+}
+.relay-single {
+  display: contents;
+}
+.relay-mobile-history kbd {
+  display: none;
+}
+
+.draft-divider {
+  position: sticky;
+  top: 16px;
+  display: grid;
+  place-items: center;
+  align-self: start;
+  height: calc(100cqh - var(--head, 67px) - 44px);
+  margin-top: 22px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  color: var(--control);
+}
+.draft-divider:hover,
+.draft-divider:focus-visible,
+.draft-divider:active {
+  color: var(--active);
+}
+.draft-divider:is(:hover, :focus-visible, :active)::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(50% - 1px);
+  background: currentColor;
+  opacity: 0.25;
+  border-radius: 3px;
+}
+.draft-divider svg {
+  pointer-events: none;
+}
+@media (max-width: 790px) {
+  .draft-divider {
+    display: none;
+  }
+}
+.draft-divider:focus-visible {
+  outline: none;
+}
+.draft-divider:focus-visible svg {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+  border-radius: 4px;
+}

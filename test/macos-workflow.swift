@@ -41,6 +41,59 @@ struct WorkflowSmoke {
     }
     try await check(
       "!!document.querySelector('textarea[aria-label=\"Message Relay\"]')", "Today chat on first launch")
+    // Script one reply in the offscreen WebKit process. No provider or
+    // system clipboard is involved. Exercise the production local store.
+    try await check(
+      """
+      (() => {
+        const send = window.fetch.bind(window)
+        window.fetch = (url,options) => String(url).endsWith('/api/desks/routine-assist')
+          ? Promise.resolve(Response.json({result: {
+              kind:'answer', text:'Original draft', fields:[], name:'', instructions:''
+            }}))
+          : send(url,options)
+        window.fillText = (el,text) => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,text)
+          el.dispatchEvent(new Event('input',{bubbles:true}))
+          return true
+        }
+        return fillText(document.querySelector('.relay-compose textarea'),'Write a brief')
+      })()
+      """, "chat input")
+    try await press(".relay-compose button", "Send message")
+    try await press(".relay-answer-actions button", "Edit draft")
+    try await check(
+      """
+      (() => {
+        const editor=document.querySelector('.working-draft textarea')
+        return editor?.value==='Original draft' &&
+          editor.getBoundingClientRect().left >= document.querySelector('.relay-chat').getBoundingClientRect().right &&
+          fillText(editor,'My private revision')
+      })()
+      """, "side by side working draft")
+    try await check(
+      "document.querySelector('.working-draft footer')?.innerText.includes('Saved in this chat')",
+      "draft persistence")
+    try await check(
+      "window.dispatchEvent(new KeyboardEvent('keydown',{key:'n',metaKey:true}))",
+      "new chat shortcut")
+    try await check(
+      "!!document.querySelector('.relay-actions') && !document.querySelector('.working-draft')",
+      "separate blank chat")
+    try await check(
+      "window.dispatchEvent(new KeyboardEvent('keydown',{key:'f',metaKey:true}))",
+      "search shortcut")
+    try await check(
+      "!!document.querySelector('dialog[open] input[aria-label=\"Search chats\"]')",
+      "chat search dialog")
+    try await check(
+      "document.querySelector('dialog[open] input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))",
+      "open first search match")
+    try await press(".relay-answer-actions button", "Edit draft")
+    try await check(
+      "document.querySelector('.working-draft textarea')?.value==='My private revision'",
+      "draft follows selected chat")
+    try await press(".relay-history button", "New chat")
     try await press(".relay-actions button", "Software project")
     try await press("button", "Map")
     try await press(".map-edit-bar button", "Workflow builder")

@@ -4,6 +4,8 @@
 
 ## Next release priorities
 
+Focus on desktop first. Evaluate the Mac app at a desk and on a laptop before starting new mobile features.
+
 | Order | Outcome | Next proof |
 | --- | --- | --- |
 | 1 · P0 | **A useful workspace before any technical setup.** Start in [Today](README.md#create-a-personal-workspace), choose an example or describe a task, review the fields, and keep a first result. | The [offline browser trial](test/routines-host.mjs) and [live Codex trial](scripts/live-routines.mjs) cover the flow. Observe first use on a clean install with people across roles, including software developers. |
@@ -207,6 +209,8 @@ When you return, the team map shows which agents are waiting on one decision.
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
 ## What has shipped
+
+**Edit beside a conversation on desktop.** [Offline Chromium](test/desktop-chat-host.mjs) and [offscreen Mac WebKit](test/macos-workflow.swift) cover keyboard search, switching conversations and recovering a separate working draft for each answer. [Desktop layout and privacy checks](test/relay-chat-host.mjs) cover resizing, the minimum Mac window, oversize edits and deliberately including a passage in a follow-up. [Chat storage](test/relay-chat-store.test.mjs) preserves existing conversations. The Mac window remembers its position and offers Zoom and Full Screen. Chat replies in these checks were simulated.
 
 **Start with a conversation.** On Today, ask for a deliverable, refine it and review a proposed routine or app. [Two live Codex turns](scripts/live-relay-chat.mjs) used synthetic museum notes. The volunteer draft kept the reference code, the reusable instructions excluded it, and both conversation and routine reopened after restart. [Offline Chromium](test/relay-chat-host.mjs) checks parallel chats, context boundaries, handoff to Coding, cancellation, tab conflicts and blocked storage. [WebKit](test/macos-workflow.swift) verifies first launch and the route to the workflow builder. Independent repeat use remains unmeasured.
 
