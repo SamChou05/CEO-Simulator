@@ -82,6 +82,16 @@ The [current desktop priority](ROADMAP.md#p0-product-quality-and-ease-of-use) ap
 
 Use the [launch delay walkthrough](ROADMAP.md#first-desktop-milestone) for integration. The four pieces share [record IDs, revisions and source locations](src/linked/model.ts). The [two-window trial](test/helpers/linked-walkthrough.mjs) runs in Chromium. The [native software release check](test/macos-linked-windows.mjs) exercises two AppKit windows, a simulated reply, restart and undo. A [separate menu check](test/macos-second-window.mjs) verifies reopening a closed window. Keep the existing [personal workspace checks](#personal-workspaces) passing.
 
+### P0 desktop integrations
+
+Work on [desktop integrations](ROADMAP.md#p0-desktop-integrations) ahead of new custom app features. Preserve existing apps and drafts.
+
+- [x] **Connect and control a workspace server.** [Transport tests](test/mcp-transport.test.mjs) cover Streamable HTTP, JSON and SSE discovery, pagination, timeouts and address checks. [Local service checks](test/mcp-service.test.mjs) cover workspace boundaries, stale permissions, late results, denied access and expiry. [Settings](test/mcp-settings-browser.test.mjs) and [connected pane](test/mcp-connected-browser.test.mjs) use Chromium, SQLite and simulated external services.
+- [x] **Read a public source in a pane and use it in chat.** [Live Microsoft Learn and Default Codex](scripts/live-mcp.mjs) exercised real search, preview, a selected result and a citation at 840 × 560. The first walkthrough exposed a mismatched tab name, then a provider response failed validation. After aligning the label, shortening snapshot revision numbers and clarifying citation instructions, two runs passed. The final run checked the selected text as well as focus. [Offline handoff tests](test/mcp-handoff.test.mjs) reject changed content, duplicate receipts and revocation during provider startup.
+- [x] **Recover safely on Mac.** [Two offscreen native launches](test/macos-mcp-restart.swift) used public Microsoft Learn with AI disabled. The connection name and unfinished chat survived. The result and tool grants cleared. Removing the disconnected entry succeeded.
+- [ ] **Verify authenticated access.** [Linear tests](test/mcp-linear.test.mjs) use a real loopback callback with simulated discovery, registration and token responses. Live metadata matched the read-only endpoint. Sign in to a consenting account, read a selected issue, revoke access remotely and verify denial in Relay. Test unaided setup.
+- [ ] **Extend approved actions.** Test a routine with fresh input, scoped credentials, cancellation and revoked access. Review write operations per target and require separate approval for external sends.
+
 ### P0 · Multi-pane workspaces and cross-pane chat
 
 Use the [desktop walkthrough](ROADMAP.md#p0-foundation-for-every-workspace) to integrate four parallel workstreams. Agree on stable workspace, project, thread, pane, tab and content IDs. Track content revisions separately from layout changes so moving a tab never changes the target of a pending edit.

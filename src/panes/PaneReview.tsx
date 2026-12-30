@@ -529,12 +529,18 @@ function Review({
         throw Error('A pane changed. Check the current sources and try again.')
       }
       if (controller.signal.aborted) return
+      // Receipt IDs stay with the local authorization check, outside the model preview.
+      const items = scope.panes.flatMap(({ tab, kind, text }) => {
+        const receipt = tab && snapshots.get(tab)?.receipt
+        return kind === 'connected' && text && receipt ? [{ tab, receipt }] : []
+      })
       const { result } = await deskRequest(
         '/pane-assist',
         {
           account: account.account,
           prompt: prompt.trim(),
           ...scope,
+          ...(items.length && { integrations: { space, items } }),
           ...(memories.length && {
             memory: { space, items: memories.map(({ id, revision, text }) => ({ id, revision, text })) },
           }),

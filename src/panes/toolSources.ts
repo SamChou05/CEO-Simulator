@@ -4,6 +4,7 @@ import type { Kind } from './model'
 // The host supplies only the fields displayed in its row. Never scrape a
 // pane's textContent, which might include notes, file paths or draft fields.
 const views = {
+  connected: ['app result', 'pre.mcp-result'],
   app: ['visible records', '.app-pane-records button.lk-item'],
   coding: ['visible tasks', '.coding-tasks article > button'],
   dashboard: ['dashboard counts', '.pane-tool-summary dl > div'],
@@ -30,15 +31,27 @@ function read(tab: string, kind: Kind) {
     rows.map((row) => row.dataset.recordId),
     lines,
   ])
-  return { rows, lines, text, identity, title }
+  const receipt = kind === 'connected' ? rows[0].dataset.paneOwner : undefined
+  if (kind === 'connected' && (!receipt || rows.length !== 1)) return
+  return { rows, lines, text, identity, title, receipt }
 }
 
-export type Snapshot = { kind: Kind; identity: string; title: string; text: string; revision: number }
+export type Snapshot = {
+  receipt?: string
+  kind: Kind
+  identity: string
+  title: string
+  text: string
+  revision: number
+}
+// Snapshot revisions live only for this window. Short sequential IDs
+// keep citations easy to copy. Identity and receipts enforce freshness.
+let nextRevision = 1
 export function captureTool(tab: string, kind: Kind): Snapshot | undefined {
   const value = read(tab, kind)
   if (!value) return
   const { identity, title, text } = value
-  return { kind, identity, title, text, revision: Date.now() }
+  return { kind, identity, title, text, receipt: value.receipt, revision: nextRevision++ }
 }
 
 export function currentTools(snapshots: Map<string, Snapshot>) {
@@ -59,6 +72,21 @@ export function revealTool(tab: string, snapshot: Snapshot, start: number, end: 
   if (!matches.length) return false
   matches[0].focus({ preventScroll: true })
   matches[0].scrollIntoView({ block: 'center' })
+  if (snapshot.kind === 'connected') {
+    const node = matches[0].firstChild
+    const scroller = matches[0].closest<HTMLElement>('.mcp-connected')
+    if (!node || node.nodeType !== Node.TEXT_NODE || node.textContent !== snapshot.text || !scroller)
+      return false
+    const range = new Range()
+    range.setStart(node, start)
+    range.setEnd(node, end)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    scroller.scrollTop +=
+      range.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientHeight / 2
+    return true
+  }
   for (const row of matches)
     row.animate?.([{ backgroundColor: 'rgba(230,175,47,.4)' }, { backgroundColor: 'transparent' }], 1500)
   return true

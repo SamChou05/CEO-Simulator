@@ -728,7 +728,7 @@ test('pane frame controls work with the layout reducer in offline Chromium', asy
     const menu = await pane(page, 5).getByRole('group', { name: 'Open tab', exact: true }).boundingBox()
     assert.ok(menu.y >= 0 && menu.y + menu.height <= 640)
     assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), 640)
-    await click(pane(page, 5), 'Connected workspace')
+    await click(pane(page, 5), 'Connected app')
     await tab(pane(page, 5), 'Connected app').waitFor()
     await visibleTabs(5)
   })

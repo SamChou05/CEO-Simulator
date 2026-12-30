@@ -57,7 +57,7 @@ const tabKinds = [
   ['dashboard', 'Dashboard', LayoutDashboard],
   ['app', 'App', LayoutGrid],
   ['coding', 'Coding', SquareCode],
-  ['connected', 'Connected workspace', Workflow],
+  ['connected', 'Connected app', Workflow],
 ] as const satisfies readonly (readonly [Kind, string, typeof MessageSquare])[]
 const tabType = 'application/x-relay-pane-tab'
 

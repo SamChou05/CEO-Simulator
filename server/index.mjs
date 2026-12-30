@@ -5,6 +5,7 @@ import { routineHistoryRevisions, routineStore } from './routine-store.mjs'
 import { automations } from './automations.mjs'
 import { routineAssistant } from './routine-assistant.mjs'
 import { paneAssistant } from './pane-assistant.mjs'
+import { integrationService } from './integrations/service.mjs'
 import { memoryService } from './memory.mjs'
 import { memoryCapture } from './memory-capture.mjs'
 import { linkedAssistant } from './linked-assistant.mjs'
@@ -126,7 +127,9 @@ async function api(req, res, path) {
   const providers = path === '/api/provider-profiles'
   const claude = path === '/api/claude-profiles'
   const memoryRoute = path === '/api/desks/memory'
+  const integrationRoute = path === '/api/desks/integrations'
   const desks =
+    integrationRoute ||
     memoryRoute ||
     path === '/api/desks' ||
     path === '/api/desks/spaces' ||
@@ -146,18 +149,24 @@ async function api(req, res, path) {
     req.method === 'POST'
   ) {
     if (
-      memoryRoute &&
+      (memoryRoute || integrationRoute) &&
       (req.headers.origin !== 'http://' + req.headers.host ||
         req.headersDistinct.host.length !== 1 ||
         Object.keys(req.headers).some((name) => /^(?:forwarded$|x-forwarded-|tailscale-)/.test(name)))
     )
-      return json(res, 403, { error: 'Use Memory in the local Relay workspace.' })
+      return json(res, 403, {
+        error: integrationRoute
+          ? 'Use Integrations in the local Relay workspace.'
+          : 'Use Memory in the local Relay workspace.',
+      })
     if (req.headers['content-type']?.split(';')[0] !== 'application/json')
       return json(res, 415, { error: 'Expected JSON' })
     const chunks = []
     let length = 0
     for await (const chunk of req) {
       length += chunk.length
+      if (integrationRoute && length > 32 * 1024)
+        return json(res, 413, { error: 'Integration request too large.' })
       if (memoryRoute && length > 32 * 1024) return json(res, 413, { error: 'Memory request too large.' })
       if ((claude || providers) && length > 1024)
         return json(res, 413, { error: 'Profile request too large.' })
@@ -172,8 +181,22 @@ async function api(req, res, path) {
     try {
       body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     } catch (error) {
+      if (integrationRoute) return json(res, 400, { error: 'Check the integration request.' })
       if (memoryRoute) return json(res, 400, { error: 'Check the memory request.' })
       throw error
+    }
+    if (integrationRoute) {
+      const controller = new AbortController()
+      res.once('close', () => {
+        if (!res.writableEnded) controller.abort()
+      })
+      try {
+        return json(res, 200, { result: await integrations.request(body, controller.signal) })
+      } catch (error) {
+        return json(res, error.status || 500, {
+          error: error.status ? error.message : 'Integrations unavailable.',
+        })
+      }
     }
     if (memoryRoute) {
       try {
@@ -398,7 +421,8 @@ const askRoutine = routineAssistant(workspace, store.db, { memory })
 const automatic = automations(store.db, routineAssistant(workspace), (accountId) =>
   workspace.connected({ accountId, provider: 'codex' }),
 )
-const askPanes = paneAssistant(workspace, { memory })
+const integrations = integrationService(store.db)
+const askPanes = paneAssistant(workspace, { memory, integrations })
 const askLinked = linkedAssistant(workspace)
 const generateDesign = workspaceDesigner(workspace)
 const terminals = mountTerminals(

@@ -212,6 +212,23 @@ Choose **Open panes** in the workspace list. In Coding, open **Switch workspace*
 
 Browser and connected-app tabs save links for external opening. In the Mac app, choose **Copy link** and paste it into your browser. If another window changes a bookmark while you type, choose **Use saved address** or **Keep editing my address**. Keeping your address leaves it unsaved until you choose **Save bookmark**. They do not read the page or sign you into a service. Opening a link never grants permission to send a message or read a page.
 
+## Connect an app over MCP
+
+Open **Integrations** in the workspace list. Each workspace has separate connections and permissions. To try it without signing in, use **Connect Microsoft Learn**. Choose **Permissions**, check `microsoft_docs_search`, then **Save permissions**.
+
+1. Choose **Open panes**. Under **Open tab**, choose **Connected app**, then **Read from app**.
+2. Enter a query such as “Excel freeze panes”. Review the destination and inputs, then choose **Run read tool**. Only those inputs go to the selected app. The result stays in this pane until you share it.
+3. In **Ask across panes**, select the pane and check **Include app result**. You can include other documents with it. Review **Preview data for Codex**, ask a question and follow a citation to the exact passage. The app result is read-only.
+4. To change access, return to **Integrations**. **Permissions** changes which tools can run. **Refresh tools** clears all approvals for that connection. **Disconnect** removes it locally. Previously sent requests and replies remain with their recipients.
+
+**Linear** uses its [read-only MCP endpoint](https://linear.app/docs/mcp). Complete consent in your browser. On Mac, choose **Copy sign-in link**, paste it into a browser on this Mac and keep Relay open until sign-in finishes.
+
+**Add MCP server** accepts public HTTPS Streamable HTTP endpoints on port 443. Do not put secrets in the address. Only connect servers you trust with the inputs and optional bearer token. Custom servers declare their own read-only tools, and Relay cannot enforce what a third party does on its server. Relay excludes local processes, private network addresses and redirects. Links and likely credentials are excluded from shared result text. Inputs containing URLs are unsupported.
+
+Only the connection name and endpoint persist after restarting Relay. Reconnect and approve tools again to resume. Read results expire for sharing after 30 minutes or earlier if permissions change. Rerun a read to get a fresh result. MCP access does not transfer to coding agents or scheduled jobs.
+
+For opt-in live checks, `npm run trial:mcp:live` uses public Microsoft Learn and Default Codex in a temporary profile. On Mac, `npm run trial:mcp:mac` uses Microsoft Learn across two native launches without contacting an AI provider.
+
 ## Use memory across workspaces
 
 1. Open **Memory** from the workspace list. In the source workspace, turn on **Learn from this workspace**. Use **Add preference** to teach Relay a correction. Supported completed actions can also produce a procedure when you repeat the same steps.

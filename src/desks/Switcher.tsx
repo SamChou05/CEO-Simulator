@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Plug,
   Settings2,
   Columns2,
   Plus,
@@ -33,6 +34,7 @@ function useDestinationFocus(destination: Destination) {
   return ref
 }
 
+const Integrations = onDemand(() => import('../integrations/Integrations'), 'Opening integrations…')
 const Memory = onDemand(() => import('../memory/Memory'), 'Opening memory…')
 const WorkspaceTools = onDemand(() => import('./WorkspaceTools'), 'Opening tools…')
 const icons = { coding: CodeXml, content: Clapperboard, operations: ListChecks, today: CalendarCheck2 }
@@ -58,6 +60,8 @@ export function Destinations({
   const openPanes = useContext(OpenPanes)
   const current = useDestinationFocus(active)
   const [tools, manage] = useState(false)
+  const [integrations, showIntegrations] = useState(false)
+  const integrationTrigger = useRef<HTMLButtonElement>(null)
   const [memory, showMemory] = useState(false)
   const memoryTrigger = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -119,6 +123,27 @@ export function Destinations({
           </span>
           Open panes
         </button>
+      )}
+      <button
+        ref={integrationTrigger}
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => showIntegrations(true)}
+      >
+        <span className="space-icon">
+          <Plug size={16} />
+        </span>
+        Integrations
+      </button>
+      {integrations && (
+        <Integrations
+          key={active}
+          space={active}
+          close={() => {
+            showIntegrations(false)
+            integrationTrigger.current?.focus()
+          }}
+        />
       )}
       <button ref={memoryTrigger} type="button" aria-haspopup="dialog" onClick={() => showMemory(true)}>
         <span className="space-icon">
@@ -210,7 +235,10 @@ export function Switcher({ select, ...rest }: Navigation) {
   useEffect(() => {
     if (!open) return
     const outside = (e: Event) => {
-      if (e.target instanceof Element && e.target.closest('dialog.workspace-tools,dialog.memory-dialog'))
+      if (
+        e.target instanceof Element &&
+        e.target.closest('dialog.workspace-tools,dialog.memory-dialog,dialog.mcp-dialog')
+      )
         return
       if (!host.current?.contains(e.target as Node)) set(false)
     }

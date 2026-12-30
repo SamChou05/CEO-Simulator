@@ -1,0 +1,45 @@
+.mcp-connected > .pane-tool-card {
+  flex: none;
+  height: auto;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--line);
+  overflow: visible;
+}
+.mcp-reader {
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mcp-reader label,
+.mcp-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.mcp-reader :is(input, select, textarea) {
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+  font-weight: 400;
+}
+.mcp-reader summary {
+  cursor: pointer;
+}
+.mcp-reader pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.mcp-reader .mcp-result {
+  font: inherit;
+  user-select: text;
+}
+.mcp-reader .mcp-result:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

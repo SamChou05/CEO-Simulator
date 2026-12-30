@@ -215,7 +215,7 @@ test('a detached bookmark edit updates a clean address and protects a competing 
   const unsaved = 'https://example.invalid/my-forecast'
   for (const [tool, title, label] of [
     ['Browser', 'Browser', 'Website URL'],
-    ['Connected workspace', 'Connected app', 'App URL'],
+    ['Connected app', 'Connected app', 'App URL'],
   ]) {
     await button(page, 'Open tab').click()
     await button(page, tool).click()

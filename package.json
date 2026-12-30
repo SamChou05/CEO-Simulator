@@ -21,6 +21,8 @@
     "trial:desks": "npm run build && node --test --test-concurrency=2 test/desks-host.mjs test/desk-design-runtime.mjs test/desk-create-runtime.mjs test/workspace-transfers.mjs test/workspace-usability.mjs",
     "trial:frontend:live": "node scripts/live-frontend.mjs",
     "trial:builder:live": "node scripts/live-workspace-builder.mjs",
+    "trial:mcp:live": "npm run build && node scripts/live-mcp.mjs --live",
+    "trial:mcp:mac": "npm run build && node test/macos-mcp.mjs --live",
     "trial:panes:live": "node scripts/live-panes.mjs",
     "trial:pane-chat:live": "node scripts/live-pane-chat.mjs",
     "trial:automations:live": "node scripts/live-automations.mjs",

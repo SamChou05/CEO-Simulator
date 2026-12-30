@@ -36,6 +36,7 @@ type ToolProps = {
   navigate: (space: Destination) => void
 }
 
+const ConnectedPane = onDemand(() => import('../integrations/ConnectedPane'), 'Opening connected app…')
 const AppPane = onDemand(() => import('./AppPane'), 'Opening app…')
 const CodingPane = onDemand(() => import('./CodingPane'), 'Opening Coding…')
 const promptLimit = 4000
@@ -117,8 +118,13 @@ function ToolView(props: ToolProps) {
     case 'chat':
       return <PaneChat {...props} />
     case 'browser':
+      return <Bookmark content={content} change={change} connected={false} />
     case 'connected':
-      return <Bookmark content={content} change={change} connected={tab.kind === 'connected'} />
+      return (
+        <ConnectedPane space={space}>
+          <Bookmark content={content} change={change} connected />
+        </ConnectedPane>
+      )
     case 'dashboard':
       return <Dashboard space={space} navigate={navigate} />
     case 'coding':
