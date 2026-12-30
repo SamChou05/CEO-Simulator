@@ -75,6 +75,14 @@ export function FirstAssignment({
   const tools = useId()
   const [copied, setCopied] = useState(false)
   const [showCriteria, setShowCriteria] = useState(false)
+  const expectedInput = useRef<HTMLTextAreaElement>(null)
+  const revealFromReview = useRef(false)
+  useLayoutEffect(() => {
+    // The new field precedes Review in tab order. A keyboard user would
+    // otherwise skip straight to Start task, with Space still toggling Review.
+    if (revealFromReview.current) expectedInput.current?.focus()
+    revealFromReview.current = false
+  })
   const [collapsed, collapse] = useState(false)
   const text = draft?.text ?? ''
   const expected = draft?.expected ?? ''
@@ -184,6 +192,7 @@ export function FirstAssignment({
       <span>Expected result</span>
       <textarea
         autoFocus={showCriteria && (mode !== undefined || !review) && !expected}
+        ref={expectedInput}
         className="first-expected"
         aria-label="Expected result"
         rows={2}
@@ -516,7 +525,12 @@ export function FirstAssignment({
                 aria-label="Review result"
                 checked={review}
                 disabled={!!draft?.key || changed}
-                onChange={(e) => edit({ review: e.target.checked })}
+                onChange={(e) => {
+                  const checkbox = e.currentTarget
+                  revealFromReview.current =
+                    checkbox.checked && !criteriaVisible && checkbox.matches(':focus-visible')
+                  edit({ review: checkbox.checked })
+                }}
               />
               <GitPullRequest size={15} />
               <span>Review</span>

@@ -41,12 +41,13 @@ test(
     }
     t.after(() => browser.close())
     const bundle = await workspaceBundle({ production: true, fonts: true })
-    for (const width of [1366, 390]) {
+    for (const width of [1366, 840, 390]) {
       await t.test('first visit at ' + width + 'px', async (t) => {
         const mobile = width === 390
+        const compact = width === 840
         const app = relayServer('first-assignment')
         const page = await browser.newPage({
-          viewport: { width, height: 844 },
+          viewport: { width, height: compact ? 560 : 844 },
           hasTouch: mobile,
           reducedMotion: 'reduce',
         })
@@ -69,7 +70,7 @@ test(
         const queue = button('Queue task')
         const goal = 'Review the checkout and propose a test plan.'
         await openWorkspace(page, url, bundle)
-        if (mobile) await activate(button('Show sidebar'))
+        if (mobile || compact) await activate(button('Show sidebar'))
         await activate(button('Open repository', page.locator('.side-bottom')))
         await dialog.getByLabel('Repository path').fill(repo)
         await activate(button('Open repository', dialog))
@@ -80,10 +81,28 @@ test(
         await assignment.pressSequentially(goal)
         const outcome = 'Identify risky areas and recommend integration tests.'
         if (!mobile) {
-          await button('Add expected result').click()
           const field = page.getByRole('textbox', { name: 'Expected result', exact: true })
-          assert.ok(await field.evaluate((el) => el === document.activeElement))
-          await field.fill(outcome)
+          if (compact) {
+            // Review reveals a field earlier in the tab order than its checkbox.
+            const review = page.getByRole('checkbox', { name: 'Review result' })
+            await page.keyboard.press('Tab')
+            await page.keyboard.press('Tab')
+            await page.keyboard.press('Tab')
+            assert.ok(await review.evaluate((el) => el === document.activeElement))
+            await page.keyboard.press('Space')
+            await field.waitFor()
+            assert.ok(
+              await field.evaluate((el) => el === document.activeElement),
+              'Focus the newly revealed criteria',
+            )
+            await page.keyboard.type(outcome)
+            assert.ok(await review.isChecked())
+            assert.equal(await field.inputValue(), outcome)
+          } else {
+            await button('Add expected result').click()
+            assert.ok(await field.evaluate((el) => el === document.activeElement))
+            await field.fill(outcome)
+          }
         }
         // Submit from List by touch and from Office with the keyboard.
         for (const view of mobile ? ['Office', 'List'] : ['List', 'Office']) {
@@ -122,7 +141,7 @@ test(
           assert.equal(task.id, result.task)
           assert.equal(task.worker, worker.id)
           assert.equal(task.title, goal)
-          assert.equal(task.review, false)
+          assert.equal(task.review, compact)
           if (!mobile) assert.equal(task.expected, outcome)
           assert.equal(task.status, 'queued')
           assert.ok(!worker.run)
