@@ -1,7 +1,8 @@
 import { FileText, MessageSquare, Search } from 'lucide-react'
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Chat } from './chatStore'
-import { DraftIcon, draftKind, type TodayDraft } from './ContinueWorking'
+import { DraftIcon, draftKind, draftLabels, type TodayDraft } from './ContinueWorking'
+import { duplicateLabels } from './draftLabels'
 import type { ResumableDraft } from './resumeDrafts'
 import './chat-search.css'
 
@@ -20,6 +21,8 @@ type Result = { key: string; title: string; snippet?: ReturnType<typeof context>
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const singleLine = (value: string) => value.trim().replace(/\s+/g, ' ')
+const chatTitle = (chat: Chat) =>
+  singleLine(chat.file?.name ?? chat.turns[0]?.prompt ?? chat.draft) || 'Untitled chat'
 
 // Similar prompts and filenames often differ only at the end.
 function displayTitle(title: string) {
@@ -83,6 +86,19 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
   const [query, setQuery] = useState('')
   const [selected, select] = useState<string>()
   const term = singleLine(query)
+  const labels = useMemo(
+    () =>
+      drafts
+        ? draftLabels(drafts)
+        : duplicateLabels(
+            chats.map((chat) => ({
+              id: chat.id,
+              title: displayTitle(chatTitle(chat)),
+              updated: chat.updated,
+            })),
+          ),
+    [chats, drafts],
+  )
   const results = useMemo<Result[]>(() => {
     const pattern = term ? new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu') : undefined
     if (drafts) {
@@ -119,7 +135,7 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
       .sort((a, b) => b.updated - a.updated)
       .flatMap((chat) => {
         const snippet = context(chat, pattern)
-        const title = singleLine(chat.file?.name ?? chat.turns[0]?.prompt ?? chat.draft) || 'Untitled chat'
+        const title = chatTitle(chat)
         return pattern && !snippet ? [] : [{ key: chat.id, chat, title, snippet }]
       })
   }, [chats, drafts, term])
@@ -244,6 +260,7 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
                 <span className="chat-search-copy">
                   <span className="chat-search-title">
                     <strong dir="auto">{displayTitle(title)}</strong>
+                    {labels.has(key) && <small>{labels.get(key)}</small>}
                     {!draft && chat.id === active && <small>Current</small>}
                     {draft && (
                       <small>

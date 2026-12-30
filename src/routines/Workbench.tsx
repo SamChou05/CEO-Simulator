@@ -29,6 +29,7 @@ import { listRoutineDraftMetadata, useRoutineDraft, type BrowserDraft } from './
 import StartEntry from './workbench/StartEntry'
 import EntryHistory from './workbench/EntryHistory'
 import { SaveDraft } from './DraftFilesDialog'
+import { duplicateLabels } from './draftLabels'
 import './workbench.css'
 
 export type { Version } from './workbench/model'
@@ -118,6 +119,7 @@ function RoutineEditor({
     write,
     temporary,
     copies,
+    allCopies,
     recoveryId,
     backupError,
     backupPending,
@@ -127,6 +129,21 @@ function RoutineEditor({
     discard,
     startDraft,
   } = useRoutineDraft(space, initial, entries, versions)
+  const labels = useMemo(
+    () =>
+      duplicateLabels(
+        allCopies.map((copy) => ({
+          id: copy.id,
+          title: copy.editor.title.trim() || 'Untitled entry',
+          updated: copy.updatedAt,
+        })),
+      ),
+    [allCopies],
+  )
+  function copyTitle(copy: BrowserDraft) {
+    const label = labels.get(copy.id)
+    return (copy.editor.title.trim() || 'Untitled draft') + (label ? ' · ' + label : '')
+  }
   const inputs = inputsFor(editor, current)
   const retired = retiredFields(editor, current, versions ?? [])
   const [localEntries, setLocalEntries] = useState<(Entry & { receipt?: number })[]>([])
@@ -583,6 +600,17 @@ function RoutineEditor({
     setExporting({ title, output, saved })
   }
 
+  function closeConfirmation() {
+    if (active && confirm && 'copy' in confirm) {
+      // A review opened from Today has no trigger in this workspace for
+      // the browser to restore. Return to its row before the next Tab.
+      dialog.current?.close()
+      const row = document.getElementById(id + '-copy-' + confirm.copy.id)
+      row?.focus()
+    }
+    setConfirm(undefined)
+  }
+
   function finishConfirmation() {
     if (!confirm) return
     if (confirm.action === 'open') {
@@ -930,10 +958,11 @@ function RoutineEditor({
             <ul ref={draftListRef}>
               {copies.map((copy) => {
                 const date = new Date(copy.updatedAt)
-                const title = copy.editor.title.trim() || 'Untitled draft'
+                const title = copyTitle(copy)
                 return (
                   <li key={copy.id}>
                     <button
+                      id={id + '-copy-' + copy.id}
                       className="routine-open"
                       type="button"
                       aria-label={'Review draft: ' + title}
@@ -1023,9 +1052,10 @@ function RoutineEditor({
         ref={dialog}
         className={confirm?.action === 'reuse' ? 'routine-dialog routine-reuse' : 'routine-dialog'}
         aria-labelledby={id + '-confirmation'}
+        aria-describedby={reviewing || discarding ? id + '-copy-description' : undefined}
         onCancel={(event) => {
           event.preventDefault()
-          setConfirm(undefined)
+          closeConfirmation()
         }}
       >
         {confirm?.action === 'reuse' ? (
@@ -1042,7 +1072,7 @@ function RoutineEditor({
         ) : reviewing ? (
           <>
             <h2 id={id + '-confirmation'}>Review browser draft</h2>
-            <h3>{reviewing.editor.title.trim() || 'Untitled draft'}</h3>
+            <h3 id={id + '-copy-description'}>{copyTitle(reviewing)}</h3>
             <div className="routine-fields">
               {reviewing.editor.fields.map(({ id, label, value }) => (
                 <label key={id}>
@@ -1069,7 +1099,7 @@ function RoutineEditor({
               >
                 Discard draft
               </button>
-              <button className="btn" type="button" onClick={() => setConfirm(undefined)}>
+              <button className="btn" type="button" onClick={closeConfirmation}>
                 Close
               </button>
               <button
@@ -1121,7 +1151,7 @@ function RoutineEditor({
                       ? 'Discard this browser draft?'
                       : 'Clear this draft?'}
             </h2>
-            <p>
+            <p id={discarding ? id + '-copy-description' : undefined}>
               {removing
                 ? `“${targetTitle}” will be removed from history.`
                 : replacing
@@ -1129,7 +1159,7 @@ function RoutineEditor({
                   : opening
                     ? `Open “${targetTitle}” and keep your current draft in Draft recovery.`
                     : discarding
-                      ? 'Remove this draft from browser recovery.'
+                      ? `Remove “${copyTitle(confirm.copy)}” from browser recovery.`
                       : 'Discard the current draft and start a new entry.'}
             </p>
             {opening && openError && (
@@ -1138,7 +1168,7 @@ function RoutineEditor({
               </p>
             )}
             <div className="routine-actions">
-              <button className="btn" type="button" onClick={() => setConfirm(undefined)}>
+              <button className="btn" type="button" onClick={closeConfirmation}>
                 Cancel
               </button>
               {confirm?.action === 'open' && startButton(confirm.entry)}

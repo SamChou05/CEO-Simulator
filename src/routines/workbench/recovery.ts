@@ -529,6 +529,7 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
   return {
     editor,
     recoveryId,
+    allCopies: copies,
     copies: copies.filter((copy) => copy.id !== recoveryId),
     temporary,
     backupError,

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { usePendingRoutineBackups } from './workbench/recovery'
+import { duplicateLabels } from './draftLabels'
 import type { ResumableDraft } from './resumeDrafts'
 import type { WorkspaceDraft } from './workspaceDrafts'
 import './continue-working.css'
@@ -33,6 +34,17 @@ export function draftKind(draft: TodayDraft) {
   if (draft.target === 'workspace') return workspaceKinds[draft.kind]
   const { target } = draft
   return typeof target === 'number' ? 'Reply ' + (target + 1) : kinds[target]
+}
+
+export function draftLabels(drafts: TodayDraft[]) {
+  return duplicateLabels(
+    drafts.map((draft) => ({
+      id: draft.id,
+      title: draft.title,
+      updated: draft.updated,
+      group: draft.target === 'workspace' ? draft.space + ':' + draft.kind : draftKind(draft),
+    })),
+  )
 }
 
 export function DraftIcon(draft: TodayDraft) {
@@ -76,6 +88,7 @@ export function ContinueWorking({ drafts, open, browse }: Props) {
   const backups = usePendingRoutineBackups()
   if (!drafts.length && !backups.count) return null
   const today = new Date().toDateString()
+  const labels = draftLabels(drafts)
   return (
     <section className="continue-working" aria-label="Continue working">
       <div className="continue-title">
@@ -90,6 +103,7 @@ export function ContinueWorking({ drafts, open, browse }: Props) {
       {drafts.slice(0, 3).map((draft) => {
         const when = new Date(draft.updated)
         const workspace = draft.target === 'workspace' ? draft.workspace : undefined
+        const label = labels.get(draft.id)
         return (
           <button
             type="button"
@@ -99,6 +113,7 @@ export function ContinueWorking({ drafts, open, browse }: Props) {
               ' · ' +
               draft.title +
               (workspace ? ' · ' + workspace : '') +
+              (label ? ' · ' + label : '') +
               (draft.attached ? ' · Attachment' : '')
             }
             onClick={() => open(draft)}
@@ -113,7 +128,10 @@ export function ContinueWorking({ drafts, open, browse }: Props) {
                 {workspace}
               </span>
             )}
-            <span>{draftKind(draft)}</span>
+            <span>
+              {draftKind(draft)}
+              {label && ' · ' + label}
+            </span>
             {Number.isFinite(when.getTime()) && (
               <time dateTime={when.toISOString()} title={when.toLocaleString()}>
                 {when.toDateString() === today ? time.format(when) : date.format(when)}

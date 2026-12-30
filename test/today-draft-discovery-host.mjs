@@ -65,6 +65,102 @@ async function unsent(page, text) {
   await button(page, 'New chat').click()
 }
 
+test('same-title reports keep their identity from Today through review, cancellation and reopening', async (t) => {
+  const { page, restart } = await today(t)
+  await entry(page)
+  const other = await page.context().newPage()
+  await other.goto(new URL(page.url()).origin + '/#start')
+  await button(nav(other), 'Meeting follow-up').click()
+  await field(other, 'Entry title').fill(title)
+  const newer = 'Private Docklands attendance counts'
+  await field(other, 'Open questions').fill(newer)
+  await button(nav(other), 'Today').click()
+  await button(recent(other), /Entry .*Most recent/).waitFor()
+  await other.close()
+
+  const reopened = await restart()
+  const newest = title + ' · Most recent'
+  const older = title + ' · Earlier'
+  const review = reopened.getByRole('dialog', { name: 'Review browser draft' })
+  const focused = (control) => control.evaluate((el) => el === document.activeElement)
+  const row = (name) => button(reopened, 'Review draft: ' + name)
+  await button(recent(reopened), /Entry .*Most recent/).waitFor()
+  await button(recent(reopened), /Entry .*Earlier/).waitFor()
+  await button(recent(reopened), 'All drafts').press('Enter')
+  const drafts = reopened.getByRole('dialog', { name: 'Drafts' })
+  const search = drafts.getByRole('combobox', { name: 'Search drafts' })
+  await search.fill(title)
+  const options = drafts.getByRole('option')
+  assert.equal(await options.count(), 2)
+  assert.match(await drafts.getByRole('option', { name: /Most recent/ }).innerText(), /Most recent/)
+  assert.match(await drafts.getByRole('option', { name: /Earlier/ }).innerText(), /Earlier/)
+  assert.doesNotMatch(await drafts.ariaSnapshot(), /Docklands|桜 Square/)
+  await search.fill('Docklands')
+  assert.equal(await options.count(), 0)
+  await search.fill(title)
+  await search.press('Enter')
+  await review.getByRole('heading', { name: newest }).waitFor()
+  assert.equal(await field(review, 'Open questions').inputValue(), newer)
+
+  // The first choice was wrong. The next Tab should reach the other copy.
+  await reopened.keyboard.press('Escape')
+  assert.ok(await focused(row(newest)))
+  await reopened.keyboard.press('Tab')
+  assert.ok(await focused(row(older)))
+  await reopened.keyboard.press('Enter')
+  await review.getByRole('heading', { name: older }).waitFor()
+  assert.equal(await field(review, 'Open questions').inputValue(), note)
+  await button(review, 'Discard draft').press('Enter')
+  const discard = reopened.getByRole('dialog', { name: 'Discard this browser draft?' })
+  await discard.getByText(older, { exact: false }).waitFor()
+  await button(discard, 'Cancel').press('Enter')
+  assert.ok(await focused(row(older)))
+  await reopened.keyboard.press('Enter')
+  await button(review, 'Close').press('Enter')
+  assert.ok(await focused(row(older)))
+  await reopened.keyboard.press('Enter')
+  await button(review, 'Reopen draft').press('Enter')
+  assert.equal(await field(reopened, 'Open questions').inputValue(), note)
+  // The open copy is hidden in recovery but still counted in Today.
+  await row(newest).waitFor()
+})
+
+test('same-title unsent messages stay distinguishable when filtered or selected by keyboard', async (t) => {
+  const { page, restart } = await today(t)
+  const prompt = 'Friday outreach report'
+  const reply = 'Which site should I cover?'
+  await page.route('**/api/desks/routine-assist', (route) =>
+    route.fulfill({
+      json: { result: { text: reply, kind: 'answer', name: '', instructions: '', fields: [] } },
+    }),
+  )
+  for (const site of ['Oakwood', 'Bayview', 'Lakeshore']) {
+    await field(page).fill(prompt)
+    await field(page).press('Enter')
+    await page.getByRole('log', { name: 'Conversation' }).getByText(reply).waitFor()
+    await unsent(page, message + site)
+  }
+  const reopened = await restart()
+  const cards = recent(reopened).locator(':scope > button')
+  await cards.nth(2).waitFor()
+  for (const [i, label] of ['Most recent', 'Earlier · 2 of 3', 'Earlier · 3 of 3'].entries()) {
+    assert.ok((await cards.nth(i).innerText()).includes(label))
+    assert.ok((await cards.nth(i).getAttribute('aria-label')).includes(label))
+  }
+  for (const mode of ['Search chats', 'Drafts']) {
+    await button(reopened, mode).press('Enter')
+    const dialog = reopened.getByRole('dialog', { name: mode })
+    const search = dialog.getByRole('combobox')
+    await search.fill('Bayview')
+    await dialog.getByRole('option', { name: /Earlier · 2 of 3/ }).waitFor()
+    await search.fill(prompt)
+    await search.press('ArrowDown')
+    await search.press('Enter')
+    assert.equal(await field(reopened).inputValue(), message + 'Bayview')
+    assert.ok(await field(reopened).evaluate((el) => el === document.activeElement))
+  }
+})
+
 // Check clipping and hit testing before any Playwright action can scroll the control into view.
 async function discoverable(page) {
   const drafts = button(page, 'Drafts')
