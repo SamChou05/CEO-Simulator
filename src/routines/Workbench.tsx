@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { BookOpen, ChevronDown, Copy, FilePlus2, History, Save, Sparkles, Trash2 } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { BookOpen, ChevronDown, Copy, Download, FilePlus2, Save, Sparkles } from 'lucide-react'
 import { deskRequest } from '../desks/data'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import type { Account } from '../types'
@@ -25,6 +25,8 @@ import {
 } from './workbench/model'
 import { listRoutineDraftMetadata, useRoutineDraft, type BrowserDraft } from './workbench/recovery'
 import StartEntry from './workbench/StartEntry'
+import EntryHistory from './workbench/EntryHistory'
+import { SaveDraft } from './DraftFilesDialog'
 import './workbench.css'
 
 export type { Version } from './workbench/model'
@@ -100,7 +102,7 @@ function RoutineEditor({
     resume,
     discard,
     startDraft,
-  } = useRoutineDraft(space, initial)
+  } = useRoutineDraft(space, initial, entries, versions)
   const inputs = inputsFor(editor, current)
   const retired = retiredFields(editor, current, versions ?? [])
   const [localEntries, setLocalEntries] = useState<Entry[]>([])
@@ -108,6 +110,8 @@ function RoutineEditor({
   const [notice, setNotice] = useState<Notice>()
   const [staleRevision, setStaleRevision] = useState<number>()
   const [historyNotice, setHistoryNotice] = useState<Notice>()
+  const [lastSaved, setLastSaved] = useState<string>()
+  const [exporting, setExporting] = useState<Writing & { saved: boolean }>()
   const [recoveryNotice, setRecoveryNotice] = useState<Notice>()
   const [assistNotice, setAssistNotice] = useState<Notice>()
   const [suggestion, setSuggestion] = useState<Suggestion>()
@@ -122,14 +126,17 @@ function RoutineEditor({
   const firstInput = useRef<HTMLTextAreaElement>(null)
   const titleInput = useRef<HTMLInputElement>(null)
   const outputInput = useRef<HTMLTextAreaElement>(null)
+  const saveCopy = useRef<HTMLButtonElement>(null)
   const preview = useRef<HTMLElement>(null)
   const reportBusy = useRef(onBusyChange)
   const selection = useDesignAccount(space, accounts)
-  const incomingIds = new Set(entries.map((entry) => entry.id))
-  // A refreshed workspace snapshot can arrive before it includes a local save or removal.
-  const history = [...localEntries.filter((entry) => !incomingIds.has(entry.id)), ...entries].filter(
-    (entry) => !removedIds.includes(entry.id),
-  )
+  const history = useMemo(() => {
+    // A refreshed workspace snapshot can arrive before it includes a local save or removal.
+    const incomingIds = new Set(entries.map((entry) => entry.id))
+    return [...localEntries.filter((entry) => !incomingIds.has(entry.id)), ...entries].filter(
+      (entry) => !removedIds.includes(entry.id),
+    )
+  }, [entries, localEntries, removedIds])
   const original =
     history.find((entry) => entry.id === editor.pending?.id) ??
     history.find((entry) => entry.id === editor.entryId)
@@ -144,7 +151,7 @@ function RoutineEditor({
   const retiredDirty = retired.some(
     (field) => baseline?.fields.find(({ id }) => id === field.id)?.value !== field.value,
   )
-  const busy = !!mutation || drafting || !!suggestion
+  const busy = !!mutation || drafting || !!suggestion || !!exporting
   const stale = staleRevision === revision
   const unfinished = dirty || retiredDirty
   const requestedCopy =
@@ -154,6 +161,39 @@ function RoutineEditor({
   useEffect(() => {
     if (unfinished) ensureCopy()
   })
+
+  useEffect(() => {
+    if (!active) {
+      setExporting(undefined)
+      return
+    }
+    function shortcut(event: KeyboardEvent) {
+      const button = saveCopy.current
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== 's' ||
+        !button?.getClientRects().length ||
+        button.closest('[inert]') ||
+        document.querySelector('dialog[open]')
+      )
+        return
+      const target = document.activeElement
+      // A shortcut in History must never export the unrelated edit above it.
+      const action = target?.closest('.routine-history')
+        ? target.closest('li')?.querySelector<HTMLButtonElement>('.routine-export')
+        : button
+      if (target !== document.body && !button.closest('.routine-workbench')?.contains(target)) return
+      event.preventDefault()
+      if (action && !action.disabled) action.click()
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [active])
 
   useEffect(() => {
     reportBusy.current = onBusyChange
@@ -373,6 +413,8 @@ function RoutineEditor({
         throw new Error('Relay could not confirm the save. Try saving again.')
       const saved = { ...entry, createdAt: result.createdAt, revision }
       setLocalEntries((rows) => [saved, ...rows.filter((row) => row.id !== saved.id)])
+      setLastSaved(saved.id)
+      setHistoryNotice(undefined)
       write({ ...editor, entryId: entry.id, pending: undefined }, !!retired.length)
       setNotice({ text: 'Entry saved.' })
     } catch (error) {
@@ -426,6 +468,10 @@ function RoutineEditor({
       outputInput.current?.select()
       setNotice({ text: 'Output selected. Use your copy shortcut to copy it.' })
     }
+  }
+
+  function exportOutput({ title, output }: Writing, saved: boolean) {
+    setExporting({ title, output, saved })
   }
 
   function finishConfirmation() {
@@ -572,9 +618,26 @@ function RoutineEditor({
               onChange={(event) => edit({ title: event.target.value })}
             />
           </label>
-          <label>
-            <span>Output</span>
+          <div className="routine-output">
+            <div className="routine-output-heading">
+              <label htmlFor={id + '-output'}>
+                <span>Output</span>
+              </label>
+              <button type="button" disabled={!editor.output || saving} onClick={copyOutput}>
+                <Copy size={14} aria-hidden="true" /> Copy output
+              </button>
+              <button
+                type="button"
+                ref={saveCopy}
+                disabled={!editor.output.trim() || saving}
+                title="Save a copy (⌘S or Ctrl+S)"
+                onClick={() => exportOutput(editor, false)}
+              >
+                <Download size={15} aria-hidden="true" /> Save a copy
+              </button>
+            </div>
             <textarea
+              id={id + '-output'}
               ref={outputInput}
               rows={12}
               maxLength={outputLimit}
@@ -583,7 +646,7 @@ function RoutineEditor({
               disabled={saving}
               onChange={(event) => edit({ output: event.target.value })}
             />
-          </label>
+          </div>
         </div>
         <div className="routine-actions routine-editor-actions">
           <button
@@ -593,9 +656,6 @@ function RoutineEditor({
             onClick={() => switchEntry()}
           >
             Clear for next
-          </button>
-          <button className="btn" type="button" disabled={!editor.output || saving} onClick={copyOutput}>
-            <Copy size={15} aria-hidden="true" /> Copy output
           </button>
           <button className="btn primary" type="submit" disabled={!!mutation || !dirty || stale}>
             <Save size={15} aria-hidden="true" /> {saving ? 'Saving…' : 'Save entry'}
@@ -743,50 +803,44 @@ function RoutineEditor({
         </section>
       )}
 
-      <section className="routine-history" aria-labelledby={id + '-history'}>
-        <h2 id={id + '-history'}>
-          <History size={17} aria-hidden="true" /> History
-        </h2>
-        {history.length ? (
-          <ul>
-            {history.map((entry) => {
-              const date = new Date(entry.createdAt)
-              return (
-                <li key={entry.id}>
-                  <button
-                    className="routine-open"
-                    type="button"
-                    aria-label={'Open ' + entry.title}
-                    aria-current={entry.id === original?.id ? 'true' : undefined}
-                    disabled={!!mutation}
-                    onClick={() => switchEntry(entry)}
-                  >
-                    <strong>{entry.title}</strong>
-                    <time dateTime={date.toISOString()}>{dates.format(date)}</time>
-                  </button>
-                  {startButton(entry, true)}
-                  <button
-                    className="btn routine-remove"
-                    type="button"
-                    aria-label={'Remove ' + entry.title}
-                    disabled={!!mutation}
-                    onClick={() => setConfirm({ action: 'remove', entry })}
-                  >
-                    <Trash2 size={15} aria-hidden="true" />
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        ) : (
-          <p className="routine-empty">Saved entries will appear here.</p>
+      <EntryHistory
+        entries={history}
+        active={active}
+        currentId={original?.id}
+        disabled={!!mutation}
+        notice={historyNotice}
+        resetKey={lastSaved}
+        open={switchEntry}
+        remove={(entry) => setConfirm({ action: 'remove', entry })}
+        actions={(entry) => (
+          <>
+            {startButton(entry, true)}
+            <button
+              className="btn routine-export"
+              type="button"
+              aria-label={'Save a copy of ' + entry.title}
+              title="Save a copy"
+              disabled={!!mutation}
+              onClick={() => exportOutput(entry, true)}
+            >
+              <Download size={16} aria-hidden="true" />
+            </button>
+          </>
         )}
-        {historyNotice && (
-          <p className="routine-message" role={historyNotice.error ? 'alert' : 'status'}>
-            {historyNotice.text}
-          </p>
-        )}
-      </section>
+      />
+
+      {active && exporting && (
+        <SaveDraft
+          text={exporting.output}
+          output={{ title: exporting.title, saved: exporting.saved }}
+          close={(message) => {
+            setExporting(undefined)
+            if (!message) return
+            if (exporting.saved) setHistoryNotice({ text: message })
+            else setNotice({ text: message })
+          }}
+        />
+      )}
 
       <dialog
         ref={dialog}
@@ -872,6 +926,9 @@ function RoutineEditor({
                 Close
               </button>
               {startButton(viewed)}
+              <button className="btn" type="button" onClick={() => exportOutput(viewed, true)}>
+                <Download size={15} aria-hidden="true" /> Save a copy
+              </button>
             </div>
           </>
         ) : (

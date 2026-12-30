@@ -48,6 +48,16 @@ function draftTarget(page) {
   }, space)
 }
 
+function recoveryCopies(page) {
+  return page.evaluate(
+    (space) =>
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith('relay:routine-recovery:v1:' + space + ':'))
+        .map((key) => JSON.parse(localStorage.getItem(key)).editor),
+    space,
+  )
+}
+
 async function bundle() {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const { outputFiles } = await build({
@@ -239,10 +249,15 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
 
     await button('Save entry').click()
     await workbench.getByRole('alert').getByText('Save unconfirmed. Try again.').waitFor()
+    const retry = await recoveryCopies(page)
+    assert.equal(retry.length, 1)
+    assert.equal(retry[0].pending.id, requests[0].body.entry.id)
     await page.reload()
     await button('Save entry').click()
     await workbench.getByText('Entry saved.', { exact: true }).waitFor()
     assert.deepEqual(requests[0], requests[1])
+    assert.deepEqual(await recoveryCopies(page), [])
+    assert.equal(await workbench.getByRole('region', { name: 'Draft recovery' }).count(), 0)
     assert.match(
       requests[1].body.entry.id,
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
@@ -459,6 +474,11 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
       assert.notEqual(requests[2].body.entry.id, requests[1].body.entry.id)
       assert.deepEqual(requests[2].body.entry.inputs, legacyDraft.inputs)
       assert.equal(await field(retired, 'Progress').inputValue(), 'New field draft')
+      const retained = await recoveryCopies(page)
+      assert.equal(retained.length, 1)
+      assert.equal(retained[0].pending, undefined)
+      assert.equal(retained[0].entryId, requests[2].body.entry.id)
+      assert.ok(retained[0].fields.some((field) => field.value === 'New field draft'))
 
       const versionFour = { ...restoredVersion, revision: 4, layout: 'stacked', accent: 'amber' }
       const incoming = {
@@ -702,6 +722,52 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
     await acknowledged(5)
     assert.equal(await copyOutput.evaluate((el) => document.activeElement === el), true)
     assert.equal(await dialog.count(), 0)
+    assert.deepEqual(requests, [])
+  })
+
+  await t.test('save shortcuts respect the focused entry, frozen preview and hidden workspace', async (t) => {
+    const record = { routine: versionTwo.routine, versions: [versionTwo, versionOne], entries: [existing] }
+    const { page, workbench, requests, setRecord } = await setup(t, (r) => r.abort(), { record })
+    await page.setViewportSize({ width: 1180, height: 780 })
+    const output = workbench.getByRole('textbox', { name: 'Output', exact: true })
+    const open = workbench.getByRole('button', { name: 'Open ' + existing.title })
+    const preview = page.getByRole('dialog', { name: 'Save a copy' })
+    const original = page.getByRole('dialog', { name: 'Saved entry' })
+    const edit = 'Unfinished work on a different project'
+    await output.fill(edit)
+    const recovery = await draftTarget(page)
+    await open.press('Meta+s')
+    assert.equal(await preview.locator('pre').textContent(), existing.output)
+    await preview.getByText('Saved output', { exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await preview.waitFor({ state: 'hidden' })
+    assert.ok(await open.evaluate((el) => document.activeElement === el))
+
+    await open.click()
+    await original.getByRole('button', { name: 'Save a copy', exact: true }).click()
+    assert.equal(await preview.locator('pre').textContent(), existing.output)
+    await preview.getByRole('button', { name: 'Cancel' }).click()
+    await original.getByRole('button', { name: 'Close' }).click()
+    assert.equal(await output.inputValue(), edit)
+
+    await output.press('Control+s')
+    await preview.getByText('Current output', { exact: true }).waitFor()
+    await setRecord({ ...record, entries: [] })
+    await workbench.locator('.routine-history li').waitFor({ state: 'detached' })
+    assert.equal(await preview.locator('pre').textContent(), edit)
+    await page.evaluate(() => window.showRoutine(false))
+    await preview.waitFor({ state: 'hidden' })
+    const handled = await page.evaluate(() =>
+      ['f', 's'].map(
+        (key) =>
+          !window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, cancelable: true })),
+      ),
+    )
+    assert.deepEqual(handled, [false, false])
+    await page.evaluate(() => window.showRoutine())
+    assert.equal(await output.inputValue(), edit)
+    assert.deepEqual(await draftTarget(page), recovery)
+    assert.equal(await preview.count(), 0)
     assert.deepEqual(requests, [])
   })
 

@@ -492,3 +492,54 @@ test('starting from history keeps the current work through cancellation, storage
   assert.equal(await field('Output').inputValue(), 'New text with storage blocked')
   assert.deepEqual(errors, [])
 })
+
+test('a missing save receipt reconciles only the complete matching snapshot after reload', async (t) => {
+  const { page, click, field, errors } = await setup(t)
+  await click(/^Client update/)
+  await click('Create workspace')
+  await field('Entry title').fill('Friday report')
+  await field('Client and project').fill('Juniper')
+  await field('Output').fill('Week one')
+  const saves = []
+  await page.route('**/api/desks/routines', async (route) => {
+    if (route.request().postDataJSON().action !== 'save') return route.continue()
+    const response = await route.fetch()
+    saves.push(response.status())
+    await route.abort()
+  })
+  await click('Save entry')
+  await page.locator('.routine-entry [role=alert]').waitFor()
+  assert.deepEqual(saves, [200])
+  const keys = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((key) => key.startsWith('relay:routine-recovery:'))
+    const prefix = key.slice(0, key.lastIndexOf(':') + 1)
+    const stored = JSON.parse(localStorage.getItem(key))
+    if (!stored.editor.pending) throw Error('Missing retry information')
+    function add(patch) {
+      const other = prefix + crypto.randomUUID()
+      const editor = { ...stored.editor, ...patch }
+      localStorage.setItem(other, JSON.stringify({ editor, updatedAt: Date.now() }))
+      return other
+    }
+    return {
+      exact: [key, add({})],
+      retain: [
+        add({ pending: undefined }),
+        add({ pending: { ...stored.editor.pending, revision: 2 } }),
+        add({ output: 'Still editing' }),
+        add({ fields: [{ ...stored.editor.fields[0], value: 'Other client' }] }),
+        add({ fields: [...stored.editor.fields, { id: 'retired', label: 'Removed', value: 'Keep this' }] }),
+      ],
+    }
+  })
+  await page.reload()
+  await page.getByRole('button', { name: 'Open Friday report' }).waitFor()
+  await page.waitForFunction((keys) => keys.every((key) => localStorage.getItem(key) === null), keys.exact)
+  assert.ok(
+    await page.evaluate((keys) => keys.every((key) => localStorage.getItem(key) !== null), keys.retain),
+  )
+  assert.equal(await field('Output').inputValue(), 'Week one')
+  assert.equal(await page.locator('.routine-state').innerText(), 'Saved')
+  assert.deepEqual(saves, [200])
+  assert.deepEqual(errors, [])
+})

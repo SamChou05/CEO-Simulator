@@ -1,5 +1,6 @@
 // Explicit opt-in. A disposable installation, synthetic inputs and one Default Codex request.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -94,10 +95,21 @@ try {
   await click('Review draft: EXCLUDED second client')
   await click('Reopen draft')
   assert.equal(await field('Output').inputValue(), 'EXCLUDED unfinished')
+  const search = page.getByRole('searchbox', { name: 'Search history' })
+  await search.fill('accessibility')
+  await click('Save a copy of ' + title)
+  const preview = page.getByRole('dialog', { name: 'Save a copy' })
+  assert.equal(await preview.locator('pre').textContent(), output)
+  await preview.getByLabel('File name').fill('Juniper weekly update')
+  await preview.getByLabel('Format').selectOption('.md')
+  const [download] = await Promise.all([page.waitForEvent('download'), click('Save copy')])
+  assert.equal(download.suggestedFilename(), 'Juniper weekly update.md')
+  assert.deepEqual(await readFile(await download.path()), Buffer.from(output))
+  assert.equal(await field('Output').inputValue(), 'EXCLUDED unfinished')
   assert.deepEqual(requests, ['draft'])
   assert.deepEqual(errors, [])
   console.log(
-    'One synthetic Codex draft used the selected client and revised progress. Both saved reports and the separate draft survived restart.',
+    'One synthetic Codex draft used the selected client and revised progress. After restart, the saved report exported exactly and the other draft stayed open.',
   )
 } finally {
   await relay.cleanup(browser)

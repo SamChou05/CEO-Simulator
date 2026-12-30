@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { newIntentKey } from '../../useIntentKey'
 import {
   blank,
+  inputsFor,
   restoreDraft,
+  sameInputs,
   validDraft,
   validTitle,
   type Editor,
+  type Entry,
   type StoredDraft,
   type Version,
 } from './model'
@@ -163,10 +166,33 @@ function announceCopy(key: string) {
   window.dispatchEvent(new CustomEvent(routineDraftChanged, { detail: key }))
 }
 
-export function useRoutineDraft(space: string, initial: Version) {
+function savedSnapshot(editor: Editor, entries: Entry[], initial: Version, versions?: Version[]) {
+  const { pending } = editor
+  if (!pending) return false
+  const row = entries.find((entry) => entry.id === pending.id)
+  if (
+    !row ||
+    (row.revision ?? 1) !== pending.revision ||
+    row.title !== editor.title ||
+    row.output !== editor.output
+  )
+    return false
+  const version = pending.revision === 1 ? initial : versions?.find((v) => v.revision === pending.revision)
+  return (
+    !!version &&
+    editor.fields.every((field) => version.fieldIds.includes(field.id)) &&
+    new Set(editor.fields.map((field) => field.id)).size === editor.fields.length &&
+    sameInputs(inputsFor(editor, version), row.inputs)
+  )
+}
+
+export function useRoutineDraft(space: string, initial: Version, entries?: Entry[], versions?: Version[]) {
   const prefix = recoveryPrefix + space + ':'
   const sessionKey = 'relay:routine-draft:v1:' + space
   const [stored, setStored] = useState(() => readSession(sessionKey))
+  // A save writes a pending snapshot before awaiting the server. Its receipt
+  // must retire that snapshot, even if the callback captured an older render.
+  const latest = useRef(stored)
   const [temporary, warn] = useState(false)
   const { recoveryId, pendingRecovery, ...content } = stored
   const editor = restoreDraft(content, initial)
@@ -196,9 +222,34 @@ export function useRoutineDraft(space: string, initial: Version) {
       if (durable) return false
       warn(true)
     }
+    latest.current = next
     setStored(next)
     return true
   }
+
+  useEffect(() => {
+    // A lost response can leave a pending save in this tab or in recovery after
+    // a restart. Reconcile only against confirmed history from the host.
+    if (!entries?.length) return
+    if (stored === latest.current && editor.pending && savedSnapshot(editor, entries, initial, versions)) {
+      writeSession({ ...editor, entryId: editor.pending.id, pending: undefined })
+    }
+    let changed = false
+    for (const copy of copies) {
+      if (!copy.editor.pending || !validRecoveryCopy(copy.id, copy)) continue
+      const key = prefix + copy.id
+      const fresh = readCopy(key)
+      if (fresh?.updatedAt !== copy.updatedAt || !savedSnapshot(fresh.editor, entries, initial, versions))
+        continue
+      try {
+        // No traversal of predecessors. They may contain different work.
+        localStorage.removeItem(key)
+        changed = true
+        announceCopy(key)
+      } catch {}
+    }
+    if (changed) setCopies(listCopies(prefix))
+  }, [entries, versions, prefix])
 
   function storeCopy(next: Editor, replaces?: string): NewCopy {
     // The key belongs to this immutable snapshot. Duplicated tabs can replace
@@ -229,6 +280,7 @@ export function useRoutineDraft(space: string, initial: Version) {
   }
 
   function failedPredecessor(available: ReturnType<typeof listCopies>) {
+    const { recoveryId, pendingRecovery } = latest.current
     return available.find(
       (copy) =>
         copy.id === recoveryId && copy.updatedAt === pendingRecovery && validRecoveryCopy(copy.id, copy),
@@ -236,14 +288,19 @@ export function useRoutineDraft(space: string, initial: Version) {
   }
 
   function failedBaseline() {
+    const { recoveryId, pendingRecovery, ...previous } = latest.current
     if (pendingRecovery !== undefined) return pendingRecovery
     const prior = copies.find(
-      (copy) => copy.id === recoveryId && validRecoveryCopy(copy.id, copy) && sameEditor(copy.editor, editor),
+      (copy) =>
+        copy.id === recoveryId &&
+        validRecoveryCopy(copy.id, copy) &&
+        sameEditor(copy.editor, restoreDraft(previous, initial)),
     )
     return prior?.updatedAt ?? null
   }
 
   function write(next: Editor, keepCopy: boolean) {
+    const { recoveryId, pendingRecovery } = latest.current
     const predecessor = pendingRecovery === undefined ? recoveryId : failedPredecessor(listCopies(prefix))
     const needsCopy = keepCopy && hasText(next)
     let nextId = recoveryId

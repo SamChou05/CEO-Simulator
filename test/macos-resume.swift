@@ -19,7 +19,7 @@ private let reuseDestination = "Progress this week"
 private let excludedSource = "Decisions needed"
 private let reuseText = "  Hillview project\nConfirm the café booking.  "
 private let excludedText = "Original approval decision only."
-private let savedEntryOutput = "# May update\n\nThe brief is ready."
+private let savedEntryOutput = "  # May update\n\nThe brief is ready for the café team.\n"
 private let unrelatedDraftText = "Unrelated budget discussion."
 private let unrelatedDraftOutput = "Open questions for June."
 private let composer = "textarea[aria-label='Message Relay']"
@@ -36,6 +36,9 @@ private let routine = ".desk-home:not([hidden]) .routine-stage"
 private let workbench = routine + " .routine-workbench:not([hidden])"
 private let entryFields = workbench + " .routine-fields :is(input, textarea)"
 private let entryDialog = workbench + " dialog[open]"
+private let history = workbench + " .routine-history"
+private let historySearch = history + " input[type='search'][aria-label='Search history']"
+private let copyDialog = "dialog[aria-label='Save a copy'][open]"
 private let designerDrafts = " [aria-label='Saved designer drafts']"
 private let budgetSource = routine + " select[aria-label='Source for Budget']"
 private let draftSearch = "dialog[aria-label='Drafts'][open]"
@@ -47,14 +50,50 @@ private struct CheckFailed: LocalizedError {
   init(_ description: String) { errorDescription = description }
 }
 
+// Reply over the native WebKit bridge without opening a save panel or writing a file.
+@MainActor
+private final class EntryCopyReceiver: NSObject, WKScriptMessageHandlerWithReply {
+  let origin: URL
+  private(set) var attempts = 0
+  private(set) var received = 0
+
+  init(origin: URL) { self.origin = origin }
+
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping @MainActor (Any?, String?) -> Void
+  ) {
+    attempts += 1
+    let frame = message.frameInfo
+    let expected = [
+      (name: savedEntryTitle + ".md", text: savedEntryOutput),
+      (name: unrelatedDraftTitle + ".md", text: unrelatedDraftOutput),
+    ]
+    guard let view = message.webView, frame.isMainFrame,
+      controller === view.configuration.userContentController,
+      frame.securityOrigin.protocol == origin.scheme, frame.securityOrigin.host == origin.host,
+      frame.securityOrigin.port == origin.port, view.url?.port == origin.port,
+      expected.indices.contains(received), attempts == received + 1,
+      let body = message.body as? [String: String], body.count == 2,
+      body["name"] == expected[received].name, let text = body["text"],
+      text.utf8.elementsEqual(expected[received].text.utf8)
+    else { replyHandler(nil, "Unexpected routine entry export"); return }
+    received += 1
+    replyHandler(true, nil)
+  }
+}
+
 @available(macOS 14.0, *)
 @MainActor
 private struct ResumePage {
   let browser: WKWebView
+  let copyReceiver: EntryCopyReceiver
 
   init(origin: URL, identifier: UUID, writing: Bool) {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = WKWebsiteDataStore(forIdentifier: identifier)
+    copyReceiver = EntryCopyReceiver(origin: origin)
+    config.userContentController.addScriptMessageHandler(copyReceiver, contentWorld: .page, name: "saveDraft")
     config.userContentController.addUserScript(WKUserScript(source: """
       window.resumeStartedWithoutSelection = sessionStorage.getItem('relay:chat:active') === null;
       window.resumeRequests = 0;
@@ -223,7 +262,7 @@ private struct ResumePage {
         document.querySelectorAll(history + ' li').length === 1 &&
         !!document.querySelector(history + ' button[aria-label="Open ' + savedTitle + '"]') &&
         window.resumeRequests === requests;
-      """, ["selector": entryFields, "values": values, "history": workbench + " .routine-history",
+      """, ["selector": entryFields, "values": values, "history": history,
              "savedTitle": savedEntryTitle, "requests": requests])
   }
 
@@ -277,6 +316,43 @@ private struct ResumePage {
     try await click(entryDialog + " button", title, named: "Reopen draft")
   }
 
+  func filterHistory(_ query: String, findsEntry: Bool) async throws {
+    try await fill(historySearch, query, "the history filter accepts \(query)")
+    try await wait(findsEntry ? "saved history matches \(query)" : "saved history excludes \(query)", """
+      const entry = document.querySelector(row);
+      return document.querySelector(search)?.value === query && !!entry === findsEntry &&
+        document.querySelectorAll(history + ' li').length === (findsEntry ? 1 : 0) &&
+        (!entry || entry.getAttribute('aria-current') !== 'true') && window.resumeRequests === 0;
+      """, ["row": history + " button[aria-label='Open \(savedEntryTitle)']", "history": history,
+             "search": historySearch, "query": query, "findsEntry": findsEntry])
+  }
+
+  func saveHistoryCopy() async throws {
+    try await filterHistory("CLIENT BRIEF", findsEntry: true)
+    try await filterHistory("approval decision", findsEntry: false)
+    try await filterHistory("Open questions for June", findsEntry: false)
+    try await filterHistory("THE BRIEF IS READY", findsEntry: true)
+    try await click(history + " button[aria-label='Save a copy of \(savedEntryTitle)']",
+      "the copy dialog directly from the filtered history row")
+    try await saveOpenEntryCopy(title: savedEntryTitle, text: savedEntryOutput, expectedCount: 1)
+  }
+
+  func saveOpenEntryCopy(title: String, text: String, expectedCount: Int) async throws {
+    try await wait("the copy dialog previews exact output and the default Markdown name for \(title)", """
+      const dialog = document.querySelector(selector);
+      return dialog?.querySelector('pre')?.textContent === text &&
+        dialog?.querySelector('input[type="text"]')?.value === title &&
+        dialog?.querySelector('select')?.value === '.md';
+      """, ["selector": copyDialog, "text": text, "title": title])
+    try await click(copyDialog + " button", "saving a copy of \(title)", named: "Save copy")
+    try await wait("the reply bridge closed the copy dialog", "return !document.querySelector(selector);",
+      ["selector": copyDialog])
+    guard copyReceiver.attempts == expectedCount, copyReceiver.received == expectedCount else {
+      throw CheckFailed("Expected a native copy with the exact filename and output for \(title).")
+    }
+    print("Verified the exact output was exported over the native WebKit reply bridge for \(title)")
+  }
+
   func readRepeatedEntry() async throws {
     try await click(workbench + " .routine-history button[aria-label='Open \(savedEntryTitle)']",
       "the original saved entry after restart")
@@ -284,9 +360,14 @@ private struct ResumePage {
       ["Entry title": savedEntryTitle, "Output": savedEntryOutput, reuseSource: reuseText,
        reuseDestination: "", excludedSource: excludedText], requests: 0)
     try await reopenEntryDraft(unrelatedDraftTitle)
-    try await expectEntry("the unrelated draft kept its own title, input and output",
-      ["Entry title": unrelatedDraftTitle, "Output": unrelatedDraftOutput, reuseSource: "",
-       reuseDestination: "", excludedSource: unrelatedDraftText], requests: 0)
+    let unrelatedEntry = ["Entry title": unrelatedDraftTitle, "Output": unrelatedDraftOutput, reuseSource: "",
+                          reuseDestination: "", excludedSource: unrelatedDraftText]
+    try await expectEntry("the unrelated draft kept its own title, input and output", unrelatedEntry, requests: 0)
+    try await saveHistoryCopy()
+    try await expectEntry("saved-output export left the active draft and history unchanged", unrelatedEntry, requests: 0)
+    try await click(workbench + " .routine-entry button", "the copy dialog for the active unsaved output", named: "Save a copy")
+    try await saveOpenEntryCopy(title: unrelatedDraftTitle, text: unrelatedDraftOutput, expectedCount: 2)
+    try await expectEntry("draft-output export left the active draft and history unchanged", unrelatedEntry, requests: 0)
     try await reopenEntryDraft(repeatDraftTitle)
     try await expectEntry("the new unsaved draft kept only the selected input in its new destination",
       ["Entry title": repeatDraftTitle, "Output": "", reuseSource: "", reuseDestination: reuseText,
