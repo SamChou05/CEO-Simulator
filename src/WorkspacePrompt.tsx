@@ -1,3 +1,4 @@
+import { useSession } from './desks/data'
 import './frontends/frontend.css'
 import { useDesignAccount, DesignAccount } from './design/DesignAccount'
 import { generateDesign, type Failure, type GenerationPhase } from './design/generate'
@@ -20,44 +21,56 @@ type PromptProps = {
 }
 export function WorkspacePrompt(props: PromptProps) {
   const ctx = useDesign()
-  const [full, setFull] = useState(!!ctx?.frontend?.active || /^full(?:\s|$)/i.test(props.prompt?.text ?? ''))
   const [working, setWorking] = useState(false)
+  const [dirty, markDirty] = useState(false)
+  const [choice, choose] = useState<{ prompt?: PromptProps['prompt']; full: boolean }>()
+  // Deliver a shortcut request once to its intended editor. Switching modes
+  // later should restore that editor's draft, not replay the original shortcut.
+  const manual = choice && choice.prompt === props.prompt
+  const seed = manual ? undefined : props.prompt
+  const full = manual ? choice.full : seed?.text ? /^full(?:\s|$)/i.test(seed.text) : !!ctx?.frontend?.active
+  function switchEditor(next: boolean) {
+    if (next !== full) choose({ prompt: props.prompt, full: next })
+  }
   useLayoutEffect(() => props.onBusy?.(working), [working, props.onBusy])
-  useLayoutEffect(() => {
-    if (props.prompt?.text) setFull(/^full(?:\s|$)/i.test(props.prompt.text))
-  }, [props.prompt])
   if (!ctx?.frontend) return <ToolsPrompt {...props} />
   return (
     <>
       <div className="front-mode" role="group" aria-label="Customization scope">
         <button
           type="button"
-          disabled={working || !!ctx.frontend.preview}
+          disabled={working || dirty || !!ctx.frontend.preview}
           aria-pressed={!full}
-          onClick={() => setFull(false)}
+          onClick={() => switchEditor(false)}
         >
           Tools & layout
         </button>
         <button
           type="button"
-          disabled={working || !!ctx.preview}
+          disabled={working || dirty || !!ctx.preview}
           aria-pressed={full}
-          onClick={() => setFull(true)}
+          onClick={() => switchEditor(true)}
         >
           Full workspace
         </button>
       </div>
       {full ? (
         <Suspense fallback={<p role="status">Opening editor…</p>}>
-          <FullEditor prompt={props.prompt} close={props.close} busy={setWorking} />
+          <FullEditor dirtyChanged={markDirty} prompt={seed} close={props.close} busy={setWorking} />
         </Suspense>
       ) : (
-        <ToolsPrompt {...props} onBusy={setWorking} />
+        <ToolsPrompt {...props} dirtyChanged={markDirty} prompt={seed} onBusy={setWorking} />
       )}
     </>
   )
 }
-function ToolsPrompt({ ui, prompt, onBusy, close }: PromptProps) {
+function ToolsPrompt({
+  ui,
+  prompt,
+  onBusy,
+  close,
+  dirtyChanged,
+}: PromptProps & { dirtyChanged?: (dirty: boolean) => void }) {
   const ctx = useDesign()
   const selection = useDesignAccount(ctx?.space ?? 'coding', ctx?.accounts)
   const [phase, setPhase] = useState<GenerationPhase>()
@@ -66,6 +79,7 @@ function ToolsPrompt({ ui, prompt, onBusy, close }: PromptProps) {
   const busy = !!phase
   useLayoutEffect(() => onBusy?.(busy), [busy, onBusy])
   const [dirtyCode, setDirtyCode] = useState(false)
+  useLayoutEffect(() => dirtyChanged?.(dirtyCode), [dirtyCode, dirtyChanged])
   const [rejected, reject] = useState<Failure>()
   const job = useRef<AbortController | null>(null)
   const [error, setError] = useState('')
@@ -131,7 +145,11 @@ function ToolsPrompt({ ui, prompt, onBusy, close }: PromptProps) {
       }
     }
   }
-  const [request, write] = useState('')
+  const [request, write, unsaved] = useSession(
+    'relay:builder-prompt:' + (ctx?.space ?? 'coding'),
+    '',
+    (value) => typeof value === 'string' && value.length <= 4000,
+  )
   const [notice, setNotice] = useState('')
   const editor = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
@@ -139,7 +157,7 @@ function ToolsPrompt({ ui, prompt, onBusy, close }: PromptProps) {
     reject(undefined)
     setError('')
     if (prompt) {
-      write(prompt.text)
+      if (prompt.text) write(prompt.text)
       setNotice('')
       editor.current?.focus()
       editor.current?.scrollIntoView({ block: 'nearest' })
@@ -242,6 +260,7 @@ function ToolsPrompt({ ui, prompt, onBusy, close }: PromptProps) {
           : 'Codex receives the prompt, design code and redacted layout images. Component data stays local.'}
       </p>
       {ctx?.temporary && <p role="status">This design is only saved in memory.</p>}
+      {unsaved && <p role="status">This prompt is only available until you reload.</p>}
       {request.length > 2400 && (
         <p role="alert">Shorten the prompt to 2,400 characters to generate a design.</p>
       )}

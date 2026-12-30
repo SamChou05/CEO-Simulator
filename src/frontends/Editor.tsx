@@ -1,3 +1,4 @@
+import { useSession } from '../desks/data'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useDesign } from '../design/WorkspaceDesign'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
@@ -7,12 +8,21 @@ import type { Frontend } from './protocol'
 import { preflight } from './runtime'
 import './frontend.css'
 
-export type EditorProps = { prompt?: { text: string }; close: () => void; busy: (b: boolean) => void }
-export default function Editor({ prompt, close, busy }: EditorProps) {
+export type EditorProps = {
+  dirtyChanged: (dirty: boolean) => void
+  prompt?: { text: string }
+  close: () => void
+  busy: (b: boolean) => void
+}
+export default function Editor({ prompt, close, busy, dirtyChanged }: EditorProps) {
   const context = useDesign()!
   const { frontend: f, space, accounts } = context
   const selection = useDesignAccount(space ?? 'coding', accounts)
-  const [text, write] = useState(prompt?.text.replace(/^full(?:\s+|$)/i, '') ?? '')
+  const [text, write, unsaved] = useSession(
+    'relay:frontend-prompt:' + (space ?? 'coding'),
+    '',
+    (value) => typeof value === 'string' && value.length <= 4000,
+  )
   const [error, fail] = useState('')
   const [phase, label] = useState('')
   const [source, edit] = useState<string>()
@@ -21,6 +31,7 @@ export default function Editor({ prompt, close, busy }: EditorProps) {
   const candidate = f.preview?.app ?? f.current
   const job = useRef<AbortController | null>(null)
   const dirty = source !== undefined || handlers !== undefined
+  useLayoutEffect(() => dirtyChanged(dirty), [dirty, dirtyChanged])
   const working = !!phase
   const baseline = useRef(f.raw)
   const changed = dirty && baseline.current !== f.raw
@@ -116,6 +127,7 @@ export default function Editor({ prompt, close, busy }: EditorProps) {
   }
   return (
     <section className="workspace-prompt front-editor" aria-label="Build a full workspace">
+      {unsaved && <p role="status">This prompt is only available until you reload.</p>}
       <div className="layout-request">
         <textarea
           aria-label="Describe your workspace"

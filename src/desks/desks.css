@@ -17,11 +17,11 @@
   padding: 0 13px;
   overflow: auto;
 }
-.desk-side .space-links button:first-child {
+.desk-side .space-links > button:first-child {
   margin-bottom: 16px;
   position: relative;
 }
-.desk-side .space-links button:first-child:after {
+.desk-side .space-links > button:first-child:after {
   content: '';
   position: absolute;
   left: 0;
@@ -319,10 +319,10 @@
     font-size: 12px;
     gap: 6px;
   }
-  .desk-side .space-links button:first-child {
+  .desk-side .space-links > button:first-child {
     margin: 0;
   }
-  .desk-side .space-links button:first-child:after,
+  .desk-side .space-links > button:first-child:after,
   .desk-side .space-links button > svg {
     display: none;
   }

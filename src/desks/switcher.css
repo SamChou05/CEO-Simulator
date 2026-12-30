@@ -142,3 +142,37 @@
 .space-create [role='alert'] {
   color: var(--secondary);
 }
+.space-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  grid-column: 1/-1;
+}
+.space-actions .space-new {
+  flex: 1;
+  white-space: nowrap;
+  gap: 7px;
+  font-size: 12px;
+}
+.space-links .space-actions .space-tools-trigger {
+  padding: 7px;
+  color: var(--secondary);
+  align-items: center;
+  justify-content: center;
+}
+.space-actions .space-tools-trigger span {
+  display: flex;
+  align-items: center;
+}
+@media (max-width: 670px) {
+  .desk-side .space-actions .space-new {
+    flex: 0 1 auto;
+    padding: 6px;
+  }
+  .desk-side .space-actions {
+    justify-content: center;
+  }
+  .desk-side .space-actions .space-tools-trigger {
+    width: 36px;
+  }
+}

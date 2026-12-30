@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { Store, makeProject } from '../server/store.mjs'
-import { deskRevision, readDesks, writeDesk } from '../server/desk-store.mjs'
+import {
+  createDeskRecord,
+  deskRevision,
+  lookupDeskRecordCreate,
+  readDesks,
+  writeDesk,
+} from '../server/desk-store.mjs'
 
 function database(t, path = ':memory:') {
   const store = new Store(path)
@@ -128,6 +134,24 @@ test('a failed item write rolls back its receipt, so a retry can commit normally
   db.exec('DROP TRIGGER fail')
   const updated = writeDesk(db, action)
   snapshot(db, 1, [updated])
+})
+
+test('expiring generated record responses preserves the replay block', (t) => {
+  const db = database(t)
+  const input = { title: 'Release notes', body: '', label: '', date: '', stage: 'draft' }
+  const call = () => ({ key: randomUUID(), digest: 'a'.repeat(64) })
+  const first = call()
+  const last = call()
+  createDeskRecord(db, 'content', input, first, { first: true })
+  assert.deepEqual(createDeskRecord(db, 'content', input, first, { first: false }), { first: true })
+  for (let i = 1; i < 64; i++) createDeskRecord(db, 'content', input, call(), {})
+  assert.deepEqual(lookupDeskRecordCreate(db, first), { first: true })
+  createDeskRecord(db, 'content', input, last, { last: true })
+  assert.deepEqual(lookupDeskRecordCreate(db, last), { last: true })
+  assert.throws(() => lookupDeskRecordCreate(db, first), /saved response expired/)
+  assert.throws(() => createDeskRecord(db, 'content', input, first, {}), /saved response expired/)
+  assert.equal(deskRevision(db), 65)
+  assert.equal(readDesks(db).content.length, 65)
 })
 
 test('workspace writes reject unknown fields, incompatible stages, invalid dates and malformed values', (t) => {

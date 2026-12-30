@@ -1,0 +1,81 @@
+.workspace-tools {
+  background: var(--surface);
+  color: var(--ink);
+  width: min(590px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: clamp(14px, 4vw, 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  box-shadow: 0 20px 90px #10112338;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.workspace-tools::backdrop {
+  background: #10112366;
+}
+.workspace-tools > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.workspace-tools > header h2 {
+  font-size: 19px;
+  letter-spacing: -0.45px;
+  margin: 0;
+}
+.workspace-tools > header small {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.workspace-tools > .seg {
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.workspace-tools > .seg button {
+  min-width: 0;
+  font-size: 13px;
+  padding: 6px 14px;
+}
+.workspace-tools > header .icon-btn {
+  flex: none;
+}
+.workspace-transfer {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.workspace-transfer p {
+  margin: 0;
+  color: var(--secondary);
+}
+.workspace-transfer details {
+  width: 100%;
+}
+.workspace-transfer pre {
+  overflow: auto;
+  max-height: 30dvh;
+  white-space: pre-wrap;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.workspace-transfer summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+@media (max-width: 520px) {
+  .workspace-tools > .seg button {
+    font-size: 12px;
+    padding: 7px;
+  }
+}
+.workspace-tools .desk-quiet {
+  padding: 0;
+  text-align: left;
+}

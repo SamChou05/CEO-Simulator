@@ -45,7 +45,11 @@ export function PermissionDialog({ review }: { review: PermissionReview }) {
         <ShieldCheck size={21} /> Allow component action?
       </h2>
       <div id={info}>
-        <strong>{operationLabels[target.body.operation.kind]}</strong>
+        <strong>
+          {api?.resources.includes('createRecord')
+            ? 'Create a workspace record'
+            : operationLabels[target.body.operation.kind]}
+        </strong>
         <p>{target.explanation}</p>
       </div>
       <dl tabIndex={0} aria-label="Request details">

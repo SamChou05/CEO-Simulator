@@ -1,7 +1,7 @@
 import { validFrontend } from './frontend-spec.mjs'
 import { frontendInstructions } from './frontend-prompt.mjs'
 import { hasSpace } from './desk-spaces.mjs'
-import { apiResources } from './component-api-spec.mjs'
+import { apiResources, apiAllowedIn } from './component-api-spec.mjs'
 import { readOnlyTurn } from './read-only-turn.mjs'
 import { operationKinds, validOperation } from './component-contract.mjs'
 import {
@@ -29,11 +29,9 @@ const choice = (options) => ({ type: 'string', enum: options })
 const string = { type: 'string' }
 function schemaFor(space, frontend) {
   const operations = space ? ['api'] : operationKinds
-  const resources = !space
-    ? apiResources.filter((r) => r !== 'records' && r !== 'createRecord')
-    : ['content', 'operations'].includes(space)
-      ? ['store', 'records']
-      : ['store']
+  const resources = apiResources.filter((resource) =>
+    apiAllowedIn({ resources: [resource], files: [] }, space),
+  )
   const apis = list(
     object({
       id: string,
@@ -96,6 +94,14 @@ function attachment(url) {
   )
     throw new Error('Invalid layout image.')
   return { type: 'image', url }
+}
+
+// Frontends and smaller tool components use the same reviewed write contract.
+function recordInstructions(space) {
+  if (space !== 'content' && space !== 'operations') return ''
+  const content = space === 'content'
+  return `To create a real ${content ? 'Content post' : 'Operations task'} only when the user requests it, declare a dedicated API with resources:['createRecord'], files:[] and exactly five required string inputs. They are title (one line, required, up to 160 characters), body (up to 2048), label (${content ? 'channel' : 'owner'}, one line, up to 80), date (YYYY-MM-DD or empty) and stage (${content ? 'draft, review, scheduled or published. Scheduled requires a date' : 'todo, doing, blocked or done'}). Pass empty strings for unused optional values. Use real entered values and validate before requesting access. Only a direct button click can request a new record. Relay shows these exact fields for approval, then runs handle({input}) returning {data:{...}} and creates the record with the reviewed values on success. No store, reads, editing, deletion, publishing or notifications in this operation. Handle a denied or failed request without claiming success. Tests run with complete valid input but create no records.
+`
 }
 
 function instructions(space) {
@@ -167,7 +173,7 @@ ${
 - resources:['gitHistory'] gives history (up to 50 latest commits, newest first). Tests get [{hash:'abcdef1',date:'2026-01-02',subject:'Fix search'},{hash:'abcdef2',date:'2026-01-01',subject:'Add search'}]. No author emails or bodies. truncated is true for omitted or shortened entries. Undeclared arrays are empty.
 - files is a list of 0..4 fixed relative file paths, read as text up to 12000 characters each. handle receives files as a dictionary keyed by those paths. In tests each contains "Example\n". Use [] for none. Do not guess paths.`
 }
-- resources:['store'] gives a persistent JSON object per workspace, component id and API id. Only this mode can write, by returning {data:{...},store:{...}} with a replacement store up to 32 KiB. Never combine store with files or other resources. Use one API with an action input for operations sharing state. Browser state for API components is transient.
+- resources:['store'] gives a persistent JSON object per workspace, component id and API id. Write to this store by returning {data:{...},store:{...}} with a replacement store up to 32 KiB. Never combine store with files or other resources. Use one API with an action input for operations sharing state. Browser state for API components is transient.
 API tests: supply 1..4 {input,expect} objects. Both fields are STRINGS containing JSON objects. expect is the exact JSON value of data (no store or data wrapper). Backend tests run in sequence from empty store. UI checks start again from empty store. ${
     space
       ? `Test all mutations with deterministic inputs. Only declare an API if needed. Use independent, stable component and API ids for unrelated stored tools. Preserve ids across refinements.`
@@ -267,6 +273,7 @@ export function workspaceDesigner(workspace) {
         baseInstructions:
           (frontend ? frontendInstructions(space) : instructions(space)) +
           '\n' +
+          recordInstructions(space) +
           (body.layout ? 'The first image shows the current workspace. ' : '') +
           (body.candidate ? 'The last image shows a synthetic component render. ' : '') +
           guidance +

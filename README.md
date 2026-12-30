@@ -189,6 +189,18 @@ The workspace list and generated API stores live in Relay’s local SQLite datab
 
 Run `npm run trial:desks` for the production browser and SQLite checks. After building, `npm run trial:desks:live -- --live` uses your Default account’s quota for three real Codex turns in a disposable installation. The trial retries once after a rate limit. For the [live builder trial](scripts/live-workspace-builder.mjs), run `npm run trial:builder:live -- --live` after building. It connects the installed Codex subscription as a named account with Default disconnected, using up to three turns each for Content, Operations, Custom and Today. Append one of those names to test only that workspace. Run `node scripts/live-api.mjs --live` for the Coding equivalent.
 
+### Move tools and records between workspaces
+
+Open **Workspace tools** beside **New workspace**. In Coding, open the workspace switcher first.
+
+- Use **Tool templates** to add components and styles to the same kind of workspace. Relay checks for conflicting IDs and styles. Review access and try the preview before choosing **Keep design**.
+- **Full workspace** transfers the saved TSX and handler definitions to a compatible workspace. Inspect the source, preview the interface, then choose **Keep frontend** or discard it. Preview cannot call live APIs. Templates omit stored data, approvals, history and account settings. Review source, labels and tests for embedded private text before sharing. In an existing installation, matching API IDs can reuse saved data after approval.
+- **Data backups** exports all saved Content posts or Operations tasks, including archived records and their full text. Keep this plaintext JSON private. Files are limited to 64 MiB. Import rejects potential credentials. In the matching workspace, select the file, review the records and run a dry run. Confirm to create copies with new IDs. Rechecking the same file skips prior copies, even if someone has edited them. Changed source records produce new copies. A restore can stop partway through. Run the dry run again to resume. Backups cover records only. They exclude unsaved changes and private tool stores.
+
+To try an approved write, ask Codex in Operations to “Build an intake form that creates a real task from a title and owner.” In Content, try “Save the headline and body I type as a new draft.” Each **Allow once** authorizes one local record with the exact values shown. The handler receives only those values. It cannot change the destination, edit an existing record, publish externally or notify anyone. The generated form accepts up to 2,048 characters of body text. Unsent builder prompts stay in the current tab through a reload, separately for each workspace and builder mode.
+
+After a production build, run [the offline transfer checks](test/workspace-transfers.mjs) with `node --test test/workspace-transfers.mjs`. The [live intake trial](scripts/live-workspace-write.mjs) uses up to three Codex turns with `node scripts/live-workspace-write.mjs --live`.
+
 ## Try the demo
 
 **Orbit** uses editable example data and makes no model calls. Choose **Try a connection** to review an automatic update from Nova to Pip. Choose **Save rule**, then **Open Nova’s task → Complete demo task**. With the suggested delivery timing, Pip receives the update immediately. Choose **Trace on Map** to highlight the route, then **View demo receipt** to open the update. Closing the guide leaves the demo changes intact.

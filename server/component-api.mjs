@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { apiAllowedIn, validApi, validApiId, validApiInput } from './component-api-spec.mjs'
+import {
+  apiAllowedIn,
+  createRecordFields,
+  validApi,
+  validApiId,
+  validApiInput,
+} from './component-api-spec.mjs'
 import { hasSpace } from './desk-spaces.mjs'
-import { readDeskRecordSummaries } from './desk-store.mjs'
+import { createDeskRecord, lookupDeskRecordCreate, readDeskRecordSummaries } from './desk-store.mjs'
 import { validOperation } from './component-contract.mjs'
 import { privateText } from './files/private.mjs'
 import { safePath } from './files/path.mjs'
@@ -22,6 +28,7 @@ const sampleHistory = [
   { hash: 'abcdef2', date: '2026-01-01', subject: 'Add search' },
 ]
 function sample(api, store = {}) {
+  if (api.resources.includes('createRecord')) return {}
   return {
     store,
     ...(api.resources.includes('records') && { records: [] }),
@@ -220,7 +227,7 @@ export async function componentApi(workspace, body, signal) {
     !validOperation(op) ||
     op.kind !== 'api' ||
     op.id !== api.id ||
-    !validApiInput(api, op.input) ||
+    !validApiInput(api, op.input, space) ||
     typeof key !== 'string' ||
     !/^[-\w]{1,128}$/.test(key)
   )
@@ -229,6 +236,23 @@ export async function componentApi(workspace, body, signal) {
     ? deskTarget(workspace.store, space, signal)
     : projectTarget(workspace, project, key, signal)
   current()
+  if (api.resources.includes('createRecord')) {
+    const { db } = workspace.store
+    // The output of handle has no authority over the record. Use the same
+    // reviewed snapshot for the handler, receipt and eventual write.
+    const input = Object.fromEntries(createRecordFields.map((name) => [name, op.input[name]]))
+    const receipt = {
+      key,
+      digest: createHash('sha256')
+        .update(JSON.stringify([space, component, api, input]))
+        .digest('hex'),
+    }
+    const prior = lookupDeskRecordCreate(db, receipt)
+    if (prior !== undefined) return prior
+    const { data } = await execute(api, input, {}, signal)
+    current()
+    return createDeskRecord(db, space, input, receipt, data)
+  }
   const args = [workspace.store, desk ? { space } : project, component, api.id]
   const receipt = {
     key,

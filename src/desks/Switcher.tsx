@@ -1,4 +1,5 @@
 import {
+  Settings2,
   Plus,
   PanelsTopLeft,
   CalendarCheck2,
@@ -8,11 +9,28 @@ import {
   CodeXml,
   ListChecks,
 } from 'lucide-react'
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, useLayoutEffect } from 'react'
 import { deskRequest } from './data'
+import { onDemand } from '../onDemand'
+import { PanelBoundary } from '../PanelBoundary'
 import { deskNames, type Destination, type CustomSpace } from './types'
 import './switcher.css'
 
+// A destination may mount after a lazy import. Carry keyboard focus to
+// its active navigation control instead of leaving focus on the document.
+let keyboardDestination: Destination | undefined
+function useDestinationFocus(destination: Destination) {
+  const ref = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (keyboardDestination === destination && ref.current) {
+      keyboardDestination = undefined
+      ref.current.focus()
+    }
+  }, [destination])
+  return ref
+}
+
+const WorkspaceTools = onDemand(() => import('./WorkspaceTools'), 'Opening tools…')
 const icons = { coding: CodeXml, content: Clapperboard, operations: ListChecks, today: CalendarCheck2 }
 export function SpaceIcon({ name }: { name: Destination }) {
   const Icon = Object.hasOwn(icons, name) ? icons[name as keyof typeof icons] : PanelsTopLeft
@@ -33,6 +51,13 @@ export function Destinations({
   customSpaces = [],
   refreshSnapshot,
 }: Navigation & { active: Destination }) {
+  const current = useDestinationFocus(active)
+  const [tools, manage] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  function close() {
+    manage(false)
+    trigger.current?.focus()
+  }
   const [adding, add] = useState(false)
   const [name, edit] = useState('')
   const [error, fail] = useState('')
@@ -67,9 +92,13 @@ export function Destinations({
       {links.map(({ id: d, name }) => (
         <button
           key={d}
+          ref={d === active ? current : undefined}
           type="button"
           aria-current={d === active ? 'page' : undefined}
-          onClick={() => select(d)}
+          onClick={(e) => {
+            keyboardDestination = e.detail === 0 && d !== active ? d : undefined
+            select(d)
+          }}
         >
           <SpaceIcon name={d} />
           <span className="space-name">{name}</span>
@@ -108,12 +137,36 @@ export function Destinations({
           </div>
         </form>
       ) : (
-        <button type="button" className="space-new" onClick={() => add(true)}>
-          <span className="space-icon">
-            <Plus size={15} />
-          </span>{' '}
-          New workspace
-        </button>
+        <div className="space-actions">
+          <button type="button" className="space-new" onClick={() => add(true)}>
+            <span className="space-icon">
+              <Plus size={15} />
+            </span>{' '}
+            New workspace
+          </button>
+          <button
+            type="button"
+            ref={trigger}
+            className="space-tools-trigger"
+            title="Workspace tools"
+            aria-label="Workspace tools"
+            aria-haspopup="dialog"
+            onClick={() => manage(true)}
+          >
+            <span>
+              <Settings2 size={16} />
+            </span>
+          </button>
+        </div>
+      )}
+      {tools && (
+        <PanelBoundary close={close}>
+          <WorkspaceTools
+            space={active}
+            name={links.find((d) => d.id === active)?.name ?? 'Workspace'}
+            close={close}
+          />
+        </PanelBoundary>
       )}
     </div>
   )
@@ -121,10 +174,11 @@ export function Destinations({
 export function Switcher({ select, ...rest }: Navigation) {
   const [open, set] = useState(false)
   const host = useRef<HTMLDivElement>(null)
-  const toggle = useRef<HTMLButtonElement>(null)
+  const toggle = useDestinationFocus('coding')
   useEffect(() => {
     if (!open) return
     const outside = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('dialog.workspace-tools')) return
       if (!host.current?.contains(e.target as Node)) set(false)
     }
     document.addEventListener('pointerdown', outside, true)

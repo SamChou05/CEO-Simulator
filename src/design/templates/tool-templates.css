@@ -1,0 +1,46 @@
+.tool-templates {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tool-templates section + section {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.tool-templates h3 {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+.tool-templates p {
+  margin: 8px 0;
+}
+.tool-template-drop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+.tool-template-review {
+  margin-top: 12px;
+}
+.tool-template-review details {
+  margin: 8px 0;
+}
+.tool-template-review summary {
+  cursor: pointer;
+}
+.tool-template-review pre {
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+}

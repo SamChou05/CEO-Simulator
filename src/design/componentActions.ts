@@ -27,6 +27,7 @@ const resourceLabels = {
   gitHistory: 'Read Git history',
   records:
     'Read up to 100 active records including titles, dates, stages, IDs and owner or channel labels. Excludes drafts and notes.',
+  createRecord: 'Create one record in this workspace',
   store: 'Read and write this API’s project data',
 } satisfies Record<ApiDefinition['resources'][number], string>
 
@@ -61,15 +62,30 @@ export function reviewTarget(
     if (
       !validApi(api) ||
       !apiAllowedIn(api, space) ||
-      !validApiInput(api, operation.input) ||
+      !validApiInput(api, operation.input, space) ||
       (p?.demo && api.resources.includes('gitHistory'))
     )
       return
-    fields.push(
-      ['API', component.id + ' / ' + api.id],
-      ['Access', apiScope(api, space)],
-      ['Arguments', JSON.stringify(operation.input, null, 2)],
-    )
+    fields.push(['API', component.id + ' / ' + api.id], ['Access', apiScope(api, space)])
+    if (api.resources.includes('createRecord')) {
+      const content = space === 'content'
+      const input = { ...operation.input }
+      const item = content ? 'post' : 'task'
+      fields.push(
+        ['Workspace', content ? 'Content' : 'Operations'],
+        ['Title', JSON.stringify(input.title)],
+        [content ? 'Draft' : 'Notes', JSON.stringify(input.body)],
+        [content ? 'Channel' : 'Owner', JSON.stringify(input.label)],
+        [content ? 'Publish date' : 'Due date', JSON.stringify(input.date)],
+        ['Stage', JSON.stringify(input.stage)],
+      )
+      return {
+        fields,
+        explanation: 'Allow once saves one ' + item + ' with these exact values.',
+        body: { space, operation: { ...operation, input }, api, component: component.id },
+      }
+    }
+    fields.push(['Arguments', JSON.stringify(operation.input, null, 2)])
     if (p) fields.push(...projectFields(p))
     else if (space) {
       fields.push(['Workspace', spaceName || space])
@@ -203,6 +219,8 @@ export async function perform(target: Target, signal: AbortSignal): Promise<Oper
     return { ok: true, data: reply.result }
   } catch {
     // A lost acknowledgement need not mean a failed write. Never replay it.
+    if (target.body.api?.resources.includes('createRecord'))
+      return denied('Could not confirm the save. Check the workspace for the record before trying again.')
     return denied(
       target.body.api?.resources.includes('store')
         ? 'Could not confirm the update. Check this API’s saved data before trying again.'

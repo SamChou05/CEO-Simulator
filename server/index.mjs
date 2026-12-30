@@ -1,3 +1,4 @@
+import { inspectDeskCopies } from './desk-portability.mjs'
 import { listSpaces, createSpace } from './desk-spaces.mjs'
 import { deskAssistant } from './desk-assistant.mjs'
 import { readDesks, writeDesk, deskRevision } from './desk-store.mjs'
@@ -109,7 +110,11 @@ async function api(req, res, path) {
   }
   const providers = path === '/api/provider-profiles'
   const claude = path === '/api/claude-profiles'
-  const desks = path === '/api/desks' || path === '/api/desks/spaces' || path === '/api/desks/assist'
+  const desks =
+    path === '/api/desks' ||
+    path === '/api/desks/spaces' ||
+    path === '/api/desks/portability' ||
+    path === '/api/desks/assist'
   const designing = path === '/api/workspace-design'
   const generated = path === '/api/component-api' || path === '/api/component-api/test'
   const component = path === '/api/component-action' || path === '/api/component-origin'
@@ -148,6 +153,7 @@ async function api(req, res, path) {
       }
       return json(res, 200, result)
     }
+    if (path === '/api/desks/portability') return json(res, 200, inspectDeskCopies(store.db, body))
     if (path === '/api/desks/spaces') {
       const result = createSpace(store.db, body)
       events.publish()
@@ -172,10 +178,12 @@ async function api(req, res, path) {
     if (generated) {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
+      const prior = body?.space ? deskRevision(store.db) : undefined
       const result =
         path === '/api/component-api/test'
           ? await testComponentApi(body, controller.signal)
           : await componentApi(workspace, body, controller.signal)
+      if (prior !== undefined && prior !== deskRevision(store.db)) events.publish()
       return json(res, 200, { result })
     }
     if (path === '/api/component-origin') {
