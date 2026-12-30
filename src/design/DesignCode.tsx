@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { CodeXml } from 'lucide-react'
 import { designLimits } from '../../server/design-spec.mjs'
 import { apiSourceLimit } from '../../server/component-api-spec.mjs'
@@ -38,14 +37,15 @@ export function DesignCode({
   design,
   busy,
   preview,
+  edits,
   onEdit,
 }: {
   design: Design
   busy: boolean
-  onEdit: (dirty: boolean) => void
+  edits: Record<string, string>
+  onEdit: (edits: Record<string, string>) => void
   preview: (next: Design) => void
 }) {
-  const [edits, edit] = useState<Record<string, string>>({})
   const space = useDesign()?.space
   if (!design.components?.length) return null
   const components = design.components
@@ -80,7 +80,7 @@ export function DesignCode({
     })
   }
   return (
-    <details className="design-code">
+    <details className="design-code" open={changed || undefined}>
       <summary>
         <CodeXml size={15} />
         Component code ({components.length})
@@ -105,23 +105,14 @@ export function DesignCode({
               const value = event.target.value
               const next = { ...edits, [id]: value }
               if (value === source) delete next[id]
-              edit(next)
-              onEdit(Object.keys(next).length > 0)
+              onEdit(next)
             }}
           />
         </label>
       ))}
       {changed && (
         <div>
-          <button
-            type="button"
-            className="link"
-            disabled={busy}
-            onClick={() => {
-              onEdit(false)
-              edit({})
-            }}
-          >
+          <button type="button" className="link" disabled={busy} onClick={() => onEdit({})}>
             Revert edits
           </button>
           <button

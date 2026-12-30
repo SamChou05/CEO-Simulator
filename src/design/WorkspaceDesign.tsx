@@ -1,10 +1,13 @@
 import { useFrontend } from '../frontends/useFrontend'
+import { useDesignerBook, useDesignerSlot } from '../frontends/designerBook'
 import {
   createContext,
   useContext,
   useMemo,
   useState,
   useEffect,
+  useLayoutEffect,
+  useRef,
   useCallback,
   Suspense,
   lazy,
@@ -14,6 +17,7 @@ import {
 import { readValues, retainValues, type ComponentSource, type Values } from './componentData'
 import { declarations, validDesign, surfaces, deskSurfaces, shortcuts } from '../../server/design-spec.mjs'
 import { useLocalText, readLocalText } from '../localDrafts'
+import { readLayoutDraft, type LayoutDraft } from './layoutDraft'
 import type { Command } from '../preferences'
 import type { Account, Project } from '../types'
 import './design.css'
@@ -30,7 +34,15 @@ export type Design = {
 const historyLimit = 5
 type Revision = { current: Design | null; data?: Values; savedAt?: number }
 type Stored = Revision & { history: Revision[] }
-type Preview = { design: Design; original: string; data: Values; resetsData: boolean; storage: string }
+type Preview = {
+  design: Design
+  definition: string
+  original: string
+  data: Values
+  resetsData: boolean
+  scope: string
+  rebased?: true
+}
 
 function read(raw: string, space?: string): Stored {
   const revision = (value: Partial<Revision>): Revision | undefined => {
@@ -65,8 +77,26 @@ export function useWorkspaceDesign(space?: string, projectId?: string) {
   const storage = 'relay:interface:v1' + (space === undefined ? '' : ':' + space)
   const local = useLocalText(storage)
   const saved = useMemo(() => read(local.text, space), [local.text, space])
+  const scope = frontend.draftScope
+  const book = useDesignerBook(scope)
+  const slot = useDesignerSlot(scope, 'layout')
+  const draft = useMemo(() => readLayoutDraft(slot.text, space), [slot.text, space])
+  // Component values can change without a new installed definition.
+  const base = useMemo(() => JSON.stringify([saved.savedAt, saved.current]), [saved])
+  const definition = useMemo(() => draft?.design && JSON.stringify(draft.design), [draft?.design])
   const [proposal, stage] = useState<Preview>()
-  const preview = proposal?.storage === storage ? proposal : undefined
+  const activeScope = useRef<string | undefined>(scope)
+  useLayoutEffect(() => {
+    activeScope.current = scope
+    return () => {
+      activeScope.current = undefined
+    }
+  }, [scope])
+  if (proposal && proposal.scope !== scope) stage(undefined)
+  const preview =
+    proposal?.scope === scope && !slot.paused && proposal.definition === definition ? proposal : undefined
+  const recovery = !!slot.text && (slot.paused || !draft || (!!draft.design && !preview))
+  const code = recovery ? undefined : draft?.code
   const [error, warn] = useState('')
   const design = preview?.design ?? saved.current
   const data = preview?.data ?? saved.data ?? {}
@@ -82,18 +112,27 @@ export function useWorkspaceDesign(space?: string, projectId?: string) {
     })
   }, [])
   function write(next: Stored) {
-    if (readLocalText(storage) !== local.text || stale) {
+    if (activeScope.current !== scope || readLocalText(storage) !== local.text || stale) {
       warn('The saved design changed in another tab. Discard this preview and try again.')
-      return
+      return false
     }
-    local.setText(JSON.stringify(next))
-    stage(undefined)
-    warn('')
+    try {
+      local.updateDurably((raw) => {
+        if (raw !== local.text) throw Error('The saved design changed in another tab.')
+        return JSON.stringify(next)
+      })
+      stage(undefined)
+      warn('')
+      return true
+    } catch (error) {
+      warn(error instanceof Error ? error.message : 'Could not save this design.')
+      return false
+    }
   }
 
   function replace(next: Revision) {
     const { history, ...current } = saved
-    write({ ...next, savedAt: Date.now(), history: [current, ...history].slice(0, historyLimit) })
+    return write({ ...next, savedAt: Date.now(), history: [current, ...history].slice(0, historyLimit) })
   }
 
   // Apply the result to the same version the worker read. Distinct
@@ -118,6 +157,71 @@ export function useWorkspaceDesign(space?: string, projectId?: string) {
       return JSON.stringify({ ...current, data: { ...current.data, [key]: next } })
     })
   }
+  function saveLayout(next?: LayoutDraft, paused = false) {
+    return book.write('layout', next ? JSON.stringify(next) : '', paused)
+  }
+
+  async function propose(
+    next: Design,
+    project: Project | undefined,
+    signal: AbortSignal,
+    review: () => Promise<void>,
+    intent?: 'code' | 'resume',
+  ) {
+    if (recovery && intent !== 'resume')
+      throw Error('Resume or discard the unfinished layout before starting a new preview.')
+    if (code && intent !== 'code') throw Error('Preview or revert the unfinished component edits first.')
+    const started = slot.version
+    if (!validDesign(next, space)) throw new Error('Invalid interface design.')
+    const retained = retainValues(data, design?.components, next.components)
+    if (next.components?.length) {
+      const { checkComponents } = await import('./evaluate')
+      signal.throwIfAborted()
+      const views = await checkComponents(next.components, project, retained, signal, space)
+      const [{ checkScenarios }, { checkVisual }] = await Promise.all([
+        import('./scenarios'),
+        import('./visual'),
+      ])
+      await checkScenarios(next.components, signal, space)
+      for (const { component, view } of views)
+        await checkVisual(view, component.location, signal, component.source, space)
+      signal.throwIfAborted()
+      await review()
+    }
+    signal.throwIfAborted()
+    if (
+      activeScope.current !== scope ||
+      started !== slot.version ||
+      stale ||
+      readLocalText(storage) !== local.text
+    )
+      throw new Error('The saved design changed. Generate again.')
+    const rebased = draft?.rebased || (draft && draft.base !== base) ? true : undefined
+    const saving = saveLayout({
+      base,
+      design: next,
+      code: intent === 'resume' ? draft?.code : undefined,
+      rebased,
+    })
+    const written = slot.version
+    await saving
+    signal.throwIfAborted()
+    if (activeScope.current !== scope || written !== slot.version || readLocalText(storage) !== local.text)
+      throw Error('The saved design changed. Open the saved layout to review it.')
+    if (scope !== 'coding' && (slot.failed || slot.saved?.text !== slot.text))
+      throw Error('Could not save the layout preview. Your request has been kept.')
+    stage({
+      scope,
+      design: next,
+      definition: JSON.stringify(next),
+      original: local.text,
+      data: retained,
+      rebased,
+      resetsData: !!preview?.resetsData || Object.keys(data).some((key) => !Object.hasOwn(retained, key)),
+    })
+    warn('')
+  }
+
   return {
     frontend,
     design,
@@ -130,46 +234,47 @@ export function useWorkspaceDesign(space?: string, projectId?: string) {
     pending: statuses.size > 0,
     failed: [...statuses.values()].includes('error'),
     temporary: local.temporary,
-    async propose(
-      next: Design,
-      project: Project | undefined,
-      signal: AbortSignal,
-      review: () => Promise<void>,
-    ) {
-      if (!validDesign(next, space)) throw new Error('Invalid interface design.')
-      const retained = retainValues(data, design?.components, next.components)
-      if (next.components?.length) {
-        const { checkComponents } = await import('./evaluate')
-        signal.throwIfAborted()
-        const views = await checkComponents(next.components, project, retained, signal, space)
-        const [{ checkScenarios }, { checkVisual }] = await Promise.all([
-          import('./scenarios'),
-          import('./visual'),
-        ])
-        await checkScenarios(next.components, signal, space)
-        for (const { component, view } of views)
-          await checkVisual(view, component.location, signal, component.source, space)
-        signal.throwIfAborted()
-        await review()
-      }
-      signal.throwIfAborted()
-      if (stale || readLocalText(storage) !== local.text)
-        throw new Error('The saved design changed. Generate again.')
-      warn('')
-      stage({
-        storage,
-        design: next,
-        original: local.text,
-        data: retained,
-        resetsData: !!preview?.resetsData || Object.keys(data).some((key) => !Object.hasOwn(retained, key)),
-      })
+    propose,
+    layoutDraft: {
+      recovery,
+      invalid: !!slot.text && !draft,
+      stale: !!draft && draft.base !== base,
+      saving: !!slot.saving,
+      failed: !!slot.failed,
+      code,
+      edit(design: Design, edits: Record<string, string>) {
+        if (activeScope.current !== scope || recovery || stale) return
+        if (Object.keys(edits).length)
+          void saveLayout({ ...draft, base: draft?.base ?? base, code: { design, edits } })
+        else if (draft?.design) void saveLayout({ ...draft, code: undefined })
+        else void saveLayout()
+      },
+      async resume(project: Project | undefined, signal: AbortSignal) {
+        if (activeScope.current !== scope || !recovery || !draft || slot.saving) return
+        if (draft.design) await propose(draft.design, project, signal, async () => {}, 'resume')
+        else await book.write('layout', slot.text)
+      },
+      discard() {
+        if (activeScope.current === scope && recovery && !slot.saving) void saveLayout()
+      },
     },
     discard() {
+      if (activeScope.current !== scope || !preview || slot.saving) return
       warn('')
       stage(undefined)
+      if (code) void saveLayout({ base: draft?.base ?? base, code }, true)
+      else void saveLayout()
     },
     keep() {
-      if (preview && !statuses.size) replace({ current: preview.design, data: preview.data })
+      if (
+        preview &&
+        !code &&
+        !slot.failed &&
+        !slot.saving &&
+        !statuses.size &&
+        replace({ current: preview.design, data: preview.data })
+      )
+        void saveLayout()
     },
     reset() {
       replace({ current: null })
@@ -373,6 +478,11 @@ export function DesignReview({ banner = false, busy = false }: { banner?: boolea
           state. API writes are separate.
         </p>
       )}
+      {ctx.preview.rebased && (
+        <p>
+          The installed design changed since this draft was saved. Keeping this preview replaces that design.
+        </p>
+      )}
       {(ctx.stale || ctx.error) && (
         <span role="alert">{ctx.error || 'Saved design changed in another tab.'}</span>
       )}
@@ -383,14 +493,21 @@ export function DesignReview({ banner = false, busy = false }: { banner?: boolea
             Refine
           </button>
         )}
-        <button type="button" disabled={busy} onClick={ctx.discard}>
+        <button type="button" disabled={busy || ctx.layoutDraft.saving} onClick={ctx.discard}>
           Discard
         </button>
         <button
           type="button"
           className="btn primary"
           onClick={ctx.keep}
-          disabled={busy || ctx.stale || ctx.pending}
+          disabled={
+            busy ||
+            ctx.stale ||
+            ctx.pending ||
+            ctx.layoutDraft.saving ||
+            ctx.layoutDraft.failed ||
+            !!ctx.layoutDraft.code
+          }
         >
           Keep design
         </button>

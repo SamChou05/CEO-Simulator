@@ -92,13 +92,15 @@ function ToolsPrompt({
   dirtyChanged,
 }: PromptProps & { dirtyChanged?: (dirty: boolean) => void }) {
   const ctx = useDesign()
+  const layout = ctx?.layoutDraft
+  const codeDesign = layout?.code?.design ?? ctx?.design
   const selection = useDesignAccount(ctx?.space ?? 'coding', ctx?.accounts)
   const [phase, setPhase] = useState<GenerationPhase>()
   const reviewSetting = useLocalText('relay:review-components:v1' + (ctx?.space ? ':' + ctx.space : ''))
   const auto = reviewSetting.text !== 'off'
   const busy = !!phase
   useLayoutEffect(() => onBusy?.(busy), [busy, onBusy])
-  const [dirtyCode, setDirtyCode] = useState(false)
+  const dirtyCode = !!layout?.code
   useLayoutEffect(() => dirtyChanged?.(dirtyCode), [dirtyCode, dirtyChanged])
   const [rejected, reject] = useState<Failure>()
   const job = useRef<AbortController | null>(null)
@@ -115,25 +117,36 @@ function ToolsPrompt({
     },
     [prompt],
   )
-  async function generate(edited?: Design, repair = false) {
+  async function generate(edited?: Design, repair = false, resume = false) {
     if (
       !ctx ||
       ctx.stale ||
       busy ||
       job.current ||
-      (!edited && !repair && dirtyCode) ||
-      (!edited && !repair && (!request.trim() || request.length > 2400))
+      (layout?.recovery && !resume) ||
+      (resume && (layout?.invalid || layout?.saving)) ||
+      (!edited && !repair && !resume && (dirtyCode || !request.trim() || request.length > 2400))
     )
       return
     const controller = new AbortController()
     job.current = controller
-    setPhase(edited ? 'checking' : 'generating')
+    setPhase(edited || resume ? 'checking' : 'generating')
     setNotice('')
     setError('')
     if (!repair) reject(undefined)
     try {
+      if (resume) {
+        await ctx.layoutDraft.resume(ctx.project, controller.signal)
+        return
+      }
+      const editPreview = edited || (repair && dirtyCode)
       const { turns, reviewed } = await generateDesign({
-        context: ctx,
+        context: editPreview
+          ? {
+              ...ctx,
+              propose: (next, project, signal, review) => ctx.propose(next, project, signal, review, 'code'),
+            }
+          : ctx,
         request,
         signal: controller.signal,
         phase: setPhase,
@@ -144,8 +157,9 @@ function ToolsPrompt({
         repair: repair ? rejected : undefined,
       })
       reject(undefined)
-      setDirtyCode(false)
-      if (!edited) clearSubmitted()
+      const slot = designerBook(scope).slot('layout')
+      if (!edited && !controller.signal.aborted && slot.saved?.text === slot.text && !slot.failed)
+        clearSubmitted()
       if (turns > 1)
         setNotice(
           (reviewed
@@ -184,7 +198,6 @@ function ToolsPrompt({
   useLayoutEffect(() => {
     reject(undefined)
     setError('')
-    setDirtyCode(false)
   }, [version, !!ctx?.preview])
   const { patch, rows, skipped } = ui
     ? workspacePrompt(request.length > 2400 ? '' : request, ui.prefs)
@@ -248,7 +261,9 @@ function ToolsPrompt({
               type="button"
               className="btn primary"
               title="Generate with Codex (⌘/Ctrl + Enter)"
-              disabled={dirtyCode || request.length > 2400 || !request.trim() || !ctx || ctx.stale}
+              disabled={
+                dirtyCode || request.length > 2400 || !request.trim() || !ctx || ctx.stale || layout?.recovery
+              }
               onClick={() => void generate()}
             >
               <Sparkles size={14} />
@@ -278,11 +293,38 @@ function ToolsPrompt({
           : 'Codex receives the prompt, design code and redacted layout images. Component data stays local.'}
       </p>
       {ctx?.temporary && <p role="status">This design is only saved in memory.</p>}
+      {layout?.failed && (
+        <p role="alert">Could not save this layout draft. Your changes are still open in this window.</p>
+      )}
       {request.length > 2400 && (
         <p role="alert">Shorten the prompt to 2,400 characters to generate a design.</p>
       )}
       {error && <p role="alert">{error}</p>}
-      {rejected && !busy && (
+      {layout?.recovery && (
+        <div aria-label="Unfinished layout" role="region" className="design-saved">
+          <p role={layout.stale || layout.invalid ? 'alert' : undefined}>
+            {layout.invalid
+              ? 'This layout draft could not be read.'
+              : layout.stale
+                ? 'The installed design changed. Review your draft against the current design before keeping it.'
+                : 'You have an unfinished layout draft.'}
+          </p>
+          {!layout.invalid && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || layout.saving}
+              onClick={() => void generate(undefined, false, true)}
+            >
+              Resume layout draft
+            </button>
+          )}
+          <button type="button" className="link" disabled={busy || layout.saving} onClick={layout.discard}>
+            Discard layout draft
+          </button>
+        </div>
+      )}
+      {rejected && !busy && !layout?.recovery && (
         <button
           className="link"
           type="button"
@@ -294,39 +336,41 @@ function ToolsPrompt({
         </button>
       )}
       {ctx?.design && <ComponentAccess design={ctx.design} />}
-      {ctx?.preview ? (
-        <>
-          <DesignReview busy={busy || (dirtyCode && !ctx.stale)} />
-          <button type="button" className="link" disabled={busy || dirtyCode} onClick={close}>
-            View workspace <ArrowRight size={14} />
-          </button>
-        </>
-      ) : (
-        ctx &&
-        (ctx.design || ctx.undo) && (
-          <div className="design-saved">
-            <strong>{ctx.design?.name ?? 'Default design'}</strong>
-            {ctx.undo && (
-              <button className="link" type="button" disabled={busy || dirtyCode} onClick={ctx.undo}>
-                Undo design
-              </button>
-            )}
-            {ctx.design && (
-              <button className="link" type="button" disabled={busy || dirtyCode} onClick={ctx.reset}>
-                Reset design
-              </button>
-            )}
-          </div>
-        )
-      )}
-      {ctx && !ctx.preview && <DesignHistory busy={busy || dirtyCode} />}
+      {!layout?.recovery &&
+        (ctx?.preview ? (
+          <>
+            <DesignReview busy={busy || (dirtyCode && !ctx.stale)} />
+            <button type="button" className="link" disabled={busy || dirtyCode} onClick={close}>
+              View workspace <ArrowRight size={14} />
+            </button>
+          </>
+        ) : (
+          ctx &&
+          (ctx.design || ctx.undo) && (
+            <div className="design-saved">
+              <strong>{ctx.design?.name ?? 'Default design'}</strong>
+              {ctx.undo && (
+                <button className="link" type="button" disabled={busy || dirtyCode} onClick={ctx.undo}>
+                  Undo design
+                </button>
+              )}
+              {ctx.design && (
+                <button className="link" type="button" disabled={busy || dirtyCode} onClick={ctx.reset}>
+                  Reset design
+                </button>
+              )}
+            </div>
+          )
+        ))}
+      {ctx && !ctx.preview && !layout?.recovery && <DesignHistory busy={busy || dirtyCode} />}
       {dirtyCode && <p role="status">Preview code to test your edits before keeping them.</p>}
-      {ctx?.design?.components?.length ? (
+      {ctx && !layout?.recovery && codeDesign?.components?.length ? (
         <DesignCode
-          key={JSON.stringify([!!ctx.preview, ctx.design.components])}
-          design={ctx.design}
-          onEdit={(changed) => {
-            setDirtyCode(changed)
+          key={JSON.stringify([!!ctx.preview, codeDesign.components])}
+          design={codeDesign}
+          edits={layout?.code?.edits ?? {}}
+          onEdit={(edits) => {
+            ctx.layoutDraft.edit(codeDesign, edits)
             reject(undefined)
             setError('')
           }}
