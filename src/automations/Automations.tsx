@@ -561,7 +561,13 @@ function JobCard({
         <div className="automation-row automation-commands">
           {commands.map((action) => (
             <button
-              key={action}
+              // A missed poll can leave the same command visible for a different
+              // attempt or new inputs. Never carry focus or a hover into that action.
+              key={
+                action === 'retry' || action === 'resume' || action === 'cancel'
+                  ? action + job.generation
+                  : action
+              }
               type="button"
               className="btn"
               aria-describedby={headingId}
