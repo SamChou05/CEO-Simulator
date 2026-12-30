@@ -9,6 +9,8 @@ export type DraftControl = {
   checked?: boolean
   options?: string[]
   maxLength?: number
+  // Visible only while choosing the destination. Never add card text to a saved field.
+  container?: string
   // Draft restoration can only update fields controlled by the guest.
   editable: boolean
 }
@@ -86,12 +88,26 @@ function textLimit(value: unknown) {
   if (limit <= 2147483647) return limit
 }
 
-export function draftControls(tree: Node[]): DraftControl[] {
+export function draftControls(tree: Node[], usesRecords = false): DraftControl[] {
   const controls: DraftControl[] = []
   const names = new Map<string, number>()
-  function visit(node: Node, wrapped?: ReturnType<typeof wrappingLabel>, disabled = false) {
+  function visit(
+    node: Node,
+    wrapped?: ReturnType<typeof wrappingLabel>,
+    disabled = false,
+    container?: string,
+  ) {
     if (typeof node === 'string') return
     const { id, tag, props, children } = node
+    if (tag === 'li' || tag === 'tr' || tag === 'article') {
+      const heading = children.find(
+        (child): child is Element => typeof child !== 'string' && /^(h[1-5]|th)$/.test(child.tag),
+      )
+      container =
+        cleanLabel(props['aria-label']) ||
+        (heading && cleanLabel(heading.children.filter((child) => typeof child === 'string').join(' '))) ||
+        ''
+    }
     if (controlTags.has(tag)) {
       const kind = tag === 'input' ? String(props.type ?? 'text') : tag
       const label =
@@ -105,6 +121,7 @@ export function draftControls(tree: Node[]): DraftControl[] {
       controls.push({
         id,
         key: localKey + id,
+        container,
         label,
         kind,
         value: String(props.value ?? props.defaultValue ?? fallback),
@@ -120,12 +137,14 @@ export function draftControls(tree: Node[]): DraftControl[] {
       ? children.find((child) => typeof child !== 'string' && child.tag === 'legend')
       : undefined
     for (const child of children)
-      visit(child, nextLabel, disabled || (disabledFieldset && child !== firstLegend))
+      visit(child, nextLabel, disabled || (disabledFieldset && child !== firstLegend), container)
   }
   for (const node of tree) visit(node)
   for (const control of controls) {
     const name = labelName(control.label)
-    if (names.get(name) === 1) control.key = 'name:' + name
+    // Only an ordinary form can use a unique label as a cross-session hint.
+    // A local node number never establishes identity across app sessions.
+    if (!usesRecords && control.container === undefined && names.get(name) === 1) control.key = 'name:' + name
   }
   return controls
 }
@@ -153,5 +172,6 @@ export function matchDraftField(field: NamedDraft, controls: DraftControl[]): Dr
   const name = labelName(field.label)
   if (!name || field.key.startsWith(localKey)) return
   const matches = controls.filter((control) => labelName(control.label) === name)
-  if (matches.length === 1 && acceptsDraftField(field, matches[0])) return matches[0]
+  if (matches.length === 1 && !matches[0].key.startsWith(localKey) && acceptsDraftField(field, matches[0]))
+    return matches[0]
 }

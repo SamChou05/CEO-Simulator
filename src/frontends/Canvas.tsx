@@ -1,12 +1,4 @@
-import {
-  createElement,
-  useLayoutEffect,
-  useMemo,
-  useState,
-  useRef,
-  type ReactNode,
-  type SyntheticEvent,
-} from 'react'
+import { createElement, useLayoutEffect, useState, useRef, type ReactNode, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { useDesign } from '../design/WorkspaceDesign'
 import { PermissionDialog, type PermissionReview } from '../design/PermissionDialog'
@@ -170,7 +162,7 @@ function LiveCanvas({
   const currentApp = useRef(app)
   const previousStamp = useRef(earlier)
   const space = context.frontend.draftScope
-  const controls = useMemo(() => draftControls(tree), [tree])
+  const [controls, setControls] = useState<ReturnType<typeof draftControls>>([])
   const rendered = useRef(controls)
   useLayoutEffect(() => {
     latest.current = context
@@ -190,6 +182,7 @@ function LiveCanvas({
     wait(false)
     setDrafts({})
     show([])
+    setControls([])
     inform('')
     fail('')
     ready(undefined)
@@ -202,7 +195,7 @@ function LiveCanvas({
     let receivedData = !!reviewed
     let revision = 0
     const recorder = fieldRecorder(space, initial.name, receivedData)
-    let latestTree: Node[] = []
+    let latestControls: typeof controls = []
     const job = new AbortController()
     const signal = job.signal
     let pending = false,
@@ -306,7 +299,8 @@ function LiveCanvas({
             )
           }
         }
-        latestTree = frame.tree
+        latestControls = draftControls(frame.tree, frame.usesRecords)
+        setControls(latestControls)
         show(frame.tree)
         ready(currentApp.current)
       }
@@ -336,10 +330,11 @@ function LiveCanvas({
         for (const { target, field } of items) {
           if (signal.aborted || latest.current.frontend.active !== currentApp.current) break
           // A previous change may have removed a control or changed its meaning.
-          const fresh = draftControls(latestTree).find((c) => c.id === target.id)
+          const fresh = latestControls.find((c) => c.id === target.id)
           if (
             !fresh ||
             fresh.label !== target.label ||
+            fresh.container !== target.container ||
             fresh.key !== target.key ||
             fresh.kind !== target.kind ||
             fresh.value !== target.value ||
@@ -352,7 +347,7 @@ function LiveCanvas({
             recorder.pause()
           }
           await dispatch({ type: 'onChange', id: target.id, value: field.value, checked: field.checked })
-          const result = draftControls(latestTree).find((c) => c.id === target.id && c.key === target.key)
+          const result = latestControls.find((c) => c.id === target.id && c.key === target.key)
           if (
             result &&
             (target.kind === 'checkbox' ? result.checked === field.checked : result.value === field.value)
@@ -396,7 +391,7 @@ function LiveCanvas({
       chain = chain
         .then(() => dispatch(event, approvedTrigger))
         .then(() => {
-          if (!signal.aborted) reconcile?.(draftControls(latestTree))
+          if (!signal.aborted) reconcile?.(latestControls)
         })
         .catch(stop)
         .finally(() => {

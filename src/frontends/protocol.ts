@@ -5,7 +5,7 @@ import { validCheckpoint } from './checkpoint'
 export type Frontend = { name: string; summary: string; source: string; apis: ApiDefinition[] }
 export type Action = { kind: 'api'; id: string; input: Record<string, string | boolean | number> }
 export type Node = string | { id: number; tag: string; props: Record<string, unknown>; children: Node[] }
-export type Frame = { tree: Node[]; request: Action | null; checkpoint?: string }
+export type Frame = { tree: Node[]; request: Action | null; checkpoint?: string; usesRecords?: true }
 export type Control = { id: number; type: 'onClick' | 'onChange'; value: string; checked?: boolean }
 const tags = new Set(
   'div section main aside header footer nav article h1 h2 h3 h4 h5 p span strong em small b i pre code blockquote time hr br ul ol li dl dt dd table caption thead tbody tfoot tr th td details summary label button input textarea select option progress meter fieldset legend svg g path rect circle line polyline polygon text'.split(
@@ -126,6 +126,8 @@ export function parseFrame(json: string, app: Frontend, click: boolean): Frame {
   }
   // A malformed checkpoint should not prevent a valid app frame from rendering.
   const data = frame.checkpoint
-  if (validCheckpoint(data)) return { tree: frame.tree, request: op, checkpoint: data }
-  return { tree: frame.tree, request: op }
+  const result: Frame = { tree: frame.tree, request: op }
+  if (validCheckpoint(data)) result.checkpoint = data
+  if (frame.usesRecords === true) result.usesRecords = true
+  return result
 }

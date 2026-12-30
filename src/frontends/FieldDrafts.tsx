@@ -261,18 +261,31 @@ function Review({
 }) {
   // Pin the proposal to the exact controls the person inspected. Changes
   // caused by one field during restoration are checked again by the canvas.
+  // A picker can switch the record behind an otherwise identical form.
+  const differentChoice = draft.fields.some((field) => {
+    if (field.kind !== 'select' && field.kind !== 'checkbox') return false
+    const match = matchDraftField(field, controls)
+    return (
+      !match || (field.kind === 'checkbox' ? match.checked !== field.checked : match.value !== field.value)
+    )
+  })
   const [destinations, map] = useState(() =>
     draft.fields.map((field) => {
+      if (differentChoice) return undefined
       const match = matchDraftField(field, controls)
       return match && (match.kind === 'checkbox' ? !match.checked : !match.value) ? match : undefined
     }),
   )
+  const destination = (c: DraftControl) =>
+    c.container ? c.container + ' · ' + (c.label || 'Field') : c.label
   const counts = new Map<string, number>()
-  for (const c of controls) counts.set(c.label, (counts.get(c.label) ?? 0) + 1)
+  for (const c of controls) counts.set(destination(c), (counts.get(destination(c)) ?? 0) + 1)
   const labels = new Map(
     controls.map((c, i) => [
       c.id,
-      c.label && counts.get(c.label) === 1 ? c.label : (c.label || 'Field') + ' · ' + (i + 1),
+      destination(c) && counts.get(destination(c)) === 1
+        ? destination(c)
+        : (destination(c) || 'Field') + ' · ' + (i + 1),
     ]),
   )
   const transfers = destinations.flatMap((target, i) => (target ? [{ target, field: draft.fields[i] }] : []))
@@ -304,6 +317,11 @@ function Review({
   }
   return (
     <>
+      {fill && differentChoice && (
+        <p>
+          A saved choice differs from the open form. Check the record and choose where each value belongs.
+        </p>
+      )}
       <div className="field-list">
         {draft.fields.map((field, i) => {
           const value = describe(field)
@@ -355,7 +373,7 @@ function Review({
                   <small>No compatible field on this screen. You can still copy the value.</small>
                 ))}
               {fill && target && (target.kind === 'checkbox' ? target.checked : target.value) && (
-                <small>Replaces the current value in {target.label}.</small>
+                <small>Replaces the current value in {labels.get(target.id)}.</small>
               )}
             </div>
           )

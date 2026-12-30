@@ -247,6 +247,7 @@ const contents = (frame) => JSON.parse(frame.checkpoint)
 test('record edits follow exact pairs through memoized reorders, filters, removals and resume', async (t) => {
   const send = await open(t, recordApp)
   const initial = send(null)
+  assert.equal(initial.usesRecords, true)
   const [reverse, filter, toggle, save, a, b] = initial.tree[0].children
   assert.deepEqual(contents(initial), [['a', 'b'], false])
   const counted = click(send, a.children[0])
@@ -265,6 +266,7 @@ test('record edits follow exact pairs through memoized reorders, filters, remova
     ['a', 'note', 'Note A'],
     ['b', 'count', 2],
   ]
+  assert.equal(reordered.usesRecords, true)
   assert.deepEqual(contents(reordered), { version: 1, root: [['b', 'a'], false], records })
   const filtered = click(send, filter)
   assert.equal(filtered.tree[0].children.length, 6)

@@ -232,3 +232,17 @@ test('frontend generation asks for stable accessible field labels across redesig
   assert.match(instructions, /keep each field's accessible label and input type for the same purpose/)
   assert.match(instructions, /Never include user-entered values, output text, or secrets in field labels/)
 })
+
+test('a single visible record never matches on its label, even with a legacy draft', () => {
+  const note = input(2, { 'aria-label': 'Notes', value: '' })
+  const [ordinary] = controls(note)
+  const [card] = controls(node(1, 'li', {}, node(3, 'h2', {}, 'Package assets'), note))
+  const [record] = draftControls([note], true)
+  assert.equal(card.container, 'Package assets')
+  for (const candidate of [card, record]) {
+    assert.equal(matchDraftField(candidate, [ordinary]), undefined)
+    assert.equal(matchDraftField(ordinary, [candidate]), undefined)
+    assert.equal(matchDraftField(candidate, [candidate]), undefined)
+    assert.equal(acceptsDraftField(ordinary, candidate), true)
+  }
+})

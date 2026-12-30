@@ -265,3 +265,59 @@ test('a record session opens with its earlier frontend after the workspace desig
   assert.deepEqual(designs, [])
   assert.deepEqual(errors, [])
 })
+
+test('a single visible Notes field cannot silently inherit another card’s draft after restart', async (t) => {
+  const { page, actions, designs, errors, restartAfterClose } = await fixture(t)
+  const text = 'Check the sponsor assets before export'
+  async function isolate(win, target) {
+    await click(activeBoard(win), 'Reverse order')
+    for (const ticket of tickets.filter((item) => item !== target)) {
+      await click(card(win, ticket), 'Archive card')
+      await card(win, ticket).waitFor({ state: 'hidden' })
+    }
+    await assertOrder(win, [target])
+  }
+  await isolate(page, assets)
+  await note(page, assets).fill(text)
+  await activeBoard(page)
+    .getByRole('button', { name: /^Field drafts/ })
+    .waitFor()
+  const savedFields = await page.evaluate(() =>
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith('relay:frontend-draft:'))
+      .flatMap((key) => JSON.parse(localStorage.getItem(key)).fields),
+  )
+  assert.equal(savedFields.length, 1)
+  assert.equal(savedFields[0].value, text)
+  assert.equal(JSON.stringify(savedFields).includes(assets.title), false)
+  const reopened = await restartAfterClose(page)
+  await isolate(reopened, brief)
+  const drafts = reopened.getByRole('dialog', { name: 'Field drafts' })
+  const open = () =>
+    activeBoard(reopened)
+      .getByRole('button', { name: /^Field drafts/ })
+      .click()
+  const destination = drafts.getByRole('combobox', { name: /Destination for .*Notes/ })
+  const restore = button(drafts, 'Restore fields')
+  await open()
+  await drafts.getByText(text, { exact: true }).waitFor()
+  assert.equal(await destination.inputValue(), '')
+  assert.ok(await restore.isDisabled())
+  assert.ok(
+    (await destination.locator('option').allTextContents()).some((label) => label.includes(brief.title)),
+  )
+  await click(drafts, 'Close field drafts')
+
+  // Both controls say Notes. Pick the intended card by its title.
+  await click(activeBoard(reopened), 'Restore ' + assets.title)
+  await card(reopened, assets).waitFor()
+  await open()
+  assert.equal(await destination.inputValue(), '')
+  const option = destination.getByRole('option', { name: new RegExp(assets.title) })
+  await destination.selectOption(await option.getAttribute('value'))
+  await restore.press('Enter')
+  await drafts.waitFor({ state: 'hidden' })
+  assert.equal(await note(reopened, assets).inputValue(), text)
+  assert.equal(await note(reopened, brief).inputValue(), '')
+  assert.deepEqual({ actions, designs, errors }, { actions: [], designs: [], errors: [] })
+})

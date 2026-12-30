@@ -297,7 +297,13 @@ export function start(Workspace) {
     started = false,
     unsupported = false,
     entries = new Map()
-  const read = (key) => entries.get(key)?.data
+  // Even an unedited record can have a unique-looking field label when
+  // its peers are filtered out. Keep the hint through memoized renders.
+  let usesRecords = false
+  const read = (key) => {
+    usesRecords = true
+    return entries.get(key)?.data
+  }
   function write(key, recordId, field, initial, update) {
     if (!editing) throw Error('Edit record state from an onClick or onChange handler.')
     const current = read(key)
@@ -382,7 +388,11 @@ export function start(Workspace) {
     if (resuming && (unsupported || frameState.values?.length !== frameState.resume.length))
       throw unsupportedCheckpoint
     handlers.clear()
-    const frame = JSON.stringify({ tree: root.children.filter((c) => !c.hidden).map(serialize), request })
+    const frame = JSON.stringify({
+      tree: root.children.filter((c) => !c.hidden).map(serialize),
+      request,
+      ...(usesRecords && { usesRecords: true }),
+    })
     if (unsupported || frame.length >= frameLimit) return frame
     const checkpoint = encodeCheckpoint(frameState.values, entries)
     if (!checkpoint) return frame

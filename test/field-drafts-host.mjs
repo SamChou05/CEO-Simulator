@@ -127,7 +127,9 @@ test('install a preview intact, then review and carry only selected fields into 
   assert.ok(await box.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
   await box.getByText('Private blocked review', { exact: true }).waitFor()
   const destination = (name) => box.getByLabel('Destination for ' + name, { exact: true })
-  assert.equal(await destination('Notes').locator('option:checked').innerText(), 'Notes')
+  assert.equal(await destination('Notes').inputValue(), '')
+  await destination('Notes').selectOption({ label: 'Notes' })
+  await destination('Reviewed').selectOption({ label: 'Reviewed' })
   assert.equal(await destination('Release title').inputValue(), '')
   await destination('Release title').selectOption({ label: 'Notes' })
   assert.ok(await box.getByRole('button', { name: 'Restore fields' }).isDisabled())
@@ -276,6 +278,9 @@ test('switching records preserves the first note and uncontrolled text stays cop
   await field(page, 'Note').waitFor()
   const box = await drafts(page)
   await box.getByText('Note for ticket two', { exact: true }).waitFor()
+  await box.getByText(/A saved choice differs/).waitFor()
+  assert.equal(await box.getByLabel('Destination for Note', { exact: true }).inputValue(), '')
+  assert.ok(await box.getByRole('button', { name: 'Restore fields' }).isDisabled())
   assert.equal(
     await box.getByLabel('Destination for Scratch').locator('option', { hasText: 'Scratch' }).count(),
     0,
