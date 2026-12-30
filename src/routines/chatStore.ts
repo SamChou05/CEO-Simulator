@@ -5,7 +5,8 @@ export type Reply = {
   fields: string[]
   instructions: string
 }
-export type Exchange = { prompt: string; reply: Reply }
+export type ChatSource = { text: string; scope: 'draft' | 'selection' }
+export type Exchange = { prompt: string; reply: Reply; source?: ChatSource }
 export type DraftVersion = { text: string; updated: number; reason: 'revision' | 'restore' | 'manual' }
 type DraftContent = { text: string; versions?: DraftVersion[] }
 type ChatDocument = { turn: number } & DraftContent
@@ -17,6 +18,7 @@ export type Chat = {
   turns: Exchange[]
   documents?: ChatDocument[]
   file?: ChatFile
+  source?: ChatSource
 }
 
 const storeName = 'chats'
@@ -151,9 +153,21 @@ function readFile(value: unknown): ChatFile | undefined {
   if (draft) return { name, original, ...draft }
 }
 
+function readSource(value: unknown): ChatSource | undefined {
+  if (!record(value, ['text', 'scope'])) return
+  const { text, scope } = value
+  if (
+    (scope !== 'draft' && scope !== 'selection') ||
+    !nonblank(text, 100000) ||
+    /[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(text)
+  )
+    return
+  return { text, scope }
+}
+
 // Return an independent copy in a fixed property order for exact revision comparison.
 function readChat(value: unknown): Chat | undefined {
-  if (!record(value, ['id', 'updated', 'draft', 'turns'], ['documents', 'file'])) return
+  if (!record(value, ['id', 'updated', 'draft', 'turns'], ['documents', 'file', 'source'])) return
   const { id, updated, draft, turns } = value
   if (
     typeof id !== 'string' ||
@@ -167,10 +181,16 @@ function readChat(value: unknown): Chat | undefined {
     return
   const exchanges: Exchange[] = []
   for (const turn of turns) {
-    if (!record(turn, ['prompt', 'reply']) || !nonblank(turn.prompt, 4000)) return
+    if (!record(turn, ['prompt', 'reply'], ['source']) || !nonblank(turn.prompt, 4000)) return
     const reply = readReply(turn.reply)
     if (!reply) return
-    exchanges.push({ prompt: turn.prompt, reply })
+    const exchange: Exchange = { prompt: turn.prompt, reply }
+    if (Object.hasOwn(turn, 'source') && turn.source !== undefined) {
+      const source = readSource(turn.source)
+      if (!source) return
+      exchange.source = source
+    }
+    exchanges.push(exchange)
   }
   const chat: Chat = { id, updated, draft, turns: exchanges }
   if (Object.hasOwn(value, 'documents') && value.documents !== undefined) {
@@ -183,6 +203,11 @@ function readChat(value: unknown): Chat | undefined {
     if (!file) return
     chat.file = file
   }
+  if (Object.hasOwn(value, 'source') && value.source !== undefined) {
+    const source = readSource(value.source)
+    if (!source) return
+    chat.source = source
+  }
   return chat
 }
 
@@ -194,8 +219,8 @@ function inputChat(value: Chat) {
 
 function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    // Protect local file drafts from older tabs while keeping the existing store.
-    const request = indexedDB.open('relay-chat', 4)
+    // Protect message attachments from older tabs while keeping the existing store.
+    const request = indexedDB.open('relay-chat', 5)
     let blocked = false
     request.onblocked = () => {
       blocked = true

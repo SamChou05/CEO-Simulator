@@ -79,7 +79,7 @@ const writeRaw = (page, rows, version) =>
     { rows, version },
   )
 
-test('keeps legacy chats, draft histories and local files across an upgrade and browser restart', async (t) => {
+test('keeps legacy chats, draft histories, local files and attachments across an upgrade and restart', async (t) => {
   const profile = await mkdtemp(join(tmpdir(), 'relay-chat-store-'))
   t.after(() => rm(profile, { recursive: true, force: true }))
   const open = () => chromium.launchPersistentContext(profile, { offline: true })
@@ -89,7 +89,11 @@ test('keeps legacy chats, draft histories and local files across an upgrade and 
   const atLimit = (length) => 'x'.repeat(length - ending.length) + ending
   const turns = Array.from({ length: 24 }, (_, index) => ({ ...exchange, prompt: `Prior message ${index}` }))
   turns.push(
-    { prompt: atLimit(4000), reply: { ...answer, text: atLimit(8000) } },
+    {
+      prompt: atLimit(4000),
+      reply: { ...answer, text: atLimit(8000) },
+      source: { text: atLimit(100000), scope: 'draft' },
+    },
     {
       prompt: 'Create a routine',
       reply: {
@@ -109,6 +113,7 @@ test('keeps legacy chats, draft histories and local files across an upgrade and 
   const prior = Array.from({ length: 12 }, (_, index) => chat({ updated: index }))
   prior[1].documents = [{ turn: 0, text: 'Existing version 2 draft' }]
   prior[2].documents = [{ turn: 0, text: 'Existing version 3 draft', versions: [version()] }]
+  prior[3].file = { name: 'Notes.md', original: 'Original text', text: 'Existing version 4 draft' }
   const versions = [
     version({ text: '🧪'.repeat(50000), updated: 19, reason: 'revision' }),
     version({ text: '', updated: 18, reason: 'restore' }),
@@ -125,6 +130,7 @@ test('keeps legacy chats, draft histories and local files across an upgrade and 
       { turn: 2, text: '  Saved edit\r\n\t\0\ud800 ' },
     ],
     file: { name: 'Agenda.md', original: '# Agenda\n', text: '# Updated agenda\n' },
+    source: { text: ' Frozen selection\r\n\t🧪 ', scope: 'selection' },
   })
   const fileChat = chat({
     updated: 21,
@@ -141,11 +147,12 @@ test('keeps legacy chats, draft histories and local files across an upgrade and 
     const [page, oldTab] = await Promise.all([chatPage(context), chatPage(context)])
     await writeRaw(
       oldTab,
-      prior.filter((item) => !item.documents),
+      prior.filter((item) => !item.documents && !item.file),
       1,
     )
     await writeRaw(oldTab, [prior[1]], 2)
     await writeRaw(oldTab, [prior[2]], 3)
+    await writeRaw(oldTab, [prior[3]], 4)
     assert.deepEqual(await list(page), prior.toReversed())
     assert.equal(await write(page, latest), true)
     assert.equal(await write(page, fileChat), true)
@@ -154,6 +161,12 @@ test('keeps legacy chats, draft histories and local files across an upgrade and 
     await assert.rejects(writeRaw(oldTab, [downgraded], 2), /VersionError/)
     const { file: _file, ...withoutFile } = fileChat
     await assert.rejects(writeRaw(oldTab, [{ ...withoutFile, updated: 22 }], 3), /VersionError/)
+    const { source: _source, ...withoutSource } = latest
+    const oldTurns = latest.turns.map(({ prompt, reply }) => ({ prompt, reply }))
+    await assert.rejects(
+      writeRaw(oldTab, [{ ...withoutSource, turns: oldTurns, updated: 22 }], 4),
+      /VersionError/,
+    )
     await context.close()
     context = await open()
     await prepare(context)
@@ -313,6 +326,52 @@ test('includes local files and their histories in transactional write and delete
   assert.deepEqual(await list(first), [])
 })
 
+test('snapshots attachments and compares pending and sent sources independently across tabs', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const [first, second] = await Promise.all([chatPage(context), chatPage(context)])
+  const source = { text: 'Pending source', scope: 'draft' }
+  const sent = { ...exchange, source: { text: 'A past selection', scope: 'selection' } }
+  const base = chat({ draft: 'Review this', source, turns: [sent, exchange] })
+  assert.equal(
+    await first.evaluate(async (value) => {
+      const saved = chatStore.writeChat(value)
+      value.source.text = 'Later edit'
+      value.turns[0].source.text = 'Later change to sent source'
+      return saved
+    }, base),
+    true,
+  )
+  assert.deepEqual(await list(second), [base])
+
+  const a = { ...base, updated: 2, source: { ...source, text: 'First selection', scope: 'selection' } }
+  const b = { ...base, updated: 2, source: { ...source, text: 'Second selection', scope: 'selection' } }
+  for (const stale of [
+    { ...base, source: undefined },
+    { ...base, source: { ...source, scope: 'selection' } },
+    { ...base, turns: [exchange, exchange] },
+    { ...base, turns: [{ ...sent, source: { ...sent.source, text: 'Changed sent text' } }, exchange] },
+  ]) {
+    assert.equal(await write(second, a, stale), false)
+    assert.equal(await remove(second, stale), false)
+  }
+
+  const written = await Promise.all([write(first, a, base), write(second, b, base)])
+  assert.equal(written.filter(Boolean).length, 1)
+  const [current, stale] = written[0] ? [a, b] : [b, a]
+  assert.deepEqual(await list(first), [current])
+  assert.equal(await remove(second, stale), false)
+
+  const posted = { prompt: current.draft, reply: answer, source: current.source }
+  const cleared = { ...current, updated: 3, draft: '', source: undefined, turns: [...current.turns, posted] }
+  assert.equal(await write(second, cleared, current), true)
+  const { source: _source, ...saved } = cleared
+  assert.deepEqual(await list(first), [saved])
+  const next = { ...saved, updated: 4, turns: [...saved.turns, { ...exchange, source: undefined }] }
+  assert.equal(await write(first, next, saved), true)
+  assert.deepEqual(await list(second), [{ ...next, turns: [...saved.turns, exchange] }])
+})
+
 test('rejects malformed chats and reports storage failures without changing prior data', async (t) => {
   const context = await browserContext(t)
   if (!context) return
@@ -322,6 +381,23 @@ test('rejects malformed chats and reports storage failures without changing prio
   const withVersions = (versions) => ({ ...base, documents: [{ turn: 0, text: '', versions }] })
   const file = (extra) => ({ name: 'Notes.md', original: '', text: '', ...extra })
   const routine = { kind: 'routine', name: 'Routine', fields: ['One', 'Two'], instructions: 'Write a memo.' }
+  const source = { text: 'Attached draft', scope: 'draft' }
+  const invalidSources = [
+    null,
+    [],
+    { text: source.text },
+    { ...source, scope: 'file' },
+    { ...source, text: false },
+    { ...source, text: ' \t\r\n ' },
+    { ...source, text: '🧪'.repeat(50000) + 'x' },
+    { ...source, text: 'Unpaired \ud800' },
+    { ...source, text: 'NUL\0' },
+    { ...source, text: 'Vertical tab\u000b' },
+    { ...source, text: 'Form feed\u000c' },
+    { ...source, text: 'Unit separator\u001f' },
+    { ...source, name: 'Notes.md' },
+    { ...source, path: 'local.md' },
+  ]
   for (const malformed of [
     { ...base, id: '11111111-1111-1111-8111-111111111111' },
     { ...base, updated: Number.MAX_SAFE_INTEGER + 1 },
@@ -384,6 +460,10 @@ test('rejects malformed chats and reports storage failures without changing prio
       file({ versions: Array(11).fill(version()) }),
       file({ path: 'local.md' }),
     ].map((value) => ({ ...base, file: value })),
+    ...invalidSources.flatMap((value) => [
+      { ...base, source: value },
+      { ...base, turns: [{ ...exchange, source: value }] },
+    ]),
     replyWith({ text: '' }),
     replyWith({ text: 'x'.repeat(8001) }),
     replyWith({ instructions: 'Unexpected instruction' }),
@@ -424,15 +504,19 @@ test('rejects malformed chats and reports storage failures without changing prio
 
   const corrupt = chat()
   const corruptFile = chat({ turns: [] })
+  const corruptSource = chat()
   await writeRaw(page, [
     { ...corrupt, documents: [{ turn: 0, text: '', versions: [version({ reason: false })] }] },
     { ...corruptFile, file: file({ original: '\ud800' }) },
+    { ...corruptSource, turns: [{ ...exchange, source: { ...source, name: 'Private name' } }] },
   ])
   await assert.rejects(list(page), /saved Relay chat could not be read/)
   await assert.rejects(write(page, corrupt), /saved Relay chat could not be read/)
   await assert.rejects(remove(page, corrupt), /saved Relay chat could not be read/)
   await assert.rejects(write(page, corruptFile), /saved Relay chat could not be read/)
   await assert.rejects(remove(page, corruptFile), /saved Relay chat could not be read/)
+  await assert.rejects(write(page, corruptSource), /saved Relay chat could not be read/)
+  await assert.rejects(remove(page, corruptSource), /saved Relay chat could not be read/)
   await page.evaluate(() =>
     Object.defineProperty(window, 'indexedDB', {
       get: () => {
