@@ -18,6 +18,7 @@ type Props = {
   connection?: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>
   close: () => void
   useDraft: (job: Job, run: Run) => void
+  matchesHistory?: (job: Job, run: Run) => boolean
 }
 type Form = Plan & { includePreference: boolean; due: string }
 type Exit = { job: Job; run: Run } | 'close'
@@ -349,6 +350,7 @@ function JobCard({
   submit,
   clear,
   openDraft,
+  matchesHistory,
 }: {
   job: Job
   label: string
@@ -361,6 +363,7 @@ function JobCard({
   submit: Submit
   clear: () => void
   openDraft: (job: Job, run: Run) => void
+  matchesHistory?: Props['matchesHistory']
 }) {
   const headingId = useId()
   const weekly = job.dueAt !== null
@@ -504,31 +507,56 @@ function JobCard({
       )}
       {job.runs.length > 0 && (
         <div className="automation-runs">
-          {job.runs.map((run) => (
-            <details key={run.id}>
-              <summary>
-                <strong>{run.title || statusLabel[run.status]}</strong>
-                <span>
-                  {run.title ? statusLabel[run.status] + ' · ' : ''}
-                  {dateTime.format(run.at)}
-                </span>
-              </summary>
-              {run.error && <p>{run.error}</p>}
-              {run.output && <pre tabIndex={0}>{run.output}</pre>}
-              {run.status === 'complete' && run.output && (
-                <button type="button" className="btn" disabled={locked} onClick={() => openDraft(job, run)}>
-                  Open as draft
-                </button>
-              )}
-            </details>
-          ))}
+          {job.runs.map((run) => {
+            const matchId =
+              run.status === 'complete' && matchesHistory?.(job, run)
+                ? `${headingId}-saved-${run.id}`
+                : undefined
+            return (
+              <details key={run.id}>
+                <summary>
+                  <strong>{run.title || statusLabel[run.status]}</strong>
+                  <span>
+                    {run.title ? statusLabel[run.status] + ' · ' : ''}
+                    {dateTime.format(run.at)}
+                  </span>
+                </summary>
+                {run.error && <p>{run.error}</p>}
+                {run.output && <pre tabIndex={0}>{run.output}</pre>}
+                {matchId && (
+                  <p role="status" id={matchId}>
+                    A saved entry has this title and output. Opening it again creates a separate draft.
+                  </p>
+                )}
+                {run.status === 'complete' && run.output && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={locked}
+                    onClick={() => openDraft(job, run)}
+                    aria-describedby={matchId}
+                  >
+                    Open as draft
+                  </button>
+                )}
+              </details>
+            )
+          })}
         </div>
       )}
     </article>
   )
 }
 
-export default function Automations({ space, version, accounts, connection, close, useDraft }: Props) {
+export default function Automations({
+  space,
+  version,
+  accounts,
+  connection,
+  close,
+  useDraft,
+  matchesHistory,
+}: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const instructions = useRef<HTMLTextAreaElement>(null)
   const history = useRef<HTMLHeadingElement>(null)
@@ -1498,6 +1526,7 @@ export default function Automations({ space, version, accounts, connection, clos
                   <JobCard
                     key={job.id}
                     job={job}
+                    matchesHistory={matchesHistory}
                     label={jobLabel(job.id)}
                     version={version}
                     locked={!!pending}

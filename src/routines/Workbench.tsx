@@ -182,7 +182,7 @@ function RoutineEditor({
   const outputInput = useRef<HTMLTextAreaElement>(null)
   const saveCopy = useRef<HTMLButtonElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
-  const saveError = useRef<HTMLParagraphElement>(null)
+  const entryNotice = useRef<HTMLParagraphElement>(null)
   const backupWarning = useRef<HTMLParagraphElement>(null)
   const [retryFailed, setRetryFailed] = useState(false)
   const preview = useRef<HTMLElement>(null)
@@ -256,7 +256,7 @@ function RoutineEditor({
     // Disabling the submit button while saving can leave focus on the body.
     // Keep keyboard retry available without stealing focus from another field.
     if (!stale && document.activeElement === document.body) saveButton.current?.focus({ preventScroll: true })
-    saveError.current?.scrollIntoView({ block: 'nearest' })
+    entryNotice.current?.scrollIntoView({ block: 'nearest' })
   }, [active, stale, notice])
 
   useEffect(() => {
@@ -441,7 +441,10 @@ function RoutineEditor({
     resetDraftRequest()
     setRecoveryNotice(undefined)
     setNotice({ text: unfinished ? 'Find your previous draft in Draft recovery.' : 'Report ready to edit.' })
-    requestAnimationFrame(() => outputInput.current?.focus())
+    requestAnimationFrame(() => {
+      outputInput.current?.focus()
+      entryNotice.current?.scrollIntoView({ block: 'nearest' })
+    })
   }
 
   function startButton(entry: Entry, inHistory = false) {
@@ -883,7 +886,7 @@ function RoutineEditor({
           </p>
         )}
         {stale && (
-          <p className="routine-message" role="alert" ref={saveError}>
+          <p className="routine-message" role="alert" ref={entryNotice}>
             This workspace has changed. Reload this page to get the latest version before drafting or saving.
           </p>
         )}
@@ -896,7 +899,7 @@ function RoutineEditor({
           <p
             className="routine-message"
             role={notice.error ? 'alert' : 'status'}
-            ref={notice.error && !stale ? saveError : undefined}
+            ref={stale ? undefined : entryNotice}
           >
             {notice.text}
           </p>
@@ -980,6 +983,14 @@ function RoutineEditor({
           connection={connection}
           close={() => showAutomations(false)}
           useDraft={openReport}
+          matchesHistory={(job, run) =>
+            history.some(
+              (entry) =>
+                (entry.revision ?? 1) === job.revision &&
+                entry.title === run.title &&
+                entry.output === run.output,
+            )
+          }
         />
       )}
       {(!!copies.length || recoveryNotice) && (
