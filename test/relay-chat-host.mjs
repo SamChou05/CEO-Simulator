@@ -299,7 +299,7 @@ test('only the selected draft excerpt enters the message, and sending remains ex
     el.focus()
     el.setSelectionRange(15, 40)
   })
-  await click(page, 'Add to message')
+  await click(page, 'Quote')
   const prompt = 'Check this\n\nPublic release paragraph.'
   assert.equal(await field(page).inputValue(), prompt)
   assert.equal(calls.length, 1)
@@ -325,7 +325,7 @@ test('oversized drafts stay editable with a storage warning and recover after sh
   await editor.fill('a'.repeat(100001))
   await page.getByText(/Over the save limit/).waitFor()
   await page.getByText(/unsaved changes in this tab/).waitFor()
-  await click(page, 'Add to message')
+  await click(page, 'Quote')
   await page.getByText(/Select a shorter passage/).waitFor()
   assert.equal(await field(page).inputValue(), '')
   await editor.fill('Updated agenda')
@@ -606,5 +606,104 @@ test('search returns to the matching working draft and export uses the current v
   const { readFile } = await import('node:fs/promises')
   assert.equal(await readFile(await result.path(), 'utf8'), 'The draft mentions orienteering.')
   assert.equal(calls.length, 1)
+  assert.deepEqual(errors, [])
+})
+
+test('a stopped attachment survives switching chats and can be replaced or reused deliberately', async (t) => {
+  const release = Promise.withResolvers()
+  const { page, calls, errors } = await fixture(t, async (route, prompt) => {
+    if (prompt === 'Hold this question') await release.promise
+    return respond(route, answer('Ready for review.'))
+  })
+  t.after(release.resolve)
+  await ask(page, 'Prepare a brief')
+  await click(page, 'Edit draft')
+  const draft = field(page, 'Draft text')
+  await draft.fill('First private draft')
+  await click(page, 'Attach to chat')
+  // Return to the editor before the next frame, just as a fast paste can.
+  const focus = await button(page, 'Attach to message').evaluate(async (attach) => {
+    attach.click()
+    await Promise.resolve()
+    const initial = document.activeElement.getAttribute('aria-label')
+    document.querySelector('[aria-label="Draft text"]').focus()
+    await new Promise(requestAnimationFrame)
+    return [initial, document.activeElement.getAttribute('aria-label')]
+  })
+  assert.deepEqual(focus, ['Message Relay', 'Draft text'])
+  await draft.fill('Second private draft')
+  await click(page, 'Attach to chat')
+  await click(page, 'Cancel')
+  await click(page, 'Review attachment')
+  assert.equal(await page.locator('dialog pre').textContent(), 'First private draft')
+  await click(page, 'Close')
+  await click(page, 'Attach to chat')
+  await click(page, 'Replace attachment')
+  const request = page.waitForRequest('**/api/desks/routine-assist')
+  await ask(page, 'Hold this question')
+  await request
+  await click(page, 'Stop response')
+  await button(page, 'Review attachment').waitFor()
+  release.resolve()
+  await done(page)
+  await click(page, 'New chat')
+  assert.equal(await button(page, 'Review attachment').count(), 0)
+  await click(page, /^Prepare a brief/)
+  assert.equal(await field(page).inputValue(), 'Hold this question')
+  await click(page, 'Review attachment')
+  assert.equal(await page.locator('dialog pre').textContent(), 'Second private draft')
+  await click(page, 'Close')
+  await ask(page, 'Try again')
+  await click(page, 'View sent attachment')
+  await click(page, 'Attach again')
+  await ask(page, 'Another question')
+  await button(page, 'View sent attachment').nth(1).waitFor()
+  assert.equal(calls.length, 4)
+  for (const call of calls.slice(1)) {
+    assert.equal(call.source, 'Second private draft')
+    assert.doesNotMatch(JSON.stringify(call.history), /private draft|Hold this question/)
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('attach a full draft for a workspace proposal without sending until the request is reviewed', async (t) => {
+  const { page, calls, errors } = await fixture(t, (route) =>
+    respond(
+      route,
+      answer('Review this tracker.', {
+        kind: 'app',
+        name: 'Shift coverage',
+        instructions: 'Build a board for shifts, dates and owners.',
+      }),
+    ),
+  )
+  await page.setViewportSize({ width: 840, height: 560 })
+  await click(page, 'Open file')
+  await click(page, 'Blank draft')
+  await field(page, 'Draft name').fill('Local roster')
+  await click(page, 'Create draft')
+  const draft = field(page, 'Draft text')
+  const text = 'Meeting notes for the North gallery team.\n'.repeat(140)
+  await draft.fill(text)
+  await click(page, 'Attach full draft')
+  await click(page, 'Attach to message')
+  const attach = await button(page, 'Review attachment').boundingBox()
+  const send = await button(page, 'Send message').boundingBox()
+  assert.ok(
+    attach.y >= 0 && send.y + send.height <= 560 && send.x + send.width <= (await draft.boundingBox()).x,
+  )
+  await click(page, 'Build a workspace')
+  const prompt = await field(page).inputValue()
+  assert.match(prompt, /reusable workspace/)
+  assert.deepEqual(calls, [])
+  await click(page, 'Send message')
+  await click(page, 'Review app')
+  assert.equal(
+    await field(page, 'Describe your app').inputValue(),
+    'Build a board for shifts, dates and owners.',
+  )
+  assert.deepEqual(calls, [{ mode: 'chat', prompt, history: [], source: text }])
+  await click(page, 'Back to chat')
+  assert.equal(await draft.inputValue(), text)
   assert.deepEqual(errors, [])
 })

@@ -169,7 +169,9 @@ export function ChatSearch({ chats, active, open, close }: Props) {
                   <span className="chat-search-title">
                     <strong dir="auto">{title.length > 90 ? title.slice(0, 90) + '…' : title}</strong>
                     {chat.id === active && <small>Current</small>}
-                    {!!chat.draft.trim() && <small className="chat-search-draft">Draft</small>}
+                    {(!!chat.draft.trim() || !!chat.source) && (
+                      <small className="chat-search-draft">Draft</small>
+                    )}
                   </span>
                   {snippet && (
                     <span className="chat-search-snippet">

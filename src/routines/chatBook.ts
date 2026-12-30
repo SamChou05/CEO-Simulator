@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
+import { chatRequest, validChatSource } from './chatRequest'
 import { deskRequest } from '../desks/data'
-import { deleteChat, listChats, writeChat, type Chat, type DraftVersion } from './chatStore'
+import { deleteChat, listChats, writeChat, type Chat, type ChatSource, type DraftVersion } from './chatStore'
 
 // Keep requests and writes attached to their conversation while a different
 // thread or workspace is on screen. Only the selected ID goes in tab storage.
@@ -109,7 +110,7 @@ async function save(t: Thread) {
     changed()
   }
 }
-function update(t: Thread, patch: Partial<Pick<Chat, 'draft' | 'turns' | 'documents' | 'file'>>) {
+function update(t: Thread, patch: Partial<Pick<Chat, 'draft' | 'turns' | 'documents' | 'file' | 'source'>>) {
   t.chat = { ...t.chat, ...patch, updated: Math.max(Date.now(), t.chat.updated + 1) }
   t.error = ''
   if (t.saving) changed()
@@ -133,16 +134,8 @@ async function remove(t: Thread) {
     changed()
   }
 }
-// Render and send the same selection. Include whole exchanges only.
-export function chatRequest(chat: Chat, account?: string) {
-  const body = { mode: 'chat', prompt: chat.draft, history: chat.turns.slice(-6), account }
-  // The server caps desk requests at 448 KiB, including JSON escaping.
-  while (body.history.length && new TextEncoder().encode(JSON.stringify(body)).length > 448 * 1024)
-    body.history.shift()
-  return body
-}
 async function send(t: Thread, account?: string) {
-  const { draft: prompt, turns } = t.chat
+  const { draft: prompt, turns, source } = t.chat
   if (t.job || t.removing || !prompt.trim() || prompt.length > 4000) return
   const job = new AbortController()
   t.job = job
@@ -154,7 +147,10 @@ async function send(t: Thread, account?: string) {
     if (job.signal.aborted) return
     if (!reply?.text || typeof reply.text !== 'string' || !Array.isArray(reply.fields))
       throw Error('No readable response. Please try again.')
-    update(t, { draft: '', turns: [...turns, { prompt, reply }] })
+    // Keep the sent snapshot for inspection locally. chatRequest projects
+    // only prompt and reply from earlier turns, even after a reload.
+    const exchange = source ? { prompt, reply, source } : { prompt, reply }
+    update(t, { draft: '', source: undefined, turns: [...turns, exchange] })
   } catch (error) {
     if (!job.signal.aborted) t.error = error instanceof Error ? error.message : 'Could not reach Relay.'
   } finally {
@@ -180,6 +176,19 @@ export function useChatBook() {
     remove,
     send,
     save,
+    attach: (source?: ChatSource) => {
+      if (
+        !thread ||
+        current !== thread ||
+        thread.job ||
+        thread.removing ||
+        thread.chat.source !== snapshot?.source ||
+        (source && !validChatSource(source.text))
+      )
+        return false
+      update(thread, { source })
+      return true
+    },
     openFile: (name: string, text: string) => {
       const next = blank()
       threads.unshift(next)

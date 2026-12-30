@@ -75,6 +75,13 @@ struct WorkflowSmoke {
               throw new Error('Unexpected revision scope')
             return Promise.resolve(Response.json({result:{text:'edit'}}))
           }
+          if (body.prompt==='What changed?') {
+            if (body.source!=='revision' || body.history.length!==1 || JSON.stringify(body).includes('My private'))
+              throw new Error('Unexpected attachment scope')
+            return Promise.resolve(Response.json({result:{
+              kind:'answer', text:'Selected passage received', fields:[], name:'', instructions:''
+            }}))
+          }
           return Promise.resolve(Response.json({result:{
             kind:'answer', text:'Original draft', fields:[], name:'', instructions:''
           }}))
@@ -121,6 +128,26 @@ struct WorkflowSmoke {
     try await check(
       "document.querySelector('.working-draft textarea')?.value==='My private revision' && document.querySelector('.working-draft footer')?.innerText.includes('Saved in this chat')",
       "restore the previous version")
+    try await check(
+      "(document.querySelector('.working-draft textarea').setSelectionRange(11,19),true)",
+      "select a passage for chat")
+    try await press(".working-tools button", "Attach to chat")
+    try await check(
+      "document.querySelector('dialog[open] pre')?.textContent==='revision'",
+      "review chat attachment")
+    try await press("dialog[open] button", "Attach to message")
+    try await check(
+      "!!document.querySelector('.relay-attachment') && fillText(document.querySelector('.relay-compose textarea'),'What changed?')",
+      "type beside the attachment")
+    try await press(".relay-compose button", "Send message")
+    try await check(
+      "!!document.querySelector('.relay-sent-attachment') && document.querySelector('.relay-transcript').innerText.includes('Selected passage received')",
+      "deliver only the chosen passage")
+    try await press(".relay-sent-attachment", "View sent attachment")
+    try await check(
+      "document.querySelector('dialog[open] pre')?.textContent==='revision'",
+      "inspect the sent copy")
+    try await press("dialog[open] button", "Close")
     try await check(
       "window.dispatchEvent(new KeyboardEvent('keydown',{key:'n',metaKey:true}))",
       "new chat shortcut")

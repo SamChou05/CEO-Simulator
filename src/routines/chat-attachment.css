@@ -1,0 +1,101 @@
+.relay-attachment,
+.relay-attachment button,
+.relay-sent-attachment,
+.relay-sending-attachment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.relay-attachment {
+  margin: 0 0 8px;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  border-radius: 11px;
+}
+.relay-attachment button {
+  padding: 6px 9px;
+  border-radius: 8px;
+  text-align: left;
+}
+.relay-attachment button:first-child {
+  flex: 1;
+  gap: 11px;
+}
+.relay-attachment button:first-child svg,
+.relay-sent-attachment svg {
+  color: var(--active);
+}
+.relay-attachment small {
+  display: block;
+  color: var(--secondary);
+}
+.relay-attachment button:hover,
+.relay-sent-attachment:hover {
+  background: var(--hover);
+}
+.relay-sent-attachment,
+.relay-sending-attachment {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin: 0 0 6px;
+  padding: 6px 9px;
+  text-align: left;
+  white-space: normal;
+}
+.relay-source-actions,
+.relay-source-prompts {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 18px auto 0;
+  gap: 8px;
+}
+.relay-source-actions .btn {
+  margin: 0;
+}
+.relay-source-prompts button,
+.relay-source-actions .relay-quote {
+  padding: 7px 11px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text);
+  font-weight: 520;
+}
+.relay-source-prompts button {
+  border: 1px solid var(--line);
+}
+.relay-source-prompts button:hover,
+.relay-source-actions .relay-quote:hover {
+  background: var(--hover);
+}
+.attachment-review pre {
+  max-height: 52dvh;
+}
+@media (max-height: 650px) {
+  .relay-chat .relay-file-intro {
+    padding: 12px 0;
+  }
+  .relay-chat .relay-file-intro h2 {
+    margin: 8px 0;
+    font-size: 20px;
+  }
+  .relay-source-prompts,
+  .relay-source-actions {
+    margin-top: 10px;
+  }
+  .relay-chat .relay-file-intro > img {
+    display: none;
+  }
+}
+
+.relay-attachment-review {
+  margin-left: auto;
+  color: var(--active);
+  font-weight: 550;
+}

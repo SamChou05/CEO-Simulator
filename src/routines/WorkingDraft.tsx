@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, Download, FileText, History, WandSparkles, TextQuote, X } from 'lucide-react'
+import { Check, Copy, Download, FileText, History, Paperclip, WandSparkles, TextQuote, X } from 'lucide-react'
 import { SaveDraft } from './DraftFilesDialog'
 import { DraftRevision, type Review } from './DraftRevision'
 import type { useDesignAccount } from '../design/DesignAccount'
-import type { DraftVersion } from './chatStore'
+import type { ChatSource, DraftVersion } from './chatStore'
 import './working-draft.css'
 
 type Props = {
@@ -20,6 +20,7 @@ type Props = {
   versions?: DraftVersion[]
   original: string
   edit: Review['edit']
+  attach: (source: ChatSource) => void
   quote: (text: string) => void
   close: () => void
 }
@@ -39,6 +40,7 @@ export function WorkingDraft({
   original,
   edit,
   quote,
+  attach,
   close,
 }: Props) {
   const field = useRef<HTMLTextAreaElement>(null)
@@ -104,13 +106,20 @@ export function WorkingDraft({
       fail('Press ⌘C to copy the selected text.')
     }
   }
+  function discuss() {
+    fail('')
+    const { start, end, selected } = range()
+    attach({ scope: selected ? 'selection' : 'draft', text: text.slice(start, end) })
+  }
   function add() {
     const { start, end } = range()
     const excerpt = text.slice(start, end)
     if (excerpt.length > remaining) {
       fail(
         remaining > 0
-          ? 'Select a shorter passage. Your message has room for ' + remaining + ' more characters.'
+          ? 'Select a shorter passage or use Attach to chat. Your message has room for ' +
+              remaining +
+              ' more characters.'
           : 'Make room in your message before adding a passage.',
       )
       return
@@ -150,17 +159,30 @@ export function WorkingDraft({
         >
           <WandSparkles size={15} /> Revise
         </button>
-        <button onClick={copy} disabled={!text}>
-          {copied === text ? <Check size={15} /> : <Copy size={15} />}{' '}
-          {copied === text ? 'Copied' : 'Copy draft'}
+        <button
+          onClick={discuss}
+          aria-label="Attach to chat"
+          title="Attach to chat for one message"
+          disabled={!text.trim() || blocked}
+        >
+          <Paperclip size={15} /> Attach
         </button>
         <button
+          aria-label="Quote"
           onClick={add}
           disabled={!text.trim() || blocked}
-          title="Add the selection or the whole draft without sending it"
+          title="Quote text directly in your message"
         >
           <TextQuote size={15} />
-          Add to message
+          Quote
+        </button>
+        <button
+          aria-label={copied === text ? 'Copied' : 'Copy draft'}
+          title="Copy draft"
+          onClick={copy}
+          disabled={!text}
+        >
+          {copied === text ? <Check size={15} /> : <Copy size={15} />} {copied === text ? 'Copied' : 'Copy'}
         </button>
       </div>
       <textarea
@@ -201,7 +223,7 @@ export function WorkingDraft({
       <p>
         {text.length > 100000
           ? 'Over the save limit. Copy the draft or shorten it to 100,000 characters.'
-          : 'Select a passage to revise or add to your message. With no selection, Relay uses the whole draft.'}
+          : 'Select a passage to revise, attach or quote. With no selection, Relay uses the whole draft.'}
       </p>
       {exporting && (
         <SaveDraft

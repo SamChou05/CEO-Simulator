@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   FileText,
   FolderOpen,
   MessageSquare,
+  Paperclip,
   PenLine,
   Search,
   Square,
@@ -17,7 +18,15 @@ import {
 import { DesignAccount, type useDesignAccount } from '../design/DesignAccount'
 import { Rich } from '../details/Rich'
 import type { Reply, Chat } from './chatStore'
-import { chatRequest, useChatBook } from './chatBook'
+import { useChatBook } from './chatBook'
+import { chatRequest } from './chatRequest'
+import {
+  DraftIntro,
+  PendingAttachment,
+  ReviewAttachment,
+  SentAttachment,
+  type AttachmentReview,
+} from './ChatAttachment'
 import { OpenDraft } from './DraftFilesDialog'
 import { DraftDivider } from './DraftDivider'
 import { WorkingDraft } from './WorkingDraft'
@@ -102,6 +111,7 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
   const { current, chats } = book
   const [deleting, confirm] = useState(false)
   const [search, find] = useState(false)
+  const [attachment, inspect] = useState<AttachmentReview>()
   const [opening, open] = useState<File[]>()
   // Forking a conflicting edit changes the persisted ID. Keep the live editor
   // mounted and its insertion point intact until a different thread is chosen.
@@ -109,15 +119,38 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
   const [working, openDraft] = useState<{ thread: typeof current; turn?: number }>()
   const lastFocus = useRef<HTMLElement | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  // Move focus as the dialog closes. Waiting a frame can redirect an edit
+  // back into the message after the user has already returned to the draft.
+  const pendingFocus = useRef<typeof current>(undefined)
+  useLayoutEffect(() => {
+    if (!pendingFocus.current) return
+    const target = pendingFocus.current
+    pendingFocus.current = undefined
+    if (target !== current || !input.current) return
+    input.current.focus()
+    const end = input.current.value.length
+    input.current.setSelectionRange(end, end)
+  })
   const end = useRef<HTMLDivElement>(null)
   const chat = current?.chat
   const waiting = !!current?.job
+  const { context, contextError } = useMemo(() => {
+    try {
+      return { context: chat ? chatRequest(chat, selection.account).history : [] }
+    } catch (error) {
+      return {
+        context: [],
+        contextError: error instanceof Error ? error.message : 'Could not prepare the message.',
+      }
+    }
+  }, [chat?.turns, chat?.source, chat?.draft, selection.account])
   const active = !!chat?.turns.length || waiting || !!chat?.file
   useEffect(() => {
     if (active) end.current?.scrollIntoView({ block: 'nearest' })
   }, [chat?.id, chat?.turns.length, waiting, active])
   function choose(thread?: typeof current, turn?: number) {
     confirm(false)
+    inspect(undefined)
     openDraft(thread && turn !== undefined ? { thread, turn } : undefined)
     input.current?.setCustomValidity('')
     book.select(thread)
@@ -170,7 +203,10 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
     }
   })
   if (!current || !chat) return <p role="status">Opening chats…</p>
-  const context = chatRequest(chat, selection.account).history
+  const blocked = waiting || !!current.removing
+  function focusMessage() {
+    pendingFocus.current = current
+  }
   const turn = working?.thread === current ? working.turn : chat.file ? 'file' : undefined
   const saved = turn === 'file' ? chat.file : chat.documents?.find((d) => d.turn === turn)
   const original = typeof turn === 'number' ? chat.turns[turn].reply.text : chat.file?.original
@@ -178,10 +214,7 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
   function quote(excerpt: string) {
     if (waiting || current?.removing || !chat || excerpt.length > remaining) return
     book.type((chat.draft ? chat.draft + '\n\n' : '') + excerpt)
-    requestAnimationFrame(() => {
-      input.current?.focus()
-      input.current?.setSelectionRange(4000, 4000)
-    })
+    focusMessage()
   }
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+'
   function closeDraft() {
@@ -197,6 +230,20 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
   return (
     <div className={turn === undefined ? 'relay-single' : 'relay-pair'}>
       <section className={'relay-chat' + (active ? ' has-turns' : '')} aria-label="Chat with Relay">
+        {attachment && (
+          <ReviewAttachment
+            info={attachment}
+            disabled={blocked}
+            replacing={!!chat.source}
+            close={() => inspect(undefined)}
+            attach={(source) => {
+              if (book.attach(source)) {
+                inspect(undefined)
+                focusMessage()
+              }
+            }}
+          />
+        )}
         {opening && (
           <OpenDraft
             files={opening}
@@ -248,7 +295,7 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
                 >
                   {t.chat.file ? <FileText size={14} /> : <MessageSquare size={14} />}
                   <span>{title(t.chat)}</span>
-                  {t.job ? <small>Working</small> : t.chat.draft && <small>Draft</small>}
+                  {t.job ? <small>Working</small> : (t.chat.draft || t.chat.source) && <small>Draft</small>}
                 </button>
               ))}
             </nav>,
@@ -293,31 +340,25 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           </button>
         )}
         {chat.file && !chat.turns.length && !waiting && (
-          <div className="relay-file-intro">
-            <img src="/relay.svg" alt="" width={28} />
-            <h2>Work on this draft</h2>
-            <p>
-              Your draft stays local. Select text and choose <strong>Revise</strong> to edit it with Relay. To
-              discuss a passage, add it to your message first.
-            </p>
-            {!chat.draft && !!chat.file.text.trim() && chat.file.text.length <= remaining && (
-              <button
-                type="button"
-                className="btn"
-                disabled={current.removing}
-                onClick={() => chat.file && quote(chat.file.text)}
-              >
-                <FileText size={14} /> Add draft to message
-              </button>
-            )}
-          </div>
+          <DraftIntro
+            text={chat.file.text}
+            attached={!!chat.source}
+            empty={!chat.draft}
+            remaining={remaining}
+            blocked={blocked}
+            review={inspect}
+            quote={quote}
+          />
         )}
         {!active && <h2>What are you working on?</h2>}
         {active && (
           <div className="relay-transcript" aria-label="Conversation" role="log">
-            {chat.turns.map(({ prompt, reply }, index) => (
+            {chat.turns.map(({ prompt, reply, source }, index) => (
               <article key={chat.id + ':' + index}>
-                <div className="relay-message">{prompt}</div>
+                <div className="relay-message">
+                  {source && <SentAttachment source={source} review={inspect} />}
+                  {prompt}
+                </div>
                 <Answer
                   reply={reply}
                   review={review}
@@ -331,7 +372,14 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
             ))}
             {waiting && (
               <>
-                <div className="relay-message">{chat.draft}</div>
+                <div className="relay-message">
+                  {chat.source && (
+                    <span className="relay-sending-attachment">
+                      <Paperclip size={13} /> With attachment
+                    </span>
+                  )}
+                  {chat.draft}
+                </div>
                 <div className="relay-wait" role="status">
                   <img width={20} src="/relay.svg" alt="" />
                   Relay is working…
@@ -341,6 +389,11 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           </div>
         )}
         <div className="relay-compose">
+          {contextError && (
+            <div role="alert" className="desk-error">
+              {contextError}
+            </div>
+          )}
           {current.error && (
             <div role="alert" className="desk-error">
               {current.error}
@@ -385,9 +438,18 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              void book.send(current, selection.account)
+              if (!contextError) void book.send(current, selection.account)
             }}
           >
+            {chat.source && !waiting && (
+              <PendingAttachment
+                source={chat.source}
+                review={inspect}
+                remove={() => {
+                  if (book.attach()) focusMessage()
+                }}
+              />
+            )}
             <textarea
               ref={input}
               rows={active ? 2 : 3}
@@ -408,11 +470,13 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
               placeholder={
                 waiting
                   ? 'Waiting for Relay…'
-                  : chat.file && !chat.turns.length
-                    ? 'Ask a question or add a passage to discuss…'
-                    : active
-                      ? 'Ask a follow-up or change the plan…'
-                      : 'Ask a question, paste notes, or describe a workspace…'
+                  : chat.source
+                    ? 'Ask about the attachment…'
+                    : chat.file && !chat.turns.length
+                      ? 'Ask a question or attach a passage…'
+                      : active
+                        ? 'Ask a follow-up or change the plan…'
+                        : 'Ask a question, paste notes, or describe a workspace…'
               }
               value={waiting ? '' : chat.draft}
               readOnly={waiting || current.removing}
@@ -456,7 +520,7 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
                   type="submit"
                   aria-label="Send message"
                   title="Send message"
-                  disabled={!chat.draft.trim() || current.removing}
+                  disabled={!chat.draft.trim() || current.removing || !!contextError}
                 >
                   <ArrowUp size={19} strokeWidth={2.4} />
                 </button>
@@ -470,9 +534,13 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
                 : current.saving
                   ? 'Saving…'
                   : 'Chats stay in this browser.'}{' '}
-              {chat.turns.length
-                ? 'Codex receives your message and the context above.'
-                : 'Only your message goes to Codex.'}
+              {chat.source
+                ? context.length
+                  ? 'Codex receives your message, attachment and context.'
+                  : 'Codex receives your message and attachment.'
+                : context.length
+                  ? 'Codex receives your message and the context above.'
+                  : 'Only your message goes to Codex.'}
             </span>
             {!!chat.updated && !waiting && !deleting && (
               <button
@@ -487,7 +555,7 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           </div>
           {deleting && (
             <div className="relay-delete">
-              Delete this chat, its unsent message and all draft versions?{' '}
+              Delete this chat, its attachments, unsent message and all draft versions?{' '}
               {chat.file && 'The original file on disk will stay untouched.'}
               <button className="btn" type="button" onClick={() => confirm(false)}>
                 Cancel
@@ -523,7 +591,8 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           saved={!!saved}
           saving={!!current.saving}
           temporary={!!current.temporary}
-          blocked={waiting || !!current.removing}
+          blocked={blocked}
+          attach={(source) => inspect({ source, mode: 'attach' })}
           readOnly={!!current.removing}
           remaining={remaining}
           edit={(text, reason) => book.editDocument(turn, text, reason)}
