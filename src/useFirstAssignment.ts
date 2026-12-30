@@ -53,8 +53,9 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
     focusProject.current = undefined
   })
 
-  function update(next?: Draft) {
-    if (next?.status !== 'saved' && !(next?.key && cache.get(id)?.key === next.key)) copies?.save(next)
+  function update(next?: Draft, preserveSubmission = false) {
+    if (next?.status !== 'saved' && !(next?.key && cache.get(id)?.key === next.key))
+      copies?.save(next, undefined, preserveSubmission)
     cache.set(id, next)
     refresh()
   }
@@ -65,6 +66,15 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
     if (!pending || !p || p.activityStale || cache.get(id) !== draft) return
     if ((p as MissionProject).missions?.filter((m) => m.id === pending.id).length === 1) update()
   }, [pending, id, draft, p])
+
+  // Only the submitted task key and owner in this exact project can retire
+  // a recovered handoff. Content equality alone is never a receipt.
+  useLayoutEffect(() => {
+    const receipt = draft?.task?.receipt
+    if (!p || !receipt || p.activityStale || p.storageHold || cache.get(id) !== draft) return
+    const tasks = p.tasks.filter((t) => t.id === receipt.key)
+    if (tasks.length === 1 && tasks[0].worker === draft.task?.worker) update()
+  }, [p, id, draft])
 
   // The server's assignment ID is the request key. Either the event stream
   // or the read following POST can confirm delivery first. Only navigate
@@ -148,7 +158,7 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
           target: draft.target,
           mode: draft.mode,
           review: draft.review,
-          expected: request.expected,
+          expected: draft.expected,
           error: (error as Error).message,
         })
       } else update({ ...pending, status: 'retry', error: uncertain })
@@ -158,19 +168,63 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
   // Only unsubmitted text can become an ordinary task. Keep request identities
   // across closing and reopening the same prompt during a slow response.
   function taskDraft(): Panel['firstDraft'] {
-    if (!p?.cwd || !draft || draft.key || cache.get(id) !== draft || copies?.stale || copies?.failed) return
+    if (!p?.cwd || !draft || draft.key || cache.get(id) !== draft || !copies || copies.stale || copies.failed)
+      return
     const state: Handoff = session ?? sessions.get(draft) ?? { attempts: new Map(), plans: new Map() }
     if (state.pending?.status === 'sending') return
     sessions.set(draft, state)
+    const active = () => {
+      const latest = cache.get(id)
+      return latest && sessions.get(latest) === state ? latest : undefined
+    }
+    let edited = draft.task
+    const current = () =>
+      !!active() && active()?.task === edited && !copies.stale && state.pending?.status !== 'sending'
     return {
       cwd: p.cwd,
+      handoff: {
+        source: draft,
+        restored: copies.restored,
+        get edit() {
+          return edited
+        },
+        get failed() {
+          return copies.failed
+        },
+        current,
+        async save(task) {
+          const previous = active()
+          if (!previous || !current()) return false
+          edited = task
+          const next = { ...previous, task }
+          sessions.set(next, state)
+          cache.set(id, next)
+          // Claim the exact source revision, including on a retry from a
+          // sleeping window that never received the change notification.
+          const claiming = !!task.receipt && !previous.task?.receipt
+          const committed = copies.save(next, claiming ? previous : next)
+          refresh()
+          await committed
+          if (active() !== next) return false
+          if (claiming && (copies.failed || copies.stale)) {
+            // No request left this window. Keep the form editable.
+            edited = previous.task
+            cache.set(id, previous)
+            refresh()
+          }
+          return current() && !copies.failed
+        },
+        created() {
+          if (active() && active()?.task === edited) update()
+        },
+      },
       title: draft.text,
       expected: draft.expected ?? '',
       review: draft.review ?? draft.expectedDefaults.defaultReview,
       attempts: state.attempts,
       plans: state.plans,
       retry: state.pending?.request,
-      current: () => cache.get(id) === draft && !copies?.stale && state.pending?.status !== 'sending',
+      current,
       markLaunch(next) {
         state.pending = next
         if (cache.get(id) === draft) refresh()

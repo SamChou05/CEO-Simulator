@@ -653,6 +653,7 @@ export type Panel = {
   replySource?: import('../server/evidence.mjs').ReplySource
   replyReview?: { sender: string; at: number; attempts: Map<string, string> }
   firstDraft?: {
+    handoff: import('./firstAssignmentTask').TaskHandoff
     cwd: string
     title: string
     expected: string

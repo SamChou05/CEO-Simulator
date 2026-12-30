@@ -585,7 +585,7 @@ For the first task or a handoff, use **Add expected result** to describe the che
 
 Relay saves your first assignment on this device for the current project and folder. Reopen the project to resume the prompt, expected result, mode and review choice. If another window changes the draft, choose **Keep a separate copy** to keep both versions. Use **Other drafts** to switch copies. Check the destination and review setting before accepting changed project settings. Reopening a draft never starts work.
 
-If you add agents before sending the prompt, choose **Use in new task** when available. Check the suggested agent, goal, expected result and review setting. Closing the form keeps the original prompt. Collapse **Unassigned draft** to make room for the Map. **Assign task** sends the reviewed version.
+If you add agents before sending the prompt, choose **Use in new task** when available. Check the suggested agent, goal, expected result and review setting. Relay keeps the original prompt and saves edits to the task separately. After restarting, choose **Review task draft**. Reattach any missing reference or explicitly continue without it. **Lead plans** still requires a reviewed plan. **Build and review** needs a connected pair. If delivery is uncertain, check Tasks before retrying. Relay reuses the request ID.
 
 With one active, unfiltered connection, **Use draft · Build and review** opens an editable plan for the named pair. The first line becomes the goal. The remaining lines, expected result and review choice go to the builder. The second stage asks for your review. This plan stays in the tab until reload, separate from any saved draft for the same pair. If the response is lost, choose **Check launch** and retry the same plan.
 

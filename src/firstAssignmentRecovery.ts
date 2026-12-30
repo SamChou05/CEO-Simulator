@@ -1,5 +1,6 @@
 import { projectDefaults } from '../server/project-defaults.mjs'
-import type { Account, Project } from './types'
+import type { Project } from './types'
+import { readTaskEdit, type TaskEdit } from './firstAssignmentTask'
 import { newIntentKey } from './useIntentKey'
 
 export type FirstMode = 'pair' | 'lead'
@@ -10,6 +11,7 @@ export type Draft = {
   review?: boolean
   expected?: string
   target?: { branch: string; standalone: boolean; account: string | null }
+  task?: TaskEdit
   key?: string
   status?: 'sending' | 'retry' | 'saved'
   worker?: string
@@ -19,27 +21,12 @@ export type Draft = {
 export const uncertain =
   'Delivery unconfirmed. Retry uses the same request. Discarding a draft won’t cancel accepted work.'
 
-export function firstTarget(p: Project, accounts: Account[]) {
-  const matches = accounts.filter((a) => a.id === 'default')
-  const profile = matches.length === 1 && matches[0]
-  return {
-    branch: p.branch,
-    standalone: !!p.noRepository,
-    account:
-      profile &&
-      (profile.provider ?? 'codex') === 'codex' &&
-      !profile.accountChanged &&
-      !profile.defaultHomeChanged &&
-      !profile.loginReview
-        ? profile.name || 'Default'
-        : null,
-  }
-}
-
 // Keep legacy tab-only retry records readable. A submitted action and an
 // editable draft must never be interchangeable after restoring storage.
 function parse(value: Draft, legacy = false): Draft | undefined {
   if (!value || typeof value.text !== 'string') return
+  const task = value.task === undefined ? undefined : readTaskEdit(value.task)
+  if (value.task !== undefined && (!task || value.key !== undefined)) return
   const { text, expected, mode, review, key, expectedDefaults: settings, target } = value
   if (
     (mode !== undefined && mode !== 'pair' && mode !== 'lead') ||
@@ -75,6 +62,7 @@ function parse(value: Draft, legacy = false): Draft | undefined {
     review,
     target,
     expectedDefaults: projectDefaults(settings as Project),
+    task,
     ...(key && { key, status: 'retry' as const, error: uncertain }),
   }
 }
@@ -159,6 +147,7 @@ export class FirstCopies {
   private initialized = false
   private serial = Promise.resolve()
   private version = 0
+  private keepPrevious = false
   private selection: string
 
   constructor(
@@ -262,7 +251,8 @@ export class FirstCopies {
     return row.draft
   }
 
-  save(draft?: Draft, claim?: Draft) {
+  save(draft?: Draft, claim?: Draft, fork = false) {
+    if (fork) this.keepPrevious = true
     const version = ++this.version
     const data = draft && {
       text: draft.text,
@@ -272,6 +262,7 @@ export class FirstCopies {
       expectedDefaults: draft.expectedDefaults,
       key: draft.key,
       target: draft.target,
+      task: draft.task,
     }
     const next = data && { id: newIntentKey(), slot: this.slot, updated: Date.now(), draft: data }
     this.pendingId = next?.id
@@ -281,8 +272,12 @@ export class FirstCopies {
     if (!data) this.restored = false
     this.serial = this.serial.then(async () => {
       if (this.version !== version) return
+      const keep = this.keepPrevious
       try {
-        this.rows = await transact(this.slot, { previous: this.current, next, claim: !!claim })
+        if (data?.task && !readTaskEdit(data.task)) throw Error('Cannot save this task draft.')
+        const previous = keep ? undefined : this.current
+        this.keepPrevious = false
+        this.rows = await transact(this.slot, { previous, next, claim: !!claim })
         this.readFailed = false
         this.failed = false
         if (!claim || this.rows.some((row) => row.id === next?.id)) {
@@ -290,6 +285,7 @@ export class FirstCopies {
           changes?.postMessage(this.slot)
         }
       } catch {
+        if (keep) this.keepPrevious = true
         this.failed = true
       }
       if (this.version === version) {

@@ -177,7 +177,10 @@ export function useTaskRecovery(
   const pristine = draft === first.current
   const available =
     pin || panel.firstDraft ? [] : rows.filter((row) => row.scope === scope && row.draft !== draft)
-  const valid = (row: Entry) => row.binding && row.binding === binding(p, row.draft)
+  const valid = (row: Entry) =>
+    (!row.draft.handoff || row.draft.handoff.current()) &&
+    row.binding &&
+    row.binding === binding(p, row.draft)
   return {
     pristine,
     matchingTask: snapshot && matchingTask(p, draft),

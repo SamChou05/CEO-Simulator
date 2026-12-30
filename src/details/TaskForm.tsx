@@ -20,6 +20,7 @@ import { useGitHubAssignment } from '../github/Assignment'
 import { useWatchReview } from '../github/WatchReview'
 import { linkedOwnerVersion } from '../github/taskLinks'
 import { useFileReview } from '../FileReview'
+import { useFirstTaskSubmission } from '../useFirstTaskSubmission'
 import { useIntentKey } from '../useIntentKey'
 import { parseTurnCeiling, TaskCeiling } from '../usage/TaskCeiling'
 import type { useTaskDraft } from '../useTaskDraft'
@@ -159,6 +160,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const githubAssignment = useGitHubAssignment(p, panel, form.linked)
   const watchReview = useWatchReview(p.id, panel, form.linked || form.evidence?.kind === 'github', open)
   const { worker, setWorker, content, setContent } = form
+  const multilineResult = !!form.handoff || /[\r\n]/.test(content.expected)
   const revision = t && !p.demo ? form.revision : undefined
   const revisionHint = useId()
   const missionHint = useId()
@@ -361,8 +363,10 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       (block: DecisionRef) =>
         !form.acceptedRefs.some((ref) => ref.id === block.id && ref.revision === block.revision),
     )
-  const blocked =
+  const holdPlan = form.handoff?.source.mode === 'lead'
+  const baseBlocked =
     busy ||
+    (!!holdPlan && !form.planOnly) ||
     uncertainProject ||
     updates.blocked ||
     needsCheckout ||
@@ -395,6 +399,9 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     locked ||
     watchReview.blocked ||
     githubAssignment.blocked
+  const handoff = useFirstTaskSubmission(scope, form.draft, assigned, !!baseBlocked)
+  const lockedFields = busy || handoff.working
+  const blocked = baseBlocked || handoff.blocked
   // A live update can invalidate the assignment without a local edit.
   // Revoke both an outstanding file read and a previously offered override.
   const fileReview = useFileReview(p, form, act, foreground !== false && !blocked)
@@ -498,11 +505,13 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
             ...(standalone && assigned?.missionVersion && { expectedTaskOwner: assigned.missionVersion }),
           }
       submittedFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      run(t ? 'editTask' : 'task', request, () => {
+      const done = () => {
         intent.clear()
         if (parent) open({ kind: 'task', id: parent.id })
         else close()
-      })
+      }
+      if (handoff.first) void handoff.send(request, done)
+      else void run(t ? 'editTask' : 'task', request, done)
     })
   }
   return (
@@ -544,11 +553,44 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
         <form
           className="rd-form"
           onSubmit={submit(save)}
-          aria-busy={busy}
+          aria-busy={busy || handoff.working}
           data-workspace-draft={form.changedSource ? 'task' : undefined}
         >
           <div className="rd-body">
-            <fieldset disabled={busy} style={{ display: 'contents' }}>
+            {handoff.hold && (
+              <div role="alert" className="rd-box rd-callout">
+                {handoff.hold}
+                {handoff.first?.failed && (
+                  <button className="rd-btn rd-mini" type="button" onClick={handoff.retrySave}>
+                    Retry save
+                  </button>
+                )}
+              </div>
+            )}
+            {handoff.receipt && !handoff.working && !handoff.hold && (
+              <p className="rd-box rd-callout" role="alert">
+                Delivery unconfirmed. Check Tasks before retrying. Retry uses the same request.
+              </p>
+            )}
+            {handoff.error && (
+              <p className="rd-warn" role="alert">
+                {handoff.error}
+              </p>
+            )}
+            {handoff.missingReference && (
+              <div className="rd-box rd-callout" role="alert">
+                References stay in the original window. Add the reference again or review this task without
+                it.
+                <button
+                  type="button"
+                  className="rd-btn rd-mini"
+                  onClick={() => handoff.reviewReference(true)}
+                >
+                  Continue without reference
+                </button>
+              </div>
+            )}
+            <fieldset inert={!!handoff.receipt} disabled={lockedFields} style={{ display: 'contents' }}>
               {previewChanged && form.evidence?.kind === 'preview' && (
                 <p className="rd-box rd-callout" role="alert">
                   This preview check changed. Go back and review it before assigning, or remove the reference
@@ -822,7 +864,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                     <input
                       type="checkbox"
                       checked={form.planOnly}
-                      disabled={!!t}
+                      disabled={!!t || holdPlan}
                       onChange={(e) => form.update({ planOnly: e.target.checked, delegate: false })}
                     />
                     <span>Draft a mission for my review</span>
@@ -933,7 +975,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
             </fieldset>
             <ReferenceEditor
               findingStatus={finding}
-              disabled={busy}
+              disabled={lockedFields || !!handoff.receipt}
               evidence={form.evidence}
               onChange={(evidence) =>
                 form.update({ evidence, ...(!evidence && { fileEvidence: undefined }) })
@@ -944,7 +986,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 Remove this outdated reference before assigning it to an agent.
               </span>
             )}
-            <fieldset disabled={busy} style={{ display: 'contents' }}>
+            <fieldset inert={!!handoff.receipt} disabled={lockedFields} style={{ display: 'contents' }}>
               {copied.notice}
               <label className="rd-field">
                 Context
@@ -959,8 +1001,28 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
               </label>
               <label className="rd-field">
                 Expected result
-                <input
+                <textarea
+                  rows={multilineResult ? 2 : 1}
                   name="expected"
+                  aria-description={
+                    multilineResult ? undefined : 'Enter to submit. Shift+Enter for a new line.'
+                  }
+                  onKeyDown={(event) => {
+                    // Keep the original single-line shortcut. Once a result spans
+                    // lines or comes from a first assignment, Enter edits the text.
+                    if (
+                      multilineResult ||
+                      event.key !== 'Enter' ||
+                      event.nativeEvent.isComposing ||
+                      event.shiftKey ||
+                      event.altKey ||
+                      event.metaKey ||
+                      event.ctrlKey
+                    )
+                      return
+                    event.preventDefault()
+                    if (!event.repeat) event.currentTarget.form?.requestSubmit()
+                  }}
                   required={repair}
                   placeholder={
                     team || textOnly || detached
@@ -1106,15 +1168,17 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
             </fieldset>
           </div>
           <Footer
-            disabled={blocked || fileReview.blocked}
+            disabled={blocked || fileReview.blocked || handoff.working}
             label={
-              t
-                ? 'Save changes'
-                : form.planOnly
-                  ? 'Request plan'
-                  : delegating
-                    ? 'Delegate task'
-                    : 'Assign task'
+              handoff.receipt && handoff.first?.restored
+                ? 'Retry assignment'
+                : t
+                  ? 'Save changes'
+                  : form.planOnly
+                    ? 'Request plan'
+                    : delegating
+                      ? 'Delegate task'
+                      : 'Assign task'
             }
             icon={t ? <Check size={15} /> : <ArrowRight size={15} />}
           >

@@ -20,13 +20,12 @@ import { matchesDefaults, projectDefaults } from '../server/project-defaults.mjs
 import { builder, lead, reviewer } from '../server/first-roles.mjs'
 import { roleModel } from '../server/turn-settings.mjs'
 import type { Account, Action, Panel, Project } from './types'
-import { turnAccount } from './work/threadAccount'
 import { uniqueById } from './records'
 import { agentLabel } from './agentLabel'
 import { pairPlan } from './pairPlan'
 import { ruleAccountsMatch } from '../server/completion-address.mjs'
 import type { FirstMode, useFirstAssignment } from './useFirstAssignment'
-import { firstTarget } from './firstAssignmentRecovery'
+import { firstTarget, availableOwner, sourceMatches } from './firstAssignmentTask'
 import { Avatar } from './Avatar'
 import { onDemand } from './onDemand'
 import type { Prefs } from './preferences'
@@ -107,6 +106,7 @@ export function FirstAssignment({
     changed ||
     copies?.stale ||
     copies?.failed ||
+    !!draft?.task ||
     !target.account ||
     tooLong ||
     !text.trim() ||
@@ -131,7 +131,7 @@ export function FirstAssignment({
         ? 'Sending assignment…'
         : draft?.error
   function edit(change: { text?: string; expected?: string; review?: boolean; mode?: FirstMode }) {
-    if (draft?.key || pending) return
+    if (draft?.key || pending || (draft?.task && !draft.task.receipt)) return
     setCopied(false)
     const next = { text, expected, review, mode, ...change }
     const override = next.review !== defaults.defaultReview
@@ -146,6 +146,7 @@ export function FirstAssignment({
             review: override ? next.review : undefined,
           }
         : undefined,
+      !!draft?.task?.receipt,
     )
   }
   function send() {
@@ -173,7 +174,7 @@ export function FirstAssignment({
       value={text}
       placeholder="Message Codex…"
       rows={2}
-      readOnly={!!draft?.key || !!pending}
+      readOnly={!!draft?.key || !!pending || (!!draft?.task && !draft.task.receipt)}
       onChange={(e) => edit({ text: e.target.value })}
       onKeyDown={shortcut}
     />
@@ -187,7 +188,7 @@ export function FirstAssignment({
         aria-label="Expected result"
         rows={2}
         value={expected}
-        readOnly={!!draft?.key || !!pending}
+        readOnly={!!draft?.key || !!pending || (!!draft?.task && !draft.task.receipt)}
         placeholder="Checks or deliverables…"
         onChange={(e) => {
           setShowCriteria(true)
@@ -196,6 +197,20 @@ export function FirstAssignment({
         onKeyDown={shortcut}
       />
     </label>
+  )
+  const task = draft?.task
+  const savedTask = task && (
+    <details>
+      <summary>View task edits</summary>
+      <textarea
+        readOnly
+        aria-label="Saved task edits"
+        rows={5}
+        value={[task.content.title, task.content.context, task.content.expected, task.content.files]
+          .filter(Boolean)
+          .join('\n\n')}
+      />
+    </details>
   )
   const discard = (
     <button className="link" type="button" onClick={() => update()}>
@@ -260,23 +275,14 @@ export function FirstAssignment({
     </>
   )
   if (!eligible && !text && !expected && !copies?.failed) return null
+  const handoffReady = !!draft && sourceMatches(p, accounts ?? [], draft)
   const people =
-    !eligible && !draft?.key && !p.activityStale && !p.storageHold
-      ? uniqueById(p.workers).filter((worker) => {
-          const profile = turnAccount(worker, accounts ?? [])
-          return (
-            !worker.archived &&
-            !profile.mismatch &&
-            !profile.ambiguous &&
-            (!copies?.restored ||
-              (!!target.account &&
-                !changed &&
-                profile.profile?.id === 'default' &&
-                profile.provider === 'codex'))
-          )
-        })
+    !eligible && handoffReady && !draft?.key && !p.activityStale && !p.storageHold
+      ? uniqueById(p.workers).filter((worker) => availableOwner(worker, accounts ?? []))
       : []
-  const owner = people.find((worker) => worker.lead) ?? people[0]
+  const owner = draft?.task
+    ? people.find((worker) => worker.id === draft.task?.worker)
+    : (people.find((worker) => worker.lead) ?? (mode === 'lead' ? undefined : people[0]))
   const offerTask =
     !busy &&
     !copies?.stale &&
@@ -286,7 +292,12 @@ export function FirstAssignment({
     !!owner &&
     !!(text.trim() || expected.trim())
   const connected =
-    offerTask && !state.attempted && !!text.trim() && text.trim().split('\n', 1)[0].length <= 4000
+    offerTask &&
+    mode !== 'lead' &&
+    !draft?.task &&
+    !state.attempted &&
+    !!text.trim() &&
+    text.trim().split('\n', 1)[0].length <= 4000
       ? uniqueById(p.completionRules ?? []).flatMap((rule) => {
           if (rule.paused || rule.titleContains !== undefined) return []
           const from = people.find((w) => w.id === rule.from)
@@ -325,6 +336,30 @@ export function FirstAssignment({
         )}
         {field}
         {expected && criteria}
+        {!offerTask && savedTask}
+        {!draft?.key &&
+          !pending &&
+          (!handoffReady ? (
+            <span role="status">
+              Check the original checkout, settings and Default Codex account before assigning.
+            </span>
+          ) : draft?.task?.receipt ? (
+            <span role="alert">Delivery unconfirmed. Check Tasks before retrying the same request.</span>
+          ) : draft?.task && !copies?.failed && !copies?.stale ? (
+            <span role="status">
+              {!owner
+                ? 'The original agent is unavailable.'
+                : copies?.saving
+                  ? 'Saving task edits…'
+                  : 'Task edits saved. Reopen the task to review them.'}
+            </span>
+          ) : mode === 'pair' && !pair ? (
+            <span role="status">
+              Build and review needs a connected builder and reviewer. A single agent cannot run both stages.
+            </span>
+          ) : mode === 'lead' && !owner ? (
+            <span role="status">Choose a project lead before requesting a read-only plan.</span>
+          ) : null)}
         <div>
           {pending?.status === 'retry' && assign && (
             <button
@@ -356,13 +391,14 @@ export function FirstAssignment({
           {offerTask && (
             <button
               className={pair ? 'btn' : 'btn primary'}
+              disabled={mode === 'pair'}
               type="button"
               onClick={() => {
                 const next = state.taskDraft()
                 if (next) assign({ kind: 'task', worker: owner.id, firstDraft: next })
               }}
             >
-              Use in new task
+              {draft?.task && copies?.restored ? 'Review task draft' : 'Use in new task'}
               {copies?.restored && owner && (
                 <>
                   {' '}
@@ -388,6 +424,11 @@ export function FirstAssignment({
             <Copy size={14} />
             {copied ? 'Copied' : 'Copy'}
           </button>
+          {task && !task.receipt && !busy && !copies?.stale && (
+            <button className="link" type="button" onClick={() => update({ ...draft, task: undefined })}>
+              Discard task edits
+            </button>
+          )}
           {!busy && discard}
         </div>
       </div>
@@ -424,6 +465,13 @@ export function FirstAssignment({
     >
       <DesignSlot location="abovePrompt" />
       {recovery}
+      {task && (
+        <div className="first-copy">
+          The task’s original agent is unavailable. Review your saved text before starting a new task.
+          {savedTask}
+          {!copies?.restored && discard}
+        </div>
+      )}
       <div className="first-composer">
         {field}
         {criteriaVisible && criteria}
@@ -521,13 +569,22 @@ export function FirstAssignment({
               '.'
             : 'Project defaults changed.'}{' '}
           {!mode && (p.defaultReview ? 'Review will be on.' : 'Review will be off.')}{' '}
-          {draft.key ? (
+          {draft.key || draft.task ? (
             <>Check Tasks before trying a new assignment. {discard}</>
           ) : (
             <button
               className="link"
               type="button"
-              onClick={() => update({ text, expected, mode, target, expectedDefaults: projectDefaults(p) })}
+              onClick={() =>
+                update({
+                  text,
+                  expected,
+                  mode,
+                  target,
+                  expectedDefaults: projectDefaults(p),
+                  ...(mode && { review: draft.review }),
+                })
+              }
             >
               Use current settings
             </button>

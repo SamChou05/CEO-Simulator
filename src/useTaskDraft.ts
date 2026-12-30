@@ -1,4 +1,5 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useState, useRef } from 'react'
+import { taskEdit, type TaskHandoff } from './firstAssignmentTask'
 import { pendingTaskReceipt, useTaskRecovery } from './taskRecovery'
 import type { DecisionRef, Panel, TaskEvidence, Delegation, Project, Snapshot } from './types'
 import { currentDraftProject, draftOwner, standaloneTask } from './taskDraftScope'
@@ -38,6 +39,7 @@ type Draft = {
 // Keep edits while navigating back to a source tool. Forget them when the
 // tool closes. File excerpts, review text and terminal output stay in memory.
 export type SavedDraft = Draft & {
+  handoff?: TaskHandoff
   attempts: Map<string, string>
   reviewedOwner?: ReturnType<typeof draftOwner> | null
   created?: () => void
@@ -95,11 +97,20 @@ export function useTaskDraft(
     () =>
       (key && parent && drafts.get(parent)?.get(key)) || {
         ...initial,
+        handoff: panel.firstDraft?.handoff,
         attempts: panel.firstDraft?.attempts ?? new Map(),
         created: panel.firstDraft?.created,
         reviewedOwner: reviewOwner(initial.worker),
+        ...panel.firstDraft?.handoff.edit,
       },
   )
+  const lastEdit = useRef(draft)
+  useLayoutEffect(() => {
+    const first = draft.handoff
+    if (!first || draft === lastEdit.current || first.edit?.receipt) return
+    lastEdit.current = draft
+    void first.save(taskEdit(draft))
+  }, [draft])
   useLayoutEffect(() => {
     if (!parent || !key) return
     const cache = drafts.get(parent) ?? new Map<string, SavedDraft>()

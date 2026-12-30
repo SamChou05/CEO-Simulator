@@ -300,7 +300,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
     checkGeneration: t?.checkGeneration ?? null,
     policy: policyDraft(p, source, panel.task),
     delegate: false,
-    planOnly: !!source?.planOnly,
+    planOnly: !!source?.planOnly || panel.firstDraft?.handoff.source.mode === 'lead',
     content: {
       title:
         source?.title ||
