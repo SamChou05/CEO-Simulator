@@ -19,7 +19,7 @@ test(
       return t.skip('Named WebKit stores require macOS 14+ and its SDK.')
 
     const relay = relayServer('mac-linked-questions', { built: true })
-    const identifier = randomUUID()
+    let identifier = randomUUID()
     const app = join(relay.home, 'Fixture.app')
     const binary = join(relay.home, 'linked-questions')
     const source = join(relay.home, 'Relay.swift')
@@ -34,7 +34,8 @@ test(
         },
       )
       if (stdout) t.diagnostic(stdout.trim())
-      if (phase !== 'cleanup') assert.match(stdout, /Native quit stopped the server/)
+      if (phase === 'abrupt') assert.match(stdout, /Stopped immediately after strict commit/)
+      else if (phase !== 'cleanup') assert.match(stdout, /Native quit stopped the server/)
     }
     t.after(async () => {
       try {
@@ -75,6 +76,10 @@ test(
     })
     launched = true
     await launch('write')
+    await launch('read')
+    await launch('cleanup')
+    identifier = randomUUID()
+    await launch('abrupt')
     await launch('read')
     assert.equal(await relay.start(), origin)
     assert.equal((await relay.state()).online, false)

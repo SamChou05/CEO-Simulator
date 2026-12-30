@@ -1,5 +1,6 @@
 // Appended only to a temporary copy of desktop/Relay.swift.
 private let firstQuestion = "  Which launch dates still need sign-off?\nKeep the café note.  "
+private let initialSecond = "Check the announcement."
 private let secondQuestion = "Check the announcement schedule.\n\n確認が必要です。\n"
 private let sample = "Lantern Desk launch"
 private let draftSelector = "dialog.linked-workspace[open] .linked-request textarea"
@@ -12,8 +13,28 @@ private let sourceSelector = "input[aria-label='Include Launch Lantern Desk']"
   configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: identifier)
   configuration.userContentController.addUserScript(WKUserScript(source: """
     window.freshQuestions = !Object.keys(sessionStorage).some(k => k.startsWith('relay:linked-prompt:'));
-    window.questionCopies = () => Object.keys(localStorage)
-      .filter(k => k.startsWith('relay:linked-question:')).map(k => JSON.parse(localStorage.getItem(k)));
+    window.questionCopies = async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('relay-linked-questions', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const rows = await new Promise((resolve, reject) => {
+        const request = db.transaction('questions').objectStore('questions').getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return rows;
+    };
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function(name, mode, options) {
+      const tx = transaction.apply(this, arguments);
+      if (this.name === 'relay-linked-questions' && mode === 'readwrite' &&
+          options?.durability === 'strict' && window.committed)
+        tx.addEventListener('complete', window.committed);
+      return tx;
+    };
     window.mockCount = 0;
     window.unexpected = 0;
     const send = window.fetch.bind(window);
@@ -63,7 +84,7 @@ private struct QuestionFailure: LocalizedError {
     }
     let diagnostics = try? await view.evaluateJavaScript("""
       JSON.stringify({state:document.readyState, locks:!!navigator.locks, mock:window.mockCount,
-        unexpected:window.unexpected, copies:window.questionCopies?.().length,
+        unexpected:window.unexpected,
         choices:document.querySelectorAll('.linked-draft-recovery button').length,
         warnings:document.querySelectorAll('.linked-draft-warning').length,
         projects:document.querySelector('.linked-picker')?.options.length,
@@ -115,13 +136,13 @@ private struct QuestionFailure: LocalizedError {
       """, ["selector": draftSelector, "text": text])
   }
 
-  func checkCopies() async throws {
+  func checkCopies(_ second: String = secondQuestion) async throws {
     try await wait("two text-only recovery copies", """
-      const rows = window.questionCopies();
+      const rows = await window.questionCopies();
       return rows.length === 2 && rows.every(row =>
         Object.keys(row).sort().join(',') === 'at,text' && Number.isSafeInteger(row.at)) &&
         expected.every(text => rows.some(row => row.text === text));
-      """, ["expected": [firstQuestion, secondQuestion]])
+      """, ["expected": [firstQuestion, second]])
   }
 }
 
@@ -187,13 +208,13 @@ extension Relay {
 
     if writing {
       try await second.click("input[aria-label='Include Prepare the announcement']")
-      try await second.fill(secondQuestion)
-      try await second.checkCopies()
+      try await second.fill(initialSecond)
+      try await second.checkCopies(initialSecond)
       secondWindow?.close()
       menu.performActionForItem(at: index)
       secondWindow?.orderOut(nil)
       guard browsers.count == 2, browsers[1] === second.view else { throw QuestionFailure("Lost the second window.") }
-      for (editor, text) in [(first, firstQuestion), (second, secondQuestion)] {
+      for (editor, text) in [(first, firstQuestion), (second, initialSecond)] {
         try await editor.wait("independent unsent text and pending source choices", """
           return document.querySelector(selector)?.value === text &&
             document.querySelectorAll('.linked-request input:checked').length === 1 &&
@@ -230,10 +251,27 @@ extension Relay {
         return window.unexpected === 0 && window.mockCount === expected;
         """, ["expected": expected])
     }
-    let clear = await withCheckedContinuation { continuation in
-      quitCheck.check(browsers) { continuation.resume(returning: $0) }
+    if writing {
+      // The final edit must veto quit synchronously. For the crash probe exit
+      // directly after its strict transaction, without an AppKit shutdown.
+      let abrupt = CommandLine.arguments[3] == "abrupt"
+      let guarded = try await second.view.callAsyncJavaScript("""
+        const field = document.querySelector(selector);
+        const finished = new Promise(resolve => window.committed = resolve);
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, text);
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+        if (window.dispatchEvent(new Event('relay:can-quit', {cancelable:true}))) return false;
+        if (abrupt) await finished;
+        return !window.unexpected;
+        """, arguments: ["selector": draftSelector, "text": secondQuestion, "abrupt": abrupt],
+        in: nil, contentWorld: .page)
+      guard guarded as? Bool == true else { throw QuestionFailure("Pending question did not guard quit.") }
+      if abrupt {
+        print("Stopped immediately after strict commit.")
+        fflush(stdout)
+        _exit(0)
+      }
     }
-    guard clear else { throw QuestionFailure("Native quit could not confirm the saved questions.") }
     // Let AppKit finish terminating WebKit through the shipping delegate and
     // serverExited callback. Exiting the process directly can lose pending writes.
     NSApp.delegate = self
@@ -261,8 +299,8 @@ struct QuestionCheck {
           let identifier = UUID(uuidString: args[2])
         else { throw QuestionFailure("Expected a private app, store and port on macOS 14+.") }
         switch args[3] {
-        case "write", "read":
-          try await Relay().exerciseQuestions(bundle, identifier, writing: args[3] == "write")
+        case "write", "abrupt", "read":
+          try await Relay().exerciseQuestions(bundle, identifier, writing: args[3] != "read")
         case "cleanup":
           let config = WKWebViewConfiguration()
           config.websiteDataStore = .nonPersistent()
