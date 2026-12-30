@@ -20,14 +20,21 @@ try {
     const s = await relay.state()
     return s.online && s.signedIn
   }, 'Default Codex')
-  browser = await chromium.launch()
-  const page = await browser.newPage({ viewport: { width: 1280, height: 850 } })
   const calls = [],
     errors = []
-  page.on('pageerror', (e) => errors.push(e.message))
-  page.on('request', (r) => {
-    if (r.url().endsWith('/api/desks/routine-assist')) calls.push(r.postDataJSON().mode)
-  })
+  async function launch() {
+    browser = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
+      viewport: { width: 1280, height: 850 },
+    })
+    const page = browser.pages()[0] ?? (await browser.newPage())
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('request', (r) => {
+      if (r.url().endsWith('/api/desks/routine-assist')) calls.push(r.postDataJSON().mode)
+    })
+    await page.goto(url + '/#start')
+    return page
+  }
+  let page = await launch()
   const click = (name) => button(page, name).click()
   const field = (name) => page.getByRole('textbox', { name, exact: true })
   async function waitForResult(locator, scope) {
@@ -35,8 +42,6 @@ try {
     await locator.or(error).first().waitFor({ timeout: 310000 })
     if (await error.count()) throw Error(await error.first().innerText())
   }
-  await page.goto(url)
-  await click('Personal workspaces')
   await click('Writing routine')
   await field('Describe your routine').fill(
     'I manage a community garden. Turn my notes into a short weekly bulletin for volunteers. Use exactly one input called Garden notes. Preserve the exact event code in the bulletin body.',
@@ -47,6 +52,18 @@ try {
   assert.equal((await relay.state()).customSpaces.length, 0)
   console.log('Reviewed a proposed garden bulletin workspace before creation.')
   await field('Workspace name').fill('Volunteer bulletin')
+  const instructions = await field('Draft instructions').inputValue()
+  await page.getByText('Saved on this device', { exact: true }).waitFor()
+  await browser.close()
+  await relay.stop()
+  assert.equal(await relay.start(), url)
+  page = await launch()
+  await click('Routine setup · Volunteer bulletin')
+  assert.equal(await field('Draft instructions').inputValue(), instructions)
+  assert.equal(await field('Field 1').inputValue(), 'Garden notes')
+  assert.deepEqual(calls, ['plan'])
+  assert.equal((await relay.state()).customSpaces.length, 0)
+  console.log('Recovered the edited setup after a full browser and host restart without resending it.')
   await click('Create workspace')
   await field('Garden notes').fill('Bring gloves on Saturday. Event code GARDEN-572.')
   await click('Draft with Codex')

@@ -80,7 +80,7 @@ export function readSetup(value: unknown): Setup | undefined {
   return setup
 }
 
-function readDraft(value: unknown): SetupDraft | undefined {
+export function readDraft(value: unknown): SetupDraft | undefined {
   if (!record(value, ['id', 'updated', 'setup'])) return
   const { id, updated, setup } = value
   if (

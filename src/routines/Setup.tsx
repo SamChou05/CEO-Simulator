@@ -15,14 +15,14 @@ import {
 } from 'lucide-react'
 import { RelayChat } from './RelayChat'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
-import { deskRequest, useSession } from '../desks/data'
+import { deskRequest } from '../desks/data'
 import type { CustomId } from '../desks/types'
 import type { Navigation } from '../desks/Switcher'
 import type { Account } from '../types'
+import { useSetupBook } from './setupBook'
+import type { Routine, Setup } from './setupStore'
 import './setup.css'
 
-type Routine = { name: string; fields: string[]; instructions: string }
-type Setup = { proposal?: true; prompt: string; appName?: string; routine?: Routine; space?: CustomId }
 const starters = [
   {
     icon: BriefcaseBusiness,
@@ -66,23 +66,6 @@ const starters = [
   },
 ]
 
-function isSetup(raw: unknown) {
-  const s = raw as Setup
-  const r = s?.routine
-  return (
-    typeof s?.prompt === 'string' &&
-    (s.appName === undefined || typeof s.appName === 'string') &&
-    (!s.space || (typeof s.space === 'string' && s.space.startsWith('custom-'))) &&
-    (!r ||
-      (typeof r.name === 'string' &&
-        typeof r.instructions === 'string' &&
-        Array.isArray(r.fields) &&
-        r.fields.length >= 1 &&
-        r.fields.length <= 6 &&
-        r.fields.every((f) => typeof f === 'string')))
-  )
-}
-
 export function RoutineSetup({
   startApp,
   sidebar,
@@ -96,25 +79,28 @@ export function RoutineSetup({
   startApp: (id: CustomId, text: string) => void
 }) {
   const selection = useDesignAccount('today', accounts)
-  const [setup, write, temporary] = useSession<Setup>('relay:routine-setup', { prompt: '' }, isSetup)
-  const { prompt, routine, appName } = setup
+  const book = useSetupBook()
+  const { editor, write } = book
+  const setup: Setup = editor?.row.setup ?? { prompt: '' }
+  const [describing, describe] = useState(false)
+  const { prompt, appName } = setup
+  const routine = describing ? undefined : setup.routine
   const app = appName !== undefined
   const [error, fail] = useState('')
   const [busy, wait] = useState<'plan' | 'create'>()
   const job = useRef<AbortController | null>(null)
   const first = useRef<HTMLInputElement>(null)
   const editing = !!routine
-  const [chat, showChat] = useSession<boolean>(
-    'relay:home-chat',
-    !app && !editing && !prompt,
-    (v) => typeof v === 'boolean',
-  )
+  const chat = !editor
   const [discarding, discard] = useState(false)
-  const pending = !!(routine || prompt || appName)
+  const [removing, setRemoving] = useState(false)
   const saved = customSpaces?.filter((s) => s.routine) ?? []
   function start(next: Setup) {
-    update(next)
-    showChat(false)
+    fail('')
+    discard(false)
+    describe(false)
+    if (editor && !setup.routine && !app) update(next)
+    else book.start(next)
   }
   useEffect(() => {
     if (!chat && editing) first.current?.focus()
@@ -122,27 +108,46 @@ export function RoutineSetup({
   useEffect(() => () => job.current?.abort(), [])
   function update(next: Setup) {
     fail('')
+    discard(false)
     write(next)
   }
   function change(patch: Partial<Routine>) {
     if (routine) update({ prompt, routine: { ...routine, ...patch } })
   }
+  async function leave(remove: boolean) {
+    if (busy || removing) return
+    discard(false)
+    fail('')
+    if (!remove) return book.close()
+    setRemoving(true)
+    try {
+      if (!(await book.remove()))
+        fail('This setup changed in another window. Return to chat to see the latest version.')
+    } catch {
+      fail('Could not remove this setup. Your work is still here. Try again.')
+    } finally {
+      setRemoving(false)
+    }
+  }
   async function submit() {
-    if (job.current || (app && (!appName.trim() || !prompt.trim() || prompt.length > 2400))) return
+    if (job.current || removing || (app && (!appName.trim() || !prompt.trim() || prompt.length > 2400)))
+      return
     const controller = new AbortController()
     job.current = controller
+    discard(false)
     fail('')
     wait(routine || app ? 'create' : 'plan')
     try {
       if (app) {
         const id: CustomId = setup.space ?? `custom-${crypto.randomUUID()}`
-        write({ ...setup, space: id })
+        await write({ ...setup, space: id })
+        if (controller.signal.aborted) return
         const { result } = await deskRequest('/spaces', { id, name: appName.trim() }, controller.signal)
         if (result?.id !== id || !(await refreshSnapshot()))
           throw Error('Could not confirm the workspace. Retry to check.')
         if (controller.signal.aborted) return
-        write({ prompt: '' })
-        showChat(true)
+        await book.remove(true)
+        if (controller.signal.aborted) return
         startApp(id, prompt)
         return
       }
@@ -152,11 +157,12 @@ export function RoutineSetup({
           { mode: 'plan', prompt, account: selection.account },
           controller.signal,
         )
-        if (!controller.signal.aborted) update({ prompt, routine: result })
+        if (!controller.signal.aborted) start({ prompt, routine: result })
         return
       }
       const space: CustomId = setup.space ?? `custom-${crypto.randomUUID()}`
-      write({ ...setup, space })
+      await write({ ...setup, space })
+      if (controller.signal.aborted) return
       const { result } = await deskRequest(
         '/routines',
         { action: 'create', space, routine },
@@ -165,8 +171,8 @@ export function RoutineSetup({
       if (result?.id !== space || !(await refreshSnapshot()))
         throw Error('Could not confirm the workspace. Retry to check.')
       if (controller.signal.aborted) return
-      write({ prompt: '' })
-      showChat(true)
+      await book.remove(true)
+      if (controller.signal.aborted) return
       select(space)
     } catch (e) {
       if (!controller.signal.aborted) fail(e instanceof Error ? e.message : 'Please try again.')
@@ -219,57 +225,47 @@ export function RoutineSetup({
       </div>
     </>
   )
+  if (!book.ready) return <p role="status">Opening drafts…</p>
   if (chat)
     return (
       <>
-        {pending && (
-          <div className="relay-pending">
-            <span>{appName || routine?.name || 'Unfinished setup'}</span>
-            <button className="btn" onClick={() => showChat(false)}>
-              Resume setup
+        {book.unavailable && (
+          <div role="alert" className="desk-error">
+            Couldn’t load saved setups.{' '}
+            <button type="button" className="link" onClick={book.refresh}>
+              Retry
             </button>
-            {discarding ? (
-              <>
-                <button className="btn" onClick={() => discard(false)}>
-                  Cancel
-                </button>
-                <button
-                  className="btn"
-                  onClick={() => {
-                    discard(false)
-                    update({ prompt: '' })
-                  }}
-                >
-                  Discard setup
-                </button>
-              </>
-            ) : (
-              <button className="link" onClick={() => discard(true)}>
-                Discard…
-              </button>
-            )}
+          </div>
+        )}
+        {book.temporary && (
+          <div role="alert" className="desk-error">
+            Some setup edits are only in this tab. Open Drafts to retry saving.
           </div>
         )}
         <RelayChat
+          setups={book.drafts}
+          recentSetup={book.recent}
+          openSetup={(id) => {
+            fail('')
+            discard(false)
+            describe(false)
+            book.open(id)
+          }}
           sidebar={sidebar}
           selection={selection}
           review={({ kind, fields, name, instructions }) => {
             if (kind === 'coding') return select('coding')
-            if (pending) {
-              fail('Resume or discard the unfinished setup before opening another proposal.')
-              return
-            }
             if (kind === 'routine')
               start({ proposal: true, prompt: '', routine: { name, fields, instructions } })
             if (kind === 'app') start({ proposal: true, prompt: instructions, appName: name })
           }}
           shortcuts={
             <div className="relay-actions">
-              <button type="button" disabled={pending} onClick={() => start({ prompt: '' })}>
+              <button type="button" onClick={() => start({ prompt: '' })}>
                 <PenLine size={15} />
                 {saved.length ? 'New routine' : 'Writing routine'}
               </button>
-              <button type="button" disabled={pending} onClick={() => start({ prompt: '', appName: '' })}>
+              <button type="button" onClick={() => start({ prompt: '', appName: '' })}>
                 <PanelsTopLeft size={15} />
                 Custom app
               </button>
@@ -295,7 +291,7 @@ export function RoutineSetup({
               </div>
             </section>
           ) : (
-            !pending && templates
+            templates
           )}
         </RelayChat>
         {error && (
@@ -307,21 +303,67 @@ export function RoutineSetup({
     )
   return (
     <section className="routine-start" aria-label="Personal workspace setup">
-      <button
-        type="button"
-        className="relay-return"
-        disabled={!!busy}
-        onClick={() => {
-          fail('')
-          // Untouched proposals remain in the chat. Edited forms stay resumable.
-          if (setup.proposal && !setup.space) write({ prompt: '' })
-          showChat(true)
-        }}
-      >
-        <ArrowLeft size={15} />
-        Back to chat
-      </button>
+      <div className="setup-nav">
+        <button
+          type="button"
+          className="relay-return"
+          disabled={!!busy || removing}
+          onClick={() =>
+            void leave(!!setup.proposal && !setup.space && !editor.stale && !editor.temporary && !error)
+          }
+        >
+          <ArrowLeft size={15} />
+          Back to chat
+        </button>
+        {!!editor.row.updated && (
+          <>
+            <span role="status">
+              {editor.saving
+                ? 'Saving…'
+                : editor.temporary
+                  ? 'Only in this tab'
+                  : editor.stale
+                    ? 'Changed elsewhere'
+                    : 'Saved on this device'}
+            </span>
+            <button
+              type="button"
+              className="link"
+              disabled={!!busy || removing}
+              onClick={() => discard(true)}
+            >
+              Discard…
+            </button>
+          </>
+        )}
+      </div>
+      {discarding && (
+        <div className="setup-discard">
+          <span>Discard this unfinished setup?</span>
+          <button type="button" className="btn" onClick={() => discard(false)}>
+            Cancel
+          </button>
+          <button type="button" className="btn" onClick={() => void leave(true)}>
+            Discard setup
+          </button>
+        </div>
+      )}
+      {editor.stale && !error && (
+        <p role="status">Another window changed or removed this setup. Editing here keeps a separate copy.</p>
+      )}
+      {editor.conflict && !editor.stale && !error && (
+        <p role="status">Another window changed this setup. Your edits are in a separate copy.</p>
+      )}
+      {editor.temporary && (
+        <div className="desk-error" role="alert">
+          Couldn’t save this setup. Copy your changes before leaving.{' '}
+          <button type="button" className="link" onClick={book.retry}>
+            Retry save
+          </button>
+        </div>
+      )}
       <form
+        inert={removing}
         onSubmit={(e) => {
           e.preventDefault()
           void submit()
@@ -393,7 +435,16 @@ export function RoutineSetup({
               </label>
             </fieldset>
             <div className="routine-bar">
-              <button type="button" className="btn" disabled={!!busy} onClick={() => update({ prompt })}>
+              <button
+                type="button"
+                className="btn"
+                disabled={!!busy}
+                onClick={() => {
+                  fail('')
+                  discard(false)
+                  describe(true)
+                }}
+              >
                 Back
               </button>
               <button className="btn primary" disabled={!!busy || incomplete || duplicate}>
@@ -405,14 +456,23 @@ export function RoutineSetup({
         ) : (
           <>
             <div className="front-mode setup-choices" role="group" aria-label="Workspace type">
-              <button type="button" disabled={!!busy} aria-pressed={!app} onClick={() => update({ prompt })}>
+              <button
+                type="button"
+                disabled={!!busy}
+                aria-pressed={!app}
+                onClick={() => {
+                  if (app) start({ prompt })
+                }}
+              >
                 Writing routine
               </button>
               <button
                 type="button"
                 disabled={!!busy}
                 aria-pressed={app}
-                onClick={() => update({ prompt, appName: appName ?? '' })}
+                onClick={() => {
+                  if (!app) start({ prompt, appName: '' })
+                }}
               >
                 Custom app
               </button>
@@ -461,7 +521,7 @@ export function RoutineSetup({
                     ? 'Build an event planner with a guest list, an RSVP chart and a button to save changes.'
                     : 'I manage several clients. Every Friday I turn notes and deadlines into a short update for each one.'
                 }
-                onChange={(e) => update({ prompt: e.target.value, appName })}
+                onChange={(e) => update({ prompt: e.target.value, appName, routine: setup.routine })}
               />
               <div className="routine-bar">
                 {app ? (
@@ -502,6 +562,23 @@ export function RoutineSetup({
                 {error}
               </div>
             )}
+            {setup.routine && (
+              <div className="setup-return">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!!busy}
+                  onClick={() => {
+                    fail('')
+                    discard(false)
+                    describe(false)
+                  }}
+                >
+                  Return to fields
+                </button>
+                <span>Choosing a new setup keeps these fields in Drafts.</span>
+              </div>
+            )}
             {!app && templates}
           </>
         )}
@@ -510,7 +587,6 @@ export function RoutineSetup({
             {error}
           </div>
         )}
-        {temporary && <p role="alert">Setup changes are temporary until you create the workspace.</p>}
       </form>
     </section>
   )

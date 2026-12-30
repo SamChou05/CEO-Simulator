@@ -18,6 +18,7 @@ import {
 import { DesignAccount, type useDesignAccount } from '../design/DesignAccount'
 import { Rich } from '../details/Rich'
 import type { Reply, Chat } from './chatStore'
+import type { SetupDraft } from './setupStore'
 import { useChatBook } from './chatBook'
 import { chatRequest } from './chatRequest'
 import {
@@ -41,6 +42,9 @@ type Props = {
   sidebar: HTMLElement | null
   selection: ReturnType<typeof useDesignAccount>
   review: (reply: Reply) => void
+  setups: SetupDraft[]
+  recentSetup?: SetupDraft
+  openSetup: (id: string) => void
   shortcuts: ReactNode
   children: ReactNode
 }
@@ -108,7 +112,16 @@ function Answer({
   )
 }
 
-export function RelayChat({ sidebar, selection, review, shortcuts, children }: Props) {
+export function RelayChat({
+  sidebar,
+  selection,
+  review,
+  shortcuts,
+  children,
+  setups,
+  recentSetup,
+  openSetup,
+}: Props) {
   const book = useChatBook()
   const { current, chats } = book
   const [deleting, confirm] = useState(false)
@@ -220,15 +233,21 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
       (chat.documents?.length ?? 0) +
       Number(!!chat.file) +
       Number(!job && !!(chat.draft.trim() || chat.source)),
-    0,
+    setups.length,
   )
   const drafts =
     home || search === 'drafts'
       ? resumeDrafts(
           available.map(({ chat, job }) => (job ? { ...chat, draft: '', source: undefined } : chat)),
+          setups,
         )
       : []
   function openResult(id: string, target?: ResumableDraft['target']) {
+    if (target === 'app' || target === 'routine') {
+      find(undefined)
+      openSetup(id)
+      return
+    }
     const thread = available.find((t) => t.chat.id === id)
     if (thread) {
       find(undefined)
@@ -342,7 +361,7 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           {draftCount > 0 && (
             <button
               type="button"
-              className="drafts-shortcut"
+              className={setups.length ? 'setup-shortcut' : 'drafts-shortcut'}
               aria-label="Drafts"
               title="Drafts"
               onClick={() => openSearch('drafts')}
@@ -367,6 +386,14 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
             </select>
           )}
         </div>
+        {!home && recentSetup && (
+          <div className="relay-pending">
+            <span>{recentSetup.setup.appName || recentSetup.setup.routine?.name || 'Unfinished setup'}</span>
+            <button type="button" className="btn" onClick={() => openSetup(recentSetup.id)}>
+              Resume setup
+            </button>
+          </div>
+        )}
         {book.unavailable && (
           <div role="alert" className="desk-error">
             Chat history unavailable. Keep a copy before leaving.{' '}

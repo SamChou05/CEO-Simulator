@@ -169,3 +169,41 @@
 .routine-start .setup-title {
   margin-top: 18px;
 }
+
+.setup-nav,
+.setup-discard {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.setup-nav .relay-return {
+  margin: 0 auto 0 0;
+}
+.setup-nav span {
+  font-size: 12px;
+}
+.setup-discard {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.setup-discard span {
+  margin-right: auto;
+  color: var(--ink);
+}
+.setup-discard button:last-child {
+  color: var(--danger, #b13636);
+}
+.setup-return {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--secondary);
+  flex-wrap: wrap;
+}
