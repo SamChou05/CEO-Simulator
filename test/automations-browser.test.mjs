@@ -424,7 +424,8 @@ test('learning is opt-in and local, and a run once does not approve a weekly sch
   assert.notEqual(weekly.id, once.id)
   assert.deepEqual(weekly.plan.inputs, ['Next week: 8 requests.', 'No blockers.'])
   await button(dialog, 'Pause').click()
-  await button(dialog, 'Resume').click()
+  // Deliberately move to Resume instead of double-clicking Pause in place.
+  await button(dialog, 'Resume').click({ position: { x: 15, y: 12 } })
   await button(dialog, 'Disable').click()
   await dialog.getByText('Disabled', { exact: true }).waitFor()
   assert.deepEqual(

@@ -1805,9 +1805,9 @@ export default function Automations({
                 const { clientX: x, clientY: y } = event
                 const report = button.closest('.automation-report')
                 if (!prior || prior.x !== x || prior.y !== y || prior.button === button) {
-                  // A fast second click can otherwise undo the first decision
-                  // or open a draft when the buttons change under the pointer.
-                  if (report) pointer.current = { x, y, button }
+                  // Keep the original target through a second click. A quick
+                  // response can replace Pause with Resume or Accept with Undo.
+                  if (report || button.closest('.automation-commands')) pointer.current = { x, y, button }
                   return
                 }
                 event.preventDefault()

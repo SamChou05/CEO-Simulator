@@ -269,3 +269,35 @@ test('a missed restart cannot reveal a peer’s replacement inputs in an open re
   await disclosure.click()
   await reviewed.getByText(south, { exact: true }).waitFor()
 })
+
+test('a second click on Pause cannot resume an approved weekly schedule', async (t) => {
+  const { a, first, receipt } = await fixture(t)
+  const job = card(a, first)
+  const pause = button(job, 'Pause')
+  const resume = button(job, 'Resume')
+  const changes = []
+  a.on('request', (request) => {
+    if (request.url().endsWith('/api/desks/automations') && request.postDataJSON().action !== 'inspect')
+      changes.push(request.postDataJSON().action)
+  })
+  await button(a, 'Run history').click()
+  await pause.hover()
+  const { x, y, width, height } = await pause.boundingBox()
+  const point = [x + width / 2, y + height / 2]
+  await Promise.all([receipt(a, 'pause'), a.mouse.click(...point)])
+  await resume.waitFor()
+  assert.ok(await resume.evaluate((el, [x, y]) => document.elementFromPoint(x, y) === el, point))
+  await a.mouse.down({ clickCount: 2 })
+  await a.mouse.up({ clickCount: 2 })
+  const inspection = await receipt(a, 'inspect')
+  const { jobs } = (await inspection.json()).result
+  assert.deepEqual(changes, ['pause'])
+  const paused = jobs.find((entry) => entry.id === first)
+  assert.equal(paused.status, 'paused')
+  assert.deepEqual(paused.plan.inputs, [north, ...fresh.slice(1)])
+  await job.getByText('Paused', { exact: true }).waitFor()
+  await a.getByText(/Run history changed/).waitFor()
+  await Promise.all([receipt(a, 'resume'), resume.press('Enter')])
+  await job.getByText('Scheduled', { exact: true }).waitFor()
+  assert.deepEqual(changes, ['pause', 'resume'])
+})
