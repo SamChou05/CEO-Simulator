@@ -261,6 +261,8 @@ function Review({
   const account = useDesignAccount(space, accounts)
   const box = useRef<HTMLDialogElement>(null)
   const question = useRef<HTMLTextAreaElement>(null)
+  const reviewBody = useRef<HTMLDivElement>(null)
+  const citation = useRef<HTMLButtonElement | null>(null)
   const job = useRef<AbortController | null>(null)
   const committing = useRef(false)
   const { prompt, write, copies, recover, notice, failure, finish } = useRequestDraft(
@@ -336,9 +338,19 @@ function Review({
       dialog.close()
     }
   }, [suspended])
+  // Focus the scroll area when entering review, not when the reply arrives.
+  // A reader may already have tabbed to Stop or scrolled through the question.
+  const reviewing = !!request
   useLayoutEffect(() => {
-    if (!suspended && !request) question.current?.focus()
-  }, [suspended, request])
+    if (suspended) return
+    const source = citation.current
+    citation.current = null
+    if (!reviewing) question.current?.focus()
+    else if (source?.isConnected && !source.disabled) {
+      source.focus({ preventScroll: true })
+      source.scrollIntoView({ block: 'nearest' })
+    } else reviewBody.current?.focus({ preventScroll: true })
+  }, [suspended, reviewing])
   useLayoutEffect(() => () => job.current?.abort(), [])
 
   function reset() {
@@ -642,7 +654,14 @@ function Review({
         </div>
       )}
       {request && (
-        <div className="pr-body" key="review">
+        <div
+          className="pr-body"
+          key="review"
+          ref={reviewBody}
+          role="region"
+          aria-label="Pane response"
+          tabIndex={0}
+        >
           <p className="pr-question">{prompt}</p>
           <small>{request.scope.panes.map(label).join(' · ')}</small>
           {asking && <p role="status">Waiting for Codex…</p>}
@@ -650,7 +669,13 @@ function Review({
             <>
               <p className="pr-answer">{proposal.answer}</p>
               {!!proposal.citations.length && (
-                <section aria-label="Citations" className="pr-citations">
+                <section
+                  aria-label="Citations"
+                  className="pr-citations"
+                  onClickCapture={(e) => {
+                    if (!locked && e.target instanceof Element) citation.current = e.target.closest('button')
+                  }}
+                >
                   {proposal.citations.map(({ tab, quote }, i) => (
                     <CitationLinks
                       key={i}

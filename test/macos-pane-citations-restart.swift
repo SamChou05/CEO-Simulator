@@ -30,7 +30,9 @@ extension Relay {
         requests.push(body)
         const citations = body.panes.map(({ tab, revision }) => ({ tab, revision, quote }))
         return Promise.resolve(Response.json({ result: {
-          answer: 'Review Thursday pickups at both sites.', citations, edits: [], commands: []
+          answer: Array.from({ length: 42 }, (_, i) =>
+            'Week ' + (i + 1) + ' · Review Thursday pickups at both cafés with the floor manager.'
+          ).join('\\n'), citations, edits: [], commands: []
         } }))
       }
       window.paging = 0
@@ -53,6 +55,26 @@ extension Relay {
         docs.every((doc, i) => doc.position === i + 1 && doc.title === 'Document' && doc.text === texts[i]) &&
         document.querySelectorAll('.pr-citations mark').length === 8
       """, ["texts": docs])
+
+    try await page.wait("the long answer focused at its start", """
+      const el = document.activeElement
+      return el.matches('.pr-body') && el.scrollTop === 0 && el.scrollHeight > el.clientHeight * 2
+      """)
+    let down = "\u{F72D}"
+    for type: NSEvent.EventType in [.keyDown, .keyUp] {
+      guard let event = NSEvent.keyEvent(
+        with: type, location: .zero, modifierFlags: [.function, .numericPad],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: down, charactersIgnoringModifiers: down, isARepeat: false,
+        keyCode: 121)
+      else { throw PaneFailure("Could not create Page Down.") }
+      window.sendEvent(event)
+    }
+    try await page.wait("Page Down reads the answer before reaching citations", """
+      const el = document.activeElement
+      return el.matches('.pr-body') && el.scrollTop > 0 &&
+        document.querySelector('.pr-citations').getBoundingClientRect().top > el.getBoundingClientRect().bottom
+      """)
 
     func key(_ space: Bool = false) async throws {
       let chars = space ? " " : "\t"
@@ -114,6 +136,13 @@ extension Relay {
       """)
     try await follow(1, match: 5)
     try await page.click("Resume review")
+    try await page.wait("resuming on the exact visible citation", """
+      const el = document.activeElement
+      const r = el.getBoundingClientRect()
+      return el.matches('.pr-citations button') && el.textContent.startsWith('Pane 1 · Document') &&
+        el.querySelector('small')?.textContent === 'Match 5 of 6' &&
+        el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))
+      """)
     try await turn("Next matches", pane: 2, first: 5, count: 2)
     try await turn("Previous matches", pane: 2, first: 1, count: 3)
     try await follow(2, match: 1)
