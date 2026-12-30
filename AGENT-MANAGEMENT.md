@@ -2,6 +2,25 @@
 
 Build [workspaces for everyone](ROADMAP.md#next-release-priorities). Verify the experience for software developers as well as people writing, researching and organizing work.
 
+## Desktop AI workspace
+
+Use the [launch delay walkthrough](ROADMAP.md#first-desktop-milestone) for integration. Develop the four P0 capabilities in parallel against the same sample project. Agree on workspace and record IDs, source locations and revisions before joining the views. One integrator owns the Mac walkthrough and records evidence here. Keep the existing [personal workspace checks](#personal-workspaces) passing.
+
+### P0 · From source files to an approved change
+
+- [ ] **Import into an editable workspace.** Extend the [text and Markdown flow](scripts/live-relay-chat.mjs) with CSV. Preview field matches, malformed rows and any content shared with a provider. Correct a match, cancel without writing, then import and reopen without the original file. Leave the source untouched.
+- [ ] **Generate connected views by conversation.** Build on the [source-to-app trial](scripts/live-chat-source.mjs) and [designer trial](scripts/live-designer.mjs). Create a timeline and board over the same records. Add a view and rename a field by request. Verify edits appear in both views, with drafts recoverable after failed changes, reload and a second window.
+- [ ] **Answer from selected sources.** Ask which commitments depend on the launch date. Open each cited passage or record. Include conflicting dates, a removed source and a second client with a similar name. Verify the answer flags uncertainty and excludes unselected material from provider requests.
+- [ ] **Approve and undo related edits.** Preview an update to the plan, tasks and client draft. Apply a subset and verify rejected items stay unchanged. Change a target in another window and require a fresh review. Test failed writes and undo after restart without overwriting later edits or sending the draft.
+
+### P1 · The return visit
+
+- [ ] **Run a background assignment.** Prepare a sourced client brief while another workspace is open. Verify progress, pause, cancellation, restart recovery and a reviewable result. Require separate approval before any external send. Retrying must not duplicate delivery.
+- [ ] **Give Today a source-linked briefing.** Seed a changed deadline, completed assignment and pending decision. Verify relevance since the last visit, direct navigation, dismissal, a quiet day and stale or disconnected sources. Keep [unfinished drafts](test/today-workspace-drafts-host.mjs) accessible.
+- [ ] **Suggest an opt-in routine.** Use two completed reports to propose a reusable workflow. Show what stays fixed and what needs fresh input. Test declining, editing, a manual trial, explicit scheduling and disabling. Verify old client details cannot leak into a new report.
+
+Record time to the first usable result and whether participants return unaided for a second deliverable in the [repeat-use trial](PRODUCT.md#repeat-use-trial). Link the relevant test or trial before closing each item.
+
 ## Personal workspaces
 
 - [x] **Reuse selected details from History.** [Field identity checks](test/routine-reuse.test.mjs), [recovery checks](test/routine-reuse-recovery.test.mjs), [offline Chromium](test/next-entry-host.mjs) and [offscreen Mac WebKit](test/macos-resume.swift) cover remapping and preserving an unrelated draft. [Another window and blocked storage](test/reshape-host.mjs) exercise failed starts. A [live synthetic trial](scripts/live-next-entry.mjs) verified the drafting request and both saved reports after restart.

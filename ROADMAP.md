@@ -6,6 +6,26 @@
 
 Focus on desktop first. Evaluate the Mac app at a desk and on a laptop before starting new mobile features.
 
+### First desktop milestone
+
+**Bring a real project into Relay and change it in one conversation.** Start from Today with a launch plan and meeting notes. Ask Relay to build a timeline, task board and draft client update. Then ask “What changes if we move launch back two weeks?” Open the evidence behind each answer, approve two changes, leave one untouched and undo the update after reopening Relay. An unfinished paragraph in another window must survive the entire sequence.
+
+The first four capabilities come together in that Mac walkthrough. The next three give people a reason to return. Track each against the [desktop acceptance checks](AGENT-MANAGEMENT.md#desktop-ai-workspace). These are planned outcomes. Existing trials cover parts of the experience.
+
+| Priority | Capability | What the user can do |
+| --- | --- | --- |
+| P0 | **Turn files into tools** | Drop in a CSV, text file or Markdown document. Review what Relay understood, correct a field and start working with the imported records. Extend to spreadsheets, PDFs, transcripts and folders based on real examples. |
+| P0 | **Build and reshape a workspace by talking** | Describe the desired result, preview connected views and change them later. Edit a date once and see the same date on the timeline and board. Keep saved records, drafts and history through redesigns. |
+| P0 | **Ask questions across the workspace** | Ask about promises, decisions or deadlines across selected documents, chats and records. Jump to the exact source and see where information conflicts or is missing. |
+| P0 | **Review changes across related work** | Preview affected items across explicitly selected workspaces, compare before and after, accept individual edits and undo the approved set. Keep external sends and publishing separate. |
+| P1 | **Delegate work in the background** | Assign a deliverable, leave Relay running and return to an editable result with sources, progress, costs where known and any decision needed. Pause or cancel the work. |
+| P1 | **Start the day in Today** | See what changed since the last visit, what is due and which results need review. Open the relevant draft, decision or source in one action. |
+| P1 | **Teach Relay a repeatable routine** | Let Relay suggest a routine from repeated work. Inspect the inputs, trigger and output, try it once, then choose whether it should run again. Edit or disable it at any time. |
+
+### How we will evaluate the desktop experience
+
+Use one continuous Mac session to test the first milestone with keyboard navigation, a laptop window and a larger display. Repeat it with a software release plan and verify existing coding, model selection and review controls still work. Test the return visit after quitting the app. Record offline checks, live provider trials and unaided participant results separately.
+
 | Order | Outcome | Next proof |
 | --- | --- | --- |
 | 1 · P0 | **A useful workspace before any technical setup.** Start in [Today](README.md#create-a-personal-workspace), choose an example or describe a task, review the fields, and keep a first result. | The [offline browser trial](test/routines-host.mjs) and [live Codex trial](scripts/live-routines.mjs) cover the flow. Observe first use on a clean install with people across roles, including software developers. |
