@@ -47,6 +47,7 @@ async function chatPage(context) {
 const answer = { text: 'A local reply', kind: 'answer', name: '', fields: [], instructions: '' }
 const exchange = { prompt: 'Keep this exchange', reply: answer }
 const chat = (extra = {}) => ({ id: randomUUID(), updated: 1, draft: '', turns: [exchange], ...extra })
+const version = (extra = {}) => ({ text: 'Earlier draft', updated: 1, reason: 'manual', ...extra })
 const write = (page, next, expected) =>
   page.evaluate(({ next, expected }) => chatStore.writeChat(next, expected), { next, expected })
 const remove = (page, expected) => page.evaluate((chat) => chatStore.deleteChat(chat), expected)
@@ -56,7 +57,9 @@ const writeRaw = (page, rows, version) =>
     ({ rows, version }) =>
       new Promise((resolve, reject) => {
         const request = version ? indexedDB.open('relay-chat', version) : indexedDB.open('relay-chat')
-        request.onupgradeneeded = () => request.result.createObjectStore('chats', { keyPath: 'id' })
+        request.onupgradeneeded = ({ oldVersion }) => {
+          if (oldVersion === 0) request.result.createObjectStore('chats', { keyPath: 'id' })
+        }
         request.onerror = () => reject(request.error)
         request.onsuccess = () => {
           const db = request.result
@@ -76,7 +79,7 @@ const writeRaw = (page, rows, version) =>
     { rows, version },
   )
 
-test('keeps complete conversations and exact draft text across a browser restart', async (t) => {
+test('keeps legacy chats and exact draft histories across an upgrade and browser restart', async (t) => {
   const profile = await mkdtemp(join(tmpdir(), 'relay-chat-store-'))
   t.after(() => rm(profile, { recursive: true, force: true }))
   const open = () => chromium.launchPersistentContext(profile, { offline: true })
@@ -104,23 +107,37 @@ test('keeps complete conversations and exact draft text across a browser restart
     { prompt: 'Work on my repository', reply: { ...answer, kind: 'coding' } },
   )
   const prior = Array.from({ length: 12 }, (_, index) => chat({ updated: index }))
+  prior[1].documents = [{ turn: 0, text: 'Existing version 2 draft' }]
+  const versions = [
+    version({ text: '🧪'.repeat(50000), updated: 19, reason: 'revision' }),
+    version({ text: '', updated: 18, reason: 'restore' }),
+    version({ text: 'Kept order at the same millisecond\r\n\0\ud800 ', updated: 18 }),
+    ...Array.from({ length: 7 }, (_, index) => version({ updated: 6 - index })),
+  ]
   const latest = chat({
     updated: 20,
     draft: atLimit(4000),
     turns,
     documents: [
-      { turn: turns.length - 1, text: '🧪'.repeat(50000) },
-      { turn: 0, text: '' },
+      { turn: turns.length - 1, text: '🧪'.repeat(50000), versions },
+      { turn: 0, text: '', versions: [] },
       { turn: 2, text: '  Saved edit\r\n\t\0\ud800 ' },
     ],
   })
   try {
     await prepare(context)
     const [page, oldTab] = await Promise.all([chatPage(context), chatPage(context)])
-    await writeRaw(oldTab, prior, 1)
+    await writeRaw(
+      oldTab,
+      prior.filter((item) => !item.documents),
+      1,
+    )
+    await writeRaw(oldTab, [prior[1]], 2)
     assert.deepEqual(await list(page), prior.toReversed())
     assert.equal(await write(page, latest), true)
     await assert.rejects(writeRaw(oldTab, [{ ...prior[0], updated: 21 }], 1), /VersionError/)
+    const downgraded = { ...latest, documents: latest.documents.map(({ turn, text }) => ({ turn, text })) }
+    await assert.rejects(writeRaw(oldTab, [downgraded], 2), /VersionError/)
     await context.close()
     context = await open()
     await prepare(context)
@@ -128,7 +145,18 @@ test('keeps complete conversations and exact draft text across a browser restart
     assert.deepEqual(await list(reopened), [latest, ...prior.toReversed()])
     const upgraded = { ...prior[0], updated: 21, documents: [{ turn: 0, text: 'Edited legacy answer' }] }
     assert.equal(await write(reopened, upgraded, prior[0]), true)
-    assert.deepEqual(await list(reopened), [upgraded, latest, ...prior.slice(1).toReversed()])
+    const upgradedDocument = {
+      ...prior[1],
+      updated: 22,
+      documents: [{ ...prior[1].documents[0], versions: [version()] }],
+    }
+    assert.equal(await write(reopened, upgradedDocument, prior[1]), true)
+    assert.deepEqual(await list(reopened), [
+      upgradedDocument,
+      upgraded,
+      latest,
+      ...prior.slice(2).toReversed(),
+    ])
   } finally {
     await context.close()
   }
@@ -173,7 +201,7 @@ test('compares the complete chat revision and resolves competing edits or delete
   assert.equal(await remove(second, winner), false)
 })
 
-test('includes document drafts and their ordering in exact write and delete revision checks', async (t) => {
+test('includes draft versions and their ordering in exact write and delete revision checks', async (t) => {
   const context = await browserContext(t)
   if (!context) return
   const [first, second] = await Promise.all([chatPage(context), chatPage(context)])
@@ -182,7 +210,11 @@ test('includes document drafts and their ordering in exact write and delete revi
   assert.deepEqual(await list(first), [base])
 
   const documents = [
-    { turn: 1, text: 'Second answer draft' },
+    {
+      turn: 1,
+      text: 'Second answer draft',
+      versions: [version({ text: 'Newer' }), version({ text: 'Older' })],
+    },
     { turn: 0, text: '' },
   ]
   const withDocuments = { ...base, updated: 2, documents }
@@ -190,12 +222,35 @@ test('includes document drafts and their ordering in exact write and delete revi
   const update = {
     ...withDocuments,
     updated: 3,
-    documents: [{ ...documents[0], text: 'First tab' }, documents[1]],
+    documents: [
+      { ...documents[0], versions: [version({ updated: 2 }), ...documents[0].versions] },
+      documents[1],
+    ],
   }
-  const competitor = { ...update, documents: [{ ...documents[0], text: 'Second tab' }, documents[1]] }
+  const competitor = {
+    ...update,
+    documents: [
+      { ...documents[0], versions: [version({ updated: 2, reason: 'restore' }), ...documents[0].versions] },
+      documents[1],
+    ],
+  }
   const missing = { ...base, updated: 2 }
   const reordered = { ...withDocuments, documents: documents.toReversed() }
-  for (const stale of [missing, reordered, { ...withDocuments, documents: [] }]) {
+  const reorderedVersions = {
+    ...withDocuments,
+    documents: [{ ...documents[0], versions: documents[0].versions.toReversed() }, documents[1]],
+  }
+  const missingVersions = {
+    ...withDocuments,
+    documents: [{ turn: 1, text: documents[0].text }, documents[1]],
+  }
+  for (const stale of [
+    missing,
+    reordered,
+    reorderedVersions,
+    missingVersions,
+    { ...withDocuments, documents: [] },
+  ]) {
     assert.equal(await write(second, update, stale), false)
     assert.equal(await remove(second, stale), false)
   }
@@ -218,6 +273,7 @@ test('rejects malformed chats and reports storage failures without changing prio
   const page = await chatPage(context)
   const base = chat({ turns: [exchange, exchange] })
   const replyWith = (partial) => ({ ...base, turns: [{ ...exchange, reply: { ...answer, ...partial } }] })
+  const withVersions = (versions) => ({ ...base, documents: [{ turn: 0, text: '', versions }] })
   const routine = { kind: 'routine', name: 'Routine', fields: ['One', 'Two'], instructions: 'Write a memo.' }
   for (const malformed of [
     { ...base, id: '11111111-1111-1111-8111-111111111111' },
@@ -245,6 +301,18 @@ test('rejects malformed chats and reports storage failures without changing prio
       ],
     },
     { ...base, documents: [{ turn: 0, text: '🧪'.repeat(50000) + 'x' }] },
+    withVersions(null),
+    withVersions({}),
+    withVersions(Array(1)),
+    withVersions(Array(11).fill(version())),
+    withVersions([version(), version({ updated: 2 })]),
+    withVersions([version({ updated: -1 })]),
+    withVersions([version({ updated: 1.5 })]),
+    withVersions([version({ updated: Number.MAX_SAFE_INTEGER + 1 })]),
+    withVersions([version({ reason: 'automatic' })]),
+    withVersions([version({ text: 0 })]),
+    withVersions([version({ text: '🧪'.repeat(50000) + 'x' })]),
+    withVersions([version({ extra: true })]),
     replyWith({ text: '' }),
     replyWith({ text: 'x'.repeat(8001) }),
     replyWith({ instructions: 'Unexpected instruction' }),
@@ -284,7 +352,9 @@ test('rejects malformed chats and reports storage failures without changing prio
   assert.deepEqual(await list(page), [base])
 
   const corrupt = chat()
-  await writeRaw(page, [{ ...corrupt, documents: [{ turn: 1, text: '' }] }])
+  await writeRaw(page, [
+    { ...corrupt, documents: [{ turn: 0, text: '', versions: [version({ reason: false })] }] },
+  ])
   await assert.rejects(list(page), /saved Relay chat could not be read/)
   await assert.rejects(write(page, corrupt), /saved Relay chat could not be read/)
   await assert.rejects(remove(page, corrupt), /saved Relay chat could not be read/)

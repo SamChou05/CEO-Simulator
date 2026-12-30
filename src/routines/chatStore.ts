@@ -6,7 +6,8 @@ export type Reply = {
   instructions: string
 }
 export type Exchange = { prompt: string; reply: Reply }
-type ChatDocument = { turn: number; text: string }
+export type DraftVersion = { text: string; updated: number; reason: 'revision' | 'restore' | 'manual' }
+type ChatDocument = { turn: number; text: string; versions?: DraftVersion[] }
 export type Chat = {
   id: string
   updated: number
@@ -77,12 +78,38 @@ function readReply(value: unknown): Reply | undefined {
   return { text: reply, kind, name, fields: labels, instructions }
 }
 
+function draftText(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 100000
+}
+
+function readVersions(value: unknown): DraftVersion[] | undefined {
+  if (!list(value) || value.length > 10) return
+  const versions: DraftVersion[] = []
+  let previousUpdated = Number.MAX_SAFE_INTEGER
+  for (const version of value) {
+    if (!record(version, ['text', 'updated', 'reason'])) return
+    const { text, updated, reason } = version
+    if (
+      !draftText(text) ||
+      typeof updated !== 'number' ||
+      !Number.isSafeInteger(updated) ||
+      updated < 0 ||
+      updated > previousUpdated ||
+      (reason !== 'revision' && reason !== 'restore' && reason !== 'manual')
+    )
+      return
+    versions.push({ text, updated, reason })
+    previousUpdated = updated
+  }
+  return versions
+}
+
 function readDocuments(value: unknown, turnCount: number): ChatDocument[] | undefined {
   if (!list(value) || value.length > turnCount) return
   const documents: ChatDocument[] = []
   const seen = new Set<number>()
   for (const document of value) {
-    if (!record(document, ['turn', 'text'])) return
+    if (!record(document, ['turn', 'text'], 'versions')) return
     const { turn, text } = document
     if (
       typeof turn !== 'number' ||
@@ -90,12 +117,17 @@ function readDocuments(value: unknown, turnCount: number): ChatDocument[] | unde
       turn < 0 ||
       turn >= turnCount ||
       seen.has(turn) ||
-      typeof text !== 'string' ||
-      text.length > 100000
+      !draftText(text)
     )
       return
+    const saved: ChatDocument = { turn, text }
+    if (Object.hasOwn(document, 'versions') && document.versions !== undefined) {
+      const versions = readVersions(document.versions)
+      if (!versions) return
+      saved.versions = versions
+    }
     seen.add(turn)
-    documents.push({ turn, text })
+    documents.push(saved)
   }
   return documents
 }
@@ -135,8 +167,8 @@ function inputChat(value: Chat) {
 
 function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    // Protect document drafts from older tabs while keeping the existing store.
-    const request = indexedDB.open('relay-chat', 2)
+    // Protect draft histories from older tabs while keeping the existing store.
+    const request = indexedDB.open('relay-chat', 3)
     let blocked = false
     request.onblocked = () => {
       blocked = true
