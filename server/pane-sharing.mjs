@@ -9,3 +9,18 @@ const disclosure =
 export function blockedPaneText(text) {
   return unsafe.test(text) || disclosure.test(text) || privateText(text)
 }
+
+// After a move, the source pane can reveal a background tab. It must
+// never become the target of a later focus or maximize. An intervening
+// Add is no guarantee because every command can be unchecked separately.
+export function keepsPaneTargets(commands, panes) {
+  const moved = new Set()
+  for (const command of commands) {
+    if (command.type === 'move') moved.add(command.tab)
+    if (command.type === 'focus' || command.type === 'maximize') {
+      const target = panes.find((source) => source.pane === command.pane)
+      if (!target || moved.has(target.tab)) return false
+    }
+  }
+  return true
+}

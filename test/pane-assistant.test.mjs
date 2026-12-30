@@ -212,6 +212,20 @@ test('layout proposals target selected panes and dividers and cannot close, dupl
     await assert.rejects(scripted({ ...proposal, commands: [invalid] }).ask(request), /unsupported changes/)
 })
 
+test('a move cannot redirect a later focus or maximize to an unshared background tab', async () => {
+  const move = { type: 'move', tab: plan.tab, pane: chat.pane }
+  const replace = { type: 'add', pane: plan.pane, kind: 'chat' }
+  const ask = (commands) => scripted({ ...layout, commands }).ask(request)
+  for (const type of ['focus', 'maximize']) {
+    const target = { type, pane: plan.pane }
+    await assert.rejects(ask([move, target]), /unsupported changes/)
+    // Approval is per command. Skipping the intervening Add exposes the same hidden tab.
+    await assert.rejects(ask([move, replace, target]), /unsupported changes/)
+    assert.deepEqual((await ask([target])).commands, [target])
+  }
+  assert.deepEqual((await ask([move])).commands, [move])
+})
+
 const draft = { ...plan, pane: id(3), position: 3, tab: id(13), title: 'Brief', text: 'Draft for May 11.' }
 const browserPane = { pane: id(4), position: 4, tab: id(14), kind: 'browser' }
 const sensitive = { pane: id(5), position: 5, tab: id(15), kind: 'document' }

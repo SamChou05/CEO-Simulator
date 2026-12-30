@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
-import { blockedPaneText as blocked } from '../../server/pane-sharing.mjs'
+import { blockedPaneText as blocked, keepsPaneTargets } from '../../server/pane-sharing.mjs'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { deskRequest } from '../desks/data'
 import TextComparison from '../TextComparison'
@@ -164,7 +164,15 @@ function describe(command: Command, { scope, maximized }: Request) {
   if (command.type === 'move' && exact('pane', 'tab')) {
     const from = scope.panes.find((s) => s.tab && s.tab === command.tab)
     if (from && from !== target && from.kind !== 'workspace')
-      return 'Move the tab from ' + label(from) + ' to ' + name
+      return (
+        'Move the tab from ' +
+        label(from) +
+        ' to ' +
+        name +
+        '. This can reveal another tab in Pane ' +
+        from.position +
+        '.'
+      )
   }
   if (
     (command.type === 'add' || command.type === 'split') &&
@@ -189,6 +197,7 @@ function verify(result: Proposal, request: Request) {
     !Array.isArray(result.commands) ||
     result.commands.length > 8 ||
     !result.commands.every((command) => describe(command, request)) ||
+    !keepsPaneTargets(result.commands, request.scope.panes) ||
     !Array.isArray(result.citations) ||
     result.citations.length > 100 ||
     !Array.isArray(result.edits) ||

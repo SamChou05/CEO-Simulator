@@ -507,3 +507,47 @@ test('undo and a missed storage notification cannot strand a competing pane edit
   assert.equal(await doc(next, 2).inputValue(), original)
   assert.equal(requests.length, 1)
 })
+
+test('a layout reply cannot redirect focus to an unshared chat after moving its document', async (t) => {
+  const { page, dialog, ask, apply } = await fixture(t)
+  await dialog.getByRole('checkbox', { name: 'All panes' }).check()
+  await dialog.getByRole('checkbox', { name: 'Share layout only' }).check()
+  const attempts = []
+  await page.route('**/api/desks/pane-assist', (route) => {
+    const { panes } = route.request().postDataJSON()
+    attempts.push(panes)
+    const [to, from] = panes
+    const commands = [{ type: 'move', pane: to.pane, tab: from.tab }]
+    if (attempts.length === 1)
+      commands.push({ type: 'add', pane: from.pane, kind: 'document' }, { type: 'maximize', pane: from.pane })
+    return route.fulfill({
+      json: { result: { answer: 'Proposed layout.', commands, edits: [], citations: [] } },
+    })
+  })
+  await ask.click()
+  await dialog.getByRole('alert').filter({ hasText: 'proposal did not match' }).waitFor()
+  assert.equal(await apply.count(), 0)
+  assert.equal(await doc(page, 2).inputValue(), original)
+  await ask.click()
+  const move = dialog.getByRole('checkbox', { name: /Move the tab from Pane 2/ })
+  await move.check()
+  await dialog.getByText(/can reveal another tab in Pane 2/).waitFor()
+  await apply.click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await doc(page, 1).inputValue(), original)
+  assert.equal(
+    await pane(page, 2).getByLabel('Message', { exact: true }).inputValue(),
+    'HIDDEN unsent chat draft',
+  )
+  await button(page, 'Undo changes').click()
+  await poll(
+    async () => (await doc(page, 1).inputValue()) === 'EXCLUDED other client',
+    'restore original tab',
+  )
+  assert.equal(await doc(page, 2).inputValue(), original)
+  assert.equal(attempts.length, 2)
+  for (const panes of attempts) {
+    assert.equal(panes.length, 2)
+    for (const pane of panes) assert.deepEqual(Object.keys(pane).sort(), ['kind', 'pane', 'position', 'tab'])
+  }
+})
