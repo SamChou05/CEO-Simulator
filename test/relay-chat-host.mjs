@@ -1,6 +1,7 @@
 // Real browser, local API and SQLite. Only conversational answers are scripted.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import test from 'node:test'
 import { relayServer } from './helpers/relay-server.mjs'
 
@@ -218,6 +219,141 @@ test('failed and cancelled requests retain the prompt. Coding is explicit and th
     calls.map((c) => c.history),
     [[], [], []],
   )
+  assert.deepEqual(errors, [])
+})
+
+test('a background failure and an interrupted retry stay with the original Today message', async (t) => {
+  const relay = relayServer('today-interrupted', { built: true })
+  const history = (page) => page.getByRole('navigation', { name: 'Chat history' })
+  const requests = []
+  const fail = Promise.withResolvers()
+  const stop = Promise.withResolvers()
+  let context
+  t.after(async () => {
+    fail.resolve()
+    stop.resolve()
+    await relay.cleanup(context)
+  })
+  const url = await relay.start()
+  const topic = 'Plan the orchard harvest'
+  const initial = answer('Pick the pears on Tuesday.')
+  const prompt = 'When should we pick the apples?'
+  const other = 'Private hotel details'
+  const error = 'The orchard request failed. Try again.'
+  const success = answer('Pick apples on Wednesday.')
+  async function launch() {
+    context = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
+      viewport: { width: 1280, height: 800 },
+    })
+    context.setDefaultTimeout(6500)
+    await context.route('**/*', async (route) => {
+      const request = route.request()
+      const target = new URL(request.url())
+      if (target.origin !== url) return route.abort()
+      if (target.pathname !== '/api/desks/routine-assist')
+        return target.pathname.endsWith('-assist') ? route.abort() : route.continue()
+      requests.push(request.postDataJSON())
+      if (requests.length === 1) return respond(route, initial)
+      if (requests.length === 2) {
+        await fail.promise
+        return route.fulfill({ status: 503, json: { error } })
+      }
+      if (requests.length === 3) {
+        await stop.promise
+        return
+      }
+      return respond(route, success)
+    })
+    const page = await context.newPage()
+    await page.goto(url + '/#start')
+    await field(page).waitFor()
+    return page
+  }
+
+  const page = await launch()
+  await ask(page, topic)
+  await page.getByRole('log').getByText(initial.text).waitFor()
+  await field(page).fill(prompt)
+  await done(page)
+  const sent = page.waitForRequest('**/api/desks/routine-assist')
+  await field(page).press('Enter')
+  await sent
+  await click(page, 'New chat')
+  await field(page).fill(other)
+  await done(page)
+  fail.resolve()
+  const original = button(history(page), /^Plan the orchard harvest Draft/)
+  await original.waitFor()
+  assert.equal(await field(page).inputValue(), other)
+  assert.equal(await page.getByText(error).count(), 0)
+  await original.click()
+  await page.getByText(error).waitFor()
+  assert.equal(await field(page).inputValue(), prompt)
+  await click(history(page), /^Private hotel details/)
+  assert.equal(await field(page).inputValue(), other)
+  await click(page, 'Drafts')
+  const search = page.getByRole('combobox', { name: 'Search drafts' })
+  await search.fill('apples')
+  await search.press('Enter')
+  assert.equal(await field(page).inputValue(), prompt)
+  assert.ok(
+    await page.getByText(error).isVisible(),
+    'Reopening the failed message through Drafts must keep its failure notice',
+  )
+  const interrupted = page.waitForRequest('**/api/desks/routine-assist')
+  await click(page, 'Send message')
+  await interrupted
+  assert.equal(await page.getByText(error).count(), 0)
+  await click(history(page), /^Private hotel details/)
+  const newer = other + ' for May'
+  await field(page).fill(newer)
+  await done(page)
+  await context.close()
+  stop.resolve()
+  await relay.stop()
+  assert.equal(await relay.start(), url)
+  const again = await launch()
+  await click(history(again), /^Private hotel details/)
+  assert.equal(await field(again).inputValue(), newer)
+  await click(history(again), /^Plan the orchard harvest/)
+  assert.equal(await field(again).inputValue(), prompt)
+  assert.equal(await again.getByText(error).count(), 0)
+  assert.equal(requests.length, 3)
+  await click(again, 'Send message')
+  await again.getByRole('log').getByText(success.text).waitFor()
+  await done(again)
+  const retry = { mode: 'chat', prompt, history: [{ prompt: topic, reply: initial }] }
+  assert.deepEqual(requests, [{ mode: 'chat', prompt: topic, history: [] }, retry, retry, retry])
+  await click(history(again), /^Private hotel details/)
+  assert.equal(await field(again).inputValue(), newer)
+  assert.equal(await again.getByText(success.text).count(), 0)
+})
+
+test('a failed send notice stays local and expires when another window edits that draft', async (t) => {
+  const error = 'Ferry estimate unavailable.'
+  const { page, ctx, url, calls, errors } = await fixture(t, (route) =>
+    route.fulfill({ status: 503, json: { error } }),
+  )
+  const history = (page) => page.getByRole('navigation', { name: 'Chat history' })
+  await ask(page, 'Check the ferry')
+  await page.getByText(error).waitFor()
+  await done(page)
+  await click(page, 'New chat')
+  const peer = await ctx.newPage()
+  await peer.goto(url + '/#start')
+  await click(history(peer), /^Check the ferry/)
+  assert.equal(await peer.getByText(error).count(), 0)
+  await field(peer).fill('Check the train')
+  await done(peer)
+  await page.bringToFront()
+  await click(page, 'Drafts')
+  const search = page.getByRole('combobox', { name: 'Search drafts' })
+  await search.fill('train')
+  await page.getByRole('option').filter({ hasText: 'Check the train' }).waitFor()
+  await search.press('Enter')
+  assert.equal(await field(page).inputValue(), 'Check the train')
+  assert.equal(await page.getByText(error).count(), 0)
+  assert.equal(calls.length, 1)
   assert.deepEqual(errors, [])
 })
 

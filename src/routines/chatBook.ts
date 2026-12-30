@@ -98,7 +98,17 @@ async function refresh() {
     }
     const keep = threads.filter((t) => t === current || t.job || t.saving || t.removing || t.temporary)
     const ids = new Set(keep.map((t) => t.chat.id))
-    threads = [...keep, ...rows.filter((row) => !ids.has(row.id)).map(restored)]
+    // Opening Drafts also refreshes background chats. Keep a failed send's
+    // explanation in this window only, and only for the unchanged message.
+    const failures = new Map(threads.filter((t) => t.error).map((t) => [t.chat.id, t]))
+    for (const row of rows) {
+      if (ids.has(row.id)) continue
+      const thread = restored(row)
+      const previous = failures.get(row.id)
+      if (previous?.saved?.updated === row.updated) thread.error = previous.error
+      keep.push(thread)
+    }
+    threads = keep
   } catch {
     if (ticket !== loading) return
     unavailable = true
