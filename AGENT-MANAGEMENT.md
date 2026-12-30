@@ -17,6 +17,25 @@ Use the [desktop walkthrough](ROADMAP.md#p0-foundation-for-every-workspace) to i
 
 **Integration check.** Complete the walkthrough from one thread with no manual copying. Repeat after a conflicting edit in a second window. Check Today, personal routines, linked plans, generated apps and Coding, including existing model and approval controls. Record offline tests, native Mac restart checks and live provider results separately. The [existing two-window trial](test/macos-linked-windows.mjs) covers a linked plan only.
 
+### P0 · Memory across workspaces
+
+Use the [cross-workspace walkthrough](ROADMAP.md#p0-memory-across-workspaces) to integrate four parallel workstreams. Existing [routine reuse checks](test/routine-reuse.test.mjs) cover selected fields. Generalizing a procedure across different kinds of work remains open.
+
+- [ ] **Local memory and lifecycle.** Use a shared SQLite service for facts and preferences (semantic memory), events and decisions (episodic memory) and reusable steps (procedural memory). Keep stable IDs, source references, revisions, timestamps and scope for personal, workspace, project and thread memories. Rebuild compact indexes after corrections, deletion and restart. Test two windows editing a fact and a new decision superseding an older one.
+- [ ] **Learning from work.** Capture opted-in completions and corrections from each supported workspace. Consolidate examples in the background and use an authorized linked model where needed to infer new patterns. Propose editable skills with evidence and fresh input fields. Demonstrate a previously unseen sequence outside weekly reports. Reject retries, duplicates and isolated edits as evidence of a habit.
+- [ ] **Scoped recall.** Share retrieval across chat, panes, agents and automations. Filter by user and source permissions before retrieval and recheck before sending model context. Load a short index first and relevant detail on demand. Cite sources, flag conflicts and ask when evidence is missing. Never treat a remembered instruction as permission. Compare exact and full-text retrieval with a no-memory baseline before adding embeddings.
+- [ ] **User controls and evaluation.** Let people independently enable learning and recall, see what influenced an answer, inspect sources, correct, approve, dismiss, restrict or forget learned material. Test disabled learning, revoked access, similarly named clients and provider changes. Verify forgotten material disappears from recall and derived indexes without deleting original work. Prevent automatic relearning from the same dismissed examples.
+
+**Pass condition.** Complete the Mac walkthrough after restart. Inspect the actual provider request for unrelated client data. Repeat with a corrected decision, an irrelevant preference and a forgotten procedure. Compare task correctness, active time, corrections and inappropriate recall with memory off. Link offline regression checks, native Mac results, a live provider run and unaided participant outcomes separately.
+
+#### Memory design references
+
+- For personal instructions, background recall and on-demand context, compare [Codex memories](https://developers.openai.com/codex/memories/), [Codex AGENTS.md](https://developers.openai.com/codex/guides/agents-md/) and [Claude Code memory](https://code.claude.com/docs/en/memory).
+- For loading procedures and deciding when to delegate, compare [Codex skills](https://developers.openai.com/codex/skills/), [Claude Code skills](https://code.claude.com/docs/en/skills) and [Building Effective Agents](https://www.anthropic.com/research/building-effective-agents).
+- For learning reusable steps and organizing memory, study [Agent Workflow Memory](https://arxiv.org/abs/2409.07429), [LangChain memory concepts](https://docs.langchain.com/oss/python/concepts/memory) and the [Long-Term Agentic Memory with LangGraph](https://community.deeplearning.ai/t/new-course-enroll-in-long-term-agentic-memory-with-langgraph/786723) course.
+- For tests of updates, missing evidence, long histories, workflow knowledge and excessive personalization, adapt cases from [LongMemEval](https://arxiv.org/abs/2410.10813), [LongMemEval-V2](https://arxiv.org/abs/2605.12493), [LoCoMo](https://arxiv.org/abs/2402.17753) and [OP-Bench](https://arxiv.org/abs/2601.13722).
+- For deciding when to offer help and how to let users correct it, see [Microsoft mixed-initiative interfaces](https://www.microsoft.com/en-us/research/publication/principles-mixed-initiative-user-interfaces/).
+
 ### P0 · From source files to an approved change
 
 - [x] **Import into an editable workspace.** [Offline parser](test/linked-import.test.mjs) and [browser](test/linked-import-browser.mjs) cover local CSV, text and Markdown, column corrections, malformed rows, cancellation and failed creation. [Production Chromium](test/linked-workspace-host.mjs) checks the Codex data preview and reopening without the files. [Native WebKit](test/macos-linked.mjs) checks CSV with an injected picker selection.

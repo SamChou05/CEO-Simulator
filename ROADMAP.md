@@ -18,6 +18,14 @@ Focus on desktop first. Evaluate the Mac app at a desk and on a laptop before st
 
 Track the [parallel implementation and acceptance checks](AGENT-MANAGEMENT.md#p0--multi-pane-workspaces-and-cross-pane-chat). [Workflow learning and automation](#learn-and-automate-repeated-work) remains P0 and should work inside the same layout.
 
+### P0 memory across workspaces
+
+**Teach Relay once, then use what it learned wherever it belongs.** Relay should learn from completed work and corrections across Today, routines, linked plans, generated apps, panes and Coding. People choose which workspaces contribute and which may use a memory. A personal preference can travel across projects. A client decision stays with that client unless the user explicitly shares it.
+
+**Mac walkthrough.** In two project updates, a consultant moves blockers above progress and adds an owner to every follow-up. Relay shows the examples and offers to remember the format and the steps. The consultant approves them for personal use. In another workspace, a new thread turns fresh release notes into an update with blockers first and owners attached. It asks about a missing owner and carries over no names, dates or figures from the first project.
+
+The user can see why Relay made a choice, correct a fact, narrow a memory's scope or forget it. A learned procedure can become a skill. Scheduling it or giving it permission to act requires a separate decision. Verify [memory across workspaces](AGENT-MANAGEMENT.md#p0--memory-across-workspaces) alongside the pane and automation milestones.
+
 ### First desktop milestone
 
 **Bring a real project into Relay and change it in one conversation.** Start from Today with a launch plan and meeting notes. Ask Relay to build a timeline, task board and draft client update. Then ask “What changes if we move launch back two weeks?” Open the evidence behind each answer, approve two changes, leave one untouched and undo the update after reopening Relay. An unfinished paragraph in another window must survive the entire sequence.
@@ -28,6 +36,7 @@ The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within on
 | --- | --- | --- |
 | P0 | **Customize every workspace** | Arrange independent panes and tabs around the current project's threads. Save, switch and restore layouts without losing drafts. |
 | P0 | **Work across panes in one message** | Ask Relay to use all authorized panes or a selection, check its sources and approve changes across tools from one conversation. |
+| P0 | **Learn across workspaces** | Reuse approved preferences and procedures in new contexts. Recall current facts with sources, keep client details scoped and inspect or forget what Relay learned. |
 | P0 | **Turn files into tools** | Drop in a CSV, text file or Markdown document. Review what Relay understood, correct a field and start working with the imported records. Extend to spreadsheets, PDFs, transcripts and folders based on real examples. |
 | P0 | **Build and reshape a workspace by talking** | Describe the desired result, preview connected views and change them later. Edit a date once and see the same date on the timeline and board. Keep saved records, drafts and history through redesigns. |
 | P0 | **Ask questions across the workspace** | Ask about promises, decisions or deadlines across selected documents, chats and records. Jump to the exact source and see where information conflicts or is missing. |
