@@ -11,6 +11,9 @@ const { outputFiles } = await build({
     contents: `
       import { useState } from 'react'
       import { createRoot } from 'react-dom/client'
+      import './src/style.css'
+      import './src/workspace.css'
+      import './src/themes.css'
       import Automations from './src/automations/Automations'
       const version = {
         revision: Number(sessionStorage.getItem('fixture-revision') || 1),
@@ -25,7 +28,7 @@ const { outputFiles } = await build({
         const [open, show] = useState(true)
         return <>
           <button onClick={() => show(true)}>Open automations</button>
-          {open && <Automations space="custom-01800000-0000-4000-8000-000000000001" version={version} accounts={accounts}
+          {open && <Automations space="custom-01800000-0000-4000-8000-000000000001" version={version} accounts={window.useDefault ? undefined : accounts}
             close={() => show(false)} useDraft={(job, run) => {
               if (window.failDraft) throw Error('Could not keep both drafts on this device.')
               window.openedDraft = { job: job.id, run: run.id, output: run.output }
@@ -80,6 +83,7 @@ async function fixture(
   t,
   initial = { learning: { enabled: false, observations: [] }, suggestion: null, jobs: [] },
   profile,
+  connection,
 ) {
   let browser
   try {
@@ -92,6 +96,12 @@ async function fixture(
   t.after(() => browser.close())
   const context = await browser.newContext({ offline: true, viewport: { width: 1280, height: 840 } })
   const page = await context.newPage()
+  if (connection) {
+    await page.addInitScript(() => {
+      window.useDefault = true
+    })
+    await context.route(origin + '/api/state', (route) => route.fulfill({ json: connection }))
+  }
   if (profile) {
     await page.addInitScript(
       ({ space, profile }) => {
@@ -225,7 +235,10 @@ test('learning is opt-in and local, and a run once does not approve a weekly sch
   const due = await page.evaluate(() => {
     const time = Math.floor((Date.now() + 120000) / 1000) * 1000
     const date = new Date(time)
-    return { time, local: new Date(time - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19) }
+    return {
+      time,
+      local: new Date(time - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/:00$/, ''),
+    }
   })
   await dialog.getByLabel('Next run', { exact: true }).fill(due.local)
   await poll()
@@ -337,10 +350,19 @@ test('supplies fresh inputs to failed jobs before an explicit retry', async (t) 
   if (!app) return
   const { dialog, writes, errors } = app
   assert.equal(await button(dialog, 'Retry').isEnabled(), false)
+  await dialog
+    .getByRole('status')
+    .getByText(/Run failed. Codex disconnected/)
+    .waitFor()
   await field(dialog, 'Next run Figures').fill('New total: 23.')
   await field(dialog, 'Next run Blockers').fill('One open decision.')
   await button(dialog, 'Supply fresh inputs').click()
   await dialog.getByText('Fresh inputs supplied. Select Retry to run again.').waitFor()
+  assert.equal(await field(dialog, 'Next run Figures').count(), 0)
+  assert.equal(await button(dialog, 'Supply fresh inputs').count(), 0)
+  const approved = dialog.getByRole('region', { name: 'Approved retry inputs' })
+  await approved.getByText('New total: 23.').waitFor()
+  await approved.getByText('One open decision.').waitFor()
   assert.deepEqual(writes(), [
     { space, action: 'supply', id: example, generation: 1, inputs: ['New total: 23.', 'One open decision.'] },
   ])
@@ -461,4 +483,175 @@ test('keeps the selected workspace account visible when its profile is missing',
   await button(dialog, 'Run once').click()
   await dialog.getByText('Ready to review', { exact: true }).waitFor()
   assert.equal(writes()[0].plan.account, 'work')
+})
+
+test('long example history keeps the plan, restart warning and latest failure within keyboard reach', async (t) => {
+  const observations = Array.from({ length: 26 }, (_, index) => ({
+    ...observation,
+    id: example.slice(0, -3) + String(index).padStart(3, '0'),
+    title: 'Release update for engineering and customer support · ' + index,
+  }))
+  const job = {
+    id: example,
+    generation: 1,
+    revision: 1,
+    status: 'failed',
+    dueAt: null,
+    plan: { instructions: 'Report.', preference: '', inputs: [], account: '' },
+    runs: [{ ...finished, status: 'failed', title: '', output: '', error: 'Codex disconnected.' }],
+  }
+  const app = await fixture(t, { learning: { enabled: true, observations }, jobs: [job], suggestion: null })
+  if (!app) return
+  const { dialog, page, writes, launch } = app
+  await page.setViewportSize({ width: 960, height: 600 })
+  const status = dialog.getByRole('status')
+  await status.getByText(/Run failed. Codex disconnected/).waitFor()
+  await page.keyboard.press('Tab')
+  const focus = (locator) => locator.evaluate((el) => el === document.activeElement)
+  assert(await focus(button(dialog, 'Go to plan')))
+  await page.keyboard.press('Enter')
+  assert(await focus(field(dialog, 'Reusable instructions')))
+  const approve = button(dialog, 'Approve weekly schedule')
+  const warning = await approve.evaluate(
+    (el) => document.getElementById(el.getAttribute('aria-describedby')).innerText,
+  )
+  assert.match(warning, /Keep Relay running/)
+  assert.match(warning, /Restarting clears pending inputs/)
+  assert.match(warning, /Schedules and results are kept/)
+  await button(dialog, 'View run').click()
+  assert(await focus(dialog.getByRole('article')))
+  assert(
+    await status.evaluate(
+      (el) =>
+        el.getBoundingClientRect().bottom <
+        document.querySelector('.automation-body').getBoundingClientRect().top,
+    ),
+  )
+  await button(dialog, 'Show all 26 examples').click()
+  const last = observations.at(-1)
+  await dialog.getByText(last.title, { exact: true }).click()
+  await field(dialog, 'Correction for ' + last.title).fill('Keep this revision visible.')
+  await launch()
+  await dialog.getByRole('button', { name: /^Reopen review/ }).click()
+  const restored = field(dialog, 'Correction for ' + last.title)
+  await restored.waitFor()
+  assert.equal(await restored.inputValue(), 'Keep this revision visible.')
+  assert.deepEqual(writes(), [])
+})
+
+test('suggestions require confirmation before replacing an edited or recovered plan', async (t) => {
+  const app = await fixture(t, {
+    learning: { enabled: true, observations: [observation] },
+    suggestion,
+    jobs: [],
+  })
+  if (!app) return
+  const { dialog, launch, writes } = app
+  const editor = field(dialog, 'Reusable instructions')
+  await editor.fill('Preserve my wording.')
+  await button(dialog, 'Use suggested steps').click()
+  await button(dialog, 'Keep my edits').click()
+  assert.equal(await editor.inputValue(), 'Preserve my wording.')
+  await button(dialog, 'Use suggested steps').click()
+  await launch()
+  await dialog.getByRole('button', { name: /^Reopen review/ }).click()
+  assert.equal(await editor.inputValue(), 'Preserve my wording.')
+  await button(dialog, 'Use suggested steps').click()
+  await button(dialog, 'Replace instructions').click()
+  assert.equal(await editor.inputValue(), suggestion.instructions)
+  assert.deepEqual(writes(), [])
+})
+
+test('offline single-account hosts keep the review intact and require a connected default before approval', async (t) => {
+  const connection = { online: false, signedIn: false }
+  const app = await fixture(t, undefined, undefined, connection)
+  if (!app) return
+  const { dialog, writes, launch } = app
+  await dialog.getByText(/Choose a connected Codex account. Offline/).waitFor()
+  await field(dialog, 'Fresh Figures').fill('Eight requests.')
+  await field(dialog, 'Fresh Blockers').fill('None.')
+  await dialog.getByLabel('Next run', { exact: true }).fill('2099-01-02T09:30')
+  for (const name of ['Run once', 'Approve weekly schedule']) assert(await button(dialog, name).isDisabled())
+  await launch()
+  await dialog.getByRole('button', { name: /^Reopen review/ }).click()
+  assert.equal(await field(dialog, 'Fresh Figures').inputValue(), 'Eight requests.')
+  connection.online = true
+  await button(dialog, 'Recheck connection').click()
+  await dialog.getByText(/Choose a connected Codex account. Signed out/).waitFor()
+  assert(await button(dialog, 'Run once').isDisabled())
+  connection.signedIn = true
+  await button(dialog, 'Recheck connection').click()
+  await button(dialog, 'Run once').and(dialog.locator(':enabled')).waitFor()
+  assert.equal(await dialog.getByText(/Choose a connected Codex account/).count(), 0)
+  assert(await button(dialog, 'Approve weekly schedule').isEnabled())
+  assert.deepEqual(writes(), [])
+})
+
+test('a supplied plan in another window never enables retry over a conflicting draft', async (t) => {
+  const job = {
+    id: example,
+    generation: 2,
+    revision: 1,
+    dueAt: null,
+    status: 'failed',
+    plan: { instructions: 'Report.', preference: '', inputs: [], account: '' },
+    runs: [],
+  }
+  const app = await fixture(t, {
+    learning: { enabled: true, observations: [] },
+    jobs: [job],
+    suggestion: null,
+  })
+  if (!app) return
+  const { dialog, state, writes } = app
+  await field(dialog, 'Next run Figures').fill('Project Blue')
+  state.jobs[0].plan.inputs = ['Project Orange', 'Nothing pending']
+  state.jobs[0].generation++
+  await dialog.getByText('Project Orange', { exact: true }).waitFor()
+  assert(await button(dialog, 'Retry').isDisabled())
+  await dialog.getByText('Review previous inputs').click()
+  await dialog.getByText('Project Blue', { exact: true }).waitFor()
+  assert.equal(await button(dialog, 'Supply fresh inputs').count(), 0)
+  await button(dialog, 'Discard previous inputs').click()
+  assert(await button(dialog, 'Retry').isEnabled())
+  assert.deepEqual(writes(), [])
+})
+
+test('a stalled approval unlocks the dialog and a later receipt never replays it or clears newer edits', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, dialog, state } = app
+  await field(dialog, 'Fresh Figures').fill('Current report.')
+  await field(dialog, 'Fresh Blockers').fill('No blockers.')
+  await page.clock.install()
+  const attempts = []
+  await page.route('**/api/desks/automations', (route) => {
+    const action = route.request().postDataJSON()
+    if (action.action !== 'once') return route.fallback()
+    attempts.push(action)
+  })
+  const sent = page.waitForRequest(
+    (req) => req.url().endsWith('/automations') && req.postDataJSON().action === 'once',
+  )
+  await button(dialog, 'Run once').click()
+  await sent
+  await dialog.getByText('Saving your change…').waitFor()
+  await page.clock.fastForward(16000)
+  await dialog.getByText(/Change unconfirmed/).waitFor()
+  assert(await button(dialog, 'Close automations').isEnabled())
+  assert.equal(await field(dialog, 'Fresh Figures').inputValue(), 'Current report.')
+  await field(dialog, 'Fresh Figures').fill('Next report.')
+  state.jobs.push({
+    id: attempts[0].id,
+    generation: 3,
+    revision: 1,
+    plan: { ...attempts[0].plan, inputs: [] },
+    dueAt: null,
+    status: 'complete',
+    runs: [finished],
+  })
+  await page.clock.fastForward(3000)
+  await dialog.getByText('Draft ready to review.').waitFor()
+  assert.equal(await field(dialog, 'Fresh Figures').inputValue(), 'Next report.')
+  assert.equal(attempts.length, 1)
 })

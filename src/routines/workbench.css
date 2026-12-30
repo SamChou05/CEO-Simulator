@@ -215,6 +215,21 @@
   color: var(--danger, light-dark(#a12e39, #ffadb8));
 }
 
+.routine-workbench .routine-fields [aria-invalid='true'] {
+  border-color: var(--danger, light-dark(#a12e39, #ffadb8));
+}
+
+.routine-workbench .routine-fields small[role='alert'] {
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.routine-workbench .routine-entry .routine-message[role='alert'] {
+  scroll-margin-block: 16px;
+  font-weight: 550;
+}
+
 .routine-workbench .routine-actions {
   display: flex;
   align-items: center;

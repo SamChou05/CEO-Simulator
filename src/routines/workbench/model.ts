@@ -33,12 +33,16 @@ function validId(id: unknown) {
   return typeof id === 'string' && uuid.test(id)
 }
 
-export function validDraft(draft: StoredDraft | null) {
+export function validDraft(draft: StoredDraft | null, mode: 'entry' | 'recovery' = 'entry') {
+  // An unfinished local edit can exceed a submission limit. Entries used
+  // for starting new work and legacy records still use the original limits.
+  if (typeof draft !== 'object' || !draft) return false
+  const editing = mode === 'recovery' && 'fields' in draft && draft.pending === undefined
   if (
-    typeof draft?.title !== 'string' ||
-    draft.title.length > titleLimit ||
+    typeof draft.title !== 'string' ||
+    (!editing && draft.title.length > titleLimit) ||
     typeof draft.output !== 'string' ||
-    draft.output.length > outputLimit ||
+    (!editing && draft.output.length > outputLimit) ||
     (draft.entryId !== undefined && !validId(draft.entryId))
   )
     return false
@@ -51,7 +55,8 @@ export function validDraft(draft: StoredDraft | null) {
           typeof field?.id === 'string' &&
           typeof field.label === 'string' &&
           typeof field.value === 'string' &&
-          field.value.length <= inputLimit,
+          // A pending save can also contain unsent retired fields.
+          (mode === 'recovery' || field.value.length <= inputLimit),
       ) &&
       (draft.pending === undefined ||
         (!!draft.pending &&

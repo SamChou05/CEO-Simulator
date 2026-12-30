@@ -21,6 +21,7 @@
 
 .automation-dialog .automation-header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 12px;
   height: auto;
@@ -305,4 +306,66 @@
   .automation-inputs {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.automation-overview:not([hidden]) {
+  display: grid;
+  gap: 7px;
+  flex: none;
+  padding: 10px 20px;
+  max-height: min(165px, 32dvh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--subtle);
+  border-bottom: 1px solid var(--line);
+}
+
+.automation-overview .btn {
+  min-height: 30px;
+  font-size: 12px;
+  padding-inline: 10px;
+}
+
+.automation-overview .automation-feedback {
+  margin: 0;
+  border: none;
+  padding: 0;
+}
+
+.automation-overview [role='status'] {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.automation-overview [data-failed='true'] {
+  color: light-dark(#a53832, #ffb4aa);
+}
+
+.automation-dialog .automation-warning {
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: light-dark(#764321, #ffd5a7);
+  background: light-dark(#fff5e6, #3d3027);
+}
+
+.automation-approved {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--subtle);
+}
+
+.automation-approved dl {
+  max-height: 180px;
+  overflow: auto;
+  margin: 8px 0;
+  font-size: 12px;
+}
+
+.automation-dialog :is(.automation-job, .automation-history h2):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.automation-job {
+  scroll-margin: 8px;
 }

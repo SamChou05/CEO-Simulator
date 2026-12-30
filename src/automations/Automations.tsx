@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CalendarClock, History, Play, Repeat2, X } from 'lucide-react'
 import { deskRequest } from '../desks/data'
 import { useDesignAccount } from '../design/DesignAccount'
 import { protectWork } from '../protectWork'
 import { inputLimit, validText, type Version } from '../routines/workbench/model'
-import type { Account } from '../types'
+import type { Account, Snapshot } from '../types'
 import { accountProblem } from '../work/loginChange.mjs'
 import type { Action, Job, Plan, Run, State } from './model'
 import './automations.css'
@@ -36,6 +36,77 @@ type Recovery = { key: string; raw: string; revision: number; draft: ReviewDraft
 const instructionLimit = 2000
 const correctionLimit = 300
 const pollInterval = 2000
+const requestTimeout = 15000
+
+// Single-account hosts expose connection status at the top level of Relay's
+// local snapshot. Read only the status on opening or an explicit recheck.
+function useDefaultConnection(single: boolean) {
+  const [check, refresh] = useState(0)
+  const [problem, setProblem] = useState<string | undefined>('Checking connection')
+  useEffect(() => {
+    if (!single) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), requestTimeout)
+    let active = true
+    async function inspect() {
+      try {
+        const response = await fetch('/api/state', { cache: 'no-store', signal: controller.signal })
+        if (!response.ok) throw Error()
+        const { online, signedIn, accountChanged, accounts }: Snapshot = await response.json()
+        const account = accounts?.length
+          ? accounts.find((a) => a.provider === 'codex' && a.id === 'default')
+          : {
+              provider: 'codex' as const,
+              id: 'default',
+              name: 'Default',
+              online,
+              signedIn: !!signedIn,
+              accountChanged,
+            }
+        if (active) setProblem(accountProblem(account))
+      } catch {
+        if (active) setProblem('Could not check connection')
+      } finally {
+        window.clearTimeout(timer)
+      }
+    }
+    void inspect()
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [single, check])
+  return {
+    problem,
+    recheck: () => {
+      setProblem('Checking connection')
+      refresh((value) => value + 1)
+    },
+  }
+}
+
+function jobSummary(job: Job) {
+  const when = job.dueAt && dateTime.format(job.dueAt)
+  switch (job.status) {
+    case 'failed':
+      return job.plan.inputs.length
+        ? 'Retry ready. Review the approved inputs in run history.'
+        : 'Run failed. ' + (job.runs[0]?.error || 'Review the run history.')
+    case 'running':
+      return 'Drafting your report…'
+    case 'needs-input':
+      return (
+        (job.runs[0]?.status === 'complete' ? 'Draft ready. ' : '') + 'Supply fresh inputs for ' + when + '.'
+      )
+    case 'scheduled':
+      return when ? 'Scheduled for ' + when + '. Keep Relay running.' : 'Run queued.'
+    case 'complete':
+      return 'Draft ready to review.'
+    default:
+      return 'Automation ' + statusLabel[job.status].toLowerCase() + '.'
+  }
+}
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const statusLabel: Record<Job['status'], string> = {
   scheduled: 'Scheduled',
@@ -213,6 +284,7 @@ function JobCard({
   version,
   locked,
   supply,
+  connectionProblem,
   write,
   submit,
   clear,
@@ -222,6 +294,7 @@ function JobCard({
   version: Version
   locked: boolean
   supply?: SupplyDraft
+  connectionProblem?: string
   write: (inputs: string[]) => void
   submit: Submit
   clear: () => void
@@ -230,7 +303,7 @@ function JobCard({
   const weekly = job.dueAt !== null
   const current = job.revision === version.revision
   const readyToRetry = canRun(job.plan.inputs, version.routine.fields)
-  const needsInputs = current && (job.status === 'needs-input' || job.status === 'failed')
+  const needsInputs = current && (job.status === 'needs-input' || (job.status === 'failed' && !readyToRetry))
   const outdatedSupply = !!supply && (supply.generation !== job.generation || !needsInputs)
   const inputs = supply?.inputs ?? fresh(version.routine.fields)
   const commands: Command[] = []
@@ -242,7 +315,7 @@ function JobCard({
   if (weekly && !['disabled', 'cancelled', 'complete'].includes(job.status)) commands.push('disable')
   const next = weekly && !['disabled', 'cancelled', 'complete'].includes(job.status)
   return (
-    <article className="automation-job">
+    <article className="automation-job" tabIndex={-1} data-job={job.id}>
       <div className="automation-row automation-job-heading">
         <h3>
           {weekly
@@ -274,6 +347,25 @@ function JobCard({
           <strong>Codex account</strong> · {job.plan.account || 'Default'}
         </p>
       </details>
+      {current && job.status === 'failed' && readyToRetry && (
+        <section className="automation-approved" aria-label="Approved retry inputs">
+          <h3>Approved inputs for {job.plan.account || 'Default Codex'}</h3>
+          <dl className="automation-previous">
+            {job.plan.inputs.map((value, index) => (
+              <div key={index}>
+                <dt>{version.routine.fields[index]}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {!outdatedSupply && <p>Fresh inputs supplied. Select Retry to run again.</p>}
+        </section>
+      )}
+      {connectionProblem &&
+        current &&
+        (needsInputs || job.status === 'failed' || job.status === 'paused') && (
+          <p>Approved account · {connectionProblem}. Reconnect it before continuing.</p>
+        )}
       {commands.length > 0 && (
         <div className="automation-row">
           {commands.map((action) => (
@@ -283,8 +375,8 @@ function JobCard({
               className="btn"
               disabled={
                 locked ||
-                (!current && (action === 'resume' || action === 'retry')) ||
-                (action === 'retry' && !readyToRetry)
+                ((!current || !!connectionProblem) && (action === 'resume' || action === 'retry')) ||
+                (action === 'retry' && (!readyToRetry || outdatedSupply))
               }
               onClick={() => void submit({ action, id: job.id, generation: job.generation })}
             >
@@ -318,18 +410,13 @@ function JobCard({
       {needsInputs && !outdatedSupply && (
         <fieldset className="automation-supply" disabled={locked}>
           <legend>Fresh inputs for the next run</legend>
-          {job.status === 'failed' && (
-            <p>
-              {readyToRetry
-                ? 'Fresh inputs supplied. Select Retry to run again.'
-                : 'Supply fresh inputs before retrying.'}
-            </p>
-          )}
+          {job.status === 'failed' && <p>Supply fresh inputs before retrying.</p>}
+          {weekly && <p>Keep Relay running. Restarting clears pending inputs.</p>}
           <Inputs fields={version.routine.fields} values={inputs} prefix="Next run " write={write} />
           <button
             type="button"
             className="btn primary"
-            disabled={!canRun(inputs, version.routine.fields)}
+            disabled={!!connectionProblem || !canRun(inputs, version.routine.fields)}
             onClick={() => {
               if (supply?.generation === job.generation)
                 void submit({ action: 'supply', id: job.id, generation: supply.generation, inputs }, clear)
@@ -367,9 +454,17 @@ function JobCard({
 
 export default function Automations({ space, version, accounts, close, useDraft }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const instructions = useRef<HTMLTextAreaElement>(null)
+  const history = useRef<HTMLHeadingElement>(null)
+  const warningId = useId()
+  const connection = useDefaultConnection(!accounts?.length)
+  const [recent, setRecent] = useState<string>()
+  const [expanded, setExpanded] = useState(false)
+  const [replacement, setReplacement] = useState<string>()
   const readable = useRef<AbortController>(undefined)
   const writable = useRef<AbortController>(undefined)
   const approval = useRef<Approval>(undefined)
+  const outstanding = useRef<{ id: string; form: Form; action: 'once' | 'schedule' }>(undefined)
   const [snapshot, setSnapshot] = useState<State>()
   const [readError, setReadError] = useState('')
   const [error, setError] = useState('')
@@ -411,15 +506,23 @@ export default function Automations({ space, version, accounts, close, useDraft 
     if (readable.current || writable.current) return
     const controller = new AbortController()
     readable.current = controller
+    const timer = window.setTimeout(() => controller.abort(), requestTimeout)
     try {
       const { result } = await deskRequest('/automations', { space, action: 'inspect' }, controller.signal)
       if (controller.signal.aborted) return
       setSnapshot(result)
       setReadError('')
     } catch (cause) {
-      if (!controller.signal.aborted)
-        setReadError(cause instanceof Error ? cause.message : 'Could not check local automations.')
+      if (readable.current === controller)
+        setReadError(
+          controller.signal.aborted
+            ? 'Checking automations timed out.'
+            : cause instanceof Error
+              ? cause.message
+              : 'Could not check local automations.',
+        )
     } finally {
+      window.clearTimeout(timer)
       if (readable.current === controller) readable.current = undefined
     }
   }, [space])
@@ -438,6 +541,35 @@ export default function Automations({ space, version, accounts, close, useDraft 
 
   const learning = snapshot?.learning
   const observed = learning?.observations ?? []
+  const visibleExamples = expanded
+    ? observed
+    : observed.filter(({ id }, index) => index < 3 || !!corrections[id])
+  const jobs = snapshot?.jobs ?? []
+  // A lost acknowledgment may be followed by a successful local inspection.
+  // Recognize the exact approval once, without replaying it or erasing later edits.
+  useLayoutEffect(() => {
+    const submitted = outstanding.current
+    if (!submitted || pending || !snapshot?.jobs.some((job) => job.id === submitted.id)) return
+    outstanding.current = undefined
+    setRecent(submitted.id)
+    setError('')
+    if (form !== submitted.form) return
+    approval.current = undefined
+    const next = { ...form, inputs: fresh(fields), due: submitted.action === 'schedule' ? '' : form.due }
+    setForm(next)
+    setClean({ ...next, due: '' })
+  }, [snapshot, pending, form, fields])
+  const currentJob =
+    jobs.find((job) => job.id === recent) ??
+    jobs.find((job) => job.status === 'failed' || job.status === 'needs-input') ??
+    jobs[0]
+  const blocked = jobs.filter((job) => job.status === 'failed' || job.status === 'needs-input').length
+  function jumpToJob() {
+    if (!currentJob) return
+    const card = dialog.current?.querySelector<HTMLElement>('[data-job="' + CSS.escape(currentJob.id) + '"]')
+    card?.focus()
+    card?.scrollIntoView({ block: 'start' })
+  }
   const detached = Object.entries(corrections).filter(([id]) => !observed.some((item) => item.id === id))
   const suggestion = snapshot?.suggestion?.revision === version.revision ? snapshot.suggestion : undefined
   const dirty =
@@ -515,6 +647,13 @@ export default function Automations({ space, version, accounts, close, useDraft 
       approval.current = next.approval
       setForm(next.form)
       setCorrections(next.corrections)
+      requestAnimationFrame(() => {
+        const field =
+          dialog.current?.querySelector<HTMLTextAreaElement>('[data-correction-draft]') ??
+          instructions.current
+        field?.focus()
+        field?.scrollIntoView({ block: 'center' })
+      })
       setSupplies(next.supplies)
       setRecoveries((previous) => previous.filter(({ key }) => key !== copy.key))
       setError('')
@@ -560,6 +699,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
     readable.current = undefined
     const controller = new AbortController()
     writable.current = controller
+    const timer = window.setTimeout(() => controller.abort(), requestTimeout)
     setPending(action.action)
     setError('')
     try {
@@ -567,11 +707,19 @@ export default function Automations({ space, version, accounts, close, useDraft 
       if (controller.signal.aborted) return
       setSnapshot(result)
       setReadError('')
+      if ('id' in action && result.jobs.some((job: Job) => job.id === action.id)) setRecent(action.id)
       success?.()
     } catch (cause) {
-      if (!controller.signal.aborted)
-        setError(cause instanceof Error ? cause.message : 'Could not update the Automation.')
+      if (writable.current === controller)
+        setError(
+          controller.signal.aborted
+            ? 'Change unconfirmed. Check the latest status before trying again.'
+            : cause instanceof Error
+              ? cause.message
+              : 'Could not update the automation.',
+        )
     } finally {
+      window.clearTimeout(timer)
       if (writable.current === controller) {
         writable.current = undefined
         setPending(undefined)
@@ -611,7 +759,12 @@ export default function Automations({ space, version, accounts, close, useDraft 
   const date = scheduleTime(form.due)
   const codex = accounts?.filter(({ provider }) => provider === 'codex') ?? []
   const account = codex.find(({ id }) => id === (form.account || 'default'))
-  const problem = accounts?.length || form.account ? accountProblem(account) : undefined
+  function accountIssue(id: string) {
+    return !accounts?.length && !id
+      ? connection.problem
+      : accountProblem(codex.find((item) => item.id === (id || 'default')))
+  }
+  const problem = accountIssue(form.account)
   const ready =
     !stale &&
     !pending &&
@@ -628,13 +781,9 @@ export default function Automations({ space, version, accounts, close, useDraft 
     const plan = planFor(form)
     const key = approvalKey(action, version.revision, plan, dueAt)
     if (approval.current?.key !== key) approval.current = { key, id: crypto.randomUUID() }
+    outstanding.current = { id: approval.current.id, action, form }
     saveReview()
-    void submit({ action, id: approval.current.id, revision: version.revision, plan, dueAt }, () => {
-      approval.current = undefined
-      const next = { ...form, inputs: fresh(fields), due: action === 'schedule' ? '' : form.due }
-      setForm(next)
-      setClean({ ...next, due: '' })
-    })
+    void submit({ action, id: approval.current.id, revision: version.revision, plan, dueAt })
   }
 
   return createPortal(
@@ -685,7 +834,45 @@ export default function Automations({ space, version, accounts, close, useDraft 
           </div>
         </div>
       )}
-      <div className="automation-body" inert={!!exit}>
+      <div className="automation-overview" hidden={!!exit}>
+        {snapshot && (
+          <div className="automation-row">
+            <button
+              type="button"
+              className="btn"
+              disabled={!!pending || stale}
+              onClick={() => instructions.current?.focus()}
+            >
+              Go to plan
+            </button>
+            <button type="button" className="btn" onClick={() => history.current?.focus()}>
+              Run history
+              {blocked ? ' · ' + blocked + (blocked === 1 ? ' needs attention' : ' need attention') : ''}
+            </button>
+            {currentJob && (
+              <button type="button" className="link" onClick={jumpToJob}>
+                View run
+              </button>
+            )}
+          </div>
+        )}
+        {pending ? (
+          <p role="status">Saving your change…</p>
+        ) : (
+          currentJob &&
+          !error &&
+          !readError && (
+            <p data-failed={currentJob.status === 'failed'} role="status">
+              {jobSummary(currentJob)}
+            </p>
+          )
+        )}
+        {snapshot && !pending && !currentJob && !error && !readError && problem && (
+          <p role="status">
+            Codex · {problem}.{' '}
+            {problem !== 'Checking connection' && 'Check the account in your plan before approving a run.'}
+          </p>
+        )}
         {!snapshot && !readError && <p role="status">Opening automations…</p>}
         {readError && (
           <div className="automation-feedback" role="alert">
@@ -710,6 +897,8 @@ export default function Automations({ space, version, accounts, close, useDraft 
             Your automation edits are only in this window. Keep it open or copy your text.
           </p>
         )}
+      </div>
+      <div className="automation-body" inert={!!exit}>
         {snapshot && recoveries.length > 0 && (
           <section
             className="automation-section automation-recovery"
@@ -780,7 +969,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
                 {observed.length ? (
                   <div className="automation-observations">
                     <h3>Saved examples</h3>
-                    {observed.map(({ id, title, createdAt, correction, revision }) => {
+                    {visibleExamples.map(({ id, title, createdAt, correction, revision }) => {
                       const draft = corrections[id]
                       const conflict =
                         !!draft && (draft.revision !== revision || draft.expected !== correction)
@@ -788,7 +977,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
                       const editable =
                         !!learning?.enabled && !stale && revision === version.revision && !conflict
                       return (
-                        <details key={id}>
+                        <details key={id} open={draft ? true : undefined}>
                           <summary>
                             <strong>{title}</strong>
                             <time dateTime={new Date(createdAt).toISOString()}>
@@ -799,6 +988,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
                             <span>Correction</span>
                             <textarea
                               aria-label={'Correction for ' + title}
+                              data-correction-draft={draft ? '' : undefined}
                               rows={2}
                               maxLength={correctionLimit}
                               value={value}
@@ -864,6 +1054,11 @@ export default function Automations({ space, version, accounts, close, useDraft 
                         </details>
                       )
                     })}
+                    {observed.length > 3 && (expanded || visibleExamples.length < observed.length) && (
+                      <button className="link" type="button" onClick={() => setExpanded(!expanded)}>
+                        {expanded ? 'Show recent examples' : 'Show all ' + observed.length + ' examples'}
+                      </button>
+                    )}
                     {forgetAll ? (
                       <div className="automation-row">
                         <span>Forget all learning examples?</span>
@@ -938,10 +1133,36 @@ export default function Automations({ space, version, accounts, close, useDraft 
                       type="button"
                       className="btn"
                       disabled={!!pending || stale}
-                      onClick={() => patchForm({ instructions: suggestion.instructions })}
+                      onClick={() => {
+                        if (
+                          form.instructions !== approvedVersion.routine.instructions &&
+                          form.instructions !== suggestion.instructions
+                        )
+                          setReplacement(suggestion.instructions)
+                        else patchForm({ instructions: suggestion.instructions })
+                      }}
                     >
                       Use suggested steps
                     </button>
+                    {replacement === suggestion.instructions && (
+                      <div className="automation-row">
+                        <p>Replace your edited instructions with the suggested steps?</p>
+                        <button type="button" className="btn" onClick={() => setReplacement(undefined)}>
+                          Keep my edits
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={!!pending || stale}
+                          onClick={() => {
+                            patchForm({ instructions: suggestion.instructions })
+                            setReplacement(undefined)
+                          }}
+                        >
+                          Replace instructions
+                        </button>
+                      </div>
+                    )}
                     <button
                       type="button"
                       className="link"
@@ -964,10 +1185,14 @@ export default function Automations({ space, version, accounts, close, useDraft 
                 <label>
                   <span>Reusable instructions</span>
                   <textarea
+                    ref={instructions}
                     rows={5}
                     maxLength={instructionLimit}
                     value={form.instructions}
-                    onChange={(event) => patchForm({ instructions: event.target.value })}
+                    onChange={(event) => {
+                      setReplacement(undefined)
+                      patchForm({ instructions: event.target.value })
+                    }}
                   />
                 </label>
                 {(suggestion?.preference || form.preference || form.includePreference) && (
@@ -1030,7 +1255,16 @@ export default function Automations({ space, version, accounts, close, useDraft 
                       ))}
                   </select>
                 </label>
-                {problem && <p role="alert">Choose a connected Codex account. {problem}.</p>}
+                {problem && problem !== 'Checking connection' && (
+                  <div className="automation-row">
+                    <p role="alert">Choose a connected Codex account. {problem}.</p>
+                    {!accounts?.length && !form.account && (
+                      <button type="button" className="link" onClick={connection.recheck}>
+                        Recheck connection
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="automation-trigger">
                   <button type="button" className="btn" disabled={!ready} onClick={() => run('once')}>
                     <Play size={15} aria-hidden="true" /> Run once
@@ -1039,6 +1273,10 @@ export default function Automations({ space, version, accounts, close, useDraft 
                 <div className="automation-trigger">
                   <h3>Weekly schedule</h3>
                   <p>Choose the first run in your local time. Each following week needs fresh inputs.</p>
+                  <p className="automation-warning" id={warningId}>
+                    <strong>Keep Relay running.</strong> Restarting clears pending inputs, even before the
+                    first run. Schedules and results are kept. Supply fresh inputs after restarting.
+                  </p>
                   <label>
                     <span>Next run</span>
                     <input
@@ -1052,6 +1290,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
                   <button
                     type="button"
                     className="btn primary"
+                    aria-describedby={warningId}
                     disabled={!ready || date === null}
                     onClick={() => run('schedule')}
                   >
@@ -1061,7 +1300,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
               </fieldset>
             </section>
             <section className="automation-section automation-history" aria-label="Run history">
-              <h2>
+              <h2 ref={history} tabIndex={-1}>
                 <History size={16} aria-hidden="true" /> Run history
               </h2>
               {snapshot.jobs.length ? (
@@ -1071,6 +1310,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
                     job={job}
                     version={version}
                     locked={!!pending}
+                    connectionProblem={accountIssue(job.plan.account)}
                     supply={supplies[job.id]}
                     write={(inputs) =>
                       setSupplies((previous) => {

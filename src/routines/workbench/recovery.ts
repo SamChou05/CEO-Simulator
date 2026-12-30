@@ -33,7 +33,7 @@ function decodeCopy(raw: string | null) {
     const copy = JSON.parse(raw ?? 'null') as DraftCopy | null
     if (
       copy &&
-      validDraft(copy.editor) &&
+      validDraft(copy.editor, 'recovery') &&
       Array.isArray(copy.editor.fields) &&
       Number.isFinite(copy.updatedAt) &&
       Math.abs(copy.updatedAt) <= 8.64e15
@@ -71,7 +71,7 @@ function readSession(key: string): SessionDraft {
     const stored = JSON.parse(sessionStorage.getItem(key) ?? 'null') as SessionDraft | null
     if (
       stored &&
-      validDraft(stored) &&
+      validDraft(stored, 'recovery') &&
       (stored.recoveryId === undefined || typeof stored.recoveryId === 'string')
     ) {
       if (stored.pendingRecovery !== undefined && !validCopyTime(stored.pendingRecovery))
@@ -350,7 +350,7 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
     const staged: NewCopy[] = []
     try {
       if (keepCurrent && hasText(editor)) {
-        if (!validDraft(editor)) return false
+        if (!validDraft(editor, 'recovery')) return false
         const available = listCopies(prefix)
         const alreadySaved = available.some(
           (copy) => validRecoveryCopy(copy.id, copy) && sameEditor(copy.editor, editor),

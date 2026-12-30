@@ -186,6 +186,122 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
     return { context, page, workbench, requests, setRecord }
   }
 
+  await t.test(
+    'a bottom-edge save failure stays visible with keyboard retry and the same request',
+    async (t) => {
+      const { page, workbench, requests } = await setup(t, (route, { body }, count) => {
+        if (count === 1)
+          return route.fulfill({ status: 503, json: { error: 'Save unavailable. Try again.' } })
+        return route.fulfill({ json: { result: { ...body.entry, createdAt: existing.createdAt + 1000 } } })
+      })
+      await page.setViewportSize({ width: 1024, height: 640 })
+      const title = workbench.getByRole('textbox', { name: 'Entry title' })
+      const output = workbench.getByRole('textbox', { name: 'Output' })
+      const save = workbench.getByRole('button', { name: 'Save entry' })
+      await title.fill('Renewals')
+      await output.fill('Three permits pending.')
+      await save.focus()
+      await save.evaluate((element) => element.scrollIntoView({ block: 'end' }))
+      await page.keyboard.press('Enter')
+      const alert = workbench.getByRole('alert').filter({ hasText: 'Save unavailable' })
+      await alert.waitFor()
+      await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Save entry')
+      for (const element of [save, alert]) {
+        const box = await element.boundingBox()
+        assert.ok(box.y >= 0 && box.y + box.height <= 640, JSON.stringify(box))
+      }
+      assert.equal(await title.inputValue(), 'Renewals')
+      assert.equal(await output.inputValue(), 'Three permits pending.')
+      await page.keyboard.press('Enter')
+      await workbench.getByText('Entry saved.', { exact: true }).waitFor()
+      assert.equal(requests.length, 2)
+      assert.deepEqual(requests[0], requests[1])
+    },
+  )
+
+  await t.test(
+    'over-limit input, title and output survive recovery and can be copied and shortened',
+    async (t) => {
+      const { page, workbench, requests } = await setup(t, (route, { body }) =>
+        route.fulfill({ json: { result: { ...body.entry, createdAt: existing.createdAt + 1000 } } }),
+      )
+      await page.setViewportSize({ width: 840, height: 560 })
+      const title = workbench.getByRole('textbox', { name: 'Entry title', exact: true })
+      const output = workbench.getByRole('textbox', { name: 'Output', exact: true })
+      const progress = workbench.getByRole('textbox', { name: 'Progress', exact: true })
+      const save = workbench.getByRole('button', { name: 'Save entry' })
+      const tail = ' Keep the final condition.'
+      const fields = [
+        [progress, 8000],
+        [title, 160],
+        [output, 16000],
+      ]
+      for (const [field, limit] of fields) {
+        await field.fill('x'.repeat(limit))
+        await field.press('Control+End')
+        await page.keyboard.insertText(tail)
+        assert.equal(await field.inputValue(), 'x'.repeat(limit) + tail)
+        assert.equal(await field.getAttribute('aria-invalid'), 'true')
+        assert.match(
+          await field.evaluate(
+            (el) => document.getElementById(el.getAttribute('aria-describedby')).innerText,
+          ),
+          new RegExp(limit.toLocaleString('en-US') + '-character limit'),
+        )
+      }
+      await workbench.getByRole('button', { name: 'Draft with Codex' }).click()
+      assert.equal(await progress.evaluate((el) => el === document.activeElement), true)
+      await page.reload()
+      assert.equal(await workbench.getByRole('alert').count(), 3)
+      await workbench.getByRole('button', { name: 'Copy output' }).click()
+      await workbench.getByText('Output copied.', { exact: true }).waitFor()
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'x'.repeat(16000) + tail)
+      for (const [field, limit] of fields) {
+        assert.equal(await field.inputValue(), 'x'.repeat(limit) + tail)
+        await save.click()
+        assert.equal(await field.evaluate((el) => el === document.activeElement), true)
+        assert.equal(requests.length, 0)
+        await field.fill('x'.repeat(limit - tail.length) + tail)
+      }
+      assert.equal(await workbench.getByRole('alert').count(), 0)
+      await save.click()
+      await workbench.getByText('Entry saved.', { exact: true }).waitFor()
+      assert.equal(requests.length, 1)
+      const { entry } = requests[0].body
+      assert.equal(entry.inputs[0], await progress.inputValue())
+      assert.equal(entry.title, await title.inputValue())
+      assert.equal(entry.output, await output.inputValue())
+    },
+  )
+
+  await t.test(
+    'an over-limit retired input stays recoverable through a failed save on a new version',
+    async (t) => {
+      const { page, workbench, requests, setRecord } = await setup(
+        t,
+        (route) => route.fulfill({ status: 503, json: { error: 'Please retry.' } }),
+        { record: { ...defaultRecord, versions: [versionOne] } },
+      )
+      const previous = 'a'.repeat(8000) + 'Keep these notes.'
+      await workbench.getByRole('textbox', { name: 'Progress', exact: true }).fill(previous)
+      await workbench.getByRole('textbox', { name: 'Entry title' }).fill('First week')
+      await workbench.getByRole('textbox', { name: 'Output' }).fill('Current output.')
+      await setRecord({ ...defaultRecord, versions: [versionTwo, versionOne] })
+      const retired = workbench.getByRole('region', { name: 'Retired inputs' }).getByRole('textbox')
+      await retired.waitFor()
+      const save = workbench.getByRole('button', { name: 'Save entry' })
+      await save.click()
+      await workbench.getByText('Please retry.').waitFor()
+      await page.reload()
+      assert.equal(await retired.inputValue(), previous)
+      assert.deepEqual(requests[0].body.entry.inputs, ['', ''])
+      assert.equal((await recoveryCopies(page))[0].fields[0].value, previous)
+      await save.click()
+      await workbench.getByText('Please retry.').waitFor()
+      assert.deepEqual(requests[0], requests[1])
+    },
+  )
+
   await t.test('manual writing, tab restoration, idempotent retry, and history', async (t) => {
     const { page, workbench, requests } = await setup(
       t,

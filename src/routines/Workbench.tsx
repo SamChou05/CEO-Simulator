@@ -63,6 +63,20 @@ function failure(error: unknown, fallback: string): Notice {
   return { text: error instanceof Error && error.message ? error.message : fallback, error: true }
 }
 
+function lengthWarning(id: string, value: string, limit: number) {
+  if (value.length <= limit) return
+  const extra = value.length - limit
+  return {
+    attributes: { 'aria-invalid': true, 'aria-describedby': id } as const,
+    message: (
+      <small id={id} role="alert">
+        Shorten by {extra.toLocaleString('en-US')} {extra === 1 ? 'character' : 'characters'} to fit the{' '}
+        {limit.toLocaleString('en-US')}-character limit.
+      </small>
+    ),
+  }
+}
+
 function reviewCopyAvailable(space: string, { copyId, updated }: EntryReview) {
   try {
     const snapshots = [...listRoutineDraftMetadata(new Set([space])).values()]
@@ -133,9 +147,12 @@ function RoutineEditor({
   const historyJob = useRef<AbortController | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const firstInput = useRef<HTMLTextAreaElement>(null)
+  const inputFields = useRef<HTMLDivElement>(null)
   const titleInput = useRef<HTMLInputElement>(null)
   const outputInput = useRef<HTMLTextAreaElement>(null)
   const saveCopy = useRef<HTMLButtonElement>(null)
+  const saveButton = useRef<HTMLButtonElement>(null)
+  const saveError = useRef<HTMLParagraphElement>(null)
   const preview = useRef<HTMLElement>(null)
   const reportBusy = useRef(onBusyChange)
   const selection = useDesignAccount(space, accounts)
@@ -163,6 +180,8 @@ function RoutineEditor({
   const busy = !!mutation || drafting || !!suggestion || !!exporting
   const stale = staleRevision === revision
   const unfinished = dirty || retiredDirty
+  const titleWarning = lengthWarning(id + '-title-limit', editor.title, titleLimit)
+  const outputWarning = lengthWarning(id + '-output-limit', editor.output, outputLimit)
   const requestedCopy =
     reviewEntry &&
     copies.find(({ id, updatedAt }) => id === reviewEntry.copyId && updatedAt === reviewEntry.updated)
@@ -170,6 +189,14 @@ function RoutineEditor({
   useEffect(() => {
     if (unfinished) ensureCopy()
   })
+
+  useEffect(() => {
+    if (!active || !(stale || notice?.error) || document.querySelector('dialog[open]')) return
+    // Disabling the submit button while saving can leave focus on the body.
+    // Keep keyboard retry available without stealing focus from another field.
+    if (!stale && document.activeElement === document.body) saveButton.current?.focus({ preventScroll: true })
+    saveError.current?.scrollIntoView({ block: 'nearest' })
+  }, [active, stale, notice])
 
   useEffect(() => {
     if (!active) {
@@ -346,8 +373,22 @@ function RoutineEditor({
     )
   }
 
+  function checkLengths(includeEntry: boolean) {
+    let invalid: HTMLInputElement | HTMLTextAreaElement | null | undefined =
+      inputFields.current?.querySelector<HTMLTextAreaElement>('[aria-invalid="true"]')
+    if (!invalid && includeEntry) {
+      if (titleWarning) invalid = titleInput.current
+      else if (outputWarning) invalid = outputInput.current
+    }
+    if (!invalid) return true
+    invalid.focus({ preventScroll: true })
+    invalid.scrollIntoView({ block: 'center' })
+    return false
+  }
+
   async function generate() {
     if (!active || selection.problem || draftJob.current || suggestion) return
+    if (!checkLengths(false)) return
     if (inputs.some((input) => !validText(input, inputLimit))) {
       setAssistNotice({ text: 'Check the text in your input fields and try again.', error: true })
       return
@@ -395,6 +436,7 @@ function RoutineEditor({
 
   async function saveEntry() {
     if (!active || !dirty || stale || historyJob.current) return
+    if (!checkLengths(true)) return
     if (!validTitle(editor.title)) {
       setNotice({ text: 'Enter a title using plain text on one line.', error: true })
       titleInput.current?.focus()
@@ -561,24 +603,29 @@ function RoutineEditor({
   const inputsPanel = (
     <section key="inputs" className="routine-panel routine-inputs" aria-labelledby={id + '-inputs'}>
       <h2 id={id + '-inputs'}>Inputs</h2>
-      <div className="routine-fields">
-        {routine.fields.map((label, index) => (
-          <label key={current.fieldIds[index]}>
-            <span>{label}</span>
-            <textarea
-              ref={index === 0 ? firstInput : undefined}
-              rows={3}
-              maxLength={inputLimit}
-              value={inputs[index]}
-              disabled={saving}
-              onChange={(event) =>
-                edit({
-                  fields: updateInput(editor, current.fieldIds[index], label, event.target.value),
-                })
-              }
-            />
-          </label>
-        ))}
+      <div className="routine-fields" ref={inputFields}>
+        {routine.fields.map((label, index) => {
+          const warning = lengthWarning(id + '-input-limit-' + index, inputs[index], inputLimit)
+          return (
+            <label key={current.fieldIds[index]}>
+              <span>{label}</span>
+              <textarea
+                ref={index === 0 ? firstInput : undefined}
+                rows={3}
+                aria-label={label}
+                {...warning?.attributes}
+                value={inputs[index]}
+                disabled={saving}
+                onChange={(event) =>
+                  edit({
+                    fields: updateInput(editor, current.fieldIds[index], label, event.target.value),
+                  })
+                }
+              />
+              {warning?.message}
+            </label>
+          )
+        })}
       </div>
       <div className="routine-assist">
         <p id={id + '-disclosure'}>
@@ -642,11 +689,13 @@ function RoutineEditor({
             <input
               ref={titleInput}
               value={editor.title}
-              maxLength={titleLimit}
+              aria-label="Entry title"
+              {...titleWarning?.attributes}
               required
               disabled={saving}
               onChange={(event) => edit({ title: event.target.value })}
             />
+            {titleWarning?.message}
           </label>
           <div className="routine-output">
             <div className="routine-output-heading">
@@ -670,12 +719,13 @@ function RoutineEditor({
               id={id + '-output'}
               ref={outputInput}
               rows={12}
-              maxLength={outputLimit}
+              {...outputWarning?.attributes}
               value={editor.output}
               required
               disabled={saving}
               onChange={(event) => edit({ output: event.target.value })}
             />
+            {outputWarning?.message}
           </div>
         </div>
         <div className="routine-actions routine-editor-actions">
@@ -687,7 +737,12 @@ function RoutineEditor({
           >
             Clear for next
           </button>
-          <button className="btn primary" type="submit" disabled={!!mutation || !dirty || stale}>
+          <button
+            ref={saveButton}
+            className="btn primary"
+            type="submit"
+            disabled={!!mutation || !dirty || stale}
+          >
             <Save size={15} aria-hidden="true" /> {saving ? 'Saving…' : 'Save entry'}
           </button>
         </div>
@@ -702,12 +757,16 @@ function RoutineEditor({
           </p>
         )}
         {stale && (
-          <p className="routine-message" role="alert">
+          <p className="routine-message" role="alert" ref={saveError}>
             This workspace has changed. Reload this page to get the latest version and save your draft.
           </p>
         )}
         {notice && (
-          <p className="routine-message" role={notice.error ? 'alert' : 'status'}>
+          <p
+            className="routine-message"
+            role={notice.error ? 'alert' : 'status'}
+            ref={notice.error && !stale ? saveError : undefined}
+          >
             {notice.text}
           </p>
         )}
