@@ -120,6 +120,11 @@
   white-space: nowrap;
 }
 
+.chat-search-workspace {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .chat-search-title strong {
   min-width: 0;
   overflow-wrap: anywhere;

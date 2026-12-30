@@ -65,8 +65,9 @@
 .continue-working .continue-workspace {
   flex: none;
   max-width: 28%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 .continue-workspace + span {
   min-width: 54px;

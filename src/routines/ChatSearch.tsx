@@ -150,6 +150,11 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
     input.current?.focus()
     return () => modal.close()
   }, [])
+  // The first match is a keyboard selection too. Keep its identity through
+  // background updates until the user types a new query or moves the selection.
+  useLayoutEffect(() => {
+    if (selected === undefined && matched) select(matched)
+  }, [selected, matched])
   useLayoutEffect(() => {
     list.current?.children[index]?.scrollIntoView({ block: 'nearest' })
   }, [index, term, matched])
@@ -278,7 +283,7 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
                     )}
                   </span>
                   {draft?.target === 'workspace' && (
-                    <span className="chat-search-snippet" dir="auto">
+                    <span className="chat-search-snippet chat-search-workspace" dir="auto">
                       {draft.workspace}
                     </span>
                   )}
@@ -324,9 +329,13 @@ export function ChatSearch({ chats, drafts, active, open, openDraft, close, noti
               {results.length}{' '}
               {drafts ? (results.length === 1 ? 'draft' : 'drafts') : results.length === 1 ? 'chat' : 'chats'}
             </span>
-            <span>
-              <kbd aria-hidden="true">↑ ↓</kbd> Move <kbd aria-hidden="true">↵</kbd> Open
-            </span>
+            {matched ? (
+              <span>
+                <kbd aria-hidden="true">↑ ↓</kbd> Move <kbd aria-hidden="true">↵</kbd> Open
+              </span>
+            ) : (
+              <span role="status">Selection no longer available. Use ↑ or ↓ to choose another result.</span>
+            )}
           </div>
         )}
       </div>
