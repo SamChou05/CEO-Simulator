@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { realpathSync, statSync } from 'node:fs'
+import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 function invalid(reason) {
   throw new Error('Invalid RELAY_CODEX_ACCOUNTS. ' + reason)
@@ -70,4 +70,34 @@ export function configuredAccounts(env = process.env) {
     const id = homeId(home)
     return { id, name, home }
   })
+}
+
+// Login and app-server must use the same trusted Codex installation. npm
+// can prepend a checkout's node_modules/.bin to PATH, so check the resolved
+// file and its parents, without rejecting a user who versions dotfiles.
+export function subscriptionCommand() {
+  const command = process.env.CODEX_BIN || 'codex'
+  const candidates = isAbsolute(command)
+    ? [command]
+    : command.includes('/')
+      ? []
+      : (process.env.PATH ?? '/usr/bin:/bin')
+          .split(':')
+          .filter(isAbsolute)
+          .map((dir) => join(dir, command))
+  for (const candidate of candidates) {
+    try {
+      const path = realpathSync.native(candidate)
+      const stat = statSync(path)
+      if (!stat.isFile() || stat.mode & 0o022 || ![0, process.getuid()].includes(stat.uid)) break
+      accessSync(path, constants.X_OK)
+      for (let dir = dirname(path); dir !== dirname(dir) && dir !== process.env.HOME; dir = dirname(dir)) {
+        if (lstatSync(join(dir, '.git'), { throwIfNoEntry: false })) throw new Error()
+      }
+      return path
+    } catch (error) {
+      if (error.code !== 'ENOENT') break
+    }
+  }
+  throw new Error('Choose an installed Codex executable outside Git before signing in.')
 }

@@ -3,7 +3,7 @@ import { CodexLogin } from './accounts/codex-login.mjs'
 import { createInterface } from 'node:readline'
 import { EventEmitter } from 'node:events'
 import { codexPages } from './codex-pages.mjs'
-import { accountDirectory, homeId, primaryDirectory } from './accounts/config.mjs'
+import { accountDirectory, homeId, primaryDirectory, subscriptionCommand } from './accounts/config.mjs'
 
 const tool = (name, description, fields, required = Object.keys(fields)) => ({
   type: 'function',
@@ -122,7 +122,7 @@ export const tools = [
     {
       to: { type: 'string' },
       route:
-        'Optional approved subagent route key for a new name only. Gemini and Claude return a text answer inline.',
+        'Optional approved subagent route key for a new name only. Non-Codex helpers return a text answer inline.',
       role: { type: 'string' },
       goal: { type: 'string' },
       context: { type: 'string' },
@@ -212,10 +212,12 @@ export class Codex extends EventEmitter {
   #noticeChecks = []
   #directory
   #primary
+  #subscriptionOnly
   #inheritedHome
   online = false
-  constructor({ home, pinDefault = false } = {}) {
+  constructor({ home, pinDefault = false, subscriptionOnly = false } = {}) {
     super()
+    this.#subscriptionOnly = subscriptionOnly
     this.#primary = pinDefault
     if (pinDefault) this.#directory = primaryDirectory()
     else if (home !== undefined) this.#directory = accountDirectory(home)
@@ -274,7 +276,7 @@ export class Codex extends EventEmitter {
     // Secondary accounts can still connect while the default is unconfigured.
     if (this.#primary && !this.#directory) throw new Error('Set up the default Codex home and restart Relay.')
     const proc = (this.proc = spawn(
-      process.env.CODEX_BIN || 'codex',
+      this.#subscriptionOnly ? subscriptionCommand() : process.env.CODEX_BIN || 'codex',
       ['app-server', '--listen', 'stdio://'],
       { stdio: ['pipe', 'pipe', 'pipe'], env: childEnvironment(this.#directory, this.#primary) },
     ))
@@ -488,6 +490,10 @@ export class Codex extends EventEmitter {
       this.models = catalog.models
       this.accountDefault = catalog.accountDefault
     }
+    // Relay-managed subscriptions must never silently use an API key or an
+    // alternate provider. Only a verified ChatGPT model catalog can run.
+    if (this.#subscriptionOnly && (account || requiresOpenaiAuth === false) && !catalog)
+      throw new Error('Check this Codex profile’s ChatGPT login and models.')
     this.signedIn = Boolean(account || requiresOpenaiAuth === false)
   }
   async #readCatalog(revision) {

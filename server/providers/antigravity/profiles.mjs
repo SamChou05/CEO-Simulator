@@ -1,20 +1,36 @@
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { configuredAntigravity } from './review.mjs'
 import { connectAntigravity } from './index.mjs'
 
+export function readGeminiList(file) {
+  let fd
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const stat = fstatSync(fd)
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.uid !== process.getuid() ||
+      stat.mode & 0o077 ||
+      stat.size > 65536
+    )
+      throw new Error()
+    return readFileSync(fd, 'utf8')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw new Error('Use a private Gemini account file with mode 0600.')
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
 export function configuredGemini(accounts, env = process.env) {
   let raw = env.RELAY_GEMINI_ACCOUNTS
-  const file = join(homedir(), '.relay', 'gemini-accounts.json')
-  if (raw === undefined && !env.RELAY_DB && existsSync(file)) {
-    const stat = lstatSync(file)
-    if (!stat.isFile() || stat.uid !== process.getuid() || stat.mode & 0o077 || stat.size > 65536)
-      throw new Error('Use a private Gemini account file with mode 0600.')
-    raw = readFileSync(file, 'utf8')
-  }
+  if (raw === undefined && !env.RELAY_DB)
+    raw = readGeminiList(join(homedir(), '.relay', 'gemini-accounts.json'))
   if (raw === undefined) return []
   try {
     const rows = JSON.parse(raw)
@@ -55,7 +71,8 @@ export function googleIdentity(profile) {
   })
 }
 
-export function googleLogin(profile) {
+export function googleLogin(profile, signal) {
+  if (signal?.aborted) return Promise.reject(new Error('Google sign-in cancelled.'))
   verify(profile)
   const { executable, home } = profile
   return new Promise((resolve, reject) => {
@@ -65,11 +82,14 @@ export function googleLogin(profile) {
       {
         cwd: home,
         env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' },
+        signal,
+        killSignal: 'SIGKILL',
         timeout: 180000,
         maxBuffer: 65536,
       },
       (error) => {
-        if (error) reject(new Error('Sign-in did not complete. Check your browser and try again.'))
+        if (signal?.aborted) reject(new Error('Google sign-in cancelled.'))
+        else if (error) reject(new Error('Sign-in did not complete. Check your browser and try again.'))
         else resolve()
       },
     )

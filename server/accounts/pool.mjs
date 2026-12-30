@@ -124,6 +124,7 @@ async function refreshProfile(entry) {
 export class CodexPool extends EventEmitter {
   #entries = new Map()
   #pending = new Map()
+  #register
 
   constructor(accounts) {
     super()
@@ -142,29 +143,61 @@ export class CodexPool extends EventEmitter {
       this.#entries.set(id, { id, name, client, provider, generation: randomUUID(), online: !!client.online })
     }
     if (!this.#entries.has('default')) throw new Error('A default Codex account is required.')
-    for (const entry of this.#entries.values()) {
-      const { client, id } = entry
-      client.on('ready', () => {
-        if (entry.closed) return
-        entry.refresh = undefined
-        entry.refreshFailed = false
-        entry.online = true
-        this.emit('ready', id)
-      })
-      client.on('accountChanged', (verified) => {
-        if (entry.provider !== 'codex' || !entry.online || entry.closed) return
-        if (verified && client.signedIn) entry.refreshFailed = false
-        this.emit('accountChanged', !!profile(entry).signedIn)
-      })
-      client.on('offline', (reason) => {
-        this.#invalidate(entry)
-        this.emit('offline', reason, id)
-      })
-      for (const kind of ['request', 'event']) client.on(kind, (packet) => this.#forward(entry, kind, packet))
+    for (const entry of this.#entries.values()) this.#listen(entry)
+  }
+
+  #listen(entry) {
+    const { client, id } = entry
+    client.on('ready', () => {
+      if (entry.closed) return
+      entry.refresh = undefined
+      entry.refreshFailed = false
+      entry.online = true
+      this.emit('ready', id)
+    })
+    client.on('accountChanged', (verified) => {
+      if (entry.provider !== 'codex' || !entry.online || entry.closed) return
+      if (verified && client.signedIn) entry.refreshFailed = false
+      this.emit('accountChanged', !!profile(entry).signedIn)
+    })
+    client.on('offline', (reason) => {
+      this.#invalidate(entry)
+      this.emit('offline', reason, id)
+    })
+    for (const kind of ['request', 'event']) client.on(kind, (packet) => this.#forward(entry, kind, packet))
+  }
+
+  // Attach without replacing the default client, invalidating outstanding
+  // approvals, or reconnecting unrelated profiles.
+  addSubscription({ id, name, client }) {
+    if (
+      !this.#register ||
+      !accountPattern.test(id) ||
+      this.#entries.has(id) ||
+      [...this.#entries.values()].some((entry) => entry.client === client || entry.closed)
+    )
+      throw unavailable()
+    const entry = { id, name, client, provider: 'codex', generation: randomUUID(), online: false }
+    client.watchLogins(this.#register, id)
+    this.#listen(entry)
+    this.#entries.set(id, entry)
+    this.emit('accountChanged', false)
+  }
+
+  async refreshSubscription(id) {
+    const entry = this.#entry(id)
+    if (entry.closed || entry.provider !== 'codex' || entry.client.accountChanged) throw unavailable()
+    if (!entry.online) await entry.client.connect()
+    else {
+      await refreshProfile(entry)
+      this.emit('accountChanged', !!profile(entry).signedIn)
     }
+    if (!entry.online || entry.client.accountChanged || entry.closed) throw unavailable()
+    return !!profile(entry).signedIn
   }
 
   watchLogins(register) {
+    this.#register = register
     for (const entry of this.#entries.values()) {
       if (entry.provider === 'codex') entry.client.watchLogins?.(register, entry.id)
     }

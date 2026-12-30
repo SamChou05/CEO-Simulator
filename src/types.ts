@@ -182,13 +182,14 @@ export type Delegation =
   | { mode: 'shortlist'; recipients: string[]; limit?: number }
 export type SubagentRoute = {
   key: string
-  provider: 'gemini' | 'claude' | 'codex'
+  provider: 'gemini' | 'claude' | 'codex' | 'copilot' | 'grok'
   account: string
   model: string
   label: string
   effort?: string
 }
 export type SubagentAccount = Pick<SubagentRoute, 'provider' | 'account'> & {
+  managedLabel?: string
   personal?: boolean
   state: string
   choices: SubagentRoute[]
@@ -551,6 +552,7 @@ export type Account = {
 export type Snapshot = {
   deskRevision?: number
   customSpaces?: import('./desks/types').CustomSpace[]
+  providerSetup?: { codex: boolean; gemini: boolean }
   subagentAccounts?: SubagentAccount[]
   antigravity?: { account: string; binding: string }
   defaultHomeChanged?: boolean

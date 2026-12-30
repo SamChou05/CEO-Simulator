@@ -396,6 +396,7 @@ export class Coordinator {
     const workspaceCapacity = this.capacity.snapshot(this.projects)
     return {
       workspaceCapacity,
+      ...(this.subagents.setup && { providerSetup: this.subagents.setup }),
       subagentAccounts: this.subagents.snapshot(),
       ...(this.antigravity.label && { antigravity: this.antigravity.label }),
       online: this.client.online,

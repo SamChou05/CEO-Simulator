@@ -20,7 +20,7 @@ export async function poll(fn, reason) {
   assert.fail('Timed out waiting for ' + reason)
 }
 
-export async function loopbackHost(t, name, respond, pageOptions = {}) {
+export async function loopbackHost(t, name, respond, pageOptions = {}, prepareHost) {
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const relay = relayServer(name, { built: true })
@@ -38,6 +38,7 @@ export async function loopbackHost(t, name, respond, pageOptions = {}) {
     HTTPS_PROXY: 'http://127.0.0.1:1',
     NO_PROXY: 'localhost,127.0.0.1',
   })
+  prepareHost?.(relay)
   const url = await relay.start()
   await poll(async () => {
     const state = await relay.state()

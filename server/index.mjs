@@ -11,7 +11,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from './store.mjs'
 import { Codex } from './codex.mjs'
-import { configuredAccounts } from './accounts/config.mjs'
+import { codexOnboarding } from './accounts/onboarding.mjs'
+import { geminiOnboarding } from './providers/antigravity/onboarding.mjs'
+import { providerConnections } from './providers/connections.mjs'
 import { configuredGemini } from './providers/antigravity/profiles.mjs'
 import { configuredAntigravity } from './providers/antigravity/review.mjs'
 import { claudeProfiles } from './providers/claude/interactive.mjs'
@@ -37,28 +39,40 @@ const phonePort = process.env.RELAY_PHONE_PORT
 const phoneTailscale = process.env.RELAY_PHONE_TAILSCALE
 delete process.env.RELAY_PHONE_PORT
 delete process.env.RELAY_PHONE_TAILSCALE
-const accounts = configuredAccounts()
+const codexProfiles = codexOnboarding()
+const accounts = codexProfiles.accounts
 const antigravity = configuredAntigravity(process.env.RELAY_ANTIGRAVITY, accounts)
 delete process.env.RELAY_ANTIGRAVITY
 const reserved = antigravity
   ? [...accounts, { home: antigravity.home, name: antigravity.accountId }]
   : accounts
 const gemini = configuredGemini(reserved)
+const addGoogle = geminiOnboarding([])
 delete process.env.RELAY_GEMINI_ACCOUNTS
 const textAccounts = configuredClaudeAccounts([
   ...reserved,
   ...gemini.map(({ home, accountId }) => ({ home, name: accountId })),
 ])
+const otherHomes = [
+  ...(antigravity ? [{ home: antigravity.home, name: antigravity.accountId }] : []),
+  ...JSON.parse(process.env.RELAY_CLAUDE_ACCOUNTS ?? '[]').flatMap(({ name, home, workspace }) =>
+    [home, workspace].map((path) => ({ name: name.trim(), home: path })),
+  ),
+]
 // This is startup configuration for Relay alone. Don't pass the list of
 // private home paths to Git, package scripts or any other child process.
 delete process.env.RELAY_CODEX_ACCOUNTS
 delete process.env.RELAY_CLAUDE_ACCOUNTS
 async function createClient() {
-  if (!accounts.length && !textAccounts.length) return new Codex()
+  if (!codexProfiles.enabled && !accounts.length && !textAccounts.length) return new Codex()
   const { CodexPool } = await import('./accounts/pool.mjs')
   return new CodexPool([
-    { id: 'default', name: 'Default', client: new Codex({ pinDefault: true }) },
-    ...accounts.map(({ id, name, home }) => ({ id, name, client: new Codex({ home }) })),
+    { id: 'default', name: 'Default', client: new Codex({ pinDefault: !codexProfiles.enabled }) },
+    ...accounts.map(({ id, name, home }) => ({
+      id,
+      name,
+      client: new Codex({ home, subscriptionOnly: codexProfiles.enabled }),
+    })),
     ...textAccounts,
   ])
 }
@@ -90,13 +104,14 @@ async function api(req, res, path) {
     }
     if (path === '/api/events') return events.subscribe(res)
   }
+  const providers = path === '/api/provider-profiles'
   const claude = path === '/api/claude-profiles'
   const desks = path === '/api/desks' || path === '/api/desks/spaces' || path === '/api/desks/assist'
   const designing = path === '/api/workspace-design'
   const generated = path === '/api/component-api' || path === '/api/component-api/test'
   const component = path === '/api/component-action' || path === '/api/component-origin'
   if (
-    (path === '/api/action' || claude || designing || generated || component || desks) &&
+    (path === '/api/action' || providers || claude || designing || generated || component || desks) &&
     req.method === 'POST'
   ) {
     if (req.headers['content-type']?.split(';')[0] !== 'application/json')
@@ -105,7 +120,8 @@ async function api(req, res, path) {
     let length = 0
     for await (const chunk of req) {
       length += chunk.length
-      if (claude && length > 1024) return json(res, 413, { error: 'Profile request too large.' })
+      if ((claude || providers) && length > 1024)
+        return json(res, 413, { error: 'Profile request too large.' })
       if (desks && length > 448 * 1024) return json(res, 413, { error: 'Workspace request too large.' })
       if (generated && length > 256 * 1024) return json(res, 413, { error: 'API definition too large.' })
       if (component && length > 48 * 1024) return json(res, 413, { error: 'Component request too large.' })
@@ -114,6 +130,11 @@ async function api(req, res, path) {
       chunks.push(chunk)
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (providers) {
+      const controller = new AbortController()
+      res.once('close', () => controller.abort())
+      return json(res, 200, await subscriptions(body, controller.signal))
+    }
     if (claude) {
       const controller = new AbortController()
       res.once('close', () => controller.abort())
@@ -237,6 +258,14 @@ workspace = new Coordinator(store, codex, events.publish, {
   subagents: { gemini, claude: textAccounts, personal },
   terminalBusy: (cwd) => terminals.busy(cwd),
 })
+const subscriptions = providerConnections({
+  db: store.db,
+  workspace,
+  codex,
+  codexProfiles,
+  addGoogle,
+  reserved: otherHomes,
+})
 const askDesk = deskAssistant(workspace)
 const generateDesign = workspaceDesigner(workspace)
 const terminals = mountTerminals(
@@ -249,7 +278,8 @@ let phone
 server.listen(port, '127.0.0.1', () => {
   console.log('Relay available at http://127.0.0.1:' + port)
   workspace.ci.start()
-  if (gemini.length || personal) void workspace.subagents.refresh()
+  if (gemini.length || personal || workspace.subagents.connectedHelpers.size)
+    void workspace.subagents.refresh()
   phone = startPhone(workspace, phonePort, port, phoneTailscale)
   codex
     .connect()

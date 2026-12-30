@@ -24,7 +24,7 @@ import { useAlertSettings } from './notifications/settings'
 import { codexStatus } from './codexStatus'
 import { loginChange } from './work/loginChange.mjs'
 import { ConnectionRecovery, connectionState, reviewHelp } from './ConnectionRecovery'
-import { ClaudeProfiles } from './ClaudeProfiles'
+import { ProviderHub } from './ProviderHub'
 import { AccountOrder } from './AccountOrder'
 import { RoleEffortPolicy } from './RoleEffortPolicy'
 import { WorkspacePalettes } from './WorkspacePalettes'
@@ -643,7 +643,6 @@ export function PreferencesPanel({
   }, [panel, requested, section])
   const { prefs, view } = ui
   const stored = prefs.projectViews[p.id] || {}
-  const [claudeOpen, setClaudeOpen] = useState(false)
   const [orderOpen, editOrder] = useState(false)
   const [layoutDraft, setLayoutDraft] = useState(false)
   const [initialView] = useState(stored)
@@ -848,74 +847,17 @@ export function PreferencesPanel({
           {!multiple && !needsReview && primaryStatus !== 'Online' && (
             <p>Queued work may resume after reconnecting.</p>
           )}
-          <div className="pref-row">
-            <div>
-              Claude subscriptions<small>Use multiple Claude Code profiles side by side in Terminal.</small>
-            </div>
-            <button
-              className="btn"
-              aria-expanded={claudeOpen}
-              disabled={disconnected}
-              onClick={() => setClaudeOpen(!claudeOpen)}
-            >
-              {claudeOpen ? 'Hide profiles' : 'Manage profiles'}
-            </button>
-          </div>
-          {claudeOpen && (
-            <ClaudeProfiles
-              onOpen={
-                p.demo || !p.cwd || disconnected
-                  ? undefined
-                  : ({ name }) => open({ kind: 'terminal', claudeProfile: name })
-              }
-            />
-          )}
-          {subagentAccounts.length > 0 && (
-            <section aria-label="Subagent connections">
-              <h3>Subagent models</h3>
-              <p>
-                Open New task on a project lead and choose Subagent models to approve accounts for that task.
-              </p>
-              {subagentAccounts.map(({ provider, account, choices, state, personal }) => (
-                <div className="pref-row" key={provider + ':' + account}>
-                  <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                    {provider === 'gemini' ? 'Google' : provider === 'claude' ? 'Claude Code' : 'Codex'} ·{' '}
-                    {account}
-                    <small>
-                      {state} · {provider === 'codex' ? 'Checkout worker' : 'Text only'}
-                    </small>
-                    {choices.length > 0 && (
-                      <small>{[...new Set(choices.map((c) => c.label))].join(', ')}</small>
-                    )}
-                  </div>
-                  {personal && (
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={pending || disconnected}
-                      onClick={() => run('refreshSubagents')}
-                    >
-                      Refresh models
-                    </button>
-                  )}
-                  {provider === 'gemini' && (
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={pending || disconnected || state === 'Signing in'}
-                      onClick={() => run(state === 'Ready' ? 'refreshSubagents' : 'loginGemini', { account })}
-                    >
-                      {state === 'Ready'
-                        ? 'Refresh models'
-                        : state === 'Signing in'
-                          ? 'Signing in…'
-                          : 'Sign in'}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </section>
-          )}
+          <ProviderHub
+            policy={(snapshot ?? s).providerSetup}
+            accounts={subagentAccounts}
+            blocked={disconnected || pending}
+            run={run}
+            openClaude={
+              p.demo || !p.cwd || disconnected
+                ? undefined
+                : (name) => open({ kind: 'terminal', claudeProfile: name })
+            }
+          />
           <ConnectionRecovery
             blocked={pending || disconnected}
             confirm={(accountId, expectedLoginReview) =>
@@ -933,14 +875,13 @@ export function PreferencesPanel({
           <details className="connection-details pref-account-setup">
             <summary>Set up additional accounts</summary>
             <p>
-              Google uses a separate Antigravity CLI profile. Run{' '}
-              <code>npm run gemini:login -- personal</code> in the Relay source folder, then restart Relay.
-              Use a different label for each Google account.
+              On a standard installation, add profiles above. Custom hosts can configure Google profiles at
+              startup with <code>RELAY_GEMINI_ACCOUNTS</code>.
             </p>
             <p>
-              Persistent Claude workers require a dedicated API key and an approved model list in{' '}
-              <code>RELAY_CLAUDE_ACCOUNTS</code>. See the Claude integration guide in the repository. Never
-              enter keys in chat.
+              Claude subscriptions support interactive handoffs. To use automatic text helpers for your own
+              account, install the optional Claude SDK in the source checkout and sign in to a paid profile.
+              See the Claude setup guide in the repository.
             </p>
             <p>
               Set <code>RELAY_CODEX_ACCOUNTS</code> to a JSON array such as{' '}
@@ -949,8 +890,8 @@ export function PreferencesPanel({
             </p>
           </details>
           <p>
-            Live agents work in the assigned checkout with write access. Permission requests go to the inbox.
-            Connection status does not verify identity, billing or quota.
+            Codex workers use the assigned checkout. Permission requests go to the inbox. Connection status
+            does not verify identity, billing or quota.
           </p>
           <NotificationSettings projects={projects} />
           <h4>Data storage</h4>

@@ -23,6 +23,7 @@ export class Subagents {
   constructor(c, { gemini = [], claude = [], personal } = {}) {
     this.c = c
     this.personal = personal
+    this.connectedHelpers = new Map()
     this.nonce = randomUUID()
     this.google = gemini.map((profile) => ({ profile, models: [], state: 'Checking' }))
     this.claude = new Map(claude.map(({ id, helper, helperModels }) => [id, { helper, helperModels }]))
@@ -38,7 +39,7 @@ export class Subagents {
         }
     return changed
   }
-  async login(account) {
+  async login(account, signal) {
     const row = this.google.find((x) => x.profile.accountId === account)
     check(
       row && !this.loading && !this.signingIn && !this.jobs.size && !this.closing,
@@ -50,7 +51,7 @@ export class Subagents {
     this.signingIn = true
     this.c.changed()
     try {
-      await googleLogin(row.profile)
+      await googleLogin(row.profile, signal)
     } finally {
       this.signingIn = false
       if (!this.closing) await this.refresh()
@@ -61,6 +62,7 @@ export class Subagents {
     if (this.loading) return this.loading
     this.loading = Promise.all([
       this.personal?.refresh(this.c.projects),
+      ...Array.from(this.connectedHelpers.values(), ({ adapter }) => adapter.refresh(this.c.projects)),
       ...this.google.map(async (row) => {
         try {
           const identity = await googleIdentity(row.profile)
@@ -108,6 +110,17 @@ export class Subagents {
           signedIn: state === 'Ready',
           personal: true,
         })),
+      ...Array.from(this.connectedHelpers.values(), ({ row, provider, revision }) => ({
+        id: row.id,
+        provider,
+        name: row.name,
+        managedLabel: row.name,
+        models: row.models,
+        state: row.state,
+        generation: [revision, row.generation],
+        online: true,
+        signedIn: row.state === 'Ready',
+      })),
       ...this.google.map(({ profile, models, state }) => ({
         id: profile.accountId,
         name: profile.accountId,
@@ -129,6 +142,7 @@ export class Subagents {
         models,
         state,
         personal,
+        managedLabel,
         generation,
       }) => {
         const ready =
@@ -154,7 +168,7 @@ export class Subagents {
                   this.nonce,
                   id,
                   route,
-                  personal
+                  personal || managedLabel
                     ? generation
                     : provider === 'gemini'
                       ? this.google.find((x) => x.profile.accountId === id)?.generation
@@ -169,7 +183,16 @@ export class Subagents {
           account: name || id,
           accountId: id,
           ...(personal && { personal: true }),
-          state: state ?? (choices.length ? 'Ready' : accountChanged ? 'Review sign-in' : 'Unavailable'),
+          ...(managedLabel && { managedLabel }),
+          state:
+            state ??
+            (choices.length
+              ? 'Ready'
+              : accountChanged
+                ? 'Review sign-in'
+                : ready
+                  ? 'No helper models'
+                  : 'Unavailable'),
           choices,
         }
       },
@@ -232,6 +255,12 @@ export class Subagents {
     return this.resolve([key])[0]
   }
   async answer(route, prompt, job, confirm) {
+    const entry = Array.from(this.connectedHelpers.values()).find(
+      ({ row, provider }) => provider === route.provider && row.id === route.accountId,
+    )
+    if (entry) {
+      return entry.adapter.answer(entry.row, this.c.projects, { model: route.model, prompt, job, confirm })
+    }
     if (route.provider === 'gemini') {
       const row = this.google.find((x) => x.profile.accountId === route.accountId)
       const { profile, identity } = row
@@ -387,6 +416,7 @@ export class Subagents {
   async close() {
     this.closing = true
     this.personal?.close()
+    for (const { adapter } of this.connectedHelpers.values()) adapter.close()
     for (const job of this.jobs) job.cancel?.()
     await Promise.allSettled([this.loading, ...[...this.jobs].map((j) => j.done)])
   }

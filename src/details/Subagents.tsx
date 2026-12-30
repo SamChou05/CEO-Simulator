@@ -2,8 +2,8 @@ import { useState, useLayoutEffect } from 'react'
 import { ChevronRight, Layers, RefreshCw } from 'lucide-react'
 import type { SubagentRoute, Task } from '../types'
 import { usePanel } from './context'
+import { providerNames as providerName } from '../providers'
 
-const providerName = { codex: 'Codex', claude: 'Claude Code', gemini: 'Google' }
 function title(r: SubagentRoute) {
   return r.label + (r.effort ? ' · ' + r.effort : '')
 }
@@ -47,7 +47,17 @@ export function useSubagents(owner: string | undefined, checkoutOnly: boolean, s
 export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubagents> }) {
   const { run, busy, open } = usePanel()
   const { keys, accounts, visible, toggle, blocked, checkoutOnly, slots } = picker
+  const [query, search] = useState('')
   if (!visible) return null
+  const term = query.trim().toLowerCase()
+  const filtered = term
+    ? accounts.flatMap((a) => {
+        const choices = a.choices.filter((r) =>
+          [providerName[a.provider], a.account, title(r), r.model].join(' ').toLowerCase().includes(term),
+        )
+        return choices.length ? [{ ...a, choices }] : []
+      })
+    : accounts
   return (
     <>
       <details className="rd-deps">
@@ -66,8 +76,8 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
           </span>
           {accounts.some((a) => a.provider !== 'codex') && (
             <span className="rd-warn">
-              Google and Claude receive the brief the lead writes, which may include code. They answer in a
-              fresh text session without checkout access. Each call uses quota and may incur charges.
+              Text helpers receive the brief the lead writes, which may include code. They answer in a fresh
+              text session without checkout access. Each call uses quota and may incur charges.
             </span>
           )}
           {checkoutOnly && (
@@ -75,8 +85,28 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
               Check before review requires checkout workers. Text helpers are unavailable.
             </span>
           )}
-          {!slots && <span className="rd-warn">Increase the project agent limit to allow new helpers.</span>}
-          {accounts.map((a) => {
+          {!slots && (
+            <span className="rd-warn">
+              Leave at least one free slot for a helper.{' '}
+              <button
+                type="button"
+                className="rd-link"
+                onClick={() => open({ kind: 'settings', tab: 'project' })}
+              >
+                Adjust team size limit
+              </button>
+            </span>
+          )}
+          <input
+            type="search"
+            aria-label="Filter subagent models"
+            className="rd-input"
+            value={query}
+            placeholder="Find a provider, account or model"
+            onChange={(e) => search(e.target.value)}
+          />
+          {!filtered.length && <span className="rd-muted">No available models match this search.</span>}
+          {filtered.map((a) => {
             const disabled = !slots || (checkoutOnly && a.provider !== 'codex')
             const label = providerName[a.provider] + ' · ' + a.account
             const all = a.choices.every((r) => keys.includes(r.key))
@@ -84,6 +114,9 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
               <div key={label} className="rd-box rd-stack rd-tight" role="group" aria-label={label}>
                 <div className="rd-inline rd-wrap">
                   <strong className="rd-fill">{label}</strong>
+                  <span className="rd-muted">
+                    {a.provider === 'codex' ? 'Checkout worker' : 'Text helper'}
+                  </span>
                   {a.choices.length > 1 && (
                     <button
                       type="button"
@@ -91,7 +124,7 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
                       disabled={disabled}
                       onClick={() => toggle(a.choices)}
                     >
-                      {all ? 'Clear group' : 'Select all'}
+                      {term ? (all ? 'Clear matches' : 'Select matches') : all ? 'Clear group' : 'Select all'}
                     </button>
                   )}
                 </div>
@@ -116,7 +149,7 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
             )
           })}
           <div className="rd-inline rd-wrap">
-            {accounts.some((a) => a.provider === 'gemini' || a.personal) && (
+            {accounts.some((a) => a.provider === 'gemini' || a.managedLabel || a.personal) && (
               <button
                 type="button"
                 disabled={busy}
@@ -124,7 +157,7 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
                 onClick={() => run('refreshSubagents')}
               >
                 <RefreshCw size={13} />{' '}
-                {accounts.some((a) => a.personal) ? 'Refresh models' : 'Refresh Gemini'}
+                {accounts.some((a) => a.managedLabel || a.personal) ? 'Refresh models' : 'Refresh Gemini'}
               </button>
             )}
             <button

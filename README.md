@@ -26,9 +26,29 @@ For a local update, quit Relay, build the new source, then run `npm run package:
 
 Run `npm run test:macos` to check packaging and lifecycle with a disposable child process, then exercise the built workflow canvas offscreen in WebKit. The test uses a temporary database with the provider offline.
 
+### Connect subscriptions and delegate across providers
+
+Open **Settings → Connection → Subscriptions** on the Relay host. Install the provider’s CLI first. Choose **Connect** or **Add account**, give the profile a short label and finish the provider’s browser sign-in. For Claude Code choose **Manage profiles**. Repeat for additional accounts. Use distinct labels across Google and Codex. CLI credentials stay with each provider.
+
+| Subscription | Role in Relay | Setup |
+| --- | --- | --- |
+| ChatGPT through Codex | Lead or checkout worker | Keep the default login or add named ChatGPT accounts. |
+| Claude Code | Interactive terminal and reviewed handoff, plus automatic text helpers with the optional personal SDK | [Sign in](#use-multiple-claude-subscriptions) and check [personal helper availability](#try-a-personal-claude-text-helper). |
+| Google through Antigravity | Gemini text helper | Install [agy](https://antigravity.google/docs/getting-started/?tab=cli). |
+| GitHub Copilot · preview | Text helper | Install [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) with [ACP](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server). |
+| Grok Build · preview | Text helper | Install the [Grok CLI](https://docs.grok.com/build/overview) with [ACP](https://docs.grok.com/build/cli/headless-scripting). |
+
+Choose a local Codex lead such as Astra, open **New task → Subagent models**, and review which accounts and models can receive the brief. Search by account, provider or model. Leave at least one free slot under **Settings → Project → Team size limit**. For example, ask the lead to compare independent reviews from two selected providers and explain any disagreement. Inspect the sent briefs and returned reports on the task. [Delegation rules and data sharing](#let-a-lead-choose-subagent-models) apply.
+
+A profile label identifies a local folder. Check the intended account and subscription limits with the provider. Relay cannot establish remote identity or billing from ACP. Copilot and Grok use separate native logins, a fresh temporary folder for each consultation and restricted tool settings. Relay rejects tool requests and incomplete replies. **Disconnect** removes the selected preview profile from Relay and invalidates its model choices. The CLI login remains on disk. New task approvals are required after a host restart.
+
+The normal macOS host stores managed CLI profiles under `/Users/Shared/Relay-<uid>`. Linux and custom home directories use `~/.relay`. Subfolders are `codex-profiles`, `gemini`, `claude-interactive` and `acp/<provider>`. The default Codex home stays in place. Custom database hosts and explicit Codex or Google account lists use startup configuration for those profiles. The optional `RELAY_COPILOT_BIN` and `RELAY_GROK_BIN` overrides accept absolute paths to trusted local executables.
+
+Run `npm run build && node --test test/provider-hub-host.mjs` for the [offline browser trial](test/provider-hub-host.mjs). This uses a local Codex app server with scripted responses, simulated provider CLIs and, when installed, the real Claude SDK against the simulated CLI. Live sign-in, quota, independent account ownership and cross-provider billing still require verification.
+
 ### Use a second Codex account
 
-The usual setup needs no configuration. For a second connection, keep the original Codex home as **Default**. Use the CLI’s [native sign-in](https://developers.openai.com/codex/auth/) in a separate [Codex home](https://developers.openai.com/codex/config-advanced/). For example, on macOS or Linux, choose a private folder outside your repositories and run the following before starting Relay.
+Use **Subscriptions → Codex → Add account** for a separate managed ChatGPT profile. To manage additional profiles through startup configuration instead, keep the original Codex home as **Default**. Use the CLI’s [native sign-in](https://developers.openai.com/codex/auth/) in a separate [Codex home](https://developers.openai.com/codex/config-advanced/). For example, on macOS or Linux, choose a private folder outside your repositories and run the following before starting Relay.
 
 ```sh
 mkdir -p -m 700 "$HOME/.codex-work"
@@ -56,7 +76,7 @@ These Codex account checks used separate CLI processes with scripted local respo
 
 Install the [standalone Claude Code CLI](https://code.claude.com/docs/en/setup) on macOS or Linux. Interactive sessions use your own subscription and require no API key.
 
-1. In **Settings → Connection → Claude subscriptions**, choose **Manage profiles**. Enter a label such as `personal`, click **Add profile**, then **Sign in with browser**. Finish the native Claude Code flow. For a second subscription choose **+ Add profile** and repeat with a different name and login.
+1. In **Settings → Connection → Subscriptions → Claude Code**, choose **Manage profiles**. Enter a label such as `personal`, click **Add profile**, then **Sign in with browser**. Finish the native Claude Code flow. For a second subscription choose **+ Add profile** and repeat with a different name and login.
 2. From a local project, select the profile and choose **Open in Terminal**. Check the branch and folder, then choose **Start Claude Code**. Verify the intended account with `/status` before entering a prompt. The CLI has normal local tool access. Use a trusted checkout.
 3. In **Terminal → Claude Code**, start the second profile. Use the named tabs or click **Split** next to the other tab to work side by side. Both sessions can edit the same files. Select a separate checkout for independent changes.
 
@@ -78,17 +98,17 @@ The handoff expires when the original request ends. Closing the panel leaves the
 After you sign in, the [local SDK experiment](server/providers/claude/INTEGRATION.md#personal-sdk-experiment) lists models for eligible Claude Code subscriptions. A lead such as Astra can send text automatically only after you approve specific models for a task. This flow has been tested with simulated accounts.
 
 1. For a fresh source checkout, install the optional SDK once with `npm ci --prefix scripts/claude-local --omit=optional --ignore-scripts` and run `npm run build`. Start Relay normally with `npm start` or open the linked macOS app. The standalone app does not include the SDK.
-2. In **Settings → Connection → Claude subscriptions**, [sign in to a named profile](#use-multiple-claude-subscriptions). Check **Subagent models** for **Subscription · personal** if you used the label `personal`. If you change accounts outside Relay, choose **Check again** to update the list. Signed-out and free profiles offer no models.
+2. In **Settings → Connection → Subscriptions → Claude Code**, [sign in to a named profile](#use-multiple-claude-subscriptions). Check the Claude Code row for **Subscription · personal** if you used the label `personal`. If you change accounts outside Relay, choose **Check again** to update the list. Signed-out and free profiles offer no models.
 3. In Astra’s **New task → Subagent models**, check the Claude models you allow. Leave the manual handoff unchecked. Try “Ask one approved Claude helper for the product of 37 and 19 and verify its answer.” Inspect the sent brief and reply on the task.
 
 To limit discovery to particular profiles, start with `npm run start:claude -- personal work` or set `RELAY_PERSONAL_CLAUDE=personal,work`. Set `RELAY_PERSONAL_CLAUDE=` to disable subscription helpers. Restarting the host invalidates old task approvals.
 
 ### Let a lead choose subagent models
 
-A Codex lead can pick a new checkout worker on an approved Codex account or consult a Gemini or Claude text specialist. Use a native Relay thread in a real repository. The Orbit demo stays offline.
+A Codex lead can pick a new checkout worker on an approved Codex account or consult a Gemini, Claude, Copilot or Grok text specialist. Use a native Relay thread in a real repository. The Orbit demo stays offline.
 
-1. In **Settings → Connection → Subagent models**, check the local model list for each account. Relay reads the models offered by its selected Codex CLI. If the list differs from another installed client, choose its trusted executable in **Relay → Set Up Codex** and reopen Relay.
-2. For Google, install the [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) and run `npm run gemini:login -- personal` in this checkout. Finish sign-in in Google's browser window. Use another label for each additional account. Restart Relay to load new profiles. Existing profiles can sign in again or refresh models in **Settings → Connection**.
+1. In **Settings → Connection → Subscriptions**, check the local model list for each account. Relay reads the models offered by its selected Codex CLI. If the list differs from another installed client, choose its trusted executable in **Relay → Set Up Codex** and reopen Relay.
+2. [Connect the profiles](#connect-subscriptions-and-delegate-across-providers) you want to offer. To configure Google on a standard host from the command line, run `npm run gemini:login -- personal` and restart Relay. Profiles added in Settings work without a restart.
 3. In **Thread options → Edit agent**, select **Team lead** and the desired model. In **Settings → Project**, set **Team size limit** above the active agent count. Each concurrent text helper needs one open slot while it works. A new Codex worker keeps its slot.
 4. Open **New task** on the lead. Keep **Automatic delegation** on **Project rules**. Choose **Subagent models**, then check the models and Google thinking levels the lead may choose for this task. Use **Select all** within a profile to let the lead choose among its options. Set a subtask limit to bound calls. For a first trial try “Ask one approved Gemini helper to find an edge case in this example. Compare its answer with your own and report any disagreement.”
 5. Open the task to inspect the approved choices and expand each text helper's sent brief and answer. The Activity view shows starts and outcomes. A fresh Codex checkout worker appears on the team and returns its result through the usual task queue.
