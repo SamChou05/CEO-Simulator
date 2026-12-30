@@ -59,6 +59,37 @@ const remove = (page, space, value) =>
   page.evaluate(({ space, value }) => sessionStore.removeSession(space, value), { space, value })
 const list = (page, space) => page.evaluate((scope) => sessionStore.listSessions(scope), space)
 
+const writeRawSessions = (page, rows, version) =>
+  page.evaluate(
+    ({ rows, version }) =>
+      new Promise((resolve, reject) => {
+        const request = version
+          ? indexedDB.open('relay-frontend-sessions', version)
+          : indexedDB.open('relay-frontend-sessions')
+        request.onupgradeneeded = () => {
+          request.result
+            .createObjectStore('sessions', { keyPath: ['space', 'id'] })
+            .createIndex('space', 'space')
+        }
+        request.onerror = () => reject(request.error)
+        request.onsuccess = () => {
+          const db = request.result
+          const tx = db.transaction('sessions', 'readwrite')
+          tx.onabort = () => {
+            db.close()
+            reject(tx.error)
+          }
+          tx.oncomplete = () => {
+            db.close()
+            resolve()
+          }
+          const store = tx.objectStore('sessions')
+          for (const row of rows) store.put(row)
+        }
+      }),
+    { rows, version },
+  )
+
 test('persists exact snapshots across a browser restart and isolates tabs and workspace scopes', async (t) => {
   const profile = await mkdtemp(join(tmpdir(), 'relay-frontend-sessions-'))
   t.after(() => rm(profile, { recursive: true, force: true }))
@@ -77,34 +108,50 @@ test('persists exact snapshots across a browser restart and isolates tabs and wo
   const old = session({ updated: 0 })
   const code = { ...base, app: 'Coding tracker', updated: 2 }
   const demo = { ...base, app: 'Demo tracker', updated: 3 }
+  const unreviewed = session({ updated: 5 })
+  const reviewed = { ...unreviewed, reviewed: true }
   try {
     await prepare(context)
     const [first, second] = await Promise.all([workspacePage(context), workspacePage(context)])
     const next = { ...base, id: await second.evaluate(() => crypto.randomUUID()), updated: 4 }
+    await writeRawSessions(first, [{ space: 'today', ...old }], 1)
     assert.equal(signature.length, 512000)
     assert.equal(checkpoint.length, 131072)
     assert.deepEqual(
       await Promise.all([
         put(first, 'today', original),
         put(second, 'today', next),
-        put(second, 'today', old),
         put(first, coding, code),
         put(second, 'coding:demo', demo),
         put(first, custom, base),
+        put(first, 'today', reviewed),
       ]),
       [true, true, true, true, true, true],
     )
+    assert.equal(await put(second, 'today', { ...reviewed, updated: 6, checkpoint: '["Replaced"]' }), false)
+    assert.equal(await put(second, 'today', { ...unreviewed, updated: 6 }), false)
+    assert.equal(await put(second, 'today', { ...next, updated: 6, reviewed: true }), false)
+    assert.equal(await remove(second, 'today', unreviewed), false)
+    await assert.rejects(writeRawSessions(second, [{ space: 'today', ...unreviewed }], 1), /VersionError/)
     await context.close()
     context = await open()
     await prepare(context)
     const reopened = await workspacePage(context)
-    assert.deepEqual(await list(reopened, 'today'), [next, original, old])
+    assert.deepEqual(await list(reopened, 'today'), [reviewed, next, original, old])
     assert.deepEqual(await list(reopened, coding), [code])
     assert.deepEqual(await list(reopened, 'coding:demo'), [demo])
     assert.deepEqual(await list(reopened, custom), [base])
     assert.deepEqual(await list(reopened, 'content'), [])
     assert.equal(await put(reopened, 'coding', base), false)
     await assert.rejects(list(reopened, 'coding'), /Invalid workspace session scope/)
+    const newer = { ...next, updated: 6 }
+    assert.equal(await put(reopened, 'today', { ...newer, reviewed: true }), false)
+    assert.equal(await put(reopened, 'today', newer), true)
+    assert.equal(await put(reopened, 'today', { ...unreviewed, updated: 9 }), false)
+    assert.equal(await remove(reopened, 'today', { ...reviewed, updated: 4 }), false)
+    assert.equal(await remove(reopened, 'today', unreviewed), false)
+    assert.equal(await remove(reopened, 'today', reviewed), true)
+    assert.deepEqual(await list(reopened, 'today'), [newer, original, old])
   } finally {
     await context.close()
   }
@@ -137,6 +184,16 @@ test('serializes competing writes and revision-checked deletes across tabs', asy
   const removed = await Promise.all([remove(first, space, newest), remove(second, space, newest)])
   assert.equal(removed.filter(Boolean).length, 1)
   assert.deepEqual(await list(second, space), [])
+
+  const automatic = session()
+  const reviewed = { ...automatic, reviewed: true }
+  const classifications = await Promise.all([put(first, space, automatic), put(second, space, reviewed)])
+  assert.equal(classifications.filter(Boolean).length, 1)
+  const [saved, rejected] = classifications[0] ? [automatic, reviewed] : [reviewed, automatic]
+  assert.deepEqual(await list(first, space), [saved])
+  assert.equal(await put(second, space, { ...rejected, updated: 10 }), false)
+  assert.equal(await remove(second, space, rejected), false)
+  assert.equal(await remove(first, space, saved), true)
 })
 
 test('validates stored records and reports failed reads and writes without changing saved data', async (t) => {
@@ -153,6 +210,9 @@ test('validates stored records and reports failed reads and writes without chang
     { ...base, checkpoint: '{"name":"not an array"}' },
     { ...base, checkpoint: JSON.stringify(['x'.repeat(131072)]) },
     { ...base, checkpoint: '[malformed' },
+    { ...base, reviewed: false },
+    { ...base, reviewed: 'true' },
+    { ...base, reviewed: undefined },
   ])
     assert.equal(await put(page, 'today', invalid), false)
   assert.deepEqual(await list(page, 'today'), [])
@@ -175,31 +235,21 @@ test('validates stored records and reports failed reads and writes without chang
   assert.deepEqual(await list(page, 'today'), [base])
 
   const broken = session()
-  await page.evaluate(
-    (value) =>
-      new Promise((resolve, reject) => {
-        const request = indexedDB.open('relay-frontend-sessions', 1)
-        request.onerror = () => reject(request.error)
-        request.onsuccess = () => {
-          const db = request.result
-          const tx = db.transaction('sessions', 'readwrite')
-          tx.onabort = () => {
-            db.close()
-            reject(tx.error)
-          }
-          tx.oncomplete = () => {
-            db.close()
-            resolve()
-          }
-          tx.objectStore('sessions').put({ space: 'operations', ...value, checkpoint: { unexpected: true } })
-        }
-      }),
-    broken,
-  )
+  const brokenReview = session()
+  await writeRawSessions(page, [
+    { space: 'operations', ...broken, checkpoint: { unexpected: true } },
+    { space: 'coding:demo', ...brokenReview, reviewed: undefined },
+  ])
   await assert.rejects(list(page, 'operations'), /saved workspace session could not be read/)
   assert.equal(await put(page, 'operations', { ...broken, updated: 2 }), false)
   assert.equal(await remove(page, 'operations', broken), false)
   await assert.rejects(list(page, 'operations'), /saved workspace session could not be read/)
+  await assert.rejects(list(page, 'coding:demo'), /saved workspace session could not be read/)
+  assert.equal(await put(page, 'coding:demo', { ...brokenReview, updated: 2 }), false)
+  assert.equal(await put(page, 'coding:demo', { ...brokenReview, updated: 2, reviewed: true }), false)
+  assert.equal(await remove(page, 'coding:demo', { ...brokenReview, reviewed: true }), false)
+  assert.equal(await remove(page, 'coding:demo', brokenReview), false)
+  await assert.rejects(list(page, 'coding:demo'), /saved workspace session could not be read/)
   assert.deepEqual(await list(page, 'today'), [base])
   await page.evaluate(() =>
     Object.defineProperty(window, 'indexedDB', {

@@ -4,6 +4,7 @@ export type AppSession = {
   signature: string
   checkpoint: string
   updated: number
+  reviewed?: true
 }
 
 const databaseName = 'relay-frontend-sessions'
@@ -26,6 +27,7 @@ function object(value: unknown): value is Record<string, unknown> {
 function validatedSession(input: unknown): AppSession | undefined {
   if (!object(input)) return
   const { id, app, signature, checkpoint, updated } = input
+  const reviewed = Object.hasOwn(input, 'reviewed')
   if (
     typeof id !== 'string' ||
     !uuid.test(id) ||
@@ -36,7 +38,8 @@ function validatedSession(input: unknown): AppSession | undefined {
     checkpoint.length > 131072 ||
     typeof updated !== 'number' ||
     !Number.isSafeInteger(updated) ||
-    updated < 0
+    updated < 0 ||
+    (reviewed && input.reviewed !== true)
   )
     return
   try {
@@ -44,7 +47,8 @@ function validatedSession(input: unknown): AppSession | undefined {
   } catch {
     return
   }
-  return { id, app, signature, checkpoint, updated }
+  const session = { id, app, signature, checkpoint, updated }
+  return reviewed ? { ...session, reviewed: true } : session
 }
 
 function storedSession(space: string, row: unknown) {
@@ -53,15 +57,17 @@ function storedSession(space: string, row: unknown) {
 
 function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 1)
+    // Older tabs interpret every row as an automatic session. Require the
+    // current version before exposing reviewed copies in the existing store.
+    const request = indexedDB.open(databaseName, 2)
     let blocked = false
     request.onblocked = () => {
       blocked = true
       reject(new Error('Workspace session storage is busy.'))
     }
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = ({ oldVersion }) => {
       if (blocked) request.transaction?.abort()
-      else
+      else if (oldVersion === 0)
         request.result
           .createObjectStore(storeName, { keyPath: ['space', 'id'] })
           .createIndex(scopeIndex, 'space')
@@ -110,14 +116,16 @@ async function changeSession(space: string, input: AppSession, action: 'put' | '
         const prior = storedSession(space, raw)
         if (raw !== undefined && prior?.id !== session.id) return
         if (action === 'put') {
-          if (prior && session.updated <= prior.updated) return
+          // Reviewed copies are created once with their own ID.
+          if (prior && (prior.reviewed || session.reviewed || session.updated <= prior.updated)) return
           store.put({ space, ...session })
         } else {
           if (
             prior?.updated !== session.updated ||
             prior.app !== session.app ||
             prior.signature !== session.signature ||
-            prior.checkpoint !== session.checkpoint
+            prior.checkpoint !== session.checkpoint ||
+            prior.reviewed !== session.reviewed
           )
             return
           store.delete(key)
