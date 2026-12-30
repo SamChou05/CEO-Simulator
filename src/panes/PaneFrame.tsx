@@ -691,13 +691,54 @@ export default function PaneFrame({
     document.addEventListener('focusin', remember)
     return () => document.removeEventListener('focusin', remember)
   }, [])
+  function paneAt(target: EventTarget | null) {
+    if (!(target instanceof Element)) return
+    return target.closest<HTMLElement>('[data-frame-pane]')?.dataset.framePane
+  }
+
+  // The live workspace is positioned over its slot to preserve editor state.
+  // Its events never bubble through the frame. Route only Relay tab drags,
+  // before an editor or a board can handle the drop as new content.
+  useLayoutEffect(() => {
+    if (!project) return
+    function route(event: DragEvent) {
+      const { target, dataTransfer } = event
+      const root = work.current
+      if (!root || !(target instanceof Element) || !dataTransfer?.types.includes(tabType)) return
+      const slot = root.contains(target)
+        ? target
+        : target.closest('[data-workspace-host][data-slotted]:not([hidden],[inert])') &&
+          root.querySelector('[data-workspace-slot]')
+      if (!slot || target.closest('dialog, [inert]')) return
+      const pane = paneAt(slot)
+      if (!pane) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.type === 'dragover') {
+        dataTransfer.dropEffect = 'move'
+        return
+      }
+      const tab = dataTransfer.getData(tabType)
+      if (
+        tab &&
+        project &&
+        allPanes(project.root).some(
+          (owner) => owner.id !== pane && owner.tabs.some((item) => item.id === tab),
+        )
+      )
+        dispatch({ type: 'move', tab, pane })
+    }
+    document.addEventListener('dragover', route, true)
+    document.addEventListener('drop', route, true)
+    return () => {
+      document.removeEventListener('dragover', route, true)
+      document.removeEventListener('drop', route, true)
+    }
+  }, [project, dispatch])
+
   if (!project) return null
   const panes = allPanes(project.root)
   const labels = projectLabels(layout.projects)
-  const paneAt = (target: EventTarget) =>
-    target instanceof Element
-      ? target.closest<HTMLElement>('[data-frame-pane]')?.dataset.framePane
-      : undefined
   function focus(target: EventTarget) {
     const pane = paneAt(target)
     if (pane && project?.focus !== pane) dispatch({ type: 'focus', pane })
@@ -712,24 +753,6 @@ export default function PaneFrame({
       }}
       onPointerDown={(event) => {
         if (!(event.target as Element).closest('button, input, textarea, select, a')) focus(event.target)
-      }}
-      onDragOver={(event) => {
-        if (event.dataTransfer.types.includes(tabType) && paneAt(event.target)) {
-          event.preventDefault()
-          event.dataTransfer.dropEffect = 'move'
-        }
-      }}
-      onDrop={(event) => {
-        const pane = paneAt(event.target)
-        const tab = event.dataTransfer.getData(tabType)
-        if (
-          !pane ||
-          !tab ||
-          !panes.some((owner) => owner.id !== pane && owner.tabs.some((item) => item.id === tab))
-        )
-          return
-        event.preventDefault()
-        dispatch({ type: 'move', tab, pane })
       }}
     >
       <div className="pane-frame-top">
