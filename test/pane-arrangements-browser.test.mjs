@@ -261,6 +261,87 @@ test('named pane layouts on this device in offline Chromium', async (t) => {
   )
 
   await t.test(
+    'a peer switching projects interrupts naming without transferring or dropping the draft',
+    async (t) => {
+      const launch = await harness(t, await browser.newContext({ offline: true }))
+      const left = await launch()
+      const main = (await state(left)).current
+      const right = await launch()
+      await open(left)
+      await input(left).fill('  Private layout A')
+      await right.evaluate(() => change({ type: 'project', name: 'Other client' }))
+      await left.evaluate(() => window.mount('today'))
+      await dialog(left).waitFor({ state: 'hidden' })
+      await open(left)
+      assert.equal(await input(left).inputValue(), '')
+      await save(left, 'Layout B')
+      await click(left, 'Close layouts')
+      await right.evaluate(async (project) => {
+        await change({ type: 'switch', project })
+        await change({ type: 'add', pane: layout.projects[0].focus, kind: 'document' })
+      }, main)
+      await left.evaluate(() => window.mount('today'))
+      await open(left)
+      assert.equal(await input(left).inputValue(), '  Private layout A')
+      assert.ok(await button(left, 'Save layout').isDisabled())
+      await click(left, 'Refresh layouts')
+      await input(left).and(left.locator(':focus')).waitFor()
+      await click(left, 'Save layout')
+      await button(left, 'Restore Private layout A').waitFor()
+      assert.equal(await button(left, 'Restore Layout B').count(), 0)
+      await click(left, 'Close layouts')
+      await open(left)
+      assert.equal(await input(left).inputValue(), '')
+    },
+  )
+
+  await t.test('a peer move cannot silently replace the arrangement being named or reviewed', async (t) => {
+    const launch = await harness(t, await browser.newContext({ offline: true }))
+    const left = await launch()
+    const doc = await left.evaluate(async () => {
+      await change({ type: 'split', pane: layout.projects[0].focus, kind: 'document', axis: 'row' })
+      const tab = layout.projects[0].root.second.active
+      await write(tab, 'Original plan')
+      return tab
+    })
+    const right = await launch()
+    await open(left)
+    await save(left, 'Comparison')
+    await input(left).fill('Side by side')
+    await right.evaluate(async (tab) => {
+      await change({ type: 'rename', tab, title: 'Client B forecast' })
+      await write(tab, 'Unsent newest update', 1)
+    }, doc)
+    // Deliver the latest layout to the same mounted frame as a shell broadcast would.
+    await left.evaluate(() => window.mount('today'))
+    await left.locator('[role=tab]').filter({ hasText: 'Client B forecast' }).waitFor()
+    assert.ok(await button(left, 'Save layout').isEnabled())
+    assert.ok(await button(left, 'Restore Comparison').isEnabled())
+
+    await input(left).focus()
+    await right.evaluate((tab) => change({ type: 'move', pane: layout.projects[0].root.first.id, tab }), doc)
+    await left.evaluate(() => window.mount('today'))
+    await dialog(left)
+      .getByRole('alert')
+      .filter({ hasText: /pane arrangement changed/ })
+      .waitFor()
+    assert.ok(await input(left).evaluate((element) => element === document.activeElement))
+    assert.ok(await button(left, 'Save layout').isDisabled())
+    assert.ok(await button(left, 'Restore Comparison').isDisabled())
+    await input(left).press('Enter')
+    assert.equal((await left.evaluate(() => records())).length, 1)
+    assert.deepEqual(await state(left), await state(right))
+    await click(left, 'Refresh layouts')
+    await input(left).and(left.locator(':focus')).waitFor()
+    assert.equal(await input(left).inputValue(), 'Side by side')
+    await restore(left, 'Comparison')
+    const restored = (await state(left)).projects[0].root.second
+    assert.equal(restored.active, doc)
+    assert.equal(restored.tabs[0].title, 'Client B forecast')
+    assert.equal((await left.evaluate(() => read()))[doc].text, 'Unsent newest update')
+  })
+
+  await t.test(
     'handles failed writes, stale windows, duplicate names and concurrent capacity without overwrites',
     async (t) => {
       const launch = await harness(t, await browser.newContext({ offline: true }))

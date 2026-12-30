@@ -148,15 +148,30 @@ async function shelf(layout: Layout, change?: Change): Promise<Shelf> {
   }
 }
 
-function LayoutDialog({ layout, restore, close }: Props & { close: () => void }) {
+type Draft = { name: string; reviewed: string }
+
+function LayoutDialog({
+  layout,
+  restore,
+  close,
+  draft,
+  remember,
+}: Props & { close: () => void; draft?: Draft; remember: (draft?: Draft) => void }) {
   const box = useRef<HTMLDialogElement>(null)
   const failure = useRef<HTMLParagraphElement>(null)
   const refreshed = useRef(false)
-  const [name, setName] = useState('')
+  const name = draft?.name ?? ''
   const [saved, setSaved] = useState<Shelf>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [deleting, setDeleting] = useState('')
+  // A broadcast can replace the arrangement behind this dialog. Compare
+  // just what Save captures so renames and text edits remain live.
+  const arrangement = encode(owner(layout), '')
+  const [reviewed, setReviewed] = useState(draft?.reviewed ?? arrangement)
+  const moved = reviewed !== arrangement
+  const warning =
+    moved && !busy ? 'The pane arrangement changed. Refresh layouts before saving or restoring.' : ''
   useLayoutEffect(() => {
     const dialog = box.current!
     dialog.showModal()
@@ -185,20 +200,23 @@ function LayoutDialog({ layout, restore, close }: Props & { close: () => void })
       box.current?.querySelector('input')?.focus()
     }
     // Busy buttons lose focus and the failed row may be far below the message.
-    if (error) {
-      failure.current?.focus({ preventScroll: true })
+    if (error || warning) {
+      if (error || document.activeElement !== box.current?.querySelector('input'))
+        failure.current?.focus({ preventScroll: true })
       failure.current?.scrollIntoView({ block: 'center' })
     }
-  }, [error, busy, saved])
+  }, [error, warning, busy, saved])
 
   async function run(action: Change | { open: Entry } | 'refresh') {
-    if (busy) return
+    if (busy || (moved && action !== 'refresh' && !('remove' in action))) return
     setBusy(true)
     setError('')
     try {
       if (action === 'refresh') {
         const fresh = await shelf(layout)
         refreshed.current = true
+        setReviewed(arrangement)
+        if (name) remember({ name, reviewed: arrangement })
         setDeleting('')
         setSaved(fresh)
       } else if ('open' in action) {
@@ -211,7 +229,7 @@ function LayoutDialog({ layout, restore, close }: Props & { close: () => void })
         close()
       } else {
         setSaved(await shelf(layout, action))
-        if ('save' in action) setName('')
+        if ('save' in action) remember()
         setDeleting('')
       }
     } catch (cause) {
@@ -260,19 +278,19 @@ function LayoutDialog({ layout, restore, close }: Props & { close: () => void })
             maxLength={maxName}
             value={name}
             disabled={busy}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => remember({ name: event.target.value, reviewed })}
           />
         </label>
-        <button type="submit" className="btn primary" disabled={busy || !name.trim() || !saved}>
+        <button type="submit" className="btn primary" disabled={busy || moved || !name.trim() || !saved}>
           Save layout
         </button>
       </form>
-      {error && (
+      {(error || warning) && (
         <p ref={failure} role="alert" tabIndex={-1}>
-          {error}
+          {[warning, error].filter(Boolean).join(' ')}
         </p>
       )}
-      {(error === changed || error === unavailable) && (
+      {(warning || error === changed || error === unavailable) && (
         <button type="button" className="btn" disabled={busy} onClick={() => void run('refresh')}>
           Refresh layouts
         </button>
@@ -303,7 +321,7 @@ function LayoutDialog({ layout, restore, close }: Props & { close: () => void })
                 <>
                   <button
                     className="btn"
-                    disabled={busy}
+                    disabled={busy || moved}
                     aria-label={'Restore ' + entry.name}
                     onClick={() => void run({ open: entry })}
                   >
@@ -330,6 +348,10 @@ function LayoutDialog({ layout, restore, close }: Props & { close: () => void })
 export default function Arrangements(props: Props) {
   const [open, setOpen] = useState('')
   const scope = props.layout.space + ':' + props.layout.current
+  // A peer can switch the active project mid-keystroke. Keep unfinished
+  // names in this window only and bind each to the original arrangement.
+  const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({})
+  const remember = (draft?: Draft) => setDrafts((prior) => ({ ...prior, [scope]: draft }))
   useLayoutEffect(() => setOpen(''), [scope])
   return (
     <>
@@ -337,7 +359,17 @@ export default function Arrangements(props: Props) {
         <PanelsTopLeft size={15} aria-hidden="true" />
         Layouts
       </button>
-      {open === scope && <LayoutDialog {...props} close={() => setOpen('')} />}
+      {open === scope && (
+        <LayoutDialog
+          {...props}
+          draft={drafts[scope]}
+          remember={remember}
+          close={() => {
+            remember()
+            setOpen((active) => (active === scope ? '' : active))
+          }}
+        />
+      )}
     </>
   )
 }
