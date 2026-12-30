@@ -349,7 +349,9 @@ const subscriptions = providerConnections({
 })
 const askDesk = deskAssistant(workspace)
 const askRoutine = routineAssistant(workspace)
-const automatic = automations(store.db, askRoutine)
+const automatic = automations(store.db, askRoutine, (accountId) =>
+  workspace.connected({ accountId, provider: 'codex' }),
+)
 const askPanes = paneAssistant(workspace)
 const askLinked = linkedAssistant(workspace)
 const generateDesign = workspaceDesigner(workspace)

@@ -4,7 +4,7 @@ import { deskRequest } from '../desks/data'
 import { onDemand } from '../onDemand'
 import type { Job, Run } from '../automations/model'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
-import type { Account } from '../types'
+import type { Account, Snapshot } from '../types'
 import {
   blank,
   entryFields,
@@ -44,6 +44,7 @@ type Props = {
   entries: Entry[]
   historyRevision?: number
   accounts?: Account[]
+  connection?: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>
   active: boolean
   versions?: Version[]
   suggested?: boolean
@@ -101,6 +102,7 @@ function RoutineEditor({
   entries,
   historyRevision,
   accounts,
+  connection,
   active,
   versions,
   suggested,
@@ -947,6 +949,7 @@ function RoutineEditor({
           space={space}
           version={current}
           accounts={accounts}
+          connection={connection}
           close={() => showAutomations(false)}
           useDraft={openReport}
         />

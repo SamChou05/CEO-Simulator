@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright'
@@ -6,6 +7,84 @@ import { isolated } from './helpers/codex-loopback.mjs'
 import { button, poll } from './helpers/loopback-host.mjs'
 import { relayServer } from './helpers/relay-server.mjs'
 import { weeklyReport, offlineOutput, correction, fresh } from './helpers/weekly-report.mjs'
+
+test('losing the single Codex connection while reviewing blocks approval and preserves fresh notes', async (t) => {
+  const relay = relayServer('automation-disconnect', { built: true, provider: 'fixture.cjs' })
+  const browser = await chromium.launch()
+  t.after(() => relay.cleanup(browser))
+  // Only the disposable CLI exits. Relay and the open review stay running.
+  const offline = join(relay.home, 'offline')
+  writeFileSync(
+    relay.env.CODEX_BIN,
+    `#!/usr/bin/env node
+    const fs = require('node:fs')
+    setInterval(() => { if (fs.existsSync(process.env.HOME + '/offline')) process.exit() }, 50).unref()
+    require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+      const { id, method } = JSON.parse(line)
+      if (id == null) return
+      let result = {}
+      if (method === 'account/read') result = { account: { type: 'chatgpt', email: 'review@synthetic.invalid' }, requiresOpenaiAuth: true }
+      if (method === 'model/list') result = { data: [] }
+      if (method === 'config/read') result = { config: {} }
+      console.log(JSON.stringify({ id, result }))
+    })
+  `,
+    { mode: 0o700 },
+  )
+  const url = await relay.start()
+  await poll(async () => (await relay.state()).signedIn, 'simulated Codex connection')
+  const page = await browser.newPage()
+  page.setDefaultTimeout(8500)
+  const writes = []
+  const endpoint = url + '/api/desks/automations'
+  await page.route(endpoint, async (route) => {
+    const { action } = route.request().postDataJSON()
+    if (action !== 'inspect') writes.push(action)
+    if (action === 'once') {
+      // Drop the connection after the click but before Relay accepts the request.
+      writeFileSync(offline, '')
+      await poll(async () => !(await relay.state()).online, 'Codex disconnect')
+    }
+    await route.continue()
+  })
+  await page.goto(url + '/#start')
+  await button(page, 'Writing routine').click()
+  await page.getByRole('button', { name: /^Client update/ }).click()
+  await button(page, 'Create workspace').click()
+  await button(page, 'Automations').click()
+  const fields = page.locator('.automation-fresh textarea')
+  for (const [index, value] of fresh.entries()) await fields.nth(index).fill(value)
+  await page.getByLabel('Next run', { exact: true }).fill('2099-02-09T10:00')
+  const run = button(page, 'Run once')
+  const schedule = button(page, 'Approve weekly schedule')
+  assert.ok((await run.isEnabled()) && (await schedule.isEnabled()))
+  const rejected = page.waitForResponse(
+    (r) => r.url() === endpoint && r.request().postDataJSON().action === 'once',
+  )
+  await run.click()
+  assert.equal((await rejected).status(), 409)
+  await page.getByText('Choose a connected Codex account. Offline.').waitFor()
+  await page.getByText(/inputs have not been submitted/).waitFor()
+  assert.ok((await run.isDisabled()) && (await schedule.isDisabled()))
+  assert.deepEqual(await fields.evaluateAll((inputs) => inputs.map((input) => input.value)), fresh)
+  await button(page, 'Close automations').click()
+  await button(page, 'Keep for later').click()
+  await page.reload()
+  await button(page, 'Automations').click()
+  await page.getByRole('button', { name: /^Reopen review/ }).click()
+  assert.ok((await run.isDisabled()) && (await schedule.isDisabled()))
+  rmSync(offline)
+  const response = await fetch(url + '/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: url },
+    body: JSON.stringify({ type: 'reconnect', key: crypto.randomUUID() }),
+  })
+  assert.ok(response.ok)
+  await run.and(page.locator(':enabled')).waitFor()
+  assert.ok(await schedule.isEnabled())
+  assert.deepEqual(await fields.evaluateAll((inputs) => inputs.map((input) => input.value)), fresh)
+  assert.deepEqual(writes, ['once'])
+})
 
 test('scheduled weekly report uses only fresh inputs and approved preferences with the loopback CLI', async (t) => {
   const { root, requests } = await isolated(t, () =>

@@ -23,8 +23,8 @@ function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status })
 }
 
-export function automations(db, askRoutine) {
-  const jobs = routineJobs(db, askRoutine)
+export function automations(db, askRoutine, connected) {
+  const jobs = routineJobs(db, askRoutine, connected)
   db.exec(`CREATE TABLE IF NOT EXISTS routine_dismissals (
     space TEXT NOT NULL, pattern TEXT NOT NULL, PRIMARY KEY(space,pattern)
   )`)

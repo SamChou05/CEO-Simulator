@@ -9,7 +9,7 @@ import {
   useWorkspaceDesign,
 } from '../design/WorkspaceDesign'
 import { WorkspacePrompt } from '../WorkspacePrompt'
-import { type Project, type Account } from '../types'
+import type { Project, Account, Snapshot } from '../types'
 import { DeskAssistant } from './DeskAssistant'
 import { useDeskViews, capital, views } from './DeskViews'
 import { useDeskData, useSession } from './data'
@@ -28,6 +28,7 @@ const RoutineHome = onDemand(() => import('../routines/RoutineHome'), 'Opening w
 
 type Props = Navigation & {
   accounts?: Account[]
+  connection?: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>
   active: Destination
   revision?: number
   projects: Project[]

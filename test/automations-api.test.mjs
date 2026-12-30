@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
+import { loginHost } from './helpers/login-host.mjs'
 import { relayServer } from './helpers/relay-server.mjs'
 
-test('one review accepts one approval across concurrent windows, retries and process restarts', async (t) => {
-  const relay = relayServer('review-approval')
-  t.after(() => relay.cleanup())
-  const url = await relay.start()
+async function approvals(origin, account) {
   const space = 'custom-' + randomUUID()
   async function post(body, path = 'automations') {
+    const url = origin()
     const response = await fetch(url + '/api/desks/' + path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: url },
@@ -25,8 +24,51 @@ test('one review accepts one approval across concurrent windows, retries and pro
     id: randomUUID(),
     reviewId: randomUUID(),
     dueAt: Date.now() + 3600_000,
-    plan: { instructions: routine.instructions, inputs: ['5 deliveries'], preference: '', account: '' },
+    plan: { instructions: routine.instructions, inputs: ['5 deliveries'], preference: '', account },
   }
+  return { post, schedule }
+}
+
+async function offline(response) {
+  const { status, result, error } = await response
+  assert.equal(status, 409)
+  assert.equal(result, undefined)
+  assert.match(error, /Reconnect.*Codex account.*inputs have not been submitted/i)
+}
+
+test('offline one-time and weekly approvals leave no job, run or change to saved inputs', async (t) => {
+  const relay = relayServer('approval-offline')
+  t.after(() => relay.cleanup())
+  const url = await relay.start()
+  assert.equal((await relay.state()).online, false)
+  const { post, schedule } = await approvals(() => url, '')
+  const entry = {
+    id: randomUUID(),
+    title: 'Before approval',
+    inputs: ['Original metrics'],
+    output: 'Local report',
+  }
+  assert.equal((await post({ action: 'save', revision: 1, entry }, 'routines')).status, 200)
+  const snapshot = await post({ action: 'inspect' }, 'routines')
+  assert.equal(snapshot.result.entries[0].id, entry.id)
+  const before = await post({ action: 'inspect' })
+  assert.deepEqual(before.result.jobs, [])
+  assert.equal((await post({ ...schedule, dueAt: null })).status, 400)
+  assert.equal((await post({ ...schedule, plan: { ...schedule.plan, inputs: [] } })).status, 400)
+  await offline(post(schedule))
+  await offline(post({ ...schedule, action: 'once', dueAt: null }))
+  assert.deepEqual(await post({ action: 'inspect' }), before)
+  await relay.stop()
+  assert.equal(await relay.start(), url)
+  assert.deepEqual(await post({ action: 'inspect' }), before)
+  assert.deepEqual(await post({ action: 'inspect' }, 'routines'), snapshot)
+})
+
+test('one review accepts one approval across concurrent windows, retries and process restarts', async (t) => {
+  const host = loginHost(t, 'review-approval')
+  const work = await host.boot()
+  assert.ok(work.online && work.signedIn)
+  const { post, schedule } = await approvals(() => host.url, work.id)
   for (const reviewId of ['', null, 7, 'bad-id'])
     assert.equal((await post({ ...schedule, reviewId })).status, 400)
   assert.equal((await post({ action: 'inspect', reviewId: schedule.reviewId })).status, 400)
@@ -39,8 +81,9 @@ test('one review accepts one approval across concurrent windows, retries and pro
   assert.equal(jobs[0].id, winner.id)
   assert.equal(jobs[0].reviewId, winner.reviewId)
   assert.equal((await post({ ...winner, reviewId: randomUUID() })).status, 409)
-  await relay.stop()
-  assert.equal(await relay.start(), url)
+  const restarted = await host.boot()
+  assert.equal(restarted.id, work.id)
+  assert.ok(restarted.online && restarted.signedIn)
   const resumed = (await post(winner)).result.jobs
   assert.equal(resumed.length, 1)
   assert.deepEqual(resumed[0].plan.inputs, [])
@@ -49,7 +92,58 @@ test('one review accepts one approval across concurrent windows, retries and pro
   assert.equal((await post({ ...other, action: 'once', dueAt: null })).status, 409)
   const deliberate = await post({ ...winner, id: randomUUID(), reviewId: randomUUID() })
   assert.equal(deliberate.result.jobs.length, 2)
-  assert.deepEqual(deliberate.result.jobs[0].plan.inputs, schedule.plan.inputs)
+  assert.deepEqual(deliberate.result.jobs[0].plan, schedule.plan)
+  assert.equal(host.trace(), '')
+})
+
+test('a disconnected named profile cannot fall back to Default, but accepted receipts remain readable', async (t) => {
+  const host = loginHost(t, 'approval-held')
+  const work = await host.boot()
+  assert.ok(work.online && work.signedIn)
+  const { post, schedule } = await approvals(() => host.url, work.id)
+  const approved = await post(schedule)
+  assert.equal(approved.status, 200)
+  const [job] = approved.result.jobs
+  assert.deepEqual(job.plan, schedule.plan)
+  const paused = await post({ action: 'pause', id: job.id, generation: job.generation })
+  assert.equal(paused.status, 200)
+  host.login('replacement')
+  await host.call('reconnect')
+  const [primary, held] = (await host.state()).accounts
+  assert.ok(primary.online && primary.signedIn)
+  assert.equal(held.id, work.id)
+  assert.ok(held.accountChanged && !held.online)
+  const fresh = { ...schedule, id: randomUUID(), reviewId: randomUUID() }
+  await offline(post(fresh))
+  await offline(post({ ...fresh, action: 'once', dueAt: null }))
+  await offline(post({ ...fresh, plan: { ...fresh.plan, account: 'missing-profile' } }))
+  await offline(post({ action: 'resume', id: job.id, generation: paused.result.jobs[0].generation }))
+  assert.deepEqual(await post(schedule), paused)
+  assert.deepEqual(paused.result.jobs[0].plan, schedule.plan)
+
+  const locked = await host.boot()
+  assert.ok(locked.loginReview && !locked.online)
+  const receipt = await post(schedule)
+  assert.equal(receipt.status, 200)
+  assert.equal(receipt.result.jobs.length, 1)
+  const [recovered] = receipt.result.jobs
+  assert.equal(recovered.id, job.id)
+  assert.deepEqual(recovered.plan.inputs, [])
+  const supply = { action: 'supply', id: job.id, generation: recovered.generation, inputs: ['Fresh figures'] }
+  await offline(post(supply))
+  assert.deepEqual(await post({ action: 'inspect' }), receipt)
+
+  host.login('original')
+  await host.call('reconnect')
+  await host.call('confirmLogin', { accountId: work.id, expectedLoginReview: locked.loginReview })
+  const supplied = await post(supply)
+  assert.equal(supplied.status, 200)
+  assert.deepEqual(supplied.result.jobs[0].plan.inputs, supply.inputs)
+  const retry = await post(fresh)
+  assert.equal(retry.status, 200)
+  assert.equal(retry.result.jobs.length, 2)
+  assert.deepEqual(retry.result.jobs[0].plan, fresh.plan)
+  assert.equal(host.trace(), '')
 })
 
 test('learning uses only opted-in reports, rejects stale writes and remembers each client dismissal after restart', async (t) => {

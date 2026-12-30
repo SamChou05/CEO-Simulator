@@ -1958,6 +1958,11 @@ function App() {
                 select={selectDesk}
                 projects={real}
                 revision={s.deskRevision}
+                connection={{
+                  online: s.online && !disconnected,
+                  signedIn: s.signedIn,
+                  accountChanged: s.accountChanged,
+                }}
                 accounts={s.accounts}
                 refreshSnapshot={refreshSnapshot}
                 customSpaces={s.customSpaces}

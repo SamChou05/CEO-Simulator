@@ -158,7 +158,7 @@ function initialize(db) {
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS desk_routine_review ON desk_routine_jobs(space,review_id)')
 }
 
-export function routineJobs(db, askRoutine) {
+export function routineJobs(db, askRoutine, connected) {
   const existing = schedulers.get(db)
   if (existing) return existing
   routineSpaces(db)
@@ -261,6 +261,15 @@ export function routineJobs(db, askRoutine) {
     }))
   }
 
+  // Check the selected profile before accepting fresh data. The account
+  // can disconnect between the last UI snapshot and this synchronous write.
+  // Reading a prior receipt remains possible even when the provider is down.
+  function requireConnection(plan) {
+    const account = plan.account || 'default'
+    if (connected && (!connected(account) || loginHold.get(account)))
+      fail('Reconnect the approved Codex account and try again. Your inputs have not been submitted.', 409)
+  }
+
   function create(space, body, prior) {
     const { action, id, revision, dueAt } = body
     if (!Number.isSafeInteger(revision) || revision < 1) fail('Choose the current routine revision.')
@@ -285,6 +294,7 @@ export function routineJobs(db, askRoutine) {
       return
     }
     if (dueAt !== null && dueAt < Date.now()) fail('Choose a next run time in the future.')
+    requireConnection(plan)
     const created = db
       .prepare(
         `
@@ -363,9 +373,11 @@ export function routineJobs(db, askRoutine) {
     if (action === 'resume') {
       if (status !== 'paused') fail('Only a paused automation can be resumed.', 409)
       if (row.mode === 'schedule' && row.due_at <= now && !row.retry_now) plan.inputs = []
+      if (plan.inputs.length) requireConnection(plan)
       update(row, plan.inputs.length ? 'scheduled' : 'needs-input', { dueAt, plan })
     } else if (action === 'retry') {
       if (status !== 'failed') fail('Only a failed automation can be retried.', 409)
+      if (plan.inputs.length) requireConnection(plan)
       update(row, plan.inputs.length ? 'scheduled' : 'needs-input', { dueAt, plan, retryNow: true })
     } else {
       if (!['needs-input', 'failed', 'paused'].includes(status))
@@ -374,6 +386,7 @@ export function routineJobs(db, askRoutine) {
       if (row.mode === 'schedule' && status !== 'failed' && !row.retry_now && row.due_at <= now)
         fail('The scheduled time passed. Refresh and review the next run before supplying inputs.', 409)
       plan.inputs = freshInputs(body.inputs, current.routine.fields.length)
+      requireConnection(plan)
       update(row, status === 'needs-input' ? 'scheduled' : status, { dueAt, plan })
     }
   }

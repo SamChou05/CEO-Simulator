@@ -27,9 +27,11 @@ const { outputFiles } = await build({
       }))
       function Harness() {
         const [open, show] = useState(true)
+        const [host, update] = useState(window.useDefault ? {} : { accounts })
+        window.updateConnection = update
         return <>
           <button onClick={() => show(true)}>Open automations</button>
-          {open && <Automations space="custom-01800000-0000-4000-8000-000000000001" version={version} accounts={window.useDefault ? undefined : accounts}
+          {open && <Automations space="custom-01800000-0000-4000-8000-000000000001" version={version} {...host}
             close={() => show(false)} useDraft={(job, run) => {
               if (window.failDraft) throw Error('Could not keep both drafts on this device.')
               window.openedDraft = { job: job.id, run: run.id, output: run.output }
@@ -725,6 +727,91 @@ test('offline single-account hosts keep the review intact and require a connecte
   assert.equal(await dialog.getByText(/Choose a connected Codex account/).count(), 0)
   assert(await button(dialog, 'Approve weekly schedule').isEnabled())
   assert.deepEqual(writes(), [])
+})
+
+test('live default connection changes block approvals and retry without fetching state or losing notes', async (t) => {
+  const job = {
+    id: example,
+    generation: 2,
+    revision: 1,
+    dueAt: null,
+    status: 'failed',
+    plan: { instructions: 'Report.', preference: '', inputs: ['Approved', 'None'], account: '' },
+    runs: [],
+  }
+  const app = await fixture(t, {
+    learning: { enabled: false, observations: [] },
+    suggestion: null,
+    jobs: [job],
+  })
+  if (!app) return
+  const { dialog, page, poll, writes, errors } = app
+  const reads = []
+  page.on('request', (req) => {
+    if (req.url() === origin + '/api/state') reads.push(req.url())
+  })
+  const update = (connection) =>
+    page.evaluate((connection) => window.updateConnection({ connection }), connection)
+  const online = { online: true, signedIn: true }
+  await update(online)
+  const figures = field(dialog, 'Fresh Figures')
+  await figures.fill('Keep this private note.')
+  await field(dialog, 'Fresh Blockers').fill('None')
+  await dialog.getByLabel('Next run', { exact: true }).fill('2099-01-02T09:30')
+  const actions = ['Run once', 'Approve weekly schedule', 'Retry']
+  for (const name of actions) assert.ok(await button(dialog, name).isEnabled())
+  for (const [connection, reason] of [
+    [{ online: false, signedIn: false }, 'Offline'],
+    [{ online: true, signedIn: false }, 'Signed out'],
+    [{ ...online, accountChanged: true }, 'Sign-in changed'],
+  ]) {
+    await update(connection)
+    await dialog.getByText('Choose a connected Codex account. ' + reason + '.').waitFor()
+    for (const name of actions) assert.ok(await button(dialog, name).isDisabled())
+  }
+  await poll()
+  assert.equal(await figures.inputValue(), 'Keep this private note.')
+  await update(online)
+  await dialog.getByText(/Choose a connected Codex account/).waitFor({ state: 'hidden' })
+  for (const name of actions) assert.ok(await button(dialog, name).isEnabled())
+  assert.equal(await figures.inputValue(), 'Keep this private note.')
+  assert.deepEqual(writes(), [])
+  assert.deepEqual(reads, [])
+  assert.deepEqual(errors, [])
+})
+
+test('duplicate Codex labels remain distinguishable in the picker and the approved job after switching', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { dialog, page, state, writes, errors } = app
+  const profiles = [
+    ['default', 'Default'],
+    ['team', 'Default Codex'],
+    ['studio', 'Studio'],
+    ['client', 'Studio'],
+  ].map(([id, name]) => ({ id, name, provider: 'codex', online: true, signedIn: true }))
+  const update = (accounts) => page.evaluate((accounts) => window.updateConnection({ accounts }), accounts)
+  await update(profiles)
+  const picker = dialog.getByRole('combobox', { name: 'Codex account' })
+  await picker.locator('option[value=client]').waitFor({ state: 'attached' })
+  const labels = await picker.locator('option').allTextContents()
+  assert.equal(new Set(labels).size, 4)
+  assert.match(labels[1], /Default Codex/)
+  await picker.selectOption('team')
+  await field(dialog, 'Fresh Figures').fill('Ten requests')
+  await field(dialog, 'Fresh Blockers').fill('None')
+  await dialog.getByLabel('Next run', { exact: true }).fill('2099-01-02T09:30')
+  await button(dialog, 'Approve weekly schedule').click()
+  const card = dialog.getByRole('article')
+  await card.getByText(labels[1], { exact: true }).waitFor()
+  await picker.selectOption('client')
+  await update([...profiles].reverse())
+  await picker.locator('option:nth-child(2)[value=client]').waitFor({ state: 'attached' })
+  assert.equal(await picker.locator('option:checked').textContent(), labels[3])
+  assert.equal(writes()[0].plan.account, 'team')
+  assert.equal(state.jobs[0].plan.account, 'team')
+  assert.ok(await card.getByText(labels[1], { exact: true }).isVisible())
+  assert.deepEqual(errors, [])
 })
 
 test('a supplied plan in another window never enables retry over a conflicting draft', async (t) => {

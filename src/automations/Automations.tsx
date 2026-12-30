@@ -4,6 +4,7 @@ import { CalendarClock, History, Play, Repeat2, X } from 'lucide-react'
 import { deskRequest } from '../desks/data'
 import { useDesignAccount } from '../design/DesignAccount'
 import { protectWork } from '../protectWork'
+import { displayId } from '../records'
 import { inputLimit, validText, type Version } from '../routines/workbench/model'
 import type { Account, Snapshot } from '../types'
 import { accountProblem } from '../work/loginChange.mjs'
@@ -14,6 +15,7 @@ type Props = {
   space: string
   version: Version
   accounts?: Account[]
+  connection?: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>
   close: () => void
   useDraft: (job: Job, run: Run) => void
 }
@@ -40,13 +42,24 @@ const reviewIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}
 const pollInterval = 2000
 const requestTimeout = 15000
 
-// Single-account hosts expose connection status at the top level of Relay's
-// local snapshot. Read only the status on opening or an explicit recheck.
-function useDefaultConnection(single: boolean) {
+function defaultProblem({ online, signedIn, accountChanged }: NonNullable<Props['connection']>) {
+  return accountProblem({
+    provider: 'codex',
+    id: 'default',
+    name: 'Default',
+    online,
+    signedIn: !!signedIn,
+    accountChanged,
+  })
+}
+
+// Hosts without a live connection snapshot can still check the default on
+// opening or explicit recheck. Do not fetch a second snapshot on the desktop.
+function useDefaultConnection(fallback: boolean) {
   const [check, refresh] = useState(0)
   const [problem, setProblem] = useState<string | undefined>('Checking connection')
   useEffect(() => {
-    if (!single) return
+    if (!fallback) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => controller.abort(), requestTimeout)
     let active = true
@@ -54,18 +67,14 @@ function useDefaultConnection(single: boolean) {
       try {
         const response = await fetch('/api/state', { cache: 'no-store', signal: controller.signal })
         if (!response.ok) throw Error()
-        const { online, signedIn, accountChanged, accounts }: Snapshot = await response.json()
-        const account = accounts?.length
-          ? accounts.find((a) => a.provider === 'codex' && a.id === 'default')
-          : {
-              provider: 'codex' as const,
-              id: 'default',
-              name: 'Default',
-              online,
-              signedIn: !!signedIn,
-              accountChanged,
-            }
-        if (active) setProblem(accountProblem(account))
+        const snapshot: Snapshot = await response.json()
+        if (!active) return
+        const { accounts } = snapshot
+        setProblem(
+          accounts?.length
+            ? accountProblem(accounts.find((a) => a.provider === 'codex' && a.id === 'default'))
+            : defaultProblem(snapshot),
+        )
       } catch {
         if (active) setProblem('Could not check connection')
       } finally {
@@ -78,7 +87,7 @@ function useDefaultConnection(single: boolean) {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [single, check])
+  }, [fallback, check])
   return {
     problem,
     recheck: () => {
@@ -86,6 +95,31 @@ function useDefaultConnection(single: boolean) {
       refresh((value) => value + 1)
     },
   }
+}
+
+// A named profile may itself be called “Default Codex”. Use the same
+// identifying label in the picker, approved job and retry confirmation.
+function accountLabels(accounts: Account[]) {
+  const labels = new Map([['default', 'Default Codex']])
+  const key = (name: string) => name.normalize().trim().replace(/\s+/gu, ' ').toLowerCase()
+  const profiles = accounts.filter(({ id }) => id !== 'default')
+  const shortId = displayId(profiles.map(({ id }) => id))
+  const names = new Set(['default codex', 'unavailable account'])
+  const repeated = new Set<string>()
+  for (const { name } of profiles) {
+    if (names.has(key(name))) repeated.add(key(name))
+    names.add(key(name))
+  }
+  for (const { id, name } of profiles) {
+    let label = name
+    if (repeated.has(key(name))) {
+      label = name + ' · ' + shortId(id)
+      while (names.has(key(label))) label += ' · ' + shortId(id)
+      names.add(key(label))
+    }
+    labels.set(id, label)
+  }
+  return (id: string) => labels.get(id || 'default') ?? 'Unavailable account · ' + id
 }
 
 function jobSummary(job: Job) {
@@ -291,6 +325,7 @@ function JobCard({
   version,
   locked,
   supply,
+  accountLabel,
   connectionProblem,
   write,
   submit,
@@ -301,6 +336,7 @@ function JobCard({
   version: Version
   locked: boolean
   supply?: SupplyDraft
+  accountLabel: string
   connectionProblem?: string
   write: (inputs: string[]) => void
   submit: Submit
@@ -335,6 +371,9 @@ function JobCard({
           {statusLabel[job.status]}
         </span>
       </div>
+      <p>
+        <strong>Codex account</strong> · <bdi>{accountLabel}</bdi>
+      </p>
       {next && (
         <p>
           <strong>{job.status === 'paused' ? 'Scheduled time' : 'Next run'}</strong> ·{' '}
@@ -350,13 +389,12 @@ function JobCard({
             <strong>Preference</strong> · {job.plan.preference}
           </p>
         )}
-        <p>
-          <strong>Codex account</strong> · {job.plan.account || 'Default'}
-        </p>
       </details>
       {current && job.status === 'failed' && readyToRetry && (
         <section className="automation-approved" aria-label="Approved retry inputs">
-          <h3>Approved inputs for {job.plan.account || 'Default Codex'}</h3>
+          <h3>
+            Approved inputs for <bdi>{accountLabel}</bdi>
+          </h3>
           <dl className="automation-previous">
             {job.plan.inputs.map((value, index) => (
               <div key={index}>
@@ -459,12 +497,12 @@ function JobCard({
   )
 }
 
-export default function Automations({ space, version, accounts, close, useDraft }: Props) {
+export default function Automations({ space, version, accounts, connection, close, useDraft }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const instructions = useRef<HTMLTextAreaElement>(null)
   const history = useRef<HTMLHeadingElement>(null)
   const warningId = useId()
-  const connection = useDefaultConnection(!accounts?.length)
+  const fallback = useDefaultConnection(!accounts?.length && !connection)
   const [recent, setRecent] = useState<string>()
   const [expanded, setExpanded] = useState(false)
   const [replacement, setReplacement] = useState<string>()
@@ -777,12 +815,13 @@ export default function Automations({ space, version, accounts, close, useDraft 
   const length = form.instructions.length + (selectedPreference ? selectedPreference.length + 2 : 0)
   const overLimit = length > instructionLimit
   const date = scheduleTime(form.due)
-  const codex = accounts?.filter(({ provider }) => provider === 'codex') ?? []
+  const codex = workspaceAccount.choices
+  const accountLabel = accountLabels(codex)
   const account = codex.find(({ id }) => id === (form.account || 'default'))
   function accountIssue(id: string) {
-    return !accounts?.length && !id
-      ? connection.problem
-      : accountProblem(codex.find((item) => item.id === (id || 'default')))
+    if (!accounts?.length && (!id || id === 'default'))
+      return connection ? defaultProblem(connection) : fallback.problem
+    return accountProblem(codex.find((item) => item.id === (id || 'default')))
   }
   const problem = accountIssue(form.account)
   const ready =
@@ -1292,22 +1331,30 @@ export default function Automations({ space, version, accounts, close, useDraft 
                     value={form.account}
                     onChange={(event) => patchForm({ account: event.target.value })}
                   >
-                    <option value="">Default Codex</option>
-                    {form.account && !account && <option value={form.account}>Unavailable account</option>}
+                    <option value="">{accountLabel('')}</option>
+                    {form.account && !account && (
+                      <option value={form.account}>{accountLabel(form.account)}</option>
+                    )}
                     {codex
                       .filter(({ id }) => id !== 'default')
                       .map((item) => (
                         <option key={item.id} value={item.id}>
-                          {item.name}
+                          {accountLabel(item.id)}
                         </option>
                       ))}
                   </select>
                 </label>
                 {problem && problem !== 'Checking connection' && (
                   <div className="automation-row">
-                    <p role="alert">Choose a connected Codex account. {problem}.</p>
-                    {!accounts?.length && !form.account && (
-                      <button type="button" className="link" onClick={connection.recheck}>
+                    <p role="alert">
+                      Choose a connected Codex account. {problem}.
+                      {connection &&
+                        !accounts?.length &&
+                        !form.account &&
+                        ' Open Settings → Connection to reconnect or review your sign-in.'}
+                    </p>
+                    {!accounts?.length && !form.account && !connection && (
+                      <button type="button" className="link" onClick={fallback.recheck}>
                         Recheck connection
                       </button>
                     )}
@@ -1358,6 +1405,7 @@ export default function Automations({ space, version, accounts, close, useDraft 
                     job={job}
                     version={version}
                     locked={!!pending}
+                    accountLabel={accountLabel(job.plan.account)}
                     connectionProblem={accountIssue(job.plan.account)}
                     supply={supplies[job.id]}
                     write={(inputs) =>

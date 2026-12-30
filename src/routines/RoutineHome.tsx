@@ -20,6 +20,7 @@ type Props = Navigation & {
   onHandled: () => void
   visible: boolean
   accounts?: ComponentProps<typeof Workbench>['accounts']
+  connection?: ComponentProps<typeof Workbench>['connection']
 }
 type Snapshot = {
   historyRevision?: number
@@ -32,6 +33,7 @@ export default function RoutineHome({
   workspace,
   visible,
   accounts,
+  connection,
   draft,
   onHandled,
   ...navigation
@@ -253,6 +255,7 @@ export default function RoutineHome({
                   draftListRef={setDraftList}
                   onBusyChange={block}
                   accounts={accounts}
+                  connection={connection}
                   active={visible && !custom}
                 />
               </div>
