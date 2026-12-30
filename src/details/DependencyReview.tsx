@@ -61,7 +61,7 @@ export function DependencyReview({ issue, task }: { issue: Issue; task?: Task })
               key={dep.id}
               onClick={() => open({ kind: 'task', id: dep.id })}
             >
-              <Avatar skin={owner?.skin} size={23} />
+              <Avatar agent={owner} size={23} />
               <span className="rd-fill">
                 {dep.title}
                 <span className="rd-muted rd-copy">

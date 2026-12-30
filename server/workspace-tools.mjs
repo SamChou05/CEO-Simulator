@@ -60,6 +60,7 @@ export function presentProject(
   dispatchAfter,
   mismatch,
   textHold,
+  reportedSpeed,
 ) {
   const usage = usageSnapshot(project)
   workspaceWaits(project, usage, capacity, available)
@@ -100,7 +101,11 @@ export function presentProject(
           const reason = textHold?.(worker) ?? (hold && 'unverified')
           if (reason) row.textAssignmentHold = reason
         }
-        if (worker.run) row.run = { ...worker.run, activity: liveActivity(worker.run) }
+        if (worker.run) {
+          row.run = { ...worker.run, activity: liveActivity(worker.run) }
+          const speed = worker.provider !== 'claude' && !worker.run.modelTeam && reportedSpeed?.(worker)
+          if (speed) row.run.settings = { ...worker.run.settings, speed }
+        }
         row.nextSettings = nextSettings
         if (queues.has(worker)) row.resumeQueue = queues.get(worker)
         if (mismatch?.(worker)) row.threadAccountMismatch = true

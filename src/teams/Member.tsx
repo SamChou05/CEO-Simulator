@@ -58,7 +58,7 @@ export function MemberSummary({
     member.accountId === undefined
   return (
     <div className="rt-member">
-      <Avatar skin={member.skin} size={37} />
+      <Avatar model={plan?.settings.model || member.model || projectModel} effort={reasoning} size={37} />
       <div className="rd-stack rd-tight">
         <div className="rd-inline rd-wrap rt-member-head">
           <strong>{member.name}</strong>
@@ -169,22 +169,9 @@ export function MemberFields({
             onChange={(e) => patch({ name: e.target.value })}
           />
         </label>
-        <div className="rd-field">
-          Avatar
-          <div className="rd-avatars" role="group" aria-label="Avatar">
-            {Array.from({ length: 6 }, (_, skin) => (
-              <button
-                key={skin}
-                type="button"
-                aria-label={'Avatar ' + (skin + 1)}
-                aria-pressed={member.skin % 6 === skin}
-                onClick={() => patch({ skin })}
-              >
-                <Avatar skin={skin} size={28} />
-              </button>
-            ))}
-          </div>
-        </div>
+        <span title="Appearance follows the model and reasoning level">
+          <Avatar size={44} model={member.model || projectModel} effort={member.effort || effort} />
+        </span>
       </div>
       <label className="rd-field">
         Role or purpose

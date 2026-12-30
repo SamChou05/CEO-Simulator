@@ -4,6 +4,9 @@ import { unique } from './records'
 import type { Account, Project, Snapshot, TurnSettings as Settings, Worker } from './types'
 import './turn-settings.css'
 
+export const speedLabel = (speed: NonNullable<Settings['speed']>) =>
+  ({ fast: 'Fast', ultrafast: 'Ultrafast', standard: 'Standard', flex: 'Flex' })[speed]
+
 function Row({ label, settings }: { label: string; settings?: Settings }) {
   const model = settings?.model?.trim()
   const effort = settings?.effort?.trim()
@@ -11,11 +14,12 @@ function Row({ label, settings }: { label: string; settings?: Settings }) {
     <div>
       <dt>{label}</dt>
       <dd>
-        {model || effort ? (
+        {model || effort || settings?.speed ? (
           <>
             {model ? <strong>{model}</strong> : 'Model unknown'}
             {' · '}
             {effort ? effort + ' reasoning' : 'reasoning unknown'}
+            {settings?.speed && ' · ' + speedLabel(settings.speed)}
           </>
         ) : (
           'Settings unknown'
@@ -77,7 +81,13 @@ export function turnSettings(worker: Worker, next: Settings | undefined) {
   const current = run?.settings
   const active = !run?.checking && !!(run?.turn || current)
   // Display only reported settings. Codex can resolve omitted fields independently.
-  const same = active && !!current && !!next && current.model === next.model && current.effort === next.effort
+  const same =
+    active &&
+    !!current &&
+    !!next &&
+    current.model === next.model &&
+    current.effort === next.effort &&
+    current.speed === next.speed
   return { active, current, next, same }
 }
 

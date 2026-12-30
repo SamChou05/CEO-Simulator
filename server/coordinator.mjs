@@ -417,6 +417,7 @@ export class Coordinator {
             this.capacity.lastWorker(p),
             this.queueMismatch,
             (w) => textAssignmentHold(this, p, w),
+            (w) => this.loaded.has(w.codex) && this.threadActivity.speed(w.codex, w.run?.settings?.model),
           ),
           catalog,
         ),
@@ -1457,6 +1458,11 @@ export class Coordinator {
   }
   onEvent(packet) {
     this.threadActivity.observe(packet)
+    if (packet.method === 'thread/settings/updated' && this.loaded.has(packet.params?.threadId)) {
+      const { threadId, threadSettings } = packet.params
+      this.threadActivity.reportTier(threadId, threadSettings)
+      this.changed()
+    }
     return handleCodexEvent(this, packet)
   }
   async finish(p, w, turn) {

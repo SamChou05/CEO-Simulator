@@ -187,7 +187,7 @@ export function Editor({ draft, library, p, snapshot, onCancel, onSave }: Props)
                     aria-pressed={index === i}
                     onClick={() => setIndex(i)}
                   >
-                    <Avatar skin={m.skin} size={25} />
+                    <Avatar agent={m} size={25} />
                     <span className="rd-ellipsis rd-fill">{m.name.trim() || 'Agent ' + (i + 1)}</span>
                     {m.lead && <Crown size={14} aria-label="Lead" />}
                   </button>

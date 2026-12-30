@@ -181,7 +181,7 @@ function Assignments({
           className="ac-line"
           onClick={() => jump(project, { kind: 'task', id: task.id })}
         >
-          <Avatar skin={by(project, task.worker)?.skin} size={24} />
+          <Avatar agent={by(project, task.worker)} size={24} />
           <span className="ac-grow">
             <strong className="ac-clamp">{task.title}</strong>
             <small>
@@ -243,7 +243,7 @@ function Request({
       <div className="ac-line">
         {peer ? (
           <>
-            <Avatar skin={peer.asker.skin} size={25} />
+            <Avatar agent={peer.asker} size={25} />
             <PeerLabels peer={peer} project={project} jump={jump} />
           </>
         ) : (
@@ -252,7 +252,7 @@ function Request({
             disabled={!worker}
             onClick={() => jump(project, { kind: 'thread', id: issue.worker })}
           >
-            {worker && <Avatar skin={worker.skin} size={25} />}
+            {worker && <Avatar agent={worker} size={25} />}
             <strong>{owner}</strong>
           </button>
         )}
@@ -415,7 +415,7 @@ function Detail({
       ) : (
         <section className="ac-request">
           <div className="ac-line">
-            <Avatar skin={by(project, item.worker)?.skin} size={25} />
+            <Avatar agent={by(project, item.worker)} size={25} />
             <strong>{name(project, item.worker)}</strong>
             {item.due && <small>Due {stamp(item.due)}</small>}
           </div>

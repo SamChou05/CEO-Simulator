@@ -1,6 +1,6 @@
 export type Status =
   'queued' | 'working' | 'waiting' | 'blocked' | 'completed' | 'interrupted' | 'failed' | 'cancelled' | 'idle'
-export type TurnSettings = { model?: string; effort?: string }
+export type TurnSettings = { model?: string; effort?: string; speed?: import('./modelSprites').Speed }
 export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
   modules?: import('../server/agent-modules.mjs').AgentModules

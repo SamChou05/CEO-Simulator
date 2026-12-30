@@ -113,7 +113,7 @@ function Name({ w, avatars }: { w: DisplayWorker; avatars: boolean }) {
   const tag = w[agentTag]
   return (
     <>
-      {avatars && <Avatar skin={w.skin} size={22} />}
+      {avatars && <Avatar agent={w} size={22} />}
       <bdi>{tag?.name ?? w.name}</bdi>
       {tag && <small dir="ltr">{tag.tag}</small>}
     </>

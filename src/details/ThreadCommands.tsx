@@ -264,7 +264,7 @@ export function useThreadCommands(
           ))}
           {targets.map(({ worker, key }, i) => (
             <button {...item(i)} className="rd-command-peer" key={key + ':' + draft}>
-              <Avatar size={24} skin={worker.skin} />
+              <Avatar size={24} agent={worker} />
               <span>
                 <strong>
                   <bdi>{worker.name}</bdi>

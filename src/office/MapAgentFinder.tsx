@@ -299,7 +299,7 @@ export function MapAgentFinder({
             onClick={() => choose(worker)}
             className={bothSteps && avatars ? 'map-pick-person' : undefined}
           >
-            {bothSteps && avatars && <Avatar skin={worker.skin} size={26} />}
+            {bothSteps && avatars && <Avatar agent={worker} size={26} />}
             {draft &&
               (draft.has(worker.id) ? (
                 <CheckSquare size={16} aria-hidden />

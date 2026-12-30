@@ -1,35 +1,18 @@
-import { memo, useLayoutEffect, useRef } from 'react'
-const colors = [
-  ['#433172', '#694cc1', '#9374fc', '#c6acff', '#ede2ff'],
-  ['#284373', '#356cca', '#539bf8', '#88ceff', '#ddf6ff'],
-  ['#733645', '#c26038', '#fa913a', '#ffc254', '#fff3be'],
-  ['#245152', '#249578', '#42c994', '#8cedb3', '#cdffdb'],
-  ['#753667', '#c45083', '#fa83aa', '#ffafc7', '#ffe1e8'],
-  ['#593b1f', '#c68b21', '#efbf29', '#ffda59', '#fff8b6'],
-]
-// A pin on the shell identifies the reported model family. Keep the agent's
-// original silhouette and palette when it changes models or loses telemetry.
-function pin(model: string) {
-  if (/^claude-/i.test(model)) return ['#ffc59c', '..X..', 'X.X.X', '.XXX.', 'X.X.X', '..X..']
-  if (/^gemini-/i.test(model)) return ['#9ad6ff', '..X..', '..X..', 'XXXXX', '..X..', '..X..']
-  if (/\bcodex\b/i.test(model)) return ['#76eff4', 'XX...', '.XX..', '..XX.', '.XX..', 'XX...']
-  if (/^gpt-6\b/i.test(model)) return ['#98cfff', 'X...X', 'XXXXX', 'XXXXX', '.XXX.', '..X..']
-  if (/^gpt-5\b/i.test(model)) return ['#d3afff', '..X..', '.XXX.', 'XXXXX', '.XXX.', '..X..']
-  if (/^gpt-/i.test(model)) return ['#ffaee0', '.XXX.', 'X...X', 'X.X.X', 'X...X', '.XXX.']
-  if (/^o\d/i.test(model)) return ['#fff8ad', '.XXX.', 'XX.XX', 'X...X', 'XX.XX', '.XXX.']
-}
-// Light additional segments for higher reasoning levels. An unknown level
-// leaves the shell bare. The adjacent text gives the exact provider label.
-const levels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
-function draw(
+import { createContext, memo, useContext, useLayoutEffect, useRef } from 'react'
+import type { TurnSettings, Worker } from './types'
+import { modelFamily, paints, portrait, type Speed } from './modelSprites'
+
+export const Roster = createContext(new WeakMap<object, TurnSettings | undefined>())
+
+function drawDesk(
   c: CanvasRenderingContext2D,
-  skin: number,
-  desk: boolean,
   frame: number,
   model?: string,
   effort?: string,
+  speed?: Speed,
 ) {
-  const [edge, shade, main, hi, glint] = colors[skin % 6]
+  const { paint, kind } = modelFamily(model)
+  const [, shade, main, hi, glint] = paints[paint]
   const ink = '#27243e',
     white = '#fffdf5'
   const rect = (x: number, y: number, w: number, h: number, color: string) => {
@@ -47,7 +30,7 @@ function draw(
       }),
     )
   }
-  if (desk) {
+  {
     box(6, 46, 60, 6, '#71473630', 3)
     box(1, 49, 70, 3, '#724b3530')
     box(2, 48, 68, 3, '#6d453436', 2)
@@ -98,95 +81,7 @@ function draw(
       rect(x + 1, 32, 5, 2, shade)
     }
   }
-  const palette = { '#': ink, A: main, B: shade, C: hi, D: glint, W: white }
-  if (skin === 4) {
-    for (const x of [5, 22])
-      sprite(x, 0, ['.####.', '#DCCA#', '#DCCA#', '#CAAB#', '#CAAB#', '#AAAB#', '#AAAB#', '#AAAB#'], palette)
-  } else if (skin === 3) {
-    sprite(
-      8,
-      0,
-      [
-        '.........#######',
-        '..####..#DCCCA#',
-        '.#DCCA##DCCAA#',
-        '..#CAA#CAABB#',
-        '...###AB####',
-        '......#B#',
-        '......#B#',
-      ],
-      palette,
-    )
-  } else if (skin === 2) {
-    sprite(12, 0, ['....####', '...#DC#', '..#DC#', '.##CD##', '#CCCCA#', '###CA#', '..#A#'], palette)
-  } else if (skin === 0) {
-    sprite(
-      12,
-      0,
-      ['..####..', '.#DCCA#.', '.#CAAB#.', '.#AABB#.', '..####..', '...##...', '...##...'],
-      palette,
-    )
-  } else if (skin === 1) {
-    box(4, 3, 24, 18, ink, 4)
-    box(5, 4, 22, 14, shade, 3)
-    rect(9, 4, 14, 1, hi)
-    rect(7, 6, 18, 4, ink)
-  } else {
-    for (const x of [4, 21])
-      sprite(x, 1, ['..##..', '.#AC#.', '#ABC#.', '#ABCA#', '#ABCA#', '#ABCA#'], palette)
-  }
-  // Metallic shell
-  box(3, 6, 26, 20, ink, 4)
-  box(4, 7, 24, 18, edge, 3)
-  box(4, 7, 24, 16, shade, 3)
-  box(5, 7, 21, 15, main, 3)
-  rect(7, 7, 17, 2, hi)
-  rect(6, 8, 4, 2, hi)
-  rect(8, 7, 6, 1, glint)
-  rect(6, 9, 2, 1, glint)
-  rect(5, 10, 1, 3, hi)
-  rect(25, 9, 1, 2, hi)
-  rect(8, 23, 15, 1, main)
-  rect(10, 23, 4, 1, hi)
-  for (const x of [1, 26]) {
-    const h = skin === 1 ? 11 : 8
-    box(x, 13, 5, h, ink)
-    rect(x + 1, 14, 3, h - 2, shade)
-    rect(x + 1, 14, 2, h - 4, main)
-    rect(x + 1, 14, 2, 1, hi)
-    if (skin === 1) {
-      rect(x + 1, 16, 3, 5, ink)
-      rect(x + 1, 16, 2, 4, edge)
-      rect(x + 1, 16, 1, 4, hi)
-    }
-  }
-  // Inset glass visor
-  box(6, 11, 20, 12, edge, 3)
-  box(6, 11, 20, 11, ink, 3)
-  box(7, 12, 18, 9, '#1d2135', 3)
-  rect(9, 12, 14, 1, '#424061')
-  rect(8, 13, 4, 1, '#353655')
-  rect(8, 14, 1, 2, '#343355')
-  for (const x of [11, 19]) {
-    rect(x, 15, 2, 5, shade)
-    rect(x, 15, 2, 4, glint)
-    rect(x, 15, 2, 2, '#fff')
-  }
-  rect(8, 19, 2, 1, shade)
-  rect(22, 19, 2, 1, shade)
-  const badge = model && pin(model)
-  if (badge) {
-    box(23, 5, 7, 7, ink)
-    sprite(24, 6, badge.slice(1), { X: badge[0] })
-  }
-  const level = levels.indexOf(effort ?? '') + 1
-  if (level) {
-    box(1, 6, 9, 5, ink)
-    rect(2, 7, 7, 3, '#484562')
-    rect(2, 7, level, 3, glint)
-    rect(2, 7, level, 1, white)
-  }
-  if (!desk) return
+  portrait(c, model, effort, speed, frame)
   c.restore()
   // Small silver notebook
   box(25, 26, 22, 11, ink)
@@ -248,30 +143,84 @@ function draw(
       },
     )
   }
-  if (skin === 0 || skin === 3) plant(6)
-  else if (skin === 2 || skin === 4) books(7)
+
+  if (['leaf', 'sun', 'llama', 'orbit'].includes(kind)) plant(6)
+  else if (['twins', 'hood', 'owl', 'mesa'].includes(kind)) books(7)
   else cup(10)
-  if (skin === 1) plant(53)
-  else if (skin === 4 || skin === 0 || skin === 2) cup(55)
+  if (['hood', 'moon', 'fox', 'radio'].includes(kind)) plant(53)
+  else if (['leaf', 'sun', 'orbit', 'twins', 'owl', 'mesa'].includes(kind)) cup(55)
   else books(52)
 }
+
+function animate(paint: (phase: number) => void, speed?: Speed) {
+  const preference = matchMedia('(prefers-reduced-motion: reduce)')
+  if (preference.matches) return
+  const interval = speed === 'fast' ? 80 : speed === 'ultrafast' ? 48 : speed === 'flex' ? 215 : 130
+  const timers = [1, 2, 3, 4, 5, 6, 7, 0].map((phase, i) =>
+    setTimeout(
+      () => {
+        paint(phase)
+        if (!phase) preference.removeEventListener('change', stop)
+      },
+      (i + 1) * interval,
+    ),
+  )
+  const stop = () => {
+    timers.forEach(clearTimeout)
+    preference.removeEventListener('change', stop)
+    paint(0)
+  }
+  preference.addEventListener('change', stop)
+  return stop
+}
+
+type Subject = Pick<Worker, 'model' | 'effort' | 'nextSettings' | 'run'>
+
 export const Avatar = memo(function Avatar({
-  skin = 0,
+  agent,
+  ...props
+}: TurnSettings & { agent?: Subject; size?: number }) {
+  const roster = useContext(Roster)
+  let settings: TurnSettings | undefined = props
+  if (agent) {
+    // Role templates carry a draft selection. A live agent needs confirmation.
+    settings = agent
+    if (roster.has(agent)) settings = roster.get(agent)
+    else if (agent.nextSettings) settings = roster.get(agent.nextSettings)
+    else if ('run' in agent || 'chat' in agent) settings = undefined
+  }
+  return (
+    <Portrait size={props.size} model={settings?.model} effort={settings?.effort} speed={settings?.speed} />
+  )
+})
+
+const Portrait = memo(function Portrait({
   size = 32,
   model,
   effort,
-}: {
-  skin?: number
-  size?: number
-  model?: string
-  effort?: string
-}) {
+  speed,
+}: TurnSettings & { size?: number }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
-    const c = ref.current!.getContext('2d')!
-    c.clearRect(0, 0, 32, 27)
-    draw(c, skin, false, 0, model, effort)
-  }, [skin, model, effort])
+    const el = ref.current!
+    const c = el.getContext('2d')!
+    const paint = (phase: number) => {
+      c.clearRect(0, 0, 32, 27)
+      portrait(c, model, effort, speed, phase)
+    }
+    paint(0)
+    let stop: (() => void) | undefined
+    const replay = () => {
+      stop?.()
+      stop = animate(paint, speed)
+    }
+    if (speed && speed !== 'standard' && size >= 30) replay()
+    el.addEventListener('pointerenter', replay)
+    return () => {
+      el.removeEventListener('pointerenter', replay)
+      stop?.()
+    }
+  }, [model, effort, speed, size])
   return (
     <canvas
       ref={ref}
@@ -282,31 +231,21 @@ export const Avatar = memo(function Avatar({
     />
   )
 })
-export const Desk = memo(function Desk({
-  skin,
-  pulse,
-  model,
-  effort,
-}: {
-  skin: number
-  pulse?: string
-  model?: string
-  effort?: string
-}) {
+
+export const Desk = memo(function Desk({ pulse, model, effort, speed }: TurnSettings & { pulse?: string }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const prev = useRef(pulse)
   useLayoutEffect(() => {
     const c = ref.current!.getContext('2d')!
     const paint = (n: number) => {
       c.clearRect(0, 0, 72, 52)
-      draw(c, skin, true, n, model, effort)
+      drawDesk(c, n, model, effort, speed)
     }
     paint(0)
-    if (!pulse || prev.current === pulse || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!pulse || prev.current === pulse) return
     prev.current = pulse
-    const timers = [1, 2, 1, 0].map((n, i) => setTimeout(() => paint(n), i * 130))
-    return () => timers.forEach(clearTimeout)
-  }, [skin, pulse, model, effort])
+    return animate(paint, speed)
+  }, [pulse, model, effort, speed])
   return (
     <canvas
       aria-hidden

@@ -16,7 +16,7 @@ type Props = {
 function Party({ party }: { party: Suggestion['from'] }) {
   return (
     <span className="rt-party">
-      <Avatar skin={party.skin} size={27} />
+      <Avatar size={27} />
       <span>
         <strong>
           <bdi>{party.name}</bdi>

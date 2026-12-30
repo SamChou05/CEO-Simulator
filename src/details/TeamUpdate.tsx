@@ -40,7 +40,7 @@ function Identity({
 }) {
   return (
     <>
-      <Avatar skin={worker.skin} size={25} />
+      <Avatar agent={worker} size={25} />
       <span className="rd-fill" title={worker.id}>
         <strong>
           <bdi>{worker.name}</bdi>

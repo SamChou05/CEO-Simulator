@@ -60,7 +60,7 @@ function WaitingWork({ wait, p, open }: Work) {
           aria-label={'Open agent ' + worker.name}
           onClick={() => open({ kind: 'thread', id: worker.id })}
         >
-          <Avatar skin={worker.skin} size={17} />
+          <Avatar agent={worker} size={17} />
           <span title={worker.name}>{worker.name}</span>
         </button>
       ) : (

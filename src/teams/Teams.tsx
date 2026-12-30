@@ -46,7 +46,7 @@ function Library({
                   aria-pressed={selected.id === item.id}
                   onClick={() => choose(item.id)}
                 >
-                  {kind === 'team' ? <Users size={17} /> : <Avatar skin={item.members[0].skin} size={23} />}
+                  {kind === 'team' ? <Users size={17} /> : <Avatar agent={item.members[0]} size={23} />}
                   <span className="rd-ellipsis rd-fill">{item.name}</span>
                   {kind === 'team' && <span className="rd-muted">{item.members.length}</span>}
                 </button>

@@ -1,3 +1,4 @@
+import { SpriteRoster } from './SpriteRoster'
 import { FrontendSurface } from './frontends/Surface'
 import { Activity } from 'react'
 import { Switcher } from './desks/Switcher'
@@ -1904,7 +1905,9 @@ function App() {
         <DesignContext.Provider value={{ ...design, project: p, run, accounts: s.accounts, refreshSnapshot }}>
           <DesignStyle />
           {(!layer || layer === 'dock') && !prompts && <DesignReview banner />}
-          {workspace}
+          <SpriteRoster snapshot={s} disconnected={disconnected}>
+            {workspace}
+          </SpriteRoster>
         </DesignContext.Provider>
       </Activity>
       {visitedDesks && (

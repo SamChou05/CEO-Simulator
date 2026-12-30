@@ -75,7 +75,7 @@ export function BudgetSource({
             aria-label={'Open owner ' + owner.name}
             onClick={() => open({ kind: 'thread', id: owner.id })}
           >
-            <Avatar skin={owner.skin} size={17} />
+            <Avatar agent={owner} size={17} />
             <span title={owner.name}>{owner.name}</span>
           </button>
         )}

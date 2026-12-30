@@ -125,7 +125,7 @@ export function SaveRolePreset({
           )}
           <section className="rd-box" aria-label="Preset contents">
             <div className="rd-inline">
-              <Avatar skin={role.skin} size={33} model={role.model} effort={role.effort} />
+              <Avatar size={33} model={role.model} effort={role.effort} />
               <div>
                 <strong>{role.name}</strong>
                 <p>{role.role}</p>

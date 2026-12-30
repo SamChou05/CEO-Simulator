@@ -148,7 +148,7 @@ function Chat({
       onClick={open}
     >
       <span>
-        <Avatar skin={worker.skin} size={19} />
+        <Avatar agent={worker} size={19} />
         <i className={'dot ' + state} />
       </span>
       <bdi>{worker.name}</bdi>

@@ -645,7 +645,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
               <label className="rd-field">
                 Assign to
                 <span className="rd-inline">
-                  <Avatar skin={assigned?.skin} size={30} />
+                  <Avatar agent={assigned} size={30} />
                   <select
                     ref={recipient}
                     disabled={!!t?.handoff || t?.evidence?.kind === 'handoff' || repair}

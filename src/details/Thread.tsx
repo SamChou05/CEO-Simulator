@@ -792,7 +792,7 @@ export function Thread({ w }: { w: Worker }) {
   return (
     <>
       <Head
-        icon={<Avatar skin={w.skin} size={39} {...sprite} />}
+        icon={<Avatar size={39} {...sprite} />}
         title={
           <span className="rd-inline">
             {/* Let a shared name wrap so its distinguishing suffix stays visible. */}
@@ -1177,7 +1177,7 @@ export function Thread({ w }: { w: Worker }) {
             )}
             {!chat.length && !running && !current && !queued.length && !issue && !teammate && !w.archived && (
               <div className="rd-empty">
-                <Avatar skin={w.skin} size={52} {...sprite} />
+                <Avatar size={52} {...sprite} />
                 {mismatch ? (
                   <h3>Relay can’t verify this thread’s account.</h3>
                 ) : textOnly ? (
@@ -1274,7 +1274,7 @@ export function Thread({ w }: { w: Worker }) {
                     onClick={(event) => inspectReceipt(event.currentTarget, m.id)}
                     key={'chat:' + m.id}
                   >
-                    <Avatar skin={peers.worker(m.from)?.skin} size={24} />
+                    <Avatar agent={peers.worker(m.from)} size={24} />
                     <span className="rd-fill rd-stack rd-tight">
                       <span className="rd-inline rd-wrap rd-tight">
                         <span className="rd-name">{peers.sender(m)}</span>
@@ -1308,7 +1308,9 @@ export function Thread({ w }: { w: Worker }) {
                   at={c.at}
                   role={c.role}
                   name={user ? 'You' : peer ? 'Incoming message' : displayName}
-                  skin={w.skin}
+                  model={sprite ? sprite.model : undefined}
+                  effort={sprite ? sprite.effort : undefined}
+                  speed={sprite ? sprite.speed : undefined}
                   clock={clock}
                   source={link}
                   hidden={hidden}

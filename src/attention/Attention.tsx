@@ -246,7 +246,7 @@ function Threads({
         return (
           <div className="ac-thread ac-line" key={key}>
             <button className="ac-grow ac-line" onClick={() => jump(p, { kind: 'thread', id: w.id })}>
-              <Avatar skin={w.skin} size={30} />
+              <Avatar agent={w} size={30} />
               <span className="ac-grow">
                 <span className="ac-line">
                   <strong className="ac-clip">{w.name}</strong>

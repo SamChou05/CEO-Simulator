@@ -679,11 +679,7 @@ function WorkerFields({
           forking ? (
             <GitFork size={19} />
           ) : (
-            <Avatar
-              skin={skin}
-              size={40}
-              {...(!p.demo && !plan.hold && !settings.warning && plan.settings)}
-            />
+            <Avatar size={40} {...(!p.demo && !plan.hold && !settings.warning && plan.settings)} />
           )
         }
         title={

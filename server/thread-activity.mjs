@@ -20,8 +20,28 @@ export async function resumeThread(client, threadId, config) {
 // These are connection-local observations, never Relay runs or billing events.
 export class ThreadActivity {
   #active = new Map()
+  #tiers = new Map()
+
+  // Connection-local display information. Never send a service tier, guess
+  // one from response times, or add it to the immutable dispatch settings.
+  reportTier(id, settings) {
+    const { model, serviceTier } = settings ?? {}
+    if (
+      typeof model === 'string' &&
+      model &&
+      ['fast', 'priority', 'ultrafast', 'standard', 'flex'].includes(serviceTier)
+    )
+      this.#tiers.set(id, { model, speed: serviceTier === 'priority' ? 'fast' : serviceTier })
+    else this.#tiers.delete(id)
+  }
+
+  speed(id, model) {
+    const tier = this.#tiers.get(id)
+    if (tier && model === tier.model) return tier.speed
+  }
 
   clear(matches = () => true) {
+    for (const id of this.#tiers.keys()) if (matches(id)) this.#tiers.delete(id)
     for (const id of this.#active.keys()) if (matches(id)) this.#active.delete(id)
   }
 
@@ -35,6 +55,7 @@ export class ThreadActivity {
     } else if (method === 'turn/completed') {
       if (params.turn?.id && current?.turn === params.turn.id) this.#active.delete(id)
     } else if (method === 'thread/closed') {
+      this.#tiers.delete(id)
       this.#active.delete(id)
     } else if (started || method === 'thread/status/changed') {
       const status = (started ?? params).status?.type

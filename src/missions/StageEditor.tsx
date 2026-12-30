@@ -133,7 +133,7 @@ export default function StageEditor({
       <label className="ms-field">
         Owner
         <span className="ms-row">
-          {owner && <Avatar skin={owner.skin} size={27} />}
+          {owner && <Avatar agent={owner} size={27} />}
           <select
             name="worker"
             title={agentLabel(p.workers, owner)}

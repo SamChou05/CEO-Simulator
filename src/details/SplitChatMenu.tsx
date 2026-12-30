@@ -46,7 +46,7 @@ export function SplitChatMenu({
                 open(target)
               }}
             >
-              <Avatar skin={peer.skin} size={19} />
+              <Avatar agent={peer} size={19} />
               <span>
                 <bdi>{label(peer.id)}</bdi>
                 <small className="rd-muted rd-ellipsis">{peer.role}</small>

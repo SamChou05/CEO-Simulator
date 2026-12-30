@@ -21,7 +21,7 @@ import type { Go } from './Work'
 export function Face({ p, id, size = 28 }: { p: Project; id?: string; size?: number }) {
   const w = by(p, id)
   return w ? (
-    <Avatar skin={w.skin} size={size} />
+    <Avatar agent={w} size={size} />
   ) : (
     <span style={{ width: size }} className="user-badge">
       {id ? '?' : 'Y'}

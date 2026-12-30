@@ -389,7 +389,7 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
   return (
     <div className="mi-work">
       <div className="mi-person">
-        <Avatar skin={worker.skin} size={36} />
+        <Avatar agent={worker} size={36} />
         <span className="mi-copy">
           <strong title={worker.name} dir="auto">
             {worker.name}
@@ -697,7 +697,7 @@ export function MapInspector({
                     title={account ? label + ' · ' + account : label}
                     onClick={() => (visible ? select(peer.id) : open({ kind: 'thread', id: peer.id }))}
                   >
-                    <Avatar skin={peer.skin} size={20} />
+                    <Avatar agent={peer} size={20} />
                     <span>{peer.name}</span>
                     {!visible && <ArrowUpRight size={12} aria-hidden />}
                   </button>

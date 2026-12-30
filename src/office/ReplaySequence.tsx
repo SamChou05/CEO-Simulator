@@ -206,7 +206,7 @@ export function ReplaySequence({ p, frames, index, seek, freeze, receipt, active
                   data-current={w.id === selected?.link.a || w.id === selected?.link.b}
                   title={w.name}
                 >
-                  {avatars && <Avatar skin={w.skin} size={24} />}
+                  {avatars && <Avatar agent={w} size={24} />}
                   <span>
                     <bdi>{tag?.name ?? w.name}</bdi>
                     {tag && <span className="map-card-id">{tag.tag}</span>}

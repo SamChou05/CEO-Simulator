@@ -137,7 +137,7 @@ function Signal({
           title={'Open ' + owner.name + ' thread in ' + projectName}
           onClick={() => go({ kind: 'thread', id: owner.id }, project)}
         >
-          <Avatar skin={owner.skin} size={25} />
+          <Avatar agent={owner} size={25} />
         </button>
       )}
       <button

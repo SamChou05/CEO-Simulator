@@ -31,7 +31,7 @@ function Stages({ steps }: { steps: Step[] }) {
               <span className="rd-name">{stage.title}</span>
             </div>
             <div className="rd-inline rd-wrap rd-muted">
-              {owner && <Avatar skin={owner.skin} size={22} />}
+              {owner && <Avatar agent={owner} size={22} />}
               <span>
                 {owner?.name || 'Owner unavailable'}
                 {owner?.archived && ' · Archived'}

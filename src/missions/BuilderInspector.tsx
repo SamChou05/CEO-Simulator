@@ -36,7 +36,7 @@ export function BuilderInspector({
         <div>
           <strong>{s.title || 'Untitled stage'}</strong>
           <div className="ms-row ms-muted">
-            {w && <Avatar skin={w.skin} size={18} />} {w ? agentLabel(p.workers, w) : 'Choose an owner'}
+            {w && <Avatar agent={w} size={18} />} {w ? agentLabel(p.workers, w) : 'Choose an owner'}
           </div>
         </div>
       </div>

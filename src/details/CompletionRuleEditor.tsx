@@ -157,7 +157,7 @@ export function CompletionRuleEditor({ from, to, tabs }: { from: string; to: str
                     {index === 1 && (
                       <ArrowRight className="rule-direction" size={17} role="img" aria-label="to" />
                     )}
-                    {agent && <Avatar skin={agent.skin} size={30} />}
+                    {agent && <Avatar agent={agent} size={30} />}
                     <span>
                       <strong>
                         <bdi>{names[index]}</bdi>

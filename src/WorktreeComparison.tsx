@@ -360,7 +360,7 @@ export function WorktreeComparison({ p, act, worker, initialPath, back, close }:
             <div key={i} className="wt-side">
               <div className="git-checkout">
                 {item?.skin !== undefined ? (
-                  <Avatar skin={item.skin} size={20} />
+                  <Avatar agent={p.workers.find((w) => w.id === item.id)} size={20} />
                 ) : (
                   <FolderGit2 size={15} aria-hidden="true" />
                 )}

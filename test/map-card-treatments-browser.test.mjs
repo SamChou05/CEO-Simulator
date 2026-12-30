@@ -24,7 +24,7 @@ async function setup(t) {
 
 const canvas = (card) => card.locator('canvas').evaluate((el) => el.toDataURL())
 
-test('card presets preview actual avatars, preserve detail choices and leave sender colors alone', async (t) => {
+test('card presets preserve model-driven portraits, preserve detail choices and leave sender colors alone', async (t) => {
   const app = await setup(t)
   if (!app) return
   const { page, button, dialog, field, radio, card, saved, load, open } = app
@@ -49,15 +49,14 @@ test('card presets preview actual avatars, preserve detail choices and leave sen
     assert.equal(await nova.getAttribute('data-emphasis'), emphasis)
     assert.equal(await preview.getAttribute('data-emphasis'), emphasis)
     assert.equal(await canvas(preview), await canvas(nova))
-    assert.notEqual(await canvas(nova), original)
+    assert.equal(await canvas(nova), original)
     assert.equal(await nova.getAttribute('data-stripe'), sender)
     assert.equal(await nova.getAttribute('data-heading'), 'role')
     assert.equal(await nova.locator('.map-card-checkout').count(), 0)
     assert.deepEqual(await nova.boundingBox(), bounds)
   }
-  await radio('Bunny').check()
-  await page.keyboard.press('ArrowRight')
-  assert.ok(await radio('Cat').isChecked())
+  assert.equal(await radio('Bunny').count(), 0)
+  assert.equal(await radio('Agent avatar').count(), 0)
   await radio('Rose').check()
   await button('Stripe').click()
   const color = (pseudo) => nova.evaluate((el, p) => getComputedStyle(el, p).backgroundColor, pseudo)
@@ -69,10 +68,8 @@ test('card presets preview actual avatars, preserve detail choices and leave sen
   assert.deepEqual(await saved(), [
     {
       id: 'Nova',
-      avatar: 'Cat',
       emphasis: 'stripe',
       color: 'Rose',
-      avatars: true,
       heading: 'role',
       checkout: false,
     },
@@ -89,7 +86,7 @@ test('card presets preview actual avatars, preserve detail choices and leave sen
   assert.deepEqual(await page.evaluate(() => window.opened), [])
 })
 
-test('phone previews and styled cards keep warning rows, avatar pins, label colors and chat accessible', async (t) => {
+test('phone previews and styled cards keep warning rows, model portraits, label colors and chat accessible', async (t) => {
   const app = await setup(t)
   if (!app) return
   const { page, project, show, button, dialog, field, radio, card, open } = app
@@ -112,16 +109,18 @@ test('phone previews and styled cards keep warning rows, avatar pins, label colo
   await open('Atlas')
   await field('Account names').selectOption('no')
   await field('Avatars').selectOption('no')
-  await radio('Bunny').check()
+  assert.equal(await node.locator('canvas').count(), 0)
+  await field('Avatars').selectOption('yes')
   assert.equal(await field('Avatars').inputValue(), 'yes')
   await radio('Blue').check()
   await button('Border').tap()
   const preview = dialog.locator('.individual-preview .map-card')
-  const withPin = await canvas(preview)
+  const portrait = await canvas(preview)
   await field('Model and reasoning').selectOption('no')
-  assert.notEqual(await canvas(node), withPin)
+  assert.equal(await node.locator('.model-hint').count(), 0)
+  assert.equal(await canvas(node), portrait)
   await field('Model and reasoning').selectOption('yes')
-  assert.equal(await canvas(node), withPin)
+  assert.equal(await canvas(node), portrait)
   assert.ok(
     await dialog
       .locator('.card-editor')
@@ -155,7 +154,7 @@ test('batch color changes preserve mixed emphasis and ignore unknown local style
   const { page, key, load, dialog, button, field, card, saved, open } = app
   const entries = [
     { id: 'Nova', emphasis: 'fill', color: 'Rose', avatars: false },
-    { id: 'Fern', avatar: 5, emphasis: '__proto__', color: 'url(unknown)', model: false },
+    { id: 'Fern', avatar: 'Cat', emphasis: '__proto__', color: 'url(unknown)', model: false },
   ]
   await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [key, entries])
   await load()
@@ -165,15 +164,15 @@ test('batch color changes preserve mixed emphasis and ignore unknown local style
   await dialog.getByRole('checkbox', { name: 'Fern' }).check()
   assert.equal(await field('Emphasis').locator('option:checked').innerText(), 'Keep mixed values')
   await field('Card color').selectOption('Blue')
-  await field('Avatar style').selectOption('Headset')
-  assert.match(await dialog.getByRole('status').innerText(), /Avatar style · Headset, Card color · Blue/)
+  assert.equal(await field('Avatar style').count(), 0)
+  assert.match(await dialog.getByRole('status').innerText(), /Card color · Blue/)
   assert.deepEqual(await saved(), entries)
   await button('Apply changes').click()
   assert.equal(await card('Nova').getAttribute('data-emphasis'), 'fill')
   assert.equal(await card('Nova').locator('canvas').count(), 0)
   assert.equal(await card('Fern').getAttribute('data-emphasis'), 'stripe')
   assert.deepEqual(await saved(), [
-    { ...entries[0], avatar: 'Headset', color: 'Blue' },
-    { id: 'Fern', avatar: 'Headset', color: 'Blue', model: false },
+    { ...entries[0], color: 'Blue' },
+    { id: 'Fern', color: 'Blue', model: false },
   ])
 })

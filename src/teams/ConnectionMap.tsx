@@ -85,7 +85,7 @@ export function ConnectionMap({ preset, rows, edit, toggle }: Props) {
     const title = name + (member.role ? ' · ' + member.role : '')
     const body = (
       <>
-        <Avatar skin={member.skin} size={22} />
+        <Avatar agent={member} size={22} />
         <bdi className="rd-ellipsis">{name}</bdi>
         {edit && sending && <small>{bySender.get(slot)?.length ?? 0}</small>}
         {edit &&

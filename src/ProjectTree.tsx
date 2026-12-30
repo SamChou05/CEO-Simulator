@@ -470,7 +470,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
                             onClick={() => go({ kind: 'thread', id: w.id }, project)}
                             title={topic ? topic + ' · ' + title : title}
                           >
-                            <Avatar skin={w.skin} size={24} />
+                            <Avatar agent={w} size={24} />
                             {topic ? (
                               <span className="tree-topic">
                                 <strong>{topic}</strong>

@@ -38,7 +38,7 @@ export function TaskRow({
   const { p, open } = usePanel()
   return (
     <button type="button" className="rd-row" onClick={() => open({ kind: 'task', id: task.id })}>
-      {person ? <Avatar skin={byId(p, task.worker)?.skin} size={23} /> : <ClipboardList size={16} />}
+      {person ? <Avatar agent={byId(p, task.worker)} size={23} /> : <ClipboardList size={16} />}
       <span className="rd-fill">
         {task.title}
         {person && (

@@ -36,7 +36,7 @@ function Agent({ person, sender }: { person: Person; sender?: boolean }) {
   const look = useMapLook()
   return (
     <span className="bb-agent">
-      {look.avatars && <Avatar skin={person.skin} size={sender ? 40 : 34} />}
+      {look.avatars && <Avatar agent={person.worker} size={sender ? 40 : 34} />}
       <span>
         <strong>
           <bdi>{person.name}</bdi>

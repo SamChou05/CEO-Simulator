@@ -215,7 +215,8 @@ function memberIssues(members) {
       const issue = moduleIssue(m.modules)
       if (issue) return { message: issue }
     }
-    if (!Number.isInteger(m.skin) || m.skin < 0 || m.skin >= 256) return { message: 'Choose an avatar.' }
+    if (!Number.isInteger(m.skin) || m.skin < 0 || m.skin >= 256)
+      return { message: 'This preset has invalid legacy appearance data.' }
     if (typeof m.instructions !== 'string' || typeof m.model !== 'string' || typeof m.effort !== 'string')
       return { message: 'Instructions, model and effort must be text.' }
     if (m.isolated !== null && typeof m.isolated !== 'boolean') return { message: 'Choose a checkout.' }

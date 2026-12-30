@@ -110,7 +110,7 @@ export function CapturePicker({ source, original, draft, skipped, cancel, apply 
                 disabled={changed}
                 onChange={(event) => toggle([row], event.currentTarget.checked)}
               />
-              <Avatar skin={row.member.skin} size={26} />
+              <Avatar agent={row.member} size={26} />
               <span className="rd-fill">
                 <strong>
                   <bdi>{row.label}</bdi>

@@ -446,7 +446,7 @@ function PairBubble({
           ) : auto ? (
             <Workflow size={14} aria-hidden />
           ) : (
-            <Avatar skin={sender.skin} size={17} />
+            <Avatar agent={sender} size={17} />
           )}
           <strong>{link.heading}</strong>
           <time>{time.label}</time>

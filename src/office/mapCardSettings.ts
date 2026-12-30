@@ -5,12 +5,9 @@ import type { Project } from '../types'
 import { colors, type Hue } from '../workspaceColors'
 import { detailLabels, headings, type MapLook } from './mapAppearanceStore'
 
-// Sprite numbers are local to the map. The worker keeps its original skin.
-export const cardAvatars = { Antenna: 0, Headset: 1, Bolt: 2, Sprout: 3, Bunny: 4, Cat: 5 }
 export const cardStyles = { stripe: 'Stripe', fill: 'Fill', border: 'Border' }
 type Detail = keyof typeof detailLabels
 export type CardSettings = Partial<Pick<MapLook, Detail | 'heading'>> & {
-  avatar?: keyof typeof cardAvatars
   emphasis?: keyof typeof cardStyles
   color?: Hue
 }
@@ -32,8 +29,6 @@ function parse(text: string) {
       const patch: CardSettings = {}
       if (typeof entry.heading === 'string' && Object.hasOwn(headings, entry.heading))
         patch.heading = entry.heading
-      if (typeof entry.avatar === 'string' && Object.hasOwn(cardAvatars, entry.avatar))
-        patch.avatar = entry.avatar
       if (typeof entry.emphasis === 'string' && Object.hasOwn(cardStyles, entry.emphasis))
         patch.emphasis = entry.emphasis
       if (typeof entry.color === 'string' && Object.hasOwn(colors, entry.color)) patch.color = entry.color

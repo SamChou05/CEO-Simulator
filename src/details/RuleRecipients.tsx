@@ -124,6 +124,7 @@ export function useRuleRecipients(from: string, to: string, enabled: boolean) {
 }
 
 export function RuleRecipients({ list }: { list: ReturnType<typeof useRuleRecipients> }) {
+  const { p } = usePanel()
   const { selected, select, choices, lost, preview, picker } = list
   const { groups, rows, warning, count } = picker
   const input = useRef<HTMLSelectElement>(null)
@@ -292,7 +293,7 @@ export function RuleRecipients({ list }: { list: ReturnType<typeof useRuleRecipi
                     )
                   }
                 />
-                <Avatar skin={party.skin} size={24} />
+                <Avatar agent={p.workers.find((w) => w.id === id)} size={24} />
                 <span id={key + i} className="rd-fill">
                   <strong>
                     <bdi>{party.name}</bdi>

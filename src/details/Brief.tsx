@@ -87,7 +87,7 @@ function ProjectBrief() {
         style={{ alignSelf: 'flex-start', maxWidth: '100%', textAlign: 'left' }}
         onClick={() => open({ kind: 'issue', id })}
       >
-        <Avatar skin={asker.skin} size={18} />
+        <Avatar agent={asker} size={18} />
         <span style={{ overflowWrap: 'anywhere' }}>{caption} · View source</span>
         <ExternalLink size={12} />
       </button>
@@ -255,7 +255,7 @@ function ProjectBrief() {
                         style={{ alignSelf: 'flex-start' }}
                         onClick={() => open({ kind: 'thread', id: n.worker, source: n.source })}
                       >
-                        <Avatar skin={byId(p, n.worker)?.skin} size={18} />
+                        <Avatar agent={byId(p, n.worker)} size={18} />
                         {name(p, n.worker)} · View source
                         <ExternalLink size={12} />
                       </button>

@@ -367,7 +367,7 @@ function MessageItem({
   return (
     <button className="record" onClick={() => go({ kind: 'message', id: m.id }, p)}>
       {sender ? (
-        <Avatar skin={sender.skin} size={34} />
+        <Avatar agent={sender} size={34} />
       ) : (
         <span aria-hidden className="user-badge" style={{ width: 34 }}>
           {human ? 'Y' : '?'}
@@ -535,7 +535,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
           aria-description={[reply, w.role, account, goal?.label].filter(Boolean).join(' · ')}
           onClick={() => go({ kind: 'thread', id: w.id }, p)}
         >
-          <Avatar skin={w.skin} size={38} />
+          <Avatar agent={w} size={38} />
           <div className="grow">
             <strong>
               {marker}
@@ -582,7 +582,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
           .join(' · ')}
         onClick={() => go({ kind: 'thread', id: w.id }, p)}
       >
-        <Avatar skin={w.skin} size={38} />
+        <Avatar agent={w} size={38} />
         <div>
           <strong>
             {marker}

@@ -20,7 +20,7 @@ type Props = {
 function Party({ party }: { party: ReviewRow['from'] }) {
   return (
     <span className="bb-party">
-      <Avatar skin={party.skin} size={32} />
+      <Avatar size={32} />
       <span>
         <strong>
           <bdi>{party.name}</bdi>

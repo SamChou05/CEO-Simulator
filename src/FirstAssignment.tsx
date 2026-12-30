@@ -333,7 +333,8 @@ export function FirstAssignment({
           <label className="first-mode">
             <Avatar
               size={23}
-              skin={mode === 'pair' ? builder.skin : mode === 'lead' ? lead.skin : undefined}
+              model={roleModel(p, { lead: mode === 'lead' }) || p.model}
+              effort={p.effortPolicy && p.effortPolicy !== 'off' ? undefined : p.effort}
             />
             {modes.find(([value]) => value === (mode ?? 'solo'))?.[1]}
             <ChevronDown size={13} />

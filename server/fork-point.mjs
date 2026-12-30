@@ -223,6 +223,7 @@ export async function forkAtReply(c, p, a, fields) {
       forkPoint: { worker: source.id, turn: turn.id, item, digest, at: turn.completedAt * 1000 },
     })
     c.planning.capture(child.id, response)
+    c.threadActivity.reportTier(child.id, response)
     c.loaded.add(child.id)
     return worker.id
   } catch (error) {

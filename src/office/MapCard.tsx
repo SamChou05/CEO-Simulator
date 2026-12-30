@@ -23,7 +23,7 @@ import { missionWork, type MissionScope } from '../missions/scope'
 import { currentTask, priorityIssue, status, statuses } from '../model'
 import { accountLabels } from '../work/threadAccount'
 import type { Account, Panel, Project, Task, Worker } from '../types'
-import { cardAvatars, cardEmphasis, type CardSettings } from './mapCardSettings'
+import { cardEmphasis, type CardSettings } from './mapCardSettings'
 import './map-card.css'
 
 type Props = {
@@ -235,12 +235,7 @@ export const MapCard = memo(function MapCard({
         )}
         <span className="map-card-head">
           {look.avatars && (
-            <Avatar
-              skin={settings?.avatar ? cardAvatars[settings.avatar] : w.skin}
-              size={compact ? 32 : 38}
-              model={look.model ? hint?.model : undefined}
-              effort={look.model ? hint?.effort : undefined}
-            />
+            <Avatar size={compact ? 32 : 38} model={hint?.model} speed={hint?.speed} effort={hint?.effort} />
           )}
           <span className="map-card-identity">
             <span className="map-card-name" title={w.name}>

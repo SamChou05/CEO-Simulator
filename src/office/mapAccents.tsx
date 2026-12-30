@@ -26,8 +26,7 @@ export function useMapAccents() {
 }
 
 export const labelLimit = 20
-// The six sprite families in Avatar supply defaults. A map label always
-// overrides its sprite, so repeated avatars can be distinguished locally.
+// Preserve existing sender colors independently of model-driven portraits.
 const families = ['Violet', 'Blue', 'Orange', 'Teal', 'Rose', 'Gold'] as const
 export const senderColors = {
   ...(Object.fromEntries(

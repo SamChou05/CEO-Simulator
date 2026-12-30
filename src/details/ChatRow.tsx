@@ -9,7 +9,7 @@ import {
   SquareSlash,
   MessageSquarePlus,
 } from 'lucide-react'
-import type { Panel, Worker } from '../types'
+import type { Panel, TurnSettings, Worker } from '../types'
 import { Avatar } from '../Avatar'
 import { Rich } from './Panel'
 import type { chatClock } from './format'
@@ -34,27 +34,27 @@ export type ChatActions = {
   fork: (id: string) => void
 }
 
-type ChatRowProps = Pick<Worker['chat'][number], 'id' | 'text' | 'at' | 'role'> & {
-  fileRoot?: string
-  fileTarget?: string
-  name: string
-  skin: number
-  clock: ReturnType<typeof chatClock>
-  canQuote: boolean
-  canCite: boolean
-  canShare: boolean
-  canFork: boolean
-  busy: boolean
-  picking: boolean
-  saved: string | null
-  source?: (element: HTMLElement | null) => void
-  searchable: boolean
-  hidden?: boolean
-  actions: React.RefObject<ChatActions>
-  picker?: React.ReactNode
-  planning?: React.ReactNode
-  editor?: React.ReactNode
-}
+type ChatRowProps = TurnSettings &
+  Pick<Worker['chat'][number], 'id' | 'text' | 'at' | 'role'> & {
+    fileRoot?: string
+    fileTarget?: string
+    name: string
+    clock: ReturnType<typeof chatClock>
+    canQuote: boolean
+    canCite: boolean
+    canShare: boolean
+    canFork: boolean
+    busy: boolean
+    picking: boolean
+    saved: string | null
+    source?: (element: HTMLElement | null) => void
+    searchable: boolean
+    hidden?: boolean
+    actions: React.RefObject<ChatActions>
+    picker?: React.ReactNode
+    planning?: React.ReactNode
+    editor?: React.ReactNode
+  }
 
 // Find can mount the whole thread. Compare visible fields and current
 // permissions by value, without retaining a snapshot or comparing by ID alone.
@@ -94,12 +94,12 @@ export const ChatRow = memo(function ChatRow(row: ChatRowProps) {
 })
 
 function header(row: ChatRowProps) {
-  const { id, text, at, role, name, skin, clock, actions } = row
+  const { id, text, at, role, name, clock, actions } = row
   const user = role === 'user'
   const { canQuote, canFork, canCite, busy, picking, saved } = row
   return (
     <div className="rd-inline rd-wrap">
-      {!user && <Avatar skin={skin} size={22} />}
+      {!user && <Avatar model={row.model} effort={row.effort} speed={row.speed} size={22} />}
       <span className="rd-name">{name}</span>
       <ChatTime at={at} clock={clock} />
       {canFork && (

@@ -70,6 +70,7 @@ export async function bindThread(c, p, w) {
   if (!w.codex) check(!c.find(thread.id).w, 'Codex did not return a distinct thread.')
   c.threadActivity.confirm(thread, prior)
   c.planning.capture(thread.id, response)
+  c.threadActivity.reportTier(thread.id, response)
   if (!w.codex) w.managedDelegation = true
   w.codex = thread.id
   c.loaded.add(w.codex)
@@ -165,6 +166,7 @@ export async function addWorker(c, p, a) {
       checkThreadAccount(c, accountId, thread.id)
       c.threadActivity.confirm(thread)
       c.planning.capture(thread.id, response)
+      c.threadActivity.reportTier(thread.id, response)
       extra.codex = thread.id
       if (src.managedDelegation) extra.managedDelegation = true
       await c.client.rpc('thread/name/set', { threadId: thread.id, name: a.name })

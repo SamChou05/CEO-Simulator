@@ -571,7 +571,7 @@ export function Office({
                           ? JSON.stringify([scope.mission.id, mark?.work, t?.id, animate])
                           : String(animate)
                       }
-                      skin={worker.skin}
+                      speed={hint?.speed}
                       model={hint?.model}
                       effort={hint?.effort}
                       pulse={pulse}

@@ -383,7 +383,7 @@ export default function WorkflowBuilder({
                 onDragEnd={() => (assignment.current = undefined)}
                 onClick={() => assign(selected.id, w.id)}
               >
-                <Avatar skin={w.skin} size={21} />
+                <Avatar agent={w} size={21} />
                 <bdi>{name}</bdi>
                 {selected.worker === w.id && <Check size={13} />}
               </button>
@@ -636,7 +636,7 @@ export default function WorkflowBuilder({
                     </span>
                     <strong>{s.title.trim() || 'Set a stage goal'}</strong>
                     <span className="wb-person">
-                      {look.avatars && (w ? <Avatar skin={w.skin} size={24} /> : <UserRound size={16} />)}
+                      {look.avatars && (w ? <Avatar agent={w} size={24} /> : <UserRound size={16} />)}
                       <bdi>{name}</bdi>
                       {w?.queuePaused && <small>Paused</small>}
                     </span>

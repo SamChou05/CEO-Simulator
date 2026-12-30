@@ -22,7 +22,7 @@ export function OpenWorker({ id, source, message }: { id: string; source?: strin
       onClick={() => open(message ? receiptThread(p, id, message) : { kind: 'thread', id, source })}
       title={'Open ' + name}
     >
-      <Avatar skin={w.skin} size={21} />
+      <Avatar agent={w} size={21} />
       <span className="rd-ellipsis">{name}</span>
       <ChevronRight size={13} />
     </button>

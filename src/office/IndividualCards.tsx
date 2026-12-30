@@ -34,7 +34,6 @@ export function IndividualCards({ p, workers, selected, settings, layout, scope,
   const card = worker && settings.get(worker.id)
   const styleProps = {
     card,
-    visible: card?.avatars ?? look.avatars,
     change: (patch: CardSettings) => worker && settings.change(worker.id, patch),
   }
   const exchange = worker && exchanges?.get(worker.id)
@@ -141,7 +140,7 @@ export function IndividualCards({ p, workers, selected, settings, layout, scope,
                       </div>
                     </div>
                     <CardPresets {...styleProps} />
-                    <p>Presets show the chosen avatar and apply its color. Warnings stay visible.</p>
+                    <p>Presets change the card color and emphasis. The agent follows its model.</p>
                   </div>
                   <div className="card-controls">
                     <CardStylePicker {...styleProps} />

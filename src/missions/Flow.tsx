@@ -149,7 +149,7 @@ export function Flow({ workers, stages, view, choose, selected }: Props) {
           {stage.title.trim() || 'Untitled stage'}
         </strong>
         <span className="ms-row ms-owner">
-          {owner ? <Avatar size={19} skin={owner.skin} /> : <UserRound size={14} />}
+          {owner ? <Avatar size={19} agent={owner} /> : <UserRound size={14} />}
           <span className="ms-truncate" title={label}>
             {label || (stage.status || stage.unavailable ? 'Owner unavailable' : 'Choose owner')}
           </span>

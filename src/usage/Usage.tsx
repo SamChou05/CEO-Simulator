@@ -142,7 +142,7 @@ function Agents({ p, open, usage, labels }: TableProps & { labels?: Map<string, 
                     disabled={!w}
                     onClick={() => open({ kind: 'thread', id: worker })}
                   >
-                    <Avatar skin={w?.skin} size={23} />
+                    <Avatar agent={w} size={23} />
                     <span title={w?.name}>
                       {w?.name ?? 'Unknown agent'}
                       {labels && (

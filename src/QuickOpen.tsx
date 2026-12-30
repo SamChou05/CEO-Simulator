@@ -950,7 +950,7 @@ export function QuickOpen(props: Props) {
                 }}
               >
                 <div className="quick-symbol">
-                  {worker ? <Avatar size={28} skin={worker.skin} /> : <Icon size={17} />}
+                  {worker ? <Avatar size={28} agent={worker} /> : <Icon size={17} />}
                 </div>
                 <div className="quick-text">
                   <strong

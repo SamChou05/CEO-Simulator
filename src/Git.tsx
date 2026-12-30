@@ -552,7 +552,7 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
           </div>
         </div>
         <div className="git-checkout">
-          {selected ? <Avatar skin={selected.skin} size={20} /> : <FolderGit2 size={15} />}
+          {selected ? <Avatar agent={selected} size={20} /> : <FolderGit2 size={15} />}
           <select
             aria-label="Checkout"
             title={changes?.cwd}

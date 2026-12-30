@@ -1,44 +1,40 @@
 import { useId, type CSSProperties } from 'react'
-import { Check } from 'lucide-react'
-import { Avatar } from '../Avatar'
+import { Check, UserRound } from 'lucide-react'
 import { colors, type Hue } from '../workspaceColors'
 import { senderColors } from './mapAccents'
-import { cardAvatars, cardEmphasis, cardStyles, type CardSettings } from './mapCardSettings'
+import { cardEmphasis, cardStyles, type CardSettings } from './mapCardSettings'
 
 type Props = {
   card?: CardSettings
-  visible: boolean
   change: (patch: CardSettings) => void
 }
 
 const presets = [
-  { name: 'Orbit', color: 'Violet', emphasis: 'stripe', avatar: 'Antenna' },
-  { name: 'Grove', color: 'Teal', emphasis: 'fill', avatar: 'Sprout' },
-  { name: 'Spark', color: 'Orange', emphasis: 'border', avatar: 'Bolt' },
+  { name: 'Orbit', color: 'Violet', emphasis: 'stripe' },
+  { name: 'Grove', color: 'Teal', emphasis: 'fill' },
+  { name: 'Spark', color: 'Orange', emphasis: 'border' },
 ] as const
 
 function paint(color: Hue) {
   return { '--card-color': senderColors[color] } as CSSProperties
 }
 
-export function CardPresets({ card, visible, change }: Props) {
+export function CardPresets({ card, change }: Props) {
   return (
     <fieldset className="card-presets">
       <legend>Style presets</legend>
       <div>
-        {presets.map(({ name, color, emphasis, avatar }) => (
+        {presets.map(({ name, color, emphasis }) => (
           <button
             key={name}
             type="button"
             style={paint(color)}
-            aria-description={avatar + ' avatar · ' + color + ' ' + emphasis}
-            aria-pressed={
-              visible && card?.avatar === avatar && card.color === color && cardEmphasis(card) === emphasis
-            }
-            onClick={() => change({ color, emphasis, avatar, avatars: true })}
+            aria-description={color + ' ' + emphasis}
+            aria-pressed={card?.color === color && cardEmphasis(card) === emphasis}
+            onClick={() => change({ color, emphasis })}
           >
             <span className="card-miniature" data-emphasis={emphasis} aria-hidden>
-              <Avatar skin={cardAvatars[avatar]} size={20} />
+              <UserRound size={16} />
               <i />
             </span>
             {name}
@@ -49,12 +45,9 @@ export function CardPresets({ card, visible, change }: Props) {
   )
 }
 
-export function CardStylePicker({ card, visible, change }: Props) {
+export function CardStylePicker({ card, change }: Props) {
   const id = useId()
   const emphasis = cardEmphasis(card)
-  function chooseAvatar(avatar?: CardSettings['avatar']) {
-    change(visible ? { avatar } : { avatar, avatars: true })
-  }
   return (
     <>
       <fieldset>
@@ -105,35 +98,6 @@ export function CardStylePicker({ card, visible, change }: Props) {
                 onChange={() => change({ color, emphasis: emphasis ?? 'stripe' })}
               />
               <span>{card?.color === color && <Check size={14} aria-hidden />}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>
-          Avatar <span>{visible ? (card?.avatar ?? 'Agent default') : 'Hidden'}</span>
-        </legend>
-        <div className="card-swatches">
-          <label title="Use agent avatar">
-            <input
-              type="radio"
-              name={id + '-avatar'}
-              aria-label="Agent avatar"
-              checked={visible && !card?.avatar}
-              onChange={() => chooseAvatar()}
-            />
-            Auto
-          </label>
-          {(Object.keys(cardAvatars) as (keyof typeof cardAvatars)[]).map((avatar) => (
-            <label key={avatar} title={avatar}>
-              <input
-                type="radio"
-                name={id + '-avatar'}
-                aria-label={avatar}
-                checked={visible && card?.avatar === avatar}
-                onChange={() => chooseAvatar(avatar)}
-              />
-              <Avatar skin={cardAvatars[avatar]} size={24} />
             </label>
           ))}
         </div>

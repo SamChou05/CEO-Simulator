@@ -2,12 +2,11 @@ import { useLayoutEffect, useState } from 'react'
 import type { Worker } from '../types'
 import { colors } from '../workspaceColors'
 import { detailLabels, headings } from './mapAppearanceStore'
-import { cardAvatars, cardStyles, type CardSettings, type useCardSettings } from './mapCardSettings'
+import { cardStyles, type CardSettings, type useCardSettings } from './mapCardSettings'
 
 const labels = {
   heading: 'Heading',
   ...detailLabels,
-  avatar: 'Avatar style',
   emphasis: 'Emphasis',
   color: 'Card color',
 }
@@ -15,7 +14,6 @@ const fields = Object.keys(labels) as (keyof CardSettings)[]
 const named = (values: object) => Object.fromEntries(Object.keys(values).map((name) => [name, name]))
 const choices: Partial<Record<keyof CardSettings, Record<string, string>>> = {
   heading: headings,
-  avatar: named(cardAvatars),
   emphasis: cardStyles,
   color: named(colors),
 }
@@ -23,7 +21,6 @@ const visibility: Record<string, string> = { true: 'Show', false: 'Hide' }
 
 function describe(key: keyof CardSettings, value?: CardSettings[keyof CardSettings]) {
   if (value !== undefined) return (choices[key] ?? visibility)[String(value)]
-  if (key === 'avatar') return 'Agent avatar'
   if (key === 'color') return 'Workspace accent'
   if (key === 'emphasis') return 'Auto'
   return 'Use map default'

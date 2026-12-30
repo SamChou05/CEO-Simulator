@@ -193,5 +193,35 @@ test('Office, Map and List thread show confirmed next settings only on the assig
     await settings.innerText(),
     /Current turn\s+shared · medium reasoning\s+Next turn\s+Settings unknown/,
   )
+  // Codex thread metadata is display-only, scoped to the reported model.
+  const running = restored.projects.find((p) => p.id === project.id).workers[1]
+  const tier = async (serviceTier, model = 'shared') => {
+    restored.onEvent({
+      method: 'thread/settings/updated',
+      params: { threadId: running.codex, threadSettings: { model, serviceTier } },
+    })
+    const next = restored.snapshot()
+    await show(next)
+    return next.projects[0].workers[1].run.settings.speed
+  }
+  const original = await sprite(card)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await tier('fast'), 'fast')
+  assert.match(await hint(card).getAttribute('title'), /medium reasoning · Fast$/)
+  assert.match(await settings.innerText(), /Current turn\s+shared · medium reasoning · Fast/)
+  assert.notEqual(await sprite(card), original)
+  assert.equal(running.run.settings.speed, undefined)
+  assert.equal(studio.starts[0].serviceTier, undefined)
+  assert.equal(await tier('fast', 'different'), undefined)
+  assert.equal(await sprite(card), original)
+  assert.equal(await tier('priority'), 'fast')
+  assert.match(await hint(card).getAttribute('title'), /Fast$/)
+  assert.equal(await tier('ultrafast'), 'ultrafast')
+  assert.match(await hint(card).getAttribute('title'), /Ultrafast$/)
+  assert.equal(await tier('unknown'), undefined)
+  assert.equal(await tier('flex'), 'flex')
+  assert.match(await hint(card).getAttribute('title'), /Flex$/)
+  assert.equal(await tier(null), undefined)
+  assert.equal(await sprite(card), original)
   assert.deepEqual(errors, [])
 })

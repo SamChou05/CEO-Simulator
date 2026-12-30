@@ -118,7 +118,7 @@ export function DeskFinder({ project, profile, workers, relation, jump, close }:
                 tabIndex={-1}
                 onClick={() => jump(w.id)}
               >
-                <Avatar size={27} skin={w.skin} />
+                <Avatar size={27} agent={w} />
                 <span>
                   <strong>{w.name}</strong>
                   {w.role}

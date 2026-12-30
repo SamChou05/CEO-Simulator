@@ -14,7 +14,7 @@ export function Owner({ project, issue }: { project: Project; issue: Issue }) {
   const task = project.tasks.find((t) => t.id === issue.task)
   return (
     <>
-      <Avatar skin={worker?.skin} size={23} />
+      <Avatar agent={worker} size={23} />
       <span className="ac-grow">
         <strong>{recipientName(project, issue)}</strong>
         <small>{task?.title || 'No linked task'}</small>
