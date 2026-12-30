@@ -10,7 +10,7 @@
     "dev": "node server/index.mjs --dev",
     "build": "vite build",
     "package:macos": "node scripts/package-macos.mjs",
-    "test:macos": "npm run build && node --test --test-concurrency=1 test/package-macos.test.mjs test/macos-release.test.mjs test/macos-window-browser.test.mjs test/macos-workflow.mjs test/macos-resume.mjs test/macos-quit.mjs test/macos-linked.mjs test/macos-linked-windows.mjs test/macos-second-window.mjs test/macos-automations.mjs test/macos-panes.mjs test/macos-pane-chat.mjs test/macos-first-assignment.mjs test/macos-pane-restart.mjs test/macos-split-restart.mjs test/macos-pane-request.mjs test/macos-pane-citations.mjs test/macos-linked-questions.mjs test/macos-record-restart.mjs test/macos-feedback-restart.mjs test/macos-routine-restart.mjs test/macos-builder-restart.mjs",
+    "test:macos": "npm run build && node --test --test-concurrency=1 test/package-macos.test.mjs test/macos-release.test.mjs test/macos-window-browser.test.mjs test/macos-workflow.mjs test/macos-resume.mjs test/macos-quit.mjs test/macos-linked.mjs test/macos-linked-import.mjs test/macos-linked-windows.mjs test/macos-second-window.mjs test/macos-automations.mjs test/macos-panes.mjs test/macos-pane-chat.mjs test/macos-first-assignment.mjs test/macos-pane-restart.mjs test/macos-split-restart.mjs test/macos-pane-request.mjs test/macos-pane-citations.mjs test/macos-linked-questions.mjs test/macos-record-restart.mjs test/macos-feedback-restart.mjs test/macos-routine-restart.mjs test/macos-builder-restart.mjs",
     "start": "node server/index.mjs",
     "start:claude": "node server/index.mjs --personal-claude",
     "test": "node --test --test-concurrency=4 test/*.test.mjs",

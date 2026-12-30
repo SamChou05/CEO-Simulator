@@ -103,6 +103,16 @@ function ColumnMapping({
   change: (file: string, index: number, match: ColumnKey | null) => void
 }) {
   const [page, setPage] = useState(0)
+  const previousPage = useRef(page)
+  const first = useRef<HTMLSelectElement>(null)
+  useLayoutEffect(() => {
+    // A page change may disable the button that had focus. Reveal the full
+    // heading alongside its selector, without moving focus on a remap.
+    if (previousPage.current === page) return
+    previousPage.current = page
+    first.current?.focus()
+    first.current?.closest('label')?.scrollIntoView({ block: 'nearest' })
+  }, [page])
   const repeated = useMemo(() => {
     const seen = new Set<string>()
     const duplicates = new Set<string>()
@@ -129,6 +139,7 @@ function ColumnMapping({
           <label key={position}>
             <span dir="auto">{label}</span>
             <select
+              ref={index === 0 ? first : undefined}
               aria-label={`Map ${label}`}
               value={matches?.[position] ?? ''}
               onChange={(event) =>
