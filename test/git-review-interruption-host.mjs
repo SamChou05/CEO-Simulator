@@ -64,6 +64,38 @@ test('unfinished Git review comments survive file changes and reload in their ow
   assert.equal(await editor(left).count(), 0)
   await file(left, 'alpha.js')
   assert.equal(await editor(left).inputValue(), first)
+
+  // Both reads stall on a quick round trip. The first alpha patch must
+  // not become editable again while the second alpha read is pending.
+  const release = Promise.withResolvers()
+  const action = url + '/api/action'
+  const hold = async (route) => {
+    const req = route.request().postDataJSON()
+    if (req.type !== 'diff') return route.fallback()
+    await release.promise
+    if (req.path === 'alpha.js') {
+      requests.push(req)
+      return route.fulfill({ status: 503, json: { error: 'Checkout temporarily unavailable' } })
+    }
+    return route.fallback()
+  }
+  await left.route(action, hold)
+  try {
+    for (const name of ['beta.js', 'alpha.js']) {
+      const requested = left.waitForRequest((r) => r.url() === action && r.postDataJSON().path === name)
+      await left.locator('.git-file').filter({ hasText: name }).click()
+      await requested
+      assert.equal(await left.locator('.git-diff').count(), 0, 'No stale diff for ' + name)
+      assert.equal(await editor(left).count(), 0)
+      assert.ok(await left.getByText('Loading diff…').isVisible())
+    }
+  } finally {
+    release.resolve()
+  }
+  await left.getByText('Checkout temporarily unavailable').waitFor()
+  await left.unroute(action, hold)
+  await button(left, 'Try again').click()
+  assert.equal(await editor(left).inputValue(), first)
   await right.reload()
   await review(right)
   assert.equal(await editor(right).inputValue(), second)

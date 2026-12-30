@@ -60,7 +60,7 @@ export type Changes = {
   comparison?: { kind: 'branch' | 'commit'; name: string; revision: string; target?: string }
 }
 export type Diff = { diff: string; binary?: boolean; truncated?: boolean }
-type Result<T> = { key: string; value?: T; error?: string }
+type Result<T> = { key: symbol; value?: T; error?: string }
 
 // Refresh on explicit user actions only. A late response for one file should
 // never replace the patch for another file or another agent's checkout.
@@ -74,7 +74,9 @@ function useGitRead<T>(
   path?: string,
   reviewRoot?: string,
 ) {
-  const key = JSON.stringify([action, worker, revision, base, target, path, reviewRoot])
+  // Returning to a file or checkout before the intervening read finishes
+  // starts a new visit. Its old result is no longer safe to act on.
+  const key = useMemo(() => Symbol(action), [action, worker, revision, base, target, path, reviewRoot])
   const [data, setData] = useState<Result<T>>()
   const api = useRef(act)
   api.current = act
