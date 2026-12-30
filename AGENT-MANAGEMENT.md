@@ -2,6 +2,18 @@
 
 Build [workspaces for everyone](ROADMAP.md#next-release-priorities). Verify the experience for software developers as well as people writing, researching and organizing work.
 
+## Quality standard for every workflow
+
+The [current desktop priority](ROADMAP.md#p0-product-quality-and-ease-of-use) applies to shipped features and work in progress. Use this checklist for the affected journey. Record findings against the relevant milestone so they can be fixed and retested.
+
+- **Useful from start to finish.** Try the actual task from an empty workspace through an editable, saved result. Reopen it and complete the next real task. Use representative inputs and a live provider when the feature depends on one.
+- **Easy to find and operate.** Observe first use without coaching. Record hesitation, wrong turns, requests for help, corrections and time to a usable result. Remove duplicate actions, make the primary action obvious and reveal extra options when needed. Check keyboard navigation, focus, readable labels and laptop-sized layouts.
+- **Responsive and consistent.** Repeat the task with a busy workspace, long history and several open panes. Measure delays while typing, switching, searching and saving. Compare with the previous build and investigate regressions.
+- **Safe to interrupt.** Exercise cancellation, denied access, a dropped connection, a failed save, retry, restart and a competing edit where applicable. Preserve unfinished work. Show what changed, whether an action succeeded and how to recover or undo it. Verify retries cannot duplicate external effects.
+- **Evidence for completion.** Record the build, conditions, result and remaining gaps. Link regression tests for fixes. Separate offline simulations, native Mac checks, live provider trials and unaided user observations. Use the [repeat-use trial](PRODUCT.md#repeat-use-trial) to assess real value. Reopen any item that regresses.
+
+**First review pass.** Follow a new user from Today to a usable output, recover a draft after a restart, review and undo a cross-pane change, prepare a second recurring report and take a coding change through verification. Fix the highest-impact obstacle in each journey before expanding it. Keep the [future features](ROADMAP.md#feature-backlog-after-the-quality-pass) queued while these workflows need attention.
+
 ## Desktop AI workspace
 
 Use the [launch delay walkthrough](ROADMAP.md#first-desktop-milestone) for integration. The four pieces share [record IDs, revisions and source locations](src/linked/model.ts). The [two-window trial](test/helpers/linked-walkthrough.mjs) runs in Chromium. The [native software release check](test/macos-linked-windows.mjs) exercises two AppKit windows, a simulated reply, restart and undo. A [separate menu check](test/macos-second-window.mjs) verifies reopening a closed window. Keep the existing [personal workspace checks](#personal-workspaces) passing.

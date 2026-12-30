@@ -6,6 +6,14 @@
 
 Focus on desktop first. Evaluate the Mac app at a desk and on a laptop before starting new mobile features.
 
+### P0 product quality and ease of use
+
+**Make existing work dependable and easy to finish before adding features.** This sets the order for every priority below, including other P0 items. Finish and simplify work already underway. Use available capacity to fix broken journeys, remove unnecessary steps and verify the experience on the Mac. Keep the [six proposed additions](#feature-backlog-after-the-quality-pass) queued during this pass.
+
+Start with a first visit in Today, a return to an unfinished draft, a change across panes, a recurring report and a coding task through review. For each, watch where people hesitate, need help, repeat an action or lose confidence in what Relay saved, sent or changed. Make the next action clear, keep advanced controls available on demand and use consistent labels, shortcuts and feedback across workspaces.
+
+Use the [quality checklist](AGENT-MANAGEMENT.md#quality-standard-for-every-workflow) on every change. Before expanding a workflow, resolve known failures that block completion, lose work, act on the wrong data or leave users unable to tell what happened. Rerun the affected journey and record the evidence. Keep missing live or participant validation visible.
+
 ### P0 foundation for every workspace
 
 **One workspace, many panes, one request across them.** Give every workspace its own projects and threads in a consistent, collapsible sidebar. The user designs the main area. Today, personal routines, linked plans, generated apps and Coding should all use this foundation. Switching projects should restore the arrangement, conversations and unfinished work the user left there.
@@ -562,6 +570,19 @@ Repeat these scenarios when changes touch the corresponding behavior. Extend the
 | Reuse a workflow | Import a template, schedule a review, restart and approve a run with a turn limit. | The scheduled review waits for approval. The run starts once, pauses at its limit and identifies the unfinished steps. |
 
 See the [scheduler](server/coordinator.mjs), [checkout verification](server/handoffs.mjs) and [handoff restart tests](test/handoffs.test.mjs) for the distinction between a reported result and code present in the receiving checkout.
+
+## Feature backlog after the quality pass
+
+These priorities order future work. Start with the smallest complete workflow that solves an observed problem. Extend existing features where possible. Apply the [same quality standard](#p0-product-quality-and-ease-of-use) to each addition.
+
+| Later priority | Capability | First useful outcome |
+| --- | --- | --- |
+| P0 | Universal integrations | Connect one service such as Google Drive, open a selected source in a pane and use it in chat and an approved routine. Show read and write access separately. Verify revoked access stops future requests. Reuse that connection model for mail, calendars and other services. |
+| P1 | Global command bar | Extend Quick Open with a configurable Mac shortcut. From another app, preview selected text, choose a destination and add it to a draft. Cancel without changing the draft or losing focus. |
+| P1 | Local voice dictation | Hold a shortcut to dictate into the focused editor or composer. Show recording state, let the user cancel and insert editable text without sending. Test offline after model setup, microphone denial and a change of focus during transcription. |
+| P1 | Intelligent model routing | Offer automatic selection among authorized models, explain the choice and allow a manual override. Respect privacy, budget and account limits. Ask before changing the approved provider or data scope. |
+| P2 | Human collaboration and sharing | Share one document for review, collect comments and revoke access. Verify that adjacent panes, private threads, credentials and personal memory stay private. |
+| P2 | Workspace and skills marketplace | Preview a reusable workspace or skill, inspect its source and permissions, try it with sample data and remove it cleanly. Keep personal records, credentials and prior approvals out of published packages. |
 
 ## Further goals
 
