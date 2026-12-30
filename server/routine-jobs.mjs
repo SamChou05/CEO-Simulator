@@ -319,6 +319,17 @@ export function routineJobs(db, askRoutine, connected) {
   }
 
   function stopRun(row, status) {
+    if (status === 'cancelled' && row.mode === 'schedule') {
+      if (row.status !== 'running' || !row.active_run)
+        fail('There is no active run to cancel. Disable the schedule to stop future runs.', 409)
+      finishRun.run('cancelled', '', '', cancelled, row.active_run)
+      update(row, 'needs-input', {
+        dueAt: nextDue(row, Date.now()),
+        plan: cleared(row),
+        retryNow: false,
+      })
+      return
+    }
     if (row.active_run) finishRun.run('cancelled', '', '', cancelled, row.active_run)
     const paused = status === 'paused'
     update(row, status, {

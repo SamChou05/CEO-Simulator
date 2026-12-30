@@ -554,3 +554,40 @@ test('rejects malformed approvals, wrong scope, missing fresh data and unapprove
   assert.equal(calls.length, 0)
   assert.deepEqual(jobs.list(space)[0].plan.inputs, [])
 })
+
+test('cancelling a weekly draft preserves the schedule and requires new inputs for the next week', async (t) => {
+  const setTime = clock(t)
+  const pending = Promise.withResolvers()
+  const { jobs, calls, space } = setup(t, (_, __, count) => (count === 1 ? pending.promise : result))
+  const requested = approval({ action: 'schedule', dueAt: time + 1000 })
+  const { id } = requested
+  jobs.act(space, requested)
+  setTime(requested.dueAt)
+  const running = jobs.tick()
+  const { generation } = jobFor(jobs, space, id)
+  command(jobs, space, 'cancel', id)
+  assert.ok(calls[0].signal.aborted)
+  pending.resolve(result)
+  await running
+  const cancelled = jobFor(jobs, space, id)
+  assert.equal(cancelled.status, 'needs-input')
+  assert.equal(cancelled.runs[0].status, 'cancelled')
+  assert.equal(cancelled.runs[0].output, '')
+  assert.deepEqual(cancelled.plan.inputs, [])
+  const next = new Date(requested.dueAt)
+  next.setDate(next.getDate() + 7)
+  assert.equal(cancelled.dueAt, next.getTime())
+  assert.throws(() => jobs.act(space, { action: 'cancel', id, generation }), { status: 409 })
+  assert.throws(() => command(jobs, space, 'cancel', id), { status: 409 })
+  command(jobs, space, 'supply', id, { inputs: replacement })
+  await jobs.tick()
+  assert.equal(calls.length, 1)
+  setTime(cancelled.dueAt)
+  await jobs.tick()
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1].body.inputs, replacement)
+  assert.deepEqual(
+    jobFor(jobs, space, id).runs.map((run) => run.status),
+    ['complete', 'cancelled'],
+  )
+})

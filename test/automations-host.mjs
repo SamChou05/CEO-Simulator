@@ -100,10 +100,8 @@ test('scheduled weekly report uses only fresh inputs and approved preferences wi
   assert.doesNotMatch(JSON.stringify(requests[0]), /EXCLUDED/)
 })
 
-async function reviewHost(t) {
-  const { root, requests } = await isolated(t, () =>
-    JSON.stringify({ title: 'Report', output: offlineOutput }),
-  )
+async function reviewHost(t, respond = () => JSON.stringify({ title: 'Report', output: offlineOutput })) {
+  const { root, requests } = await isolated(t, respond)
   const relay = relayServer('competing-reviews', { built: true })
   let context
   t.after(() => relay.cleanup(context))
@@ -122,6 +120,67 @@ async function reviewHost(t) {
   }
   return { url, relay, requests, launch }
 }
+
+test('Cancel run stops only the current weekly draft and keeps the schedule through restart', async (t) => {
+  const release = Promise.withResolvers()
+  const { url, relay, requests, launch } = await reviewHost(t, async () => {
+    await release.promise
+    return JSON.stringify({ title: 'Late response', output: offlineOutput })
+  })
+  const context = await launch()
+  try {
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 840, height: 560 })
+    await page.goto(url + '/#start')
+    await button(page, 'Writing routine').click()
+    await page.getByRole('button', { name: /^Client update/ }).click()
+    await button(page, 'Create workspace').click()
+    await button(page, 'Automations').click()
+    const fields = page.locator('.automation-fresh textarea')
+    for (const [index, value] of fresh.entries()) await fields.nth(index).fill(value)
+    const due = new Date(Date.now() + 5000)
+    due.setMilliseconds(0)
+    const local = new Date(due.getTime() - due.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+    await page.getByLabel('Next run', { exact: true }).fill(local)
+    await button(page, 'Approve weekly schedule').click()
+    const cancel = button(page, 'Cancel run')
+    await cancel.waitFor({ timeout: 30000 })
+    await poll(() => requests.length, 'scheduled request')
+    const response = page.waitForResponse(
+      (res) =>
+        res.url().endsWith('/api/desks/automations') && res.request().postDataJSON().action === 'cancel',
+    )
+    await cancel.press('Enter')
+    const [job] = (await (await response).json()).result.jobs
+    assert.equal(job.status, 'needs-input')
+    due.setDate(due.getDate() + 7)
+    assert.equal(job.dueAt, due.getTime())
+    assert.deepEqual(job.plan.inputs, [])
+    assert.equal(job.runs[0].status, 'cancelled')
+    await page
+      .getByRole('status')
+      .filter({ hasText: /Run cancelled.*Supply fresh inputs/ })
+      .waitFor()
+  } finally {
+    release.resolve()
+  }
+  await context.close()
+  await relay.stop()
+  assert.equal(await relay.start(), url)
+  const page = await (await launch()).newPage()
+  await page.goto(url)
+  await button(page, 'Automations').click()
+  await button(page, 'Supply fresh inputs').waitFor()
+  assert.deepEqual(
+    await page.locator('.automation-supply textarea').evaluateAll((nodes) => nodes.map((n) => n.value)),
+    fresh.map(() => ''),
+  )
+  await page.locator('.automation-runs summary').filter({ hasText: 'Cancelled' }).click()
+  assert.equal(await button(page, 'Open as draft').count(), 0)
+  await button(page, 'Disable').click()
+  await page.getByText('Disabled', { exact: true }).waitFor()
+  assert.equal(requests.length, 1)
+})
 
 test('two windows can approve a reopened review only once and keep the competing edits', async (t) => {
   const { url, requests, launch } = await reviewHost(t)

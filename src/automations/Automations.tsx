@@ -131,10 +131,11 @@ function jobSummary(job: Job) {
         : 'Run failed. ' + (job.runs[0]?.error || 'Review the run history.')
     case 'running':
       return 'Drafting your report…'
-    case 'needs-input':
-      return (
-        (job.runs[0]?.status === 'complete' ? 'Draft ready. ' : '') + 'Supply fresh inputs for ' + when + '.'
-      )
+    case 'needs-input': {
+      const last = job.runs[0]?.status
+      const outcome = last === 'complete' ? 'Draft ready. ' : last === 'cancelled' ? 'Run cancelled. ' : ''
+      return outcome + 'Supply fresh inputs for ' + when + '.'
+    }
     case 'scheduled':
       return when ? 'Scheduled for ' + when + '. Keep Relay running.' : 'Run queued.'
     case 'complete':
@@ -411,6 +412,9 @@ function JobCard({
         (needsInputs || job.status === 'failed' || job.status === 'paused') && (
           <p>Approved account · {connectionProblem}. Reconnect it before continuing.</p>
         )}
+      {weekly && job.status === 'running' && (
+        <p>Cancel run stops this draft only. Pause or disable to also stop future runs.</p>
+      )}
       {commands.length > 0 && (
         <div className="automation-row">
           {commands.map((action) => (
