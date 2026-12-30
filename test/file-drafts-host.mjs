@@ -189,6 +189,7 @@ test('opens a Markdown file as a separate local draft and exports an exact copy'
   assert.deepEqual(await readFile(await download.path()), Buffer.from(revised, 'utf8'))
   assert.deepEqual(await readFile(source), Buffer.from(original, 'utf8'))
   await save.waitFor({ state: 'hidden' })
+  assert.ok(await draftText(page).evaluate((el) => el === document.activeElement))
   assert.equal(requests.length, 1)
 
   await sendChat(page, firstPrompt, firstReply)
@@ -226,6 +227,96 @@ test('invalid files and a cancelled import leave the previous unsent message alo
   await page.reload()
   assert.equal(await composer(page).inputValue(), unsent)
   assert.equal(await workingDraft(page).count(), 0)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(errors, [])
+})
+
+test('export shortcut keeps typing in the message even with draft text selected', async (t) => {
+  const { page, requests, errors } = await fixture(t)
+  await page.setViewportSize({ width: 840, height: 560 })
+  const opened = await openFile(page, {
+    name: filename,
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(original),
+  })
+  await click(opened, 'Open copy')
+  const editor = draftText(page)
+  const message = composer(page)
+  await editor.fill(edited)
+  await editor.evaluate((el) => el.setSelectionRange(5, 22))
+  await message.fill(unsent)
+  await message.evaluate((el) => el.setSelectionRange(3, 9, 'backward'))
+  const save = page.getByRole('dialog', { name: 'Save a copy', exact: true })
+  for (const action of ['cancel', 'download']) {
+    await page.keyboard.press('Control+s')
+    await assertFilePreview(save, edited)
+    if (action === 'cancel') await page.keyboard.press('Escape')
+    else {
+      const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')])
+      assert.deepEqual(await readFile(await download.path()), Buffer.from(edited))
+    }
+    await save.waitFor({ state: 'hidden' })
+    // Include any focus changes scheduled just after the dialog closes.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    await page.keyboard.type('x')
+    assert.equal(await editor.inputValue(), edited)
+    assert.equal(await message.inputValue(), unsent.replace('unsent', action === 'cancel' ? 'x' : 'xx'))
+  }
+  await savedDraft(page)
+  await page.reload()
+  await editor.waitFor()
+  assert.equal(await editor.inputValue(), edited)
+  assert.equal(await message.inputValue(), unsent.replace('unsent', 'xx'))
+  assert.deepEqual(requests, [])
+  assert.deepEqual(errors, [])
+})
+
+test('keyboard export can retry a canceled or failed native save without leaving the dialog', async (t) => {
+  const { page, requests, errors } = await fixture(t)
+  await page.setViewportSize({ width: 840, height: 560 })
+  await click(page, 'Open file')
+  const dialog = page.getByRole('dialog', { name: 'Open a draft' })
+  await click(dialog, 'Blank draft')
+  await textbox(dialog, 'Draft name').fill('Agenda')
+  await click(dialog, 'Create draft')
+  const editor = draftText(page)
+  await editor.fill(edited)
+  // Delay the simulated Mac response until the controls have been disabled.
+  await page.evaluate(() => {
+    window.copies = []
+    window.webkit = {
+      messageHandlers: {
+        saveDraft: {
+          postMessage(copy) {
+            window.copies.push(copy)
+            return new Promise((resolve, reject) => {
+              window.finish = (result) =>
+                result === 'failed' ? reject(Error('Unavailable')) : resolve(result)
+            })
+          },
+        },
+      },
+    }
+  })
+  const save = page.getByRole('dialog', { name: 'Save a copy' })
+  const name = textbox(save, 'File name')
+  await page.keyboard.press('Control+s')
+  await name.fill('Weekend notes')
+  for (const result of [false, 'failed', true]) {
+    await page.keyboard.press('Enter')
+    await name.and(page.locator(':disabled')).waitFor()
+    await page.evaluate((result) => window.finish(result), result)
+    if (result === true) break
+    await name.and(page.locator(':enabled')).waitFor()
+    if (result === 'failed') await save.getByRole('alert').waitFor()
+    assert.ok(await name.evaluate((el) => document.activeElement === el))
+  }
+  await save.waitFor({ state: 'hidden' })
+  assert.ok(await editor.evaluate((el) => document.activeElement === el))
+  assert.deepEqual(
+    await page.evaluate(() => window.copies),
+    Array(3).fill({ name: 'Weekend notes.txt', text: edited }),
+  )
   assert.deepEqual(requests, [])
   assert.deepEqual(errors, [])
 })

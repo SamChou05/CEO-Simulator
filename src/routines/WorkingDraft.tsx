@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Copy, Download, FileText, History, Paperclip, WandSparkles, TextQuote, X } from 'lucide-react'
 import { SaveDraft } from './DraftFilesDialog'
 import { DraftRevision, type Review } from './DraftRevision'
@@ -49,6 +49,15 @@ export function WorkingDraft({
   const [review, open] = useState<Review>()
   const [exporting, showSave] = useState(false)
   const [status, report] = useState('')
+  // Dialog dismissal can reset a textarea's selection. Restore it before
+  // the next keystroke, without a delayed focus change after navigation.
+  const resume = useRef<(() => void) | null>(null)
+  useLayoutEffect(() => {
+    if (exporting || review) return
+    const restore = resume.current
+    resume.current = null
+    restore?.()
+  }, [exporting, review])
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (
@@ -63,6 +72,15 @@ export function WorkingDraft({
         !document.querySelector('dialog[open]')
       ) {
         e.preventDefault()
+        const origin = document.activeElement
+        if (origin instanceof HTMLTextAreaElement) {
+          const { selectionStart, selectionEnd, selectionDirection } = origin
+          resume.current = () => {
+            if (!origin.isConnected) return
+            origin.focus()
+            origin.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+          }
+        }
         showSave(true)
       }
     }
@@ -135,7 +153,14 @@ export function WorkingDraft({
           {fileName ?? 'Working draft'}
         </h2>
         {typeof turn === 'number' && <span>Reply {turn + 1}</span>}
-        <button aria-label="Save a copy" title="Save a copy (⌘S or Ctrl+S)" onClick={() => showSave(true)}>
+        <button
+          aria-label="Save a copy"
+          title="Save a copy (⌘S or Ctrl+S)"
+          onClick={() => {
+            resume.current = () => field.current?.focus()
+            showSave(true)
+          }}
+        >
           <Download size={16} />
         </button>
         <button
@@ -232,7 +257,6 @@ export function WorkingDraft({
           close={(message) => {
             showSave(false)
             report(message ?? '')
-            requestAnimationFrame(() => field.current?.focus())
           }}
         />
       )}
@@ -242,8 +266,8 @@ export function WorkingDraft({
           selection={selection}
           close={() => {
             report('')
+            resume.current = () => field.current?.focus()
             open(undefined)
-            requestAnimationFrame(() => field.current?.focus())
           }}
         />
       )}

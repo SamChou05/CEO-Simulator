@@ -231,6 +231,12 @@ export function SaveDraft({
   const [ext, format] = useState(initial.endsWith('.md') ? '.md' : '.txt')
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
+  const nameField = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    // Disabling the controls while a native panel is open can drop focus.
+    // On retry leave a deliberately focused preview alone.
+    if (!busy && document.activeElement === document.body) nameField.current?.focus()
+  }, [busy])
   const title = name.trim() + ext
   const problem =
     !name.trim() ||
@@ -279,7 +285,13 @@ export function SaveDraft({
       <div className="file-output">
         <label>
           File name
-          <input type="text" value={name} onChange={(e) => type(e.target.value)} disabled={busy} />
+          <input
+            ref={nameField}
+            type="text"
+            value={name}
+            onChange={(e) => type(e.target.value)}
+            disabled={busy}
+          />
         </label>
         <label>
           Format
