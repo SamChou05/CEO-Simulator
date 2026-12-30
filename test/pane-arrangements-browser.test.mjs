@@ -317,6 +317,70 @@ test('named pane layouts on this device in offline Chromium', async (t) => {
     },
   )
 
+  await t.test('brings failed actions at the bottom of a long list into view', async (t) => {
+    const launch = await harness(
+      t,
+      await browser.newContext({ offline: true, viewport: { width: 840, height: 560 } }),
+    )
+    const left = await launch()
+    await open(left)
+    for (let i = 1; i <= 10; i++) await save(left, 'Layout ' + i)
+    await save(left, 'Writing')
+    const right = await launch()
+    await open(right)
+    await input(right).fill('Unfinished name')
+    await click(right, 'Delete Writing')
+    await click(left, 'Delete Writing')
+    await click(left, 'Delete layout')
+    await button(left, 'Restore Writing').waitFor({ state: 'detached' })
+    await save(left, 'Writing')
+    const before = await left.evaluate(() => records())
+
+    async function checkFailure() {
+      const alert = dialog(right).getByRole('alert')
+      await alert.waitFor()
+      assert.match(await alert.innerText(), /This layout changed/)
+      assert.ok(
+        await alert.evaluate((el) => {
+          const message = el.getBoundingClientRect()
+          const box = el.closest('dialog').getBoundingClientRect()
+          return message.top >= box.top && message.bottom <= box.bottom && document.activeElement === el
+        }),
+      )
+      assert.equal(await input(right).inputValue(), 'Unfinished name')
+      assert.deepEqual(await right.evaluate(() => records()), before)
+    }
+    await button(right, 'Delete layout').press('Enter')
+    await checkFailure()
+    await click(right, 'Cancel')
+    await click(right, 'Restore Writing')
+    await checkFailure()
+    await right.evaluate(() => {
+      const open = IDBObjectStore.prototype.openCursor
+      IDBObjectStore.prototype.openCursor = function (...args) {
+        const req = open.apply(this, args)
+        if (this.name === 'snapshots') {
+          IDBObjectStore.prototype.openCursor = open
+          this.transaction.abort()
+        }
+        return req
+      }
+    })
+    await right.keyboard.press('Tab')
+    assert.ok(await button(right, 'Refresh layouts').evaluate((el) => el === document.activeElement))
+    await right.keyboard.press('Enter')
+    await dialog(right)
+      .getByText(/Could not read saved layouts/)
+      .waitFor()
+    assert.equal(await input(right).inputValue(), 'Unfinished name')
+    await button(right, 'Refresh layouts').press('Enter')
+    await dialog(right).getByRole('alert').waitFor({ state: 'detached' })
+    await input(right).and(right.locator(':focus')).waitFor()
+    assert.equal(await input(right).inputValue(), 'Unfinished name')
+    assert.deepEqual(await right.evaluate(() => records()), before)
+    await restore(right, 'Writing')
+  })
+
   await t.test(
     'rejects foreign tabs, malformed geometry and oversized data, and surfaces stale restores',
     async (t) => {

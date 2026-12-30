@@ -13,6 +13,8 @@ type Change = { save: string } | { remove: RecordRef }
 const maxCount = 12
 const maxSize = 16_384
 const maxName = 48
+const changed = 'This layout changed. Refresh the list and choose a layout again.'
+const unavailable = 'Could not read saved layouts. Check local storage and try again.'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const validName = (name: unknown): name is string =>
   typeof name === 'string' &&
@@ -120,7 +122,7 @@ async function shelf(layout: Layout, change?: Change): Promise<Shelf> {
             const index = entries.findIndex(
               (entry) => entry.id === change.remove.id && entry.raw === change.remove.raw,
             )
-            if (index < 0) throw Error('This layout changed. Reopen Layouts to refresh.')
+            if (index < 0) throw Error(changed)
             store.delete([...prefix, change.remove.id])
             entries.splice(index, 1)
             return
@@ -148,6 +150,8 @@ async function shelf(layout: Layout, change?: Change): Promise<Shelf> {
 
 function LayoutDialog({ layout, restore, close }: Props & { close: () => void }) {
   const box = useRef<HTMLDialogElement>(null)
+  const failure = useRef<HTMLParagraphElement>(null)
+  const refreshed = useRef(false)
   const [name, setName] = useState('')
   const [saved, setSaved] = useState<Shelf>()
   const [error, setError] = useState('')
@@ -166,7 +170,7 @@ function LayoutDialog({ layout, restore, close }: Props & { close: () => void })
         if (active) setSaved(result)
       },
       () => {
-        if (active) setError('Could not read saved layouts. Reopen Layouts to retry.')
+        if (active) setError(unavailable)
       },
     )
     return () => {
@@ -174,17 +178,35 @@ function LayoutDialog({ layout, restore, close }: Props & { close: () => void })
     }
   }, [layout])
 
-  async function run(action: Change | { open: Entry }) {
+  useLayoutEffect(() => {
+    if (busy) return
+    if (refreshed.current) {
+      refreshed.current = false
+      box.current?.querySelector('input')?.focus()
+    }
+    // Busy buttons lose focus and the failed row may be far below the message.
+    if (error) {
+      failure.current?.focus({ preventScroll: true })
+      failure.current?.scrollIntoView({ block: 'center' })
+    }
+  }, [error, busy, saved])
+
+  async function run(action: Change | { open: Entry } | 'refresh') {
     if (busy) return
     setBusy(true)
     setError('')
     try {
-      if ('open' in action) {
+      if (action === 'refresh') {
+        const fresh = await shelf(layout)
+        refreshed.current = true
+        setDeleting('')
+        setSaved(fresh)
+      } else if ('open' in action) {
         const fresh = await shelf(layout)
         const match = fresh.entries.find(
           (entry) => entry.id === action.open.id && entry.raw === action.open.raw,
         )
-        if (!match) throw Error('This layout changed. Reopen Layouts to refresh.')
+        if (!match) throw Error(changed)
         await restore(decode(layout, match.raw).next)
         close()
       } else {
@@ -194,9 +216,11 @@ function LayoutDialog({ layout, restore, close }: Props & { close: () => void })
       }
     } catch (cause) {
       setError(
-        cause instanceof Error && !(cause instanceof DOMException) && cause.message
-          ? cause.message
-          : 'Could not access local layout storage. Check available space and try again.',
+        action === 'refresh'
+          ? unavailable
+          : cause instanceof Error && !(cause instanceof DOMException) && cause.message
+            ? cause.message
+            : 'Could not access local layout storage. Check available space and try again.',
       )
     } finally {
       setBusy(false)
@@ -243,7 +267,16 @@ function LayoutDialog({ layout, restore, close }: Props & { close: () => void })
           Save layout
         </button>
       </form>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p ref={failure} role="alert" tabIndex={-1}>
+          {error}
+        </p>
+      )}
+      {(error === changed || error === unavailable) && (
+        <button type="button" className="btn" disabled={busy} onClick={() => void run('refresh')}>
+          Refresh layouts
+        </button>
+      )}
       {!!saved?.unreadable && <p role="alert">Some layouts couldn’t be read. They remain on this device.</p>}
       {!saved && !error && <p role="status">Loading layouts…</p>}
       {saved && !saved.entries.length && !saved.unreadable && <p>No saved layouts yet.</p>}
