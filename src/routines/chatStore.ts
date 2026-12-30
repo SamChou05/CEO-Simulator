@@ -8,13 +8,14 @@ export type Reply = {
 export type ChatSource = { text: string; scope: 'draft' | 'selection' }
 export type Exchange = { prompt: string; reply: Reply; source?: ChatSource }
 export type DraftVersion = { text: string; updated: number; reason: 'revision' | 'restore' | 'manual' }
-type DraftContent = { text: string; versions?: DraftVersion[] }
+type DraftContent = { text: string; versions?: DraftVersion[]; edited?: number }
 type ChatDocument = { turn: number } & DraftContent
 type ChatFile = { name: string; original: string } & DraftContent
 export type Chat = {
   id: string
   updated: number
   draft: string
+  messageUpdated?: number
   turns: Exchange[]
   documents?: ChatDocument[]
   file?: ChatFile
@@ -86,6 +87,10 @@ function draftText(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 100000
 }
 
+function editTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15
+}
+
 function readVersions(value: unknown): DraftVersion[] | undefined {
   if (!list(value) || value.length > 10) return
   const versions: DraftVersion[] = []
@@ -110,10 +115,16 @@ function readVersions(value: unknown): DraftVersion[] | undefined {
 
 function readDraft(value: Record<string, unknown>): DraftContent | undefined {
   const { text } = value
-  if (!draftText(text)) return
-  if (!Object.hasOwn(value, 'versions') || value.versions === undefined) return { text }
-  const versions = readVersions(value.versions)
-  if (versions) return { text, versions }
+  const edited = Object.hasOwn(value, 'edited') ? value.edited : undefined
+  if (!draftText(text) || (edited !== undefined && !editTimestamp(edited))) return
+  const draft: DraftContent = { text }
+  if (Object.hasOwn(value, 'versions') && value.versions !== undefined) {
+    const versions = readVersions(value.versions)
+    if (!versions) return
+    draft.versions = versions
+  }
+  if (edited !== undefined) draft.edited = edited
+  return draft
 }
 
 function readDocuments(value: unknown, turnCount: number): ChatDocument[] | undefined {
@@ -121,7 +132,7 @@ function readDocuments(value: unknown, turnCount: number): ChatDocument[] | unde
   const documents: ChatDocument[] = []
   const seen = new Set<number>()
   for (const document of value) {
-    if (!record(document, ['turn', 'text'], ['versions'])) return
+    if (!record(document, ['turn', 'text'], ['versions', 'edited'])) return
     const { turn } = document
     if (
       typeof turn !== 'number' ||
@@ -140,7 +151,7 @@ function readDocuments(value: unknown, turnCount: number): ChatDocument[] | unde
 }
 
 function readFile(value: unknown): ChatFile | undefined {
-  if (!record(value, ['name', 'original', 'text'], ['versions'])) return
+  if (!record(value, ['name', 'original', 'text'], ['versions', 'edited'])) return
   const { name, original } = value
   if (
     !label(name, 255) ||
@@ -167,14 +178,17 @@ function readSource(value: unknown): ChatSource | undefined {
 
 // Return an independent copy in a fixed property order for exact revision comparison.
 function readChat(value: unknown): Chat | undefined {
-  if (!record(value, ['id', 'updated', 'draft', 'turns'], ['documents', 'file', 'source'])) return
+  if (!record(value, ['id', 'updated', 'draft', 'turns'], ['documents', 'file', 'source', 'messageUpdated']))
+    return
   const { id, updated, draft, turns } = value
+  const messageUpdated = Object.hasOwn(value, 'messageUpdated') ? value.messageUpdated : undefined
   if (
     typeof id !== 'string' ||
     !uuid.test(id) ||
     typeof updated !== 'number' ||
     !Number.isSafeInteger(updated) ||
     updated < 0 ||
+    (messageUpdated !== undefined && !editTimestamp(messageUpdated)) ||
     !text(draft, 4000) ||
     !list(turns)
   )
@@ -193,6 +207,7 @@ function readChat(value: unknown): Chat | undefined {
     exchanges.push(exchange)
   }
   const chat: Chat = { id, updated, draft, turns: exchanges }
+  if (messageUpdated !== undefined) chat.messageUpdated = messageUpdated
   if (Object.hasOwn(value, 'documents') && value.documents !== undefined) {
     const documents = readDocuments(value.documents, exchanges.length)
     if (!documents) return
@@ -219,8 +234,8 @@ function inputChat(value: Chat) {
 
 function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    // Protect message attachments from older tabs while keeping the existing store.
-    const request = indexedDB.open('relay-chat', 5)
+    // Protect draft edit times from older tabs while keeping the existing store.
+    const request = indexedDB.open('relay-chat', 6)
     let blocked = false
     request.onblocked = () => {
       blocked = true

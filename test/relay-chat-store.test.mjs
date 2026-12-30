@@ -79,7 +79,7 @@ const writeRaw = (page, rows, version) =>
     { rows, version },
   )
 
-test('keeps legacy chats, draft histories, local files and attachments across an upgrade and restart', async (t) => {
+test('keeps legacy chats and draft edit times across an upgrade and restart', async (t) => {
   const profile = await mkdtemp(join(tmpdir(), 'relay-chat-store-'))
   t.after(() => rm(profile, { recursive: true, force: true }))
   const open = () => chromium.launchPersistentContext(profile, { offline: true })
@@ -114,6 +114,7 @@ test('keeps legacy chats, draft histories, local files and attachments across an
   prior[1].documents = [{ turn: 0, text: 'Existing version 2 draft' }]
   prior[2].documents = [{ turn: 0, text: 'Existing version 3 draft', versions: [version()] }]
   prior[3].file = { name: 'Notes.md', original: 'Original text', text: 'Existing version 4 draft' }
+  prior[4].source = { text: 'Existing version 5 attachment', scope: 'selection' }
   const versions = [
     version({ text: '🧪'.repeat(50000), updated: 19, reason: 'revision' }),
     version({ text: '', updated: 18, reason: 'restore' }),
@@ -123,10 +124,11 @@ test('keeps legacy chats, draft histories, local files and attachments across an
   const latest = chat({
     updated: 20,
     draft: atLimit(4000),
+    messageUpdated: 8.64e15,
     turns,
     documents: [
       { turn: turns.length - 1, text: '🧪'.repeat(50000), versions },
-      { turn: 0, text: '', versions: [] },
+      { turn: 0, text: '', versions: [], edited: 0 },
       { turn: 2, text: '  Saved edit\r\n\t\0\ud800 ' },
     ],
     file: { name: 'Agenda.md', original: '# Agenda\n', text: '# Updated agenda\n' },
@@ -140,6 +142,7 @@ test('keeps legacy chats, draft histories, local files and attachments across an
       original: atLimit(99999) + '\0',
       text: ' Local edit\r\n\t\0\ud800 ',
       versions,
+      edited: 8.64e15,
     },
   })
   try {
@@ -147,12 +150,13 @@ test('keeps legacy chats, draft histories, local files and attachments across an
     const [page, oldTab] = await Promise.all([chatPage(context), chatPage(context)])
     await writeRaw(
       oldTab,
-      prior.filter((item) => !item.documents && !item.file),
+      prior.filter((item) => !item.documents && !item.file && !item.source),
       1,
     )
     await writeRaw(oldTab, [prior[1]], 2)
     await writeRaw(oldTab, [prior[2]], 3)
     await writeRaw(oldTab, [prior[3]], 4)
+    await writeRaw(oldTab, [prior[4]], 5)
     assert.deepEqual(await list(page), prior.toReversed())
     assert.equal(await write(page, latest), true)
     assert.equal(await write(page, fileChat), true)
@@ -167,6 +171,8 @@ test('keeps legacy chats, draft histories, local files and attachments across an
       writeRaw(oldTab, [{ ...withoutSource, turns: oldTurns, updated: 22 }], 4),
       /VersionError/,
     )
+    const { edited: _edited, ...staleFile } = fileChat.file
+    await assert.rejects(writeRaw(oldTab, [{ ...fileChat, file: staleFile, updated: 22 }], 5), /VersionError/)
     await context.close()
     context = await open()
     await prepare(context)
@@ -372,6 +378,51 @@ test('snapshots attachments and compares pending and sent sources independently 
   assert.deepEqual(await list(second), [{ ...next, turns: [...saved.turns, exchange] }])
 })
 
+test('compares each edit timestamp across tabs and omits undefined timestamps', async (t) => {
+  const context = await browserContext(t)
+  if (!context) return
+  const [first, second] = await Promise.all([chatPage(context), chatPage(context)])
+  const document = { turn: 0, text: 'Answer draft', versions: [version()] }
+  const file = { name: 'Notes.md', original: '', text: 'File draft', versions: [version()] }
+  const base = chat({ draft: 'Message draft', documents: [document], file })
+  const omitted = {
+    ...base,
+    messageUpdated: undefined,
+    documents: [{ ...document, edited: undefined }],
+    file: { ...file, edited: undefined },
+  }
+  assert.equal(await write(first, omitted), true)
+  assert.deepEqual(await list(second), [base])
+
+  const stamped = {
+    ...base,
+    updated: 2,
+    messageUpdated: 0,
+    documents: [{ ...document, edited: 0 }],
+    file: { ...file, edited: 0 },
+  }
+  assert.equal(await write(first, stamped, omitted), true)
+  const a = { ...stamped, updated: 3, documents: [{ ...document, edited: 1 }] }
+  const b = { ...stamped, updated: 3, file: { ...file, edited: 1 } }
+  for (const stale of [
+    { ...stamped, messageUpdated: undefined },
+    { ...stamped, messageUpdated: 1 },
+    { ...stamped, documents: [{ ...document, edited: 1 }] },
+    { ...stamped, file: { ...file, edited: 1 } },
+  ]) {
+    assert.equal(await write(second, a, stale), false)
+    assert.equal(await remove(second, stale), false)
+  }
+  const winners = await Promise.all([write(first, a, stamped), write(second, b, stamped)])
+  assert.equal(winners.filter(Boolean).length, 1)
+  const [current, stale] = winners[0] ? [a, b] : [b, a]
+  assert.deepEqual(await list(second), [current])
+  assert.equal(await remove(second, stale), false)
+  assert.equal(await write(second, { ...omitted, updated: 4 }, current), true)
+  assert.deepEqual(await list(first), [{ ...base, updated: 4 }])
+  assert.equal(await remove(first, { ...omitted, updated: 4 }), true)
+})
+
 test('rejects malformed chats and reports storage failures without changing prior data', async (t) => {
   const context = await browserContext(t)
   if (!context) return
@@ -397,6 +448,17 @@ test('rejects malformed chats and reports storage failures without changing prio
     { ...source, text: 'Unit separator\u001f' },
     { ...source, name: 'Notes.md' },
     { ...source, path: 'local.md' },
+  ]
+  const invalidTimestamps = [
+    null,
+    false,
+    '1',
+    -1,
+    0.5,
+    NaN,
+    Infinity,
+    8.64e15 + 1,
+    Number.MAX_SAFE_INTEGER + 1,
   ]
   for (const malformed of [
     { ...base, id: '11111111-1111-1111-8111-111111111111' },
@@ -464,6 +526,11 @@ test('rejects malformed chats and reports storage failures without changing prio
       { ...base, source: value },
       { ...base, turns: [{ ...exchange, source: value }] },
     ]),
+    ...invalidTimestamps.flatMap((value) => [
+      { ...base, messageUpdated: value },
+      { ...base, documents: [{ turn: 0, text: '', edited: value }] },
+      { ...base, file: file({ edited: value }) },
+    ]),
     replyWith({ text: '' }),
     replyWith({ text: 'x'.repeat(8001) }),
     replyWith({ instructions: 'Unexpected instruction' }),
@@ -505,10 +572,12 @@ test('rejects malformed chats and reports storage failures without changing prio
   const corrupt = chat()
   const corruptFile = chat({ turns: [] })
   const corruptSource = chat()
+  const corruptEdited = chat()
   await writeRaw(page, [
     { ...corrupt, documents: [{ turn: 0, text: '', versions: [version({ reason: false })] }] },
     { ...corruptFile, file: file({ original: '\ud800' }) },
     { ...corruptSource, turns: [{ ...exchange, source: { ...source, name: 'Private name' } }] },
+    { ...corruptEdited, documents: [{ turn: 0, text: '', edited: 8.64e15 + 1 }] },
   ])
   await assert.rejects(list(page), /saved Relay chat could not be read/)
   await assert.rejects(write(page, corrupt), /saved Relay chat could not be read/)
@@ -517,6 +586,8 @@ test('rejects malformed chats and reports storage failures without changing prio
   await assert.rejects(remove(page, corruptFile), /saved Relay chat could not be read/)
   await assert.rejects(write(page, corruptSource), /saved Relay chat could not be read/)
   await assert.rejects(remove(page, corruptSource), /saved Relay chat could not be read/)
+  await assert.rejects(write(page, corruptEdited), /saved Relay chat could not be read/)
+  await assert.rejects(remove(page, corruptEdited), /saved Relay chat could not be read/)
   await page.evaluate(() =>
     Object.defineProperty(window, 'indexedDB', {
       get: () => {
