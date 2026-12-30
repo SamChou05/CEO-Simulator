@@ -44,6 +44,7 @@ function FileDialog({
         }
       }}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return
         e.preventDefault()
         if (!busy) close()
       }}

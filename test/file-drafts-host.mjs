@@ -101,6 +101,35 @@ async function sendChat(page, prompt, reply) {
   await exactText(conversation(page), reply.text).waitFor()
 }
 
+test('canceling a replacement file preserves the preview, blank draft name and unsent chat', async (t) => {
+  const { page, requests, errors } = await fixture(t)
+  await page.setViewportSize({ width: 840, height: 560 })
+  await composer(page).fill(unsent)
+  const dialog = await openFile(page, {
+    name: filename,
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(original),
+  })
+  await assertFilePreview(dialog, original)
+  await click(dialog, 'Blank draft')
+  await textbox(dialog, 'Draft name').fill('Festival agenda')
+  await click(dialog, 'From a file')
+  const change = button(dialog, 'Change file')
+  const picker = page.waitForEvent('filechooser')
+  await change.press('Enter')
+  // Playwright's setFiles([]) fires change. Dispatch the chooser's cancel instead.
+  await (await picker).element().dispatchEvent('cancel', { bubbles: true, cancelable: false })
+  assert.equal(await dialog.isVisible(), true)
+  await assertFilePreview(dialog, original)
+  await click(dialog, 'Blank draft')
+  assert.equal(await textbox(dialog, 'Draft name').inputValue(), 'Festival agenda')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await composer(page).inputValue(), unsent)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(errors, [])
+})
+
 test('opens a Markdown file as a separate local draft and exports an exact copy', async (t) => {
   const { page, requests, errors } = await fixture(t)
   const directory = await mkdtemp(join(tmpdir(), 'relay-file-draft-test-'))
