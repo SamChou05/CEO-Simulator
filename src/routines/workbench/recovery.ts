@@ -212,9 +212,9 @@ function announceCopy(key: string) {
   window.dispatchEvent(new CustomEvent(routineDraftChanged, { detail: key }))
 }
 
-function savedSnapshot(editor: Editor, entries: Entry[], initial: Version, versions?: Version[]) {
+export function savedSnapshot(editor: Editor, entries: Entry[], initial: Version, versions?: Version[]) {
   const { pending } = editor
-  if (!pending) return false
+  if (!pending) return
   const row = entries.find((entry) => entry.id === pending.id)
   if (
     !row ||
@@ -222,14 +222,15 @@ function savedSnapshot(editor: Editor, entries: Entry[], initial: Version, versi
     row.title !== editor.title ||
     row.output !== editor.output
   )
-    return false
+    return
   const version = pending.revision === 1 ? initial : versions?.find((v) => v.revision === pending.revision)
-  return (
+  if (
     !!version &&
     editor.fields.every((field) => version.fieldIds.includes(field.id)) &&
     new Set(editor.fields.map((field) => field.id)).size === editor.fields.length &&
     sameInputs(inputsFor(editor, version), row.inputs)
   )
+    return row
 }
 
 function storeCopy(prefix: string, next: Editor, replaces?: string): NewCopy {

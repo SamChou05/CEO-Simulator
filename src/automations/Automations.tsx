@@ -321,8 +321,23 @@ function Inputs({
   )
 }
 
+// A peer window's new approvals arrive newest first. Keep existing targets
+// in place until this dialog closes, even when a write races a refresh.
+function refreshHistory(previous: State | undefined, next: State): State {
+  if (!previous?.jobs.length) return next
+  const incoming = new Map(next.jobs.map((job) => [job.id, job]))
+  const jobs: Job[] = []
+  for (const prior of previous.jobs) {
+    const updated = incoming.get(prior.id)
+    if (updated) jobs.push(updated)
+    incoming.delete(prior.id)
+  }
+  return { ...next, jobs: jobs.concat([...incoming.values()]) }
+}
+
 function JobCard({
   job,
+  label,
   version,
   locked,
   supply,
@@ -334,6 +349,7 @@ function JobCard({
   openDraft,
 }: {
   job: Job
+  label: string
   version: Version
   locked: boolean
   supply?: SupplyDraft
@@ -344,12 +360,23 @@ function JobCard({
   clear: () => void
   openDraft: (job: Job, run: Run) => void
 }) {
+  const headingId = useId()
   const weekly = job.dueAt !== null
   const current = job.revision === version.revision
   const readyToRetry = canRun(job.plan.inputs, version.routine.fields)
   const needsInputs = current && (job.status === 'needs-input' || (job.status === 'failed' && !readyToRetry))
   const outdatedSupply = !!supply && (supply.generation !== job.generation || !needsInputs)
   const inputs = supply?.inputs ?? fresh(version.routine.fields)
+  const approvedInputs = current && readyToRetry && (
+    <dl className="automation-previous">
+      {job.plan.inputs.map((value, index) => (
+        <div key={index}>
+          <dt>{version.routine.fields[index]}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
   const commands: Command[] = []
   if (job.status === 'scheduled' || job.status === 'needs-input' || (weekly && job.status === 'running'))
     commands.push('pause')
@@ -359,14 +386,15 @@ function JobCard({
   if (weekly && !['disabled', 'cancelled', 'complete'].includes(job.status)) commands.push('disable')
   const next = weekly && !['disabled', 'cancelled', 'complete'].includes(job.status)
   return (
-    <article className="automation-job" tabIndex={-1} data-job={job.id}>
+    <article className="automation-job" tabIndex={-1} data-job={job.id} aria-labelledby={headingId}>
       <div className="automation-row automation-job-heading">
-        <h3>
+        <h3 id={headingId}>
           {weekly
             ? 'Weekly automation'
             : ['disabled', 'cancelled'].includes(job.status)
               ? 'Automation'
-              : 'One-time run'}
+              : 'One-time run'}{' '}
+          <span className="automation-reference">#{label}</span>
         </h3>
         <span className="automation-status" data-status={job.status}>
           {statusLabel[job.status]}
@@ -391,19 +419,18 @@ function JobCard({
           </p>
         )}
       </details>
-      {current && job.status === 'failed' && readyToRetry && (
+      {approvedInputs && (job.status === 'scheduled' || job.status === 'paused') && (
+        <details key={job.generation}>
+          <summary>Approved inputs</summary>
+          {approvedInputs}
+        </details>
+      )}
+      {approvedInputs && job.status === 'failed' && (
         <section className="automation-approved" aria-label="Approved retry inputs">
           <h3>
             Approved inputs for <bdi>{accountLabel}</bdi>
           </h3>
-          <dl className="automation-previous">
-            {job.plan.inputs.map((value, index) => (
-              <div key={index}>
-                <dt>{version.routine.fields[index]}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
+          {approvedInputs}
           {!outdatedSupply && <p>Fresh inputs supplied. Select Retry to run again.</p>}
         </section>
       )}
@@ -422,6 +449,7 @@ function JobCard({
               key={action}
               type="button"
               className="btn"
+              aria-describedby={headingId}
               disabled={
                 locked ||
                 ((!current || !!connectionProblem) && (action === 'resume' || action === 'retry')) ||
@@ -537,6 +565,7 @@ export default function Automations({ space, version, accounts, connection, clos
   const [forgetAll, confirmForgetAll] = useState(false)
   const [exit, setExit] = useState<Exit>()
   const discard = useRef<HTMLButtonElement>(null)
+  const focusAfterRender = useRef<HTMLElement | null>(null)
   const [prefix] = useState(() => 'relay:automation-review:v1:' + space + ':')
   const [reviewKey] = useState(() => prefix + version.revision + ':' + crypto.randomUUID())
   // Each window owns its backup. Copies of one review share a single approval.
@@ -552,6 +581,15 @@ export default function Automations({ space, version, accounts, connection, clos
   useLayoutEffect(() => {
     if (exit) discard.current?.focus()
   }, [exit])
+  // Wait for the plan to be enabled again after a dismissal or close prompt.
+  useLayoutEffect(() => {
+    if (exit || pending || !focusAfterRender.current) return
+    const target = focusAfterRender.current
+    focusAfterRender.current = null
+    if (!target.isConnected || target.matches(':disabled')) return
+    target.focus({ preventScroll: true })
+    target.scrollIntoView({ block: 'center' })
+  })
 
   const inspect = useCallback(async () => {
     if (readable.current || writable.current) return
@@ -561,7 +599,7 @@ export default function Automations({ space, version, accounts, connection, clos
     try {
       const { result } = await deskRequest('/automations', { space, action: 'inspect' }, controller.signal)
       if (controller.signal.aborted) return
-      setSnapshot(result)
+      setSnapshot((previous) => refreshHistory(previous, result))
       setReadError('')
     } catch (cause) {
       if (readable.current === controller)
@@ -596,6 +634,7 @@ export default function Automations({ space, version, accounts, connection, clos
     ? observed
     : observed.filter(({ id }, index) => index < 3 || !!corrections[id])
   const jobs = snapshot?.jobs ?? []
+  const jobLabel = displayId(jobs.map((job) => job.id))
   const approvedReview = jobs.find((job) => job.reviewId === reviewId)
   // A lost acknowledgment may be followed by a successful local inspection.
   // Recognize the exact approval once, without replaying it or erasing later edits.
@@ -767,7 +806,7 @@ export default function Automations({ space, version, accounts, connection, clos
     try {
       const { result } = await deskRequest('/automations', { space, ...action }, controller.signal)
       if (controller.signal.aborted) return
-      setSnapshot(result)
+      setSnapshot((previous) => refreshHistory(previous, result))
       setReadError('')
       if ('id' in action && result.jobs.some((job: Job) => job.id === action.id)) setRecent(action.id)
       success?.()
@@ -807,8 +846,25 @@ export default function Automations({ space, version, accounts, connection, clos
 
   function requestExit(next: Exit) {
     if (writable.current) return
-    if (dirty) setExit(next)
-    else leave(next)
+    if (!dirty) return leave(next)
+    if (
+      !exit &&
+      document.activeElement instanceof HTMLElement &&
+      dialog.current?.contains(document.activeElement)
+    )
+      focusAfterRender.current = document.activeElement
+    setExit(next)
+  }
+
+  function cancel() {
+    if (exit) setExit(undefined)
+    else requestExit('close')
+  }
+
+  function reviewSteps(steps?: string) {
+    focusAfterRender.current = instructions.current
+    setReplacement(undefined)
+    if (steps !== undefined) patchForm({ instructions: steps })
   }
 
   function patchForm(patch: Partial<Form>) {
@@ -855,11 +911,17 @@ export default function Automations({ space, version, accounts, connection, clos
       ref={dialog}
       className="automation-dialog"
       aria-label="Automations"
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation()
+        // Repeated native dismissals can close the dialog without a cancelable event.
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented) {
+          event.preventDefault()
+          if (!event.repeat) cancel()
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault()
-        if (exit) setExit(undefined)
-        else requestExit('close')
+        cancel()
       }}
     >
       <header className="automation-header">
@@ -927,6 +989,7 @@ export default function Automations({ space, version, accounts, connection, clos
           !error &&
           !readError && (
             <p data-failed={currentJob.status === 'failed'} role="status">
+              {jobs.length > 1 && <span>#{jobLabel(currentJob.id)} · </span>}
               {jobSummary(currentJob)}
             </p>
           )
@@ -1222,7 +1285,7 @@ export default function Automations({ space, version, accounts, connection, clos
                           form.instructions !== suggestion.instructions
                         )
                           setReplacement(suggestion.instructions)
-                        else patchForm({ instructions: suggestion.instructions })
+                        else reviewSteps(suggestion.instructions)
                       }}
                     >
                       Use suggested steps
@@ -1230,17 +1293,14 @@ export default function Automations({ space, version, accounts, connection, clos
                     {replacement === suggestion.instructions && (
                       <div className="automation-row">
                         <p>Replace your edited instructions with the suggested steps?</p>
-                        <button type="button" className="btn" onClick={() => setReplacement(undefined)}>
+                        <button autoFocus type="button" className="btn" onClick={() => reviewSteps()}>
                           Keep my edits
                         </button>
                         <button
                           type="button"
                           className="btn"
                           disabled={!!pending || stale}
-                          onClick={() => {
-                            patchForm({ instructions: suggestion.instructions })
-                            setReplacement(undefined)
-                          }}
+                          onClick={() => reviewSteps(suggestion.instructions)}
                         >
                           Replace instructions
                         </button>
@@ -1250,7 +1310,15 @@ export default function Automations({ space, version, accounts, connection, clos
                       type="button"
                       className="link"
                       disabled={!!pending || stale}
-                      onClick={() => void submit({ action: 'dismiss', id: suggestion.id })}
+                      onClick={({ currentTarget }) =>
+                        void submit({ action: 'dismiss', id: suggestion.id }, () => {
+                          if (
+                            document.activeElement === document.body ||
+                            document.activeElement === currentTarget
+                          )
+                            focusAfterRender.current = instructions.current
+                        })
+                      }
                     >
                       Dismiss suggestion
                     </button>
@@ -1320,7 +1388,10 @@ export default function Automations({ space, version, accounts, connection, clos
                     ? 'Shorten the instructions and preference to 2,000 characters.'
                     : length.toLocaleString() + ' / 2,000 characters'}
                 </p>
-                <fieldset className="automation-fresh">
+                <fieldset
+                  className="automation-fresh"
+                  onFocus={(event) => event.target.closest('label')?.scrollIntoView({ block: 'nearest' })}
+                >
                   <legend>Fresh inputs</legend>
                   <Inputs
                     fields={fields}
@@ -1407,6 +1478,7 @@ export default function Automations({ space, version, accounts, connection, clos
                   <JobCard
                     key={job.id}
                     job={job}
+                    label={jobLabel(job.id)}
                     version={version}
                     locked={!!pending}
                     accountLabel={accountLabel(job.plan.account)}

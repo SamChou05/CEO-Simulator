@@ -887,6 +887,45 @@ test('routine workbench in Chromium with mocked desk endpoints', async (t) => {
     assert.deepEqual(requests, [])
   })
 
+  await t.test('a delayed receipt matches every input before replacing a pending review', async (t) => {
+    const { context, page, workbench, setRecord, requests } = await setup(t, (route) => route.abort())
+    const field = (root, name) => root.getByRole('textbox', { name, exact: true })
+    const click = (root, name) => root.getByRole('button', { name, exact: true }).click()
+    const other = await context.newPage()
+    await other.goto(origin)
+    await field(page, 'Output').fill('Separate unfinished request')
+    await field(other, 'Entry title').fill('Warehouse move')
+    await field(other, 'Progress').fill('14 shipments')
+    await field(other, 'Output').fill('Delivery receipt attached.')
+    await click(other, 'Save entry')
+    await other.locator('.routine-entry [role=alert]').waitFor()
+    const target = await draftTarget(other)
+    await other.close()
+    await workbench.getByRole('button', { name: 'Review draft: Warehouse move' }).waitFor()
+    await page.evaluate((copy) => window.showRoutine(true, window.record, copy), target)
+    const draft = page.getByRole('dialog', { name: 'Review browser draft' })
+    await draft.waitFor()
+    const saved = { ...requests[0].body.entry, createdAt: existing.createdAt + 1000 }
+    await setRecord({ routine, entries: [{ ...saved, inputs: ['12 shipments', ''] }] })
+    await workbench
+      .locator('.routine-history li')
+      .filter({ hasText: saved.title })
+      .waitFor({ state: 'attached' })
+    assert.equal(await field(draft, 'Progress').inputValue(), '14 shipments')
+    assert.equal((await recoveryCopies(page)).length, 2)
+    await setRecord({ routine, entries: [saved] })
+    const receipt = page.getByRole('dialog', { name: 'Saved entry' })
+    assert.equal(await field(receipt, 'Progress').inputValue(), '14 shipments')
+    await click(receipt, 'Open entry')
+    await click(page.getByRole('dialog', { name: 'Open saved entry?' }), 'Open entry')
+    assert.equal(await field(workbench, 'Output').inputValue(), saved.output)
+    assert.deepEqual(
+      (await recoveryCopies(page)).map((copy) => copy.output),
+      ['Separate unfinished request'],
+    )
+    assert.equal(requests.length, 1)
+  })
+
   await t.test('Today waits for a pending save before reviewing a browser draft', async (t) => {
     const allowSave = Promise.withResolvers()
     const { context, page, workbench, requests } = await setup(t, async (route, request) => {

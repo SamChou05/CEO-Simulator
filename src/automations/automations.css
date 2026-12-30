@@ -245,6 +245,13 @@
   font-weight: 650;
 }
 
+.automation-reference {
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+
 .automation-previous dd {
   margin: 0 0 7px;
   white-space: pre-wrap;

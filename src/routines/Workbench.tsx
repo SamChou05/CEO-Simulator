@@ -25,7 +25,12 @@ import {
   type Version,
   type Writing,
 } from './workbench/model'
-import { listRoutineDraftMetadata, useRoutineDraft, type BrowserDraft } from './workbench/recovery'
+import {
+  listRoutineDraftMetadata,
+  savedSnapshot,
+  useRoutineDraft,
+  type BrowserDraft,
+} from './workbench/recovery'
 import StartEntry from './workbench/StartEntry'
 import EntryHistory from './workbench/EntryHistory'
 import { SaveDraft } from './DraftFilesDialog'
@@ -223,7 +228,7 @@ function RoutineEditor({
   const outputWarning = lengthWarning(id + '-output-limit', editor.output, outputLimit)
   const requestedCopy =
     reviewEntry &&
-    copies.find(({ id, updatedAt }) => id === reviewEntry.copyId && updatedAt === reviewEntry.updated)
+    allCopies.find(({ id, updatedAt }) => id === reviewEntry.copyId && updatedAt === reviewEntry.updated)
 
   // Opening a blank workbench is asynchronous. Accept typing on the first
   // paint only if the user hasn't moved to another control while it loaded.
@@ -317,6 +322,17 @@ function RoutineEditor({
   }, [active, confirm, revision])
 
   useEffect(() => {
+    // A delayed history refresh may confirm a save while its recovery
+    // dialog is open. The pending copy is retired by useRoutineDraft.
+    if (confirm?.action !== 'review-draft' && confirm?.action !== 'discard-draft') return
+    const entry = savedSnapshot(confirm.copy.editor, entries, initial, versions)
+    if (entry) {
+      setRecoveryNotice(undefined)
+      setConfirm({ action: 'view', entry })
+    }
+  }, [confirm, entries, initial, versions])
+
+  useEffect(() => {
     if (!reviewEntry) {
       reviewedEntry.current = undefined
       return
@@ -333,7 +349,10 @@ function RoutineEditor({
 
     const available = reviewCopyAvailable(space, reviewEntry)
     setRecoveryNotice(undefined)
-    if (available && reviewEntry.copyId === recoveryId) {
+    const saved = requestedCopy && savedSnapshot(requestedCopy.editor, entries, initial, versions)
+    if (saved) {
+      setConfirm({ action: 'view', entry: saved })
+    } else if (available && reviewEntry.copyId === recoveryId) {
       setNotice({ text: 'This draft is already open in this tab.' })
       const input = titleInput.current
       input?.focus({ preventScroll: true })
@@ -350,24 +369,38 @@ function RoutineEditor({
       })
     }
     onReviewed?.()
-  }, [active, busy, confirm, onReviewed, recoveryId, requestedCopy, reviewEntry, space])
+  }, [
+    active,
+    busy,
+    confirm,
+    onReviewed,
+    recoveryId,
+    requestedCopy,
+    reviewEntry,
+    space,
+    entries,
+    initial,
+    versions,
+  ])
 
   function edit(patch: Partial<Pick<Editor, 'title' | 'output' | 'fields'>>) {
     write({ ...editor, ...patch, pending: undefined }, true)
     setNotice(undefined)
   }
 
-  function cancelDraft() {
+  // A request, its preview and its notices belong to the same entry. Only
+  // clear them when a switch succeeds, so a failed switch preserves work.
+  function resetDraftRequest(notice?: Notice) {
     draftJob.current?.abort()
     draftJob.current = null
     setDrafting(false)
+    setSuggestion(undefined)
+    setAssistNotice(notice)
   }
 
   function loadEntry(entry?: Entry) {
     dialog.current?.close()
-    cancelDraft()
-    setSuggestion(undefined)
-    setAssistNotice(undefined)
+    resetDraftRequest()
     setNotice(undefined)
     write(entry ? fromEntry(entry, versionOf(entry)) : blank, false)
     if (entry) titleInput.current?.focus()
@@ -388,7 +421,7 @@ function RoutineEditor({
     if (!active || !dialog.current?.open || busy || !startDraft(next, unfinished)) return false
     dialog.current?.close()
     setConfirm(undefined)
-    setAssistNotice(undefined)
+    resetDraftRequest()
     setRecoveryNotice(undefined)
     setNotice(unfinished ? { text: 'Find your previous draft in Draft recovery.' } : undefined)
     titleInput.current?.focus()
@@ -403,7 +436,7 @@ function RoutineEditor({
     if (!startDraft({ title: run.title, output: run.output, fields: [] }, unfinished))
       throw Error('Could not keep both drafts. Free up local storage and try again.')
     showAutomations(false)
-    setAssistNotice(undefined)
+    resetDraftRequest()
     setRecoveryNotice(undefined)
     setNotice({ text: unfinished ? 'Find your previous draft in Draft recovery.' : 'Report ready to edit.' })
     requestAnimationFrame(() => outputInput.current?.focus())
@@ -478,11 +511,10 @@ function RoutineEditor({
   }
 
   function applySuggestion() {
-    if (!suggestion) return
+    if (!active || !suggestion) return
     dialog.current?.close()
     edit({ title: suggestion.title, output: suggestion.output })
-    setSuggestion(undefined)
-    setAssistNotice(undefined)
+    resetDraftRequest()
     titleInput.current?.focus()
   }
 
@@ -653,13 +685,24 @@ function RoutineEditor({
     }
     dialog.current?.close()
     setConfirm(undefined)
+    resetDraftRequest()
     setRecoveryNotice(undefined)
     setNotice({ text: 'Browser draft reopened.' })
     titleInput.current?.focus()
   }
 
   const saving = mutation === 'save'
+  const draftWarning =
+    suggestion &&
+    (suggestion.revision !== revision
+      ? 'This draft used an earlier version of the workspace.'
+      : !sameInputs(inputs, suggestion.inputs)
+        ? 'Your inputs have changed since you requested this draft.'
+        : '')
+  const hasWriting = !!(editor.title || editor.output)
   const replacing = confirm?.action === 'replace'
+  const replacementTitle = hasWriting ? 'Replace title and output?' : 'Use earlier draft?'
+  const replacementAction = hasWriting ? 'Replace with draft' : 'Use earlier draft'
   const removing = confirm?.action === 'remove'
   const opening = confirm?.action === 'open'
   const viewed = confirm?.action === 'view' ? confirm.entry : undefined
@@ -705,10 +748,7 @@ function RoutineEditor({
             <button
               className="btn"
               type="button"
-              onClick={() => {
-                cancelDraft()
-                setAssistNotice({ text: 'Draft request canceled.' })
-              }}
+              onClick={() => resetDraftRequest({ text: 'Draft request canceled.' })}
             >
               Cancel draft
             </button>
@@ -871,24 +911,11 @@ function RoutineEditor({
           <h2 id={id + '-preview'}>
             <Sparkles size={16} aria-hidden="true" /> Codex draft
           </h2>
-          {suggestion.revision !== revision ? (
-            <p className="routine-message">This draft used an earlier version of the workspace.</p>
-          ) : (
-            !sameInputs(inputs, suggestion.inputs) && (
-              <p className="routine-message">Your inputs have changed since you requested this draft.</p>
-            )
-          )}
+          {draftWarning && <p className="routine-message">{draftWarning}</p>}
           <h3>{suggestion.title}</h3>
           <p className="routine-preview-output">{suggestion.output}</p>
           <div className="routine-actions">
-            <button
-              className="btn"
-              type="button"
-              onClick={() => {
-                setSuggestion(undefined)
-                setAssistNotice(undefined)
-              }}
-            >
+            <button className="btn" type="button" onClick={() => resetDraftRequest()}>
               Dismiss draft
             </button>
             <button
@@ -896,7 +923,7 @@ function RoutineEditor({
               type="button"
               disabled={saving}
               onClick={() => {
-                if (editor.title || editor.output) setConfirm({ action: 'replace' })
+                if (hasWriting || draftWarning) setConfirm({ action: 'replace' })
                 else applySuggestion()
               }}
             >
@@ -1055,7 +1082,7 @@ function RoutineEditor({
         ref={dialog}
         className={confirm?.action === 'reuse' ? 'routine-dialog routine-reuse' : 'routine-dialog'}
         aria-labelledby={id + '-confirmation'}
-        aria-describedby={reviewing || discarding ? id + '-copy-description' : undefined}
+        aria-describedby={reviewing || discarding || replacing ? id + '-copy-description' : undefined}
         onCancel={(event) => {
           event.preventDefault()
           closeConfirmation()
@@ -1136,6 +1163,20 @@ function RoutineEditor({
                 Close
               </button>
               {startButton(viewed)}
+              {!busy &&
+                (viewed.revision ?? 1) === revision &&
+                history.some((row) => row.id === viewed.id) && (
+                  <button
+                    className="btn primary"
+                    type="button"
+                    onClick={() => {
+                      setConfirm(undefined)
+                      switchEntry(viewed)
+                    }}
+                  >
+                    Open entry
+                  </button>
+                )}
               <button className="btn" type="button" onClick={() => exportOutput(viewed, true)}>
                 <Download size={15} aria-hidden="true" /> Save a copy
               </button>
@@ -1147,18 +1188,24 @@ function RoutineEditor({
               {removing
                 ? 'Remove saved entry?'
                 : replacing
-                  ? 'Replace title and output?'
+                  ? replacementTitle
                   : opening
                     ? 'Open saved entry?'
                     : discarding
                       ? 'Discard this browser draft?'
                       : 'Clear this draft?'}
             </h2>
-            <p id={discarding ? id + '-copy-description' : undefined}>
+            <p id={discarding || replacing ? id + '-copy-description' : undefined}>
+              {replacing && draftWarning && (
+                <>
+                  {draftWarning} The draft may contain outdated details. Your current inputs will stay as they
+                  are.{' '}
+                </>
+              )}
               {removing
                 ? `“${targetTitle}” will be removed from history.`
                 : replacing
-                  ? 'Use the Codex draft in place of the current title and output.'
+                  ? hasWriting && 'Use the Codex draft in place of the current title and output.'
                   : opening
                     ? `Open “${targetTitle}” and keep your current draft in Draft recovery.`
                     : discarding
@@ -1179,7 +1226,7 @@ function RoutineEditor({
                 {removing
                   ? 'Remove entry'
                   : replacing
-                    ? 'Replace with draft'
+                    ? replacementAction
                     : opening
                       ? 'Open entry'
                       : discarding

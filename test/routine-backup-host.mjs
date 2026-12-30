@@ -302,3 +302,32 @@ test('a lost save receipt resolves from the matching live entry without a retry 
   assert.ok(await button(page, 'Save entry').isDisabled())
   assert.equal(saves, 1)
 })
+
+test('Today opens the exact saved entry after restart when both save receipt and refresh were lost', async (t) => {
+  const { page, restart } = await fixture(t)
+  const output = 'Bluewater · 23 approvals\nVerify account 12 before delivery.'
+  await field(page, 'Output').fill(output)
+  let saves = 0
+  await page.route('**/api/desks/routines', async (route) => {
+    const { action } = route.request().postDataJSON()
+    if (action === 'inspect') return route.abort()
+    if (action !== 'save') return route.continue()
+    saves++
+    assert.equal((await route.fetch()).status(), 200)
+    await route.abort()
+  })
+  await click(page, 'Save entry')
+  await page.locator('.routine-entry [role=alert]').waitFor()
+  const next = await restart()
+  await click(recent(next), /Bluewater delivery/)
+  const saved = next.getByRole('dialog', { name: 'Saved entry' })
+  await saved.waitFor()
+  assert.equal(await field(saved, 'Output').inputValue(), output)
+  assert.equal(await field(saved, 'Next steps').inputValue(), 'Confirm supplier quotes.')
+  await click(saved, 'Close')
+  assert.equal(await next.getByText(/This draft changed or was cleared/).count(), 0)
+  assert.equal(await next.locator('.routine-history li').count(), 1)
+  await click(nav(next), 'Today')
+  assert.equal(await button(recent(next), /Bluewater delivery/).count(), 0)
+  assert.equal(saves, 1)
+})

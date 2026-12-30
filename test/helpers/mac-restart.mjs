@@ -21,7 +21,7 @@ async function freePort(port = 0) {
 }
 
 // Use a new home, port, bundle identifier and named WebKit store per test.
-export async function restartFixture(t, scenario, check) {
+export async function restartFixture(t, scenario, check, { offscreen = false } = {}) {
   const { stdout: version } = await run('/usr/bin/sw_vers', ['-productVersion'])
   const { stdout: sdk } = await run('/usr/bin/xcrun', ['--sdk', 'macosx', '--show-sdk-version'])
   if ([version, sdk].some((v) => Number.parseInt(v, 10) < 14))
@@ -71,7 +71,17 @@ export async function restartFixture(t, scenario, check) {
     panes.indexOf('  private func closeDocument('),
   )
   assert.match(helpers, /private func popDocument\(/)
-  const swift = await readFile('desktop/Relay.swift', 'utf8')
+  let swift = await readFile('desktop/Relay.swift', 'utf8')
+  if (offscreen) {
+    assert.match(swift, /window\.makeKeyAndOrderFront\(nil\)/)
+    swift = swift
+      .replace('app.setActivationPolicy(.regular)', 'app.setActivationPolicy(.prohibited)')
+      .replace(
+        'window.makeKeyAndOrderFront(nil)',
+        'window.alphaValue = 0\n    window.ignoresMouseEvents = true\n    window.setContentSize(Self.minimumContentSize)\n    $&',
+      )
+    assert.match(swift, /app\.setActivationPolicy\(\.prohibited\)/)
+  }
   const common = await readFile('test/helpers/mac-restart.swift', 'utf8')
   const fixture = await readFile('test/macos-' + scenario + '-restart.swift', 'utf8')
   assert.match(swift, /let configuration = WKWebViewConfiguration\(\)/)

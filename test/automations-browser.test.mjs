@@ -681,6 +681,85 @@ test('long example history keeps the plan, restart warning and latest failure wi
   assert.deepEqual(writes(), [])
 })
 
+test('keyboard suggestions lead to the visible plan and canceling close returns to the edited field', async (t) => {
+  const app = await fixture(t, {
+    learning: {
+      enabled: true,
+      observations: [observation, { ...observation, id: other, title: 'Report June' }],
+    },
+    suggestion: { ...suggestion, instructions: 'Summarize progress and next steps. '.repeat(8).trim() },
+    jobs: [],
+  })
+  if (!app) return
+  const { page, dialog, state, writes, errors } = app
+  await page.setViewportSize({ width: 840, height: 560 })
+  const editor = field(dialog, 'Reusable instructions')
+  const use = button(dialog, 'Use suggested steps')
+  const focused = (control) => control.evaluate((el) => el === document.activeElement)
+  async function tabTo(control, reverse = false) {
+    for (let i = 0; i < 16 && !(await focused(control)); i++)
+      await page.keyboard.press(reverse ? 'Shift+Tab' : 'Tab')
+    assert.ok(await focused(control), 'Expected to reach ' + control)
+  }
+  async function visibleFocus(control) {
+    assert.ok(
+      await control.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        const body = el.closest('.automation-body').getBoundingClientRect()
+        return el === document.activeElement && box.top >= body.top && box.bottom <= body.bottom
+      }),
+      'Expected visible focus on ' + control,
+    )
+  }
+
+  await tabTo(use)
+  await page.keyboard.press('Enter')
+  await visibleFocus(editor)
+  const steps = state.suggestion.instructions
+  assert.equal(await editor.inputValue(), steps)
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.type('My own steps.')
+  await tabTo(use, true)
+  await page.keyboard.press('Enter')
+  await visibleFocus(button(dialog, 'Keep my edits'))
+  await page.keyboard.press('Enter')
+  await visibleFocus(editor)
+  assert.equal(await editor.inputValue(), 'My own steps.')
+  await tabTo(use, true)
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await visibleFocus(button(dialog, 'Replace instructions'))
+  await page.keyboard.press('Enter')
+  await visibleFocus(editor)
+  assert.equal(await editor.inputValue(), steps)
+
+  const fresh = field(dialog, 'Fresh Blockers')
+  await tabTo(fresh)
+  await visibleFocus(fresh)
+  await page.keyboard.type('Review supplier timeline')
+  await page.keyboard.press('ArrowLeft')
+  for (const cancel of ['Enter', 'Escape', 'Escape']) {
+    await page.keyboard.press('Escape')
+    assert.ok(await focused(button(dialog, 'Keep editing')))
+    await page.keyboard.press(cancel)
+    await visibleFocus(fresh)
+    assert.equal(await fresh.evaluate((el) => el.selectionStart), 'Review supplier timelin'.length)
+  }
+  assert.deepEqual(writes(), [])
+  const dismiss = button(dialog, 'Dismiss suggestion')
+  await tabTo(dismiss, true)
+  await page.keyboard.press('Enter')
+  await dismiss.waitFor({ state: 'hidden' })
+  await visibleFocus(editor)
+  assert.equal(await editor.inputValue(), steps)
+  assert.equal(await fresh.inputValue(), 'Review supplier timeline')
+  assert.deepEqual(
+    writes().map(({ action }) => action),
+    ['dismiss'],
+  )
+  assert.deepEqual(errors, [])
+})
+
 test('suggestions require confirmation before replacing an edited or recovered plan', async (t) => {
   const app = await fixture(t, {
     learning: { enabled: true, observations: [observation] },
