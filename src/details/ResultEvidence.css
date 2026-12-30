@@ -46,8 +46,13 @@
     display: none;
   }
 }
-.rd .rd-result-main {
-  scroll-margin-top: 86px;
+/* Reserve the sticky heading for every keyboard stop, including when
+   another checkout with the same name adds a 28px project qualifier. */
+.panel-issue .modal:has(.rd-result-main) {
+  scroll-padding-block: 86px 8px;
+}
+.panel-issue .modal:has(.rd-result-main):has(.rd-issue-project) {
+  scroll-padding-block-start: 114px;
 }
 .rd .rd-result-main:focus-visible {
   outline: 2px solid var(--rd-accent);
