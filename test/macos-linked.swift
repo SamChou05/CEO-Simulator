@@ -181,7 +181,7 @@ private struct LinkedPage {
       return window.linkedScopeVerified && window.linkedRequests === 1 && changeChoices.length === 3 &&
         changeChoices.every(choice => !choice.checked) &&
         labels.some(label => label.textContent.includes('Date label') && label.textContent.includes('Milestone')) &&
-        document.querySelector(conversation + ' [aria-label="Citations"] q')?.textContent === 'scheduled for June 12';
+        document.querySelector(conversation + ' [aria-label="Citations"] q')?.textContent === '\(planBody)';
       """, ["review": review, "conversation": conversation], diagnose: """
       const panel = document.querySelector(review);
       return JSON.stringify({

@@ -98,7 +98,12 @@ function scripted(
           id: 'linked-turn',
           status,
           items: [
-            { type: 'agentMessage', text: JSON.stringify(result) },
+            {
+              type: 'agentMessage',
+              text: JSON.stringify(
+                result && { basis: result.citations?.length ? 'records' : 'views', ...result },
+              ),
+            },
             { type: 'agentMessage', phase: 'commentary', text: 'Unrelated progress message' },
             ...(extraItem ? [extraItem] : []),
           ],
@@ -153,7 +158,7 @@ test('proposes scoped launch shifts and an explicit update edit on the selected 
   assert.match(thread.baseInstructions, /draft or revise update text/)
   assert.deepEqual(turn.sandboxPolicy, { type: 'readOnly', networkAccess: false })
   assert.deepEqual(turn.input, [{ type: 'text', text: JSON.stringify(request), text_elements: [] }])
-  assert.deepEqual(turn.outputSchema.required, ['answer', 'citations', 'changes', 'views'])
+  assert.deepEqual(turn.outputSchema.required, ['basis', 'answer', 'citations', 'changes', 'views'])
   assert.equal(turn.outputSchema.additionalProperties, false)
   assert.deepEqual(turn.outputSchema.properties.changes.items.properties.patch.required, [
     'title',
@@ -323,4 +328,27 @@ test('the linked assist HTTP route requires local origin and a connected Codex a
   const disconnected = await send(request, { origin })
   assert.equal(disconnected.status, 400)
   assert.match((await disconnected.json()).error, /Connect the Default Codex account/)
+})
+
+test('uncertain answers explain the gap without permitting edits or dropping contrary evidence', async () => {
+  const answer = 'Which deadline should I use?'
+  const conflict = { basis: 'conflict', answer, citations: citations.slice(0, 2), changes: [], views: null }
+  const absent = { ...conflict, basis: 'insufficient', citations: [] }
+  for (const response of [conflict, absent]) {
+    assert.deepEqual(await scripted(response).ask(request), {
+      answer,
+      citations: response.citations,
+      changes: [],
+      uncertainty: response.basis,
+    })
+  }
+  for (const response of [
+    { ...conflict, citations: citations.slice(0, 1) },
+    { ...conflict, changes: delay.changes.slice(0, 1) },
+    { ...absent, views: [] },
+    { ...absent, basis: 'records' },
+    { ...absent, basis: 'guess' },
+    { ...conflict, basis: 'views' },
+  ])
+    await assert.rejects(scripted(response).ask(request), /unsupported changes or citations/)
 })

@@ -71,12 +71,14 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
     notify.current?.postMessage('drafts:' + id)
     void readDrafts()
   }
+  async function latest() {
+    const next = await loadProject(id)
+    setProject((old) => (old.revision < next.revision ? next : old))
+    return next
+  }
   function refresh() {
     readDrafts()
-    void loadProject(id).then(
-      (next) => setProject((old) => (old.revision < next.revision ? next : old)),
-      () => fail('Could not refresh the saved workspace.'),
-    )
+    void latest().catch(() => fail('Could not refresh the saved workspace.'))
   }
   useLayoutEffect(() => {
     const el = box.current!
@@ -273,6 +275,7 @@ export default function Workspace({ initial, label, accounts, close }: Props) {
         <div className="lk-aside">
           <Conversation
             project={project}
+            latest={latest}
             accounts={accounts}
             dirtyIds={dirtyIds}
             reveal={reveal}

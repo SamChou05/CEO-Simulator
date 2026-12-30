@@ -15,12 +15,15 @@ import {
   scopeLimit,
   validPrompt,
 } from './request'
+import { quoteContext } from './quoteContext'
+import { recordLabels } from './recordLabels'
 import './conversation.css'
 
 type Props = {
   project: Project
   dirtyIds: string[]
   accounts?: Account[]
+  latest: () => Promise<Project>
   reveal: (id: string) => void
   approve: (base: Project, changes: Change[], views?: View[]) => Promise<void>
 }
@@ -112,11 +115,14 @@ function ViewList({ title, views, compared }: { title: string; views: View[]; co
   )
 }
 
-function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: Props) {
+function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, approve }: Props) {
   const draft = useQuestionDraft(project.id)
   const { text: prompt, write: writePrompt } = draft
   const account = useDesignAccount(project.id, accounts)
-  const [scope, setScope] = useState<ReadonlySet<string>>(() => new Set())
+  const [scope, setScope] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const [knownViews, setKnownViews] = useState(project.views)
+  const preview = useRef<HTMLDetailsElement>(null)
+  const labels = useMemo(() => recordLabels(project.items), [project.items])
   const response = useRef<HTMLElement>(null)
   const [review, setReview] = useState<Review>()
   useEffect(() => {
@@ -129,13 +135,35 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
   const [error, setError] = useState('')
   const job = useRef<AbortController | null>(null)
   const committing = useRef(false)
-  useEffect(() => () => job.current?.abort(), [])
+  const opening = useRef(0)
+  useEffect(
+    () => () => {
+      opening.current++
+      job.current?.abort()
+    },
+    [],
+  )
 
+  const reviewLabels = useMemo(() => recordLabels(review?.base.items ?? []), [review?.base])
+  // Build potentially long excerpts once per reply, outside the typing path.
+  const citations = useMemo(() => {
+    if (!review) return []
+    const sources = new Map(review.items.map((item) => [item.id, item]))
+    return review.proposal.citations.map(({ id, revision, quote }) => {
+      const item = sources.get(id)!
+      return { id, revision, title: item.title, excerpt: quoteContext(item, quote) }
+    })
+  }, [review])
   const { items, tooLarge } = useMemo(() => {
-    const items = scopedItems(project.items, scope)
+    const items = scopedItems(project.items, new Set(scope.keys()))
     return { items, tooLarge: JSON.stringify(items).length > scopeLimit }
   }, [project.items, scope])
+  const scopeChanged =
+    items.length !== scope.size ||
+    items.some(({ id, revision }) => scope.get(id) !== revision) ||
+    !sameViews(knownViews, project.views)
   const canAsk =
+    !scopeChanged &&
     draft.ready &&
     !draft.blocked &&
     !asking &&
@@ -167,16 +195,39 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
     setAsking(false)
   }
 
+  async function openCitation(id: string, revision: number) {
+    const request = ++opening.current
+    try {
+      const saved = await latest()
+      if (request !== opening.current) return
+      if (saved.items.find((record) => record.id === id)?.revision === revision) reveal(id)
+    } catch {
+      if (request === opening.current)
+        setError('Could not verify the saved record. Try opening the source again.')
+    }
+  }
+
   async function ask() {
     if (!canAsk || job.current || committing.current) return
     const controller = new AbortController()
     const { signal } = controller
     const question = prompt.trim()
     const base = structuredClone(project)
+    opening.current++
     job.current = controller
     setAsking(true)
+    setSelected(new Set())
+    setSelectViews(false)
+    setReview(undefined)
     setError('')
     try {
+      // Broadcasts can be delayed or missed while another window edits the plan.
+      const saved = await latest()
+      if (signal.aborted) return
+      if (!currentProposal(base, saved, items)) {
+        setError('The saved workspace changed. Check your selection and ask again. Nothing was sent.')
+        return
+      }
       const response = await deskRequest(
         '/linked-assist',
         {
@@ -191,10 +242,12 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
       const proposal = readProposal(response?.result, items)
       if (!proposal)
         throw Error('Relay returned a proposal that could not be verified against the selected records.')
+      // An edit may have arrived while Codex was answering. Keep a stale
+      // question available for retry and show which links can still be used.
+      const current = await latest()
+      if (signal.aborted) return
       setReview({ question, base, items, proposal })
-      setSelected(new Set())
-      setSelectViews(false)
-      writePrompt('')
+      if (currentProposal(base, current, items)) writePrompt('')
     } catch (cause) {
       if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not ask Relay.')
     } finally {
@@ -211,8 +264,10 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
     setApplying(true)
     setError('')
     try {
-      if (selectViews && viewChanges) await approve(review.base, changes, viewChanges)
-      else await approve(review.base, changes)
+      if (selectViews && viewChanges) {
+        await approve(review.base, changes, viewChanges)
+        setKnownViews(viewChanges)
+      } else await approve(review.base, changes)
       setReview({ ...review, applied: true })
       setSelected(new Set())
       setSelectViews(false)
@@ -282,7 +337,8 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
                 disabled={!draft.ready || asking || applying}
                 onClick={async () => {
                   if (!(await draft.resume(copy))) return
-                  setScope(new Set())
+                  setScope(new Map())
+                  setKnownViews(project.views)
                   setSelected(new Set())
                   setSelectViews(false)
                   setReview(undefined)
@@ -307,14 +363,20 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
                   <label>
                     <input
                       type="checkbox"
-                      aria-label={'Include ' + item.title}
+                      aria-label={'Include ' + (labels.get(item.id) ?? item.title)}
                       checked={scope.has(item.id)}
-                      onChange={(event) => setScope(toggle(scope, item.id, event.target.checked))}
+                      onChange={(event) => {
+                        const next = new Map(scope)
+                        if (event.target.checked) next.set(item.id, item.revision)
+                        else next.delete(item.id)
+                        setScope(next)
+                      }}
                     />
                     <span>
-                      {item.title}
+                      {labels.get(item.id) ?? item.title}
                       <small>
                         {kindNames[item.kind]}
+                        {scope.has(item.id) && scope.get(item.id) !== item.revision && ' · Changed'}
                         {dirty.has(item.id) && ' · Saved version only'}
                       </small>
                     </span>
@@ -333,7 +395,27 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
               Current views · {project.views.map(({ name }) => name).join(', ')}
             </p>
           )}
-          <details className="linked-preview">
+          {scopeChanged && (
+            <div className="linked-draft-warning">
+              <p role="alert">Selected records or views changed. Check what will be sent before asking.</p>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setScope(new Map(items.map(({ id, revision }) => [id, revision])))
+                  setKnownViews(project.views)
+                  setError('')
+                  if (preview.current) {
+                    preview.current.open = true
+                    preview.current.querySelector('summary')?.focus()
+                  }
+                }}
+              >
+                Review updated selection
+              </button>
+            </div>
+          )}
+          <details className="linked-preview" ref={preview}>
             <summary>Preview data for Codex</summary>
             <pre tabIndex={0}>
               {JSON.stringify(
@@ -373,19 +455,35 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
       {review && (
         <section className="linked-answer" aria-label="Relay response" key={review.question} ref={response}>
           <p className="linked-question">{review.question}</p>
+          {stale && !review.applied && (
+            <p role="alert">
+              This workspace changed since the request. Ask again to review the latest records and views.
+            </p>
+          )}
+          {review.proposal.uncertainty === 'conflict' ? (
+            <strong>Sources disagree</strong>
+          ) : review.proposal.uncertainty === 'insufficient' ? (
+            <strong>Missing or ambiguous information</strong>
+          ) : !review.proposal.citations.length && !review.proposal.views ? (
+            <small>No supporting records cited.</small>
+          ) : null}
           <p className="linked-answer-text">{review.proposal.answer}</p>
-          {!!review.proposal.citations.length && (
+          {!!citations.length && (
             <ul className="linked-citations" aria-label="Citations">
-              {review.proposal.citations.map(({ id, revision, quote }, index) => {
-                const item = review.items.find((record) => record.id === id)!
+              {citations.map(({ id, revision, title, excerpt }, index) => {
                 const changed = project.items.find((record) => record.id === id)?.revision !== revision
                 return (
                   <li key={`${id}:${index}`}>
-                    <button type="button" className="link" disabled={changed} onClick={() => reveal(id)}>
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={changed}
+                      onClick={() => void openCitation(id, revision)}
+                    >
                       <span>
-                        {item.title} <ArrowUpRight size={13} aria-hidden="true" />
+                        {reviewLabels.get(id) ?? title} <ArrowUpRight size={13} aria-hidden="true" />
                       </span>
-                      <q>{quote}</q>
+                      <q>{excerpt}</q>
                     </button>
                     {changed && <small>This record has changed.</small>}
                   </li>
@@ -399,12 +497,6 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
             (review.proposal.changes.length > 0 || viewChanges) && (
               <section className="linked-proposal" aria-label="Review proposed changes">
                 <h4>Review proposed changes</h4>
-                {stale && (
-                  <p role="alert">
-                    This workspace changed since the request. Ask again to review the latest records and
-                    views.
-                  </p>
-                )}
                 {review.proposal.changes.map((change) => {
                   const item = review.base.items.find(({ id }) => id === change.id)!
                   const checked = selected.has(item.id)
@@ -414,12 +506,12 @@ function ProjectConversation({ project, dirtyIds, accounts, reveal, approve }: P
                       <label>
                         <input
                           type="checkbox"
-                          aria-label={'Apply changes to ' + item.title}
+                          aria-label={'Apply changes to ' + (reviewLabels.get(item.id) ?? item.title)}
                           checked={checked}
                           disabled={asking || applying || stale || (draft && !checked)}
                           onChange={(event) => setSelected(toggle(selected, item.id, event.target.checked))}
                         />
-                        <strong>{item.title}</strong>
+                        <strong>{reviewLabels.get(item.id) ?? item.title}</strong>
                       </label>
                       {draft && <p>Save or discard this record’s edits before applying changes to it.</p>}
                       <p>{change.reason}</p>

@@ -18,4 +18,10 @@ export type View = {
 export type Project = { id: string; name: string; revision: number; items: Item[]; views: View[] }
 export type Change = { id: string; revision: number; patch: Partial<Fields>; reason: string }
 export type Citation = { id: string; revision: number; quote: string }
-export type Proposal = { answer: string; citations: Citation[]; changes: Change[]; views?: View[] }
+export type Proposal = {
+  uncertainty?: 'conflict' | 'insufficient'
+  answer: string
+  citations: Citation[]
+  changes: Change[]
+  views?: View[]
+}

@@ -127,7 +127,7 @@ export function currentProposal(base: Project, current: Project, items: readonly
 export function readProposal(value: unknown, items: readonly ScopedItem[]): Proposal | undefined {
   if (
     !object(value) ||
-    !onlyKeys(value, ['answer', 'citations', 'changes', 'views']) ||
+    !onlyKeys(value, ['answer', 'citations', 'changes', 'views', 'uncertainty']) ||
     !text(value.answer, 8_000) ||
     !value.answer.trim() ||
     !Array.isArray(value.citations) ||
@@ -189,6 +189,16 @@ export function readProposal(value: unknown, items: readonly ScopedItem[]): Prop
   }
 
   const proposal: Proposal = { answer: value.answer, citations, changes }
+  if (Object.hasOwn(value, 'uncertainty')) {
+    if (
+      (value.uncertainty !== 'conflict' && value.uncertainty !== 'insufficient') ||
+      (value.uncertainty === 'conflict' && citations.length < 2) ||
+      value.changes.length ||
+      value.views
+    )
+      return
+    proposal.uncertainty = value.uncertainty
+  }
   if (Array.isArray(value.views)) proposal.views = value.views
   return proposal
 }

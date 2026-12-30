@@ -71,6 +71,10 @@ async function fixture(t, browser, replies, initial = project) {
           const { project, dirtyIds, visible } = window.linkedFixture
           root.render(visible ? <Conversation
             project={project}
+            latest={async () => {
+              if (window.storageFailed) throw new Error('Cannot read the saved project.')
+              return window.linkedFixture.project
+            }}
             dirtyIds={dirtyIds}
             reveal={id => window.reveals.push(id)}
             approve={async (...args) => {
@@ -247,6 +251,73 @@ test('linked workspace conversation in offline Chromium', async (t) => {
       await page.getByRole('alert').filter({ hasText: 'workspace changed' }).waitFor()
       assert.ok(await button(page, 'Apply selected').isDisabled())
       assert.deepEqual(await page.evaluate(() => window.approvals), [])
+    },
+  )
+
+  await t.test(
+    'a failed follow-up cannot apply an earlier selection and retry checks the saved project',
+    async (t) => {
+      const conflict = {
+        answer: 'Which deadline should I use?',
+        citations: result.citations,
+        uncertainty: 'conflict',
+        changes: [],
+      }
+      const { page, requests } = await fixture(t, browser, [result, { ...conflict, views: [] }, conflict])
+      for (const item of [task, update]) await include(page, item.title).check()
+      await request(page).fill('Change the launch date.')
+      await button(page, 'Ask Relay').click()
+      await approve(page, task.title).check()
+      const apply = button(page, 'Apply selected')
+      assert.ok(await apply.isEnabled())
+      const question = 'Can we confirm the deadline?'
+      await request(page).fill(question)
+      await button(page, 'Ask Relay').click()
+      await page.getByText(/could not be verified/).waitFor()
+      assert.equal(await apply.count(), 0)
+      assert.equal(await request(page).inputValue(), question)
+      await page.evaluate(() => (window.storageFailed = true))
+      await request(page).press('Control+Enter')
+      await page.getByText('Cannot read the saved project.').waitFor()
+      assert.equal(requests.length, 2)
+      assert.equal(await request(page).inputValue(), question)
+      await page.evaluate(() => (window.storageFailed = false))
+      await button(page, 'Ask Relay').click()
+      await page.getByText('Sources disagree').waitFor()
+      assert.equal(await apply.count(), 0)
+      assert.deepEqual(await page.evaluate(() => window.approvals), [])
+      assert.deepEqual(requests[1], requests[2])
+    },
+  )
+
+  await t.test(
+    'removing a selected source leaves the prompt intact and drops dangling links on review',
+    async (t) => {
+      const { page, requests } = await fixture(t, browser, [
+        {
+          answer: 'Select the partner handoff record.',
+          uncertainty: 'insufficient',
+          citations: [],
+          changes: [],
+        },
+      ])
+      const prompt = 'When can we hand off?'
+      await request(page).fill(prompt)
+      for (const item of [plan, task]) await include(page, item.title).check()
+      await page.evaluate((project) => window.renderLinked({ project }), {
+        ...project,
+        revision: 2,
+        items: [{ ...plan, links: [ids[4]], revision: 2 }, update, project.items[3]],
+      })
+      await button(page, 'Review updated selection').waitFor()
+      assert.ok(await button(page, 'Ask Relay').isDisabled())
+      await request(page).press('Control+Enter')
+      await button(page, 'Review updated selection').click()
+      assert.equal(requests.length, 0)
+      assert.equal(await request(page).inputValue(), prompt)
+      await button(page, 'Ask Relay').click()
+      await page.getByText('Missing or ambiguous information').waitFor()
+      assert.deepEqual(requests[0].items, [{ ...withoutSource(plan), links: [], revision: 2 }])
     },
   )
 })

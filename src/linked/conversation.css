@@ -102,6 +102,8 @@
   display: grid;
   max-height: clamp(155px, 25vh, 280px);
   overflow: auto;
+  /* Keep the wrapped title below a keyboard-focused checkbox in view. */
+  scroll-padding-block-end: min(78%, 9.5em);
   padding: 0;
   list-style: none;
 }
