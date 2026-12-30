@@ -26,15 +26,28 @@ function read(key: string) {
 
 export { read as readLocalText }
 
-function write(key: string, text: string) {
+const storageUnavailable = 'Could not save to browser storage. Free up space or allow storage and try again.'
+
+function write(key: string, text: string, durable = false) {
   try {
     if (text) localStorage.setItem(key, text)
     else localStorage.removeItem(key)
     temporary.delete(key)
   } catch {
+    if (durable) throw Error(storageUnavailable)
     temporary.set(key, text)
   }
   listeners.forEach((fn) => fn())
+}
+
+function updateDurably(key: string, update: (current: string) => string) {
+  let current: string
+  try {
+    current = localStorage.getItem(key) ?? ''
+  } catch {
+    throw Error(storageUnavailable)
+  }
+  write(key, update(current), true)
 }
 
 // A list only needs presence. Keep the selection and the draft icons in sync
@@ -50,6 +63,7 @@ export function useLocalText(key: string) {
     text,
     setText: (text: string) => write(key, text),
     updateText: (update: (latest: string) => string) => write(key, update(read(key))),
+    updateDurably: (update: (latest: string) => string) => updateDurably(key, update),
     temporary: temporary.has(key),
   }
 }

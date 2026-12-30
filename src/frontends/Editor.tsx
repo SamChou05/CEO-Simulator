@@ -6,6 +6,7 @@ import { apiScope } from '../design/componentActions'
 import { validFrontend } from '../../server/frontend-spec.mjs'
 import type { Frontend } from './protocol'
 import type { FrontendTurn } from './useFrontend'
+import { editablePreview, type DesignDraft, type DraftCode } from './designDraft'
 import { preflight } from './runtime'
 import './frontend.css'
 
@@ -28,6 +29,8 @@ function WorkspaceEditor({
   dirtyChanged,
 }: EditorProps & { context: NonNullable<ReturnType<typeof useDesign>> }) {
   const { frontend: f, space, accounts } = context
+  const design = f.designDraft
+  const recoveryBlocked = !!(design.recovery || design.invalid)
   const personal = space?.startsWith('custom-')
   const selection = useDesignAccount(space ?? 'coding', accounts)
   const [text, write, unsaved] = useSession(
@@ -41,14 +44,20 @@ function WorkspaceEditor({
   const [handlers, apis] = useState<string>()
   const [showCode, inspect] = useState(false)
   const candidate = f.preview?.app ?? f.current
+  const sourceText = design.code?.source ?? source ?? candidate?.source ?? ''
+  const definitions = design.code?.definitions ?? handlers ?? JSON.stringify(candidate?.apis ?? [], null, 2)
   const job = useRef<AbortController | null>(null)
   const draft = useRef({ text, revision: 0 })
-  const dirty = source !== undefined || handlers !== undefined
+  const dirty = design.code?.pending || source !== undefined || handlers !== undefined
   useLayoutEffect(() => dirtyChanged(dirty), [dirty, dirtyChanged])
   const working = !!phase
   const base = { raw: f.raw, preview: f.preview?.key }
   const baseline = useRef(base)
-  const changed = dirty && (baseline.current.raw !== base.raw || baseline.current.preview !== base.preview)
+  const changed =
+    dirty &&
+    (design.enabled
+      ? design.stale
+      : baseline.current.raw !== base.raw || baseline.current.preview !== base.preview)
   useLayoutEffect(() => {
     if (!dirty) baseline.current = base
   }, [base.raw, base.preview, dirty])
@@ -78,10 +87,46 @@ function WorkspaceEditor({
     label('')
     busy(false)
   }
-  async function run(manual?: Frontend, restoredConversation?: FrontendTurn[]) {
+  function recoverCode(recovery: DesignDraft, issue = '') {
+    const code = recovery.code ?? editablePreview(recovery.preview?.app)
+    if (!code) {
+      fail('This design draft could not be read. Discard it to continue.')
+      return
+    }
+    try {
+      design.recoverCode(recovery, { ...code, pending: true })
+      inspect(true)
+      fail(issue)
+    } catch (error) {
+      fail(error instanceof Error ? error.message : 'Could not open the design draft.')
+    }
+  }
+  function resumeDraft() {
+    const recovery = design.recovery
+    if (!recovery || job.current) return
+    const app = recovery.preview?.app
+    if (!app || design.stale || !validFrontend(app, space)) {
+      recoverCode(recovery, app && !design.stale ? 'Review the saved code before previewing.' : '')
+      return
+    }
+    void run({ app: app as Frontend, recovery })
+  }
+  async function run(manual?: {
+    app: Frontend
+    conversation?: FrontendTurn[]
+    code?: DraftCode
+    recovery?: DesignDraft
+  }) {
     const submitted = draft.current
     const request = submitted.text.trim()
-    if (job.current || f.stale || changed || (!manual && (dirty || !request || request.length > 2400))) return
+    if (
+      job.current ||
+      f.stale ||
+      changed ||
+      (recoveryBlocked && !manual?.recovery) ||
+      (!manual && (dirty || !request || request.length > 2400))
+    )
+      return
     const controller = new AbortController()
     const { signal } = controller
     job.current = controller
@@ -92,7 +137,7 @@ function WorkspaceEditor({
       let issue = ''
       for (let attempt = 0; attempt < 3; attempt++) {
         label(attempt ? 'Repairing frontend…' : 'Building frontend…')
-        let app = manual
+        let app = manual?.app
         if (!app) {
           const repair = issue ? `Repair this validation failure: ${issue} Original request: ` : ''
           const response = await fetch('/api/workspace-design', {
@@ -131,17 +176,21 @@ function WorkspaceEditor({
         }
         signal.throwIfAborted()
         const turns = manual
-          ? restoredConversation
+          ? manual.conversation
           : [...f.conversation, { request, change: app.summary || app.name }]
-        f.propose(app, turns)
+        f.propose(app, turns, { code: manual?.code, recovery: manual?.recovery })
         edit(undefined)
         apis(undefined)
-        inspect(false)
+        inspect(!!manual?.recovery?.code?.pending)
         if (!manual && draft.current.revision === submitted.revision) writePrompt('')
         return
       }
     } catch (e) {
-      if (!signal.aborted) fail(e instanceof Error ? e.message : 'Could not build the frontend.')
+      if (!signal.aborted) {
+        const issue = e instanceof Error ? e.message : 'Could not build the frontend.'
+        if (manual?.recovery) recoverCode(manual.recovery, issue)
+        else fail(issue)
+      }
     } finally {
       if (job.current === controller) {
         job.current = null
@@ -155,17 +204,45 @@ function WorkspaceEditor({
       const app = {
         name: candidate?.name ?? 'Custom workspace',
         summary: candidate?.summary ?? 'Edited locally',
-        source: source ?? candidate?.source ?? '',
-        apis: JSON.parse(handlers ?? JSON.stringify(candidate?.apis ?? [])),
+        source: sourceText,
+        apis: JSON.parse(definitions),
       }
-      void run(app)
+      void run({ app, code: { source: sourceText, definitions, pending: false } })
     } catch {
       fail('Enter a JSON array of API definitions.')
     }
   }
+  function discardDraft() {
+    design.discard()
+    fail('')
+  }
   return (
     <section className="workspace-prompt front-editor" aria-label="Build a full workspace">
       {unsaved && <p role="status">This prompt is only available until you reload.</p>}
+      {design.temporary && (
+        <p role="status">Browser storage is unavailable. This design draft may not survive a reload.</p>
+      )}
+      {recoveryBlocked && (
+        <div aria-label="Unfinished design" role="region">
+          <p role={design.stale || design.invalid ? 'alert' : undefined}>
+            {design.invalid
+              ? 'This design draft could not be read.'
+              : design.stale
+                ? 'The installed frontend changed since this draft. You can recover the code and review it before previewing.'
+                : 'You have an unfinished design in this tab.'}
+          </p>
+          <div className="front-actions">
+            {design.recovery && (
+              <button type="button" className="btn" disabled={working} onClick={resumeDraft}>
+                Resume design draft
+              </button>
+            )}
+            <button type="button" className="btn" disabled={working} onClick={discardDraft}>
+              Discard design draft
+            </button>
+          </div>
+        </div>
+      )}
       <Conversation turns={f.conversation} />
       <div className="layout-request">
         <textarea
@@ -206,7 +283,7 @@ function WorkspaceEditor({
             <button
               type="button"
               className="btn primary"
-              disabled={!text.trim() || text.trim().length > 2400 || dirty || f.stale}
+              disabled={!text.trim() || text.trim().length > 2400 || dirty || f.stale || recoveryBlocked}
               onClick={() => void run()}
             >
               {personal ? (candidate ? 'Update preview' : 'Build preview') : 'Build frontend'}
@@ -222,10 +299,13 @@ function WorkspaceEditor({
       </p>
       <p>
         {personal
-          ? 'Save any work in your app before replacing it or reloading.'
+          ? 'App field drafts stay in this browser. Other temporary state can reset.'
           : 'Unsaved inputs and interactive state reset when the frontend changes or reloads.'}
       </p>
       {f.storageChanges.needsConsent && <p>Review the storage changes in the preview before keeping it.</p>}
+      {design.code?.pending && f.preview && (
+        <p>The preview shows the last checked version. Preview TSX to try your latest edits.</p>
+      )}
       {candidate && (
         <p>
           <strong>{candidate.name}</strong>
@@ -265,19 +345,28 @@ function WorkspaceEditor({
             </button>
           )
         )}
-        <button type="button" className="btn" aria-expanded={showCode} onClick={() => inspect(!showCode)}>
+        <button
+          type="button"
+          className="btn"
+          disabled={recoveryBlocked}
+          aria-expanded={showCode}
+          onClick={() => inspect(!showCode)}
+        >
           {personal ? 'Edit code' : 'Frontend code'}
         </button>
       </div>
       {showCode && (
-        <fieldset disabled={working}>
+        <fieldset disabled={working || recoveryBlocked}>
           <label>
             Workspace.tsx
             <textarea
               spellCheck={false}
               rows={12}
-              value={source ?? candidate?.source ?? ''}
-              onChange={(e) => edit(e.target.value)}
+              value={sourceText}
+              onChange={(e) => {
+                if (design.enabled) design.edit({ source: e.target.value, definitions, pending: true })
+                else edit(e.target.value)
+              }}
             />
           </label>
           <label>
@@ -285,8 +374,12 @@ function WorkspaceEditor({
             <textarea
               spellCheck={false}
               rows={4}
-              value={handlers ?? JSON.stringify(candidate?.apis ?? [], null, 2)}
-              onChange={(e) => apis(e.target.value)}
+              value={definitions}
+              onChange={(e) => {
+                if (design.enabled)
+                  design.edit({ source: sourceText, definitions: e.target.value, pending: true })
+                else apis(e.target.value)
+              }}
             />
           </label>
           <div className="front-actions">
@@ -303,6 +396,7 @@ function WorkspaceEditor({
               className="btn"
               disabled={!dirty}
               onClick={() => {
+                design.revert()
                 edit(undefined)
                 apis(undefined)
                 fail('')
@@ -328,8 +422,8 @@ function WorkspaceEditor({
                 <button
                   type="button"
                   className="btn"
-                  disabled={working || dirty || !!f.preview}
-                  onClick={() => void run(app, conversation ?? [])}
+                  disabled={working || dirty || !!f.preview || recoveryBlocked}
+                  onClick={() => void run({ app, conversation: conversation ?? [] })}
                 >
                   Preview version
                 </button>

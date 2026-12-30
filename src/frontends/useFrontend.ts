@@ -2,9 +2,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { readLocalText, useLocalText } from '../localDrafts'
 import { validFrontend } from '../../server/frontend-spec.mjs'
 import type { Frontend } from './protocol'
+import { useDesignDraft, type DesignDraft, type DraftCode } from './designDraft'
 
 export type FrontendTurn = { request: string; change: string }
-type Version = { app: Frontend; stamp: number; conversation?: FrontendTurn[] }
+type Version = { app: Frontend; stamp: number; key?: string; conversation?: FrontendTurn[] }
 type Library = { id: string; enabled: boolean; versions: Version[] }
 type Preview = {
   key: string
@@ -46,15 +47,22 @@ function read(raw: string, space?: string): Library | undefined {
       return
     return {
       ...saved,
-      versions: saved.versions.map(({ app, stamp, conversation }: Version) => ({
+      versions: saved.versions.map(({ app, stamp, key, conversation }: Version) => ({
         app,
         stamp,
+        key: typeof key === 'string' ? key : undefined,
         conversation: readConversation(conversation),
       })),
     }
   } catch {
     return
   }
+}
+
+// Keep the draft small while distinguishing different installed versions, including
+// versions from older Relay releases that only have a timestamp.
+function designBase(saved?: Library) {
+  return saved ? JSON.stringify([saved.id, saved.versions[0].stamp, saved.versions[0].key]) : ''
 }
 
 function compareStores(current?: Frontend, next?: Frontend) {
@@ -79,6 +87,7 @@ export function useFrontend(space?: string) {
   const storage = 'relay:frontend:1:' + (space ?? 'coding')
   const stored = useLocalText(storage)
   const saved = useMemo(() => read(stored.text, space), [stored.text, space])
+  const design = useDesignDraft(space)
   const [proposal, setProposal] = useState<Preview>()
   const latest = useRef<Preview | undefined>(undefined)
   const scope = useRef<string | undefined>(storage)
@@ -94,6 +103,11 @@ export function useFrontend(space?: string) {
   const current = saved?.versions[0].app
   const conversation = preview?.conversation ?? saved?.versions[0].conversation ?? []
   const storageChanges = compareStores(preview ? current : undefined, preview?.app)
+  const invalid = !!stored.text && !saved
+  const base = invalid ? 'unavailable' : designBase(saved)
+  const draftStale = !!design.draft && design.draft.base !== base
+  const recovery = design.paused || (!preview && draftStale) ? design.draft : undefined
+  const draftCode = recovery ? undefined : design.draft?.code
   const conflict = 'This workspace changed. Discard any stale preview and try again.'
   const latestPreview = () => (latest.current?.storage === storage ? latest.current : undefined)
   function checkBaseline() {
@@ -113,7 +127,7 @@ export function useFrontend(space?: string) {
   function update(next: Library) {
     try {
       checkBaseline()
-      stored.updateText((raw) => {
+      stored.updateDurably((raw) => {
         if (raw !== stored.text) throw Error(conflict)
         return JSON.stringify(next)
       })
@@ -126,14 +140,18 @@ export function useFrontend(space?: string) {
   }
   function keep(confirmed?: Preview) {
     if (!preview || (storageChanges.needsConsent && confirmed !== preview)) return false
-    return update({
+    const next = {
       id: saved?.id ?? 'frontend-' + crypto.randomUUID(),
       enabled: true,
       versions: [
-        { app: preview.app, stamp: Date.now(), conversation: preview.conversation },
+        { app: preview.app, stamp: Date.now(), key: preview.key, conversation: preview.conversation },
         ...(saved?.versions ?? []),
       ].slice(0, 6),
-    })
+    }
+    if (!update(next)) return false
+    if (draftCode?.pending) design.write({ base: designBase(next), code: draftCode }, true)
+    else design.write()
+    return true
   }
   return {
     current,
@@ -147,21 +165,63 @@ export function useFrontend(space?: string) {
     raw: stored.text,
     versions: saved?.versions ?? [],
     temporary: stored.temporary,
-    invalid: !!stored.text && !saved,
+    invalid,
     active: preview?.app ?? (saved?.enabled ? current : undefined),
-    propose(app: Frontend, turns = conversation) {
+    designDraft: {
+      enabled: !!design.key,
+      recovery,
+      invalid: design.invalid,
+      temporary: design.temporary,
+      stale: draftStale,
+      code: draftCode,
+      edit(code: DraftCode) {
+        if (recovery || design.invalid) return
+        design.write({ ...design.draft, base: design.draft?.base ?? base, code })
+      },
+      revert() {
+        if (!draftCode) return
+        if (design.draft?.preview) design.write({ ...design.draft, code: undefined })
+        else design.write()
+      },
+      recoverCode(draft: DesignDraft, code: DraftCode) {
+        checkBaseline()
+        if (preview || draft !== recovery) throw Error(conflict)
+        design.write({ base, code })
+      },
+      discard() {
+        if (!preview && (recovery || design.invalid)) design.write()
+      },
+    },
+    propose(app: Frontend, turns = conversation, options?: { code?: DraftCode; recovery?: DesignDraft }) {
       if (!validFrontend(app, space)) throw Error('Invalid workspace definition or unavailable API.')
       checkBaseline()
-      stage({
+      if (options?.recovery && (options.recovery !== recovery || draftStale)) throw Error(conflict)
+      if (design.invalid || (recovery && !options?.recovery))
+        throw Error('Resume or discard the unfinished design in the Full workspace editor first.')
+      if (draftCode?.pending && !options?.code)
+        throw Error('Preview or revert the unfinished code edits in the Full workspace editor first.')
+      const next = {
         key: crypto.randomUUID(),
         storage,
         app,
         original: stored.text,
-        conversation: turns.slice(-conversationLimit),
+        conversation:
+          readConversation(options?.recovery?.preview?.conversation) ?? turns.slice(-conversationLimit),
+      }
+      stage(next)
+      design.write({
+        base,
+        preview: { app, conversation: next.conversation },
+        code: options?.recovery?.code ?? options?.code,
       })
     },
     discard() {
-      if (scope.current === storage && latestPreview() === preview) stage(undefined)
+      if (scope.current !== storage || latestPreview() !== preview) return
+      stage(undefined)
+      if (preview) {
+        if (draftCode?.pending) design.write({ base: design.draft?.base ?? base, code: draftCode }, true)
+        else design.write()
+      }
     },
     enabled: !!saved?.enabled,
     toggle() {
