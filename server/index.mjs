@@ -19,6 +19,7 @@ import { configuredAntigravity } from './providers/antigravity/review.mjs'
 import { claudeProfiles } from './providers/claude/interactive.mjs'
 import { configuredClaudeAccounts } from './providers/claude/config.mjs'
 import { Coordinator } from './coordinator.mjs'
+import { automaticLeadModels } from './providers/subagents.mjs'
 import { createEventStream, snapshotCursor } from './events.mjs'
 import { mountTerminals } from './terminal/socket.mjs'
 import { startPhone } from './phone/index.mjs'
@@ -79,10 +80,12 @@ async function createClient() {
 const codex = await createClient()
 let workspace, store, vite
 const cursor = snapshotCursor()
+const leadDefaults = process.env.RELAY_DB ? [] : automaticLeadModels()
 // Desktop clients receive workspace names and a revision for refreshing
 // their separate desk data. Neither document bodies nor notes enter this snapshot.
 const desktopSnapshot = () => ({
   ...workspace.snapshot(),
+  ...(leadDefaults.length && { automaticLeadModels: leadDefaults }),
   deskRevision: deskRevision(store.db),
   customSpaces: listSpaces(store.db),
 })

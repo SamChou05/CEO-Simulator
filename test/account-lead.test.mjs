@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { automaticLeadModels } from '../server/providers/subagents.mjs'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { CodexPool } from '../server/accounts/pool.mjs'
@@ -80,6 +83,19 @@ async function fixture(t, configure = () => ({})) {
 
 const build = { to: 'Builder', goal: 'Implement the API', role: 'Engineer' }
 const review = { to: 'Reviewer', goal: 'Review the schema' }
+
+test('automatic model defaults require a private valid settings file', (t) => {
+  const home = temporaryRepository(t)
+  const file = join(home, '.relay', 'subagent-defaults.json')
+  assert.deepEqual(automaticLeadModels(home), [])
+  mkdirSync(join(home, '.relay'), { mode: 0o700 })
+  writeFileSync(file, 'invalid', { mode: 0o600 })
+  assert.deepEqual(automaticLeadModels(home), [])
+  writeFileSync(file, JSON.stringify({ automaticLeadModels: ['gpt-6.3-astra'] }))
+  assert.deepEqual(automaticLeadModels(home), ['gpt-6.3-astra'])
+  chmodSync(file, 0o644)
+  assert.deepEqual(automaticLeadModels(home), [])
+})
 
 test('a lead shares its account with a new worker while existing recipients keep their own', async (t) => {
   const { p, pool, primary, studio, spare, db, delegate, parent, reviewer } = await fixture(t)
@@ -259,4 +275,43 @@ test('a running text call uses a workspace slot, survives duplicate requests and
   assert.equal(calls, 1)
   assert.equal(c.snapshot().workspaceCapacity.occupied, 1)
   assert.equal(p.tasks[0].subagents.length, 1)
+})
+
+test('a lead can choose across a large login catalog while stale, offline and duplicate keys fail closed', async (t) => {
+  let route
+  const { c, p, spare, delegate, studio } = await fixture(t, ({ c, spare }) => {
+    spare.models = Array.from({ length: 90 }, (_, i) => ({
+      id: 'Worker-' + i,
+      efforts: ['medium'],
+      defaultEffort: 'medium',
+    }))
+    for (let n = 0; n < 10; n++)
+      c.subagents.google.push({
+        profile: { accountId: 'google-' + n },
+        state: 'Ready',
+        models: Array.from({ length: 5 }, (_, i) => ({
+          id: 'gemini-' + i,
+          efforts: ['low', 'medium', 'high', 'max'],
+        })),
+      })
+    const accounts = c.snapshot().subagentAccounts
+    route = accounts.find((a) => a.account === 'spare').choices.at(-1)
+    return { subagentKeys: accounts.flatMap((a) => a.choices.map((r) => r.key)) }
+  })
+  const grant = p.tasks[0].subagentGrant.routes
+  assert.equal(grant.length, 292)
+  assert.ok(JSON.stringify(studio.sent('turn/start')).includes(route.key))
+  assert.throws(() => c.subagents.resolve(['missing']))
+  spare.accountChanged = true
+  assert.equal((await delegate({ ...build, route: route.key })).success, false)
+  spare.accountChanged = false
+  spare.models.push(spare.models.at(-1))
+  assert.throws(() => c.subagents.resolve([route.key]))
+  spare.models.pop()
+  const changed = c.subagents.google[0]
+  const key = grant.find((a) => a.account === 'google-0').key
+  changed.generation = id()
+  assert.equal((await delegate({ ...build, route: key })).success, false)
+  assert.equal((await delegate({ ...build, route: route.key })).success, true)
+  assert.equal(spare.sent('turn/start')[0].model, 'Worker-89')
 })

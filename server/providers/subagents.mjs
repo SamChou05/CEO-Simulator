@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { constants, openSync, fstatSync, readFileSync, closeSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { geminiSession, googleLogin, googleIdentity, inEmptyDirectory } from './antigravity/profiles.mjs'
 import { requestDigest } from '../request-digest.mjs'
 import { privateText } from '../files/private.mjs'
@@ -7,6 +10,38 @@ import { canStartTurn } from '../usage/budget.mjs'
 import { saveDraft } from '../runtime-writes.mjs'
 import { check, required } from '../validation.mjs'
 import { assignmentVersion } from '../assignment-version.mjs'
+
+// Personal desktop default only. The submitted task still carries concrete,
+// short-lived choices. A checkout or a synced project cannot set this preference.
+export function automaticLeadModels(home = homedir()) {
+  let fd
+  try {
+    fd = openSync(
+      join(home, '.relay', 'subagent-defaults.json'),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    )
+    const stat = fstatSync(fd)
+    if (
+      !stat.isFile() ||
+      stat.uid !== process.getuid() ||
+      stat.mode & 0o077 ||
+      stat.nlink !== 1 ||
+      stat.size > 4096
+    )
+      return []
+    const { automaticLeadModels: models } = JSON.parse(readFileSync(fd, 'utf8'))
+    if (
+      Array.isArray(models) &&
+      models.every((m) => typeof m === 'string' && /^[a-zA-Z0-9._-]{1,100}$/.test(m))
+    )
+      return models
+  } catch {
+    // Missing or unreadable preferences keep account selection manual.
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+  return []
+}
 
 const stale = 'The subagent selection is unavailable. Review the account and model on a new lead task.'
 const stopped = 'The subagent was interrupted. Inspect the task before retrying.'
@@ -202,13 +237,17 @@ export class Subagents {
     return this.catalog().map(({ accountId, ...row }) => row)
   }
   resolve(keys) {
-    const catalog = this.catalog().flatMap(({ accountId, choices }) =>
-      choices.map((choice) => ({ ...choice, accountId })),
-    )
+    // A full set of signed-in profiles can span hundreds of model/effort
+    // combinations. Bound selections by the live catalog and reject ambiguity.
+    const catalog = new Map()
+    for (const { accountId, choices } of this.catalog())
+      for (const choice of choices)
+        catalog.set(choice.key, catalog.has(choice.key) ? null : { ...choice, accountId })
+    check(keys.length <= catalog.size, stale)
     return keys.map((key) => {
-      const hits = catalog.filter((r) => r.key === key)
-      check(hits.length === 1, stale)
-      return hits[0]
+      const route = catalog.get(key)
+      check(route, stale)
+      return route
     })
   }
   authorize(p, w, t, a) {
@@ -226,7 +265,6 @@ export class Subagents {
         (!t.delegation || t.delegation.mode === 'project') &&
         Array.isArray(keys) &&
         keys.length > 0 &&
-        keys.length <= 256 &&
         new Set(keys).size === keys.length,
       stale,
     )

@@ -58,6 +58,7 @@ import { useIncomingLink } from './IncomingContext'
 import { threadAccount } from './AccountSelect'
 import { Checkout, EffortHold, policyEffort } from './AgentRows'
 import { LeadChatHint } from './LeadPolicy'
+import { AutomaticModels, useSubagents } from './Subagents'
 import { inboxQuestions } from '../inboxQuestions'
 import { deliveryLabel, deliveryHolds } from '../messageDelivery'
 import { turnActivity } from '../office/TurnActivity'
@@ -294,6 +295,11 @@ export function Thread({ w }: { w: Worker }) {
   const effortHold = policyEffort(p, w)?.hold
   const draft = useChatDraft(p.id, w.id, activeRun, p.demo)
   const { text, setText, temporary, position, retry, changed, missingRun } = draft
+  const helpers = useSubagents(
+    codex && w.lead && !retry && (!running || position) ? w.id : undefined,
+    false,
+    Math.max(0, (p.workerLimit ?? 0) - p.workers.filter((agent) => !agent.archived).length),
+  )
   const queueHint =
     (!running || position) && paused
       ? w.queuePaused
@@ -690,13 +696,19 @@ export function Thread({ w }: { w: Worker }) {
   const send = () => {
     if (commands.active) return commands.select()
     if (busy || !text.trim() || unavailable) return
-    const intent = draft.submit()
+    const intent = draft.submit(helpers.keys)
     if (!intent) return
     const { key, mode, turn } = intent
     const data =
       mode === 'steer'
         ? { key, worker: w.id, text, expectedTurnId: turn }
-        : { key, worker: w.id, title: text, ...(mode === 'queue' && { next: true }) }
+        : {
+            key,
+            worker: w.id,
+            title: text,
+            ...(mode === 'queue' && { next: true }),
+            ...(intent.subagentKeys && { subagentKeys: intent.subagentKeys }),
+          }
     run(mode === 'steer' ? 'chat' : 'task', data, () => {
       // The user can leave a docked composer while the request is in
       // flight. The receipt must not intercept their next keystroke.
@@ -1469,6 +1481,7 @@ export function Thread({ w }: { w: Worker }) {
       ) : (
         <div className="rd-composer" data-expanded={composerExpanded || undefined}>
           {codex && incoming}
+          <AutomaticModels picker={helpers} />
           {!blocked && retry && !busy && (
             <div className="rd-muted" role="status">
               Delivery unconfirmed. Retry the original {retryLabel} or edit to send as new.

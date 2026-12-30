@@ -64,6 +64,7 @@ type ChatDraft = {
   runKey?: string
   turn?: string
   submitted?: boolean
+  subagentKeys?: string[]
   literal?: true
 }
 
@@ -210,12 +211,17 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
     setPosition(order)
     if (text && (changed || order !== position)) update(text, target(order))
   }
-  function submit() {
+  function submit(subagentKeys: string[] = []) {
     // A different tab can edit or clear a draft before its storage event arrives.
     if (!saved || changed || read(storage) !== raw) return
     if (retry) return saved
     if (saved.mode === 'steer' && !demo && !identified(saved.turn)) return
-    const attempt = { ...saved, submitted: true }
+    // Retries must keep the original account scope even after a profile change.
+    const attempt = {
+      ...saved,
+      submitted: true,
+      subagentKeys: saved.mode !== 'steer' && subagentKeys.length ? subagentKeys : undefined,
+    }
     write(storage, encode(attempt, parked))
     return attempt
   }

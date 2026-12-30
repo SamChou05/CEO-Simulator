@@ -554,6 +554,7 @@ export type Snapshot = {
   customSpaces?: import('./desks/types').CustomSpace[]
   providerSetup?: { codex: boolean; gemini: boolean }
   subagentAccounts?: SubagentAccount[]
+  automaticLeadModels?: string[]
   antigravity?: { account: string; binding: string }
   defaultHomeChanged?: boolean
   loginReviewError?: string

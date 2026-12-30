@@ -271,6 +271,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       : undefined,
     !!check?.checked,
     policy.slots,
+    !!form.claudeHandoff,
   )
   const copied = useCopiedDirection(form, !p.demo && !t && !delegating && !!panel.task, assigned)
   const needsLead = form.planOnly && !assigned?.lead

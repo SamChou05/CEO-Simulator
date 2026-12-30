@@ -1,6 +1,7 @@
 import { useState, useLayoutEffect } from 'react'
 import { ChevronRight, Layers, RefreshCw } from 'lucide-react'
 import type { SubagentRoute, Task } from '../types'
+import { useLocalText } from '../localDrafts'
 import { usePanel } from './context'
 import { providerNames as providerName } from '../providers'
 
@@ -8,21 +9,58 @@ function title(r: SubagentRoute) {
   return r.label + (r.effort ? ' · ' + r.effort : '')
 }
 
-export function useSubagents(owner: string | undefined, checkoutOnly: boolean, slots: number) {
+export function useSubagents(
+  owner: string | undefined,
+  checkoutOnly: boolean,
+  slots: number,
+  manualHandoff = false,
+) {
   const { p, snapshot } = usePanel()
-  const scope = owner && JSON.stringify([p.id, owner])
+  const lead = owner && p.workers.find((w) => w.id === owner)
+  const scope =
+    lead && lead.lead && !lead.imported && !lead.archived && !p.demo && lead.provider !== 'claude'
+      ? JSON.stringify([p.id, lead.id])
+      : undefined
+  const preference = useLocalText('relay:subagent-mode:' + scope)
+  const model = lead && (lead.nextSettings?.model || lead.model || p.model)
   const [draft, set] = useState<{ scope?: string; keys: string[] }>({ keys: [] })
-  const keys = scope && draft.scope === scope ? draft.keys : []
   useLayoutEffect(() => {
     if (scope !== draft.scope) set({ scope, keys: [] })
   }, [scope, draft.scope])
   const accounts = snapshot?.subagentAccounts ?? []
-  const choices = accounts.flatMap((a) => a.choices)
-  const blocked =
-    keys.length > 0 &&
-    (keys.length > 256 ||
-      !slots ||
-      keys.some((k) => !choices.some((r) => r.key === k && (!checkoutOnly || r.provider === 'codex'))))
+  // Only native login catalogs participate. Console-key profiles stay manual.
+  const eligible = accounts.filter(
+    (a) =>
+      a.choices.length &&
+      a.state === 'Ready' &&
+      (!checkoutOnly || a.provider === 'codex') &&
+      (a.provider === 'codex' ||
+        a.provider === 'gemini' ||
+        a.personal ||
+        (a.managedLabel && (a.provider === 'copilot' || a.provider === 'grok'))),
+  )
+  const automatic =
+    !!scope &&
+    !manualHandoff &&
+    eligible.length > 0 &&
+    (preference.text
+      ? preference.text === 'all'
+      : !!model && !!snapshot?.automaticLeadModels?.includes(model))
+  const keys = automatic
+    ? slots > 0
+      ? eligible.flatMap((a) => a.choices.map((r) => r.key))
+      : []
+    : scope && draft.scope === scope
+      ? draft.keys
+      : []
+  const available = new Set(
+    accounts.flatMap((a) => (checkoutOnly && a.provider !== 'codex' ? [] : a.choices.map((r) => r.key))),
+  )
+  const blocked = keys.length > 0 && (!slots || keys.some((k) => !available.has(k)))
+  function changeMode(enabled: boolean) {
+    set({ scope, keys: [] })
+    preference.setText(enabled ? 'all' : 'manual')
+  }
   function toggle(routes: SubagentRoute[]) {
     const ids = routes.map((x) => x.key)
     set({
@@ -35,6 +73,10 @@ export function useSubagents(owner: string | undefined, checkoutOnly: boolean, s
   return {
     accounts,
     keys,
+    automatic,
+    changeMode,
+    eligible,
+    manualHandoff,
     visible: !!scope && accounts.length > 0,
     checkoutOnly,
     toggle,
@@ -42,6 +84,32 @@ export function useSubagents(owner: string | undefined, checkoutOnly: boolean, s
     blocked,
     slots,
   }
+}
+
+export function AutomaticModels({ picker }: { picker: ReturnType<typeof useSubagents> }) {
+  const { eligible, automatic, changeMode, visible, slots, checkoutOnly, manualHandoff } = picker
+  if (!visible || manualHandoff || !eligible.length) return null
+  if (!slots)
+    return (
+      <small className="rd-muted">
+        No open helper slots. Raise the team size limit to use signed-in models.
+      </small>
+    )
+  const providers = [...new Set(eligible.map((a) => providerName[a.provider]))].join(', ')
+  return (
+    <label className="rd-check">
+      <input type="checkbox" checked={automatic} onChange={(event) => changeMode(event.target.checked)} />
+      <span>
+        {checkoutOnly ? 'All signed-in Codex models' : 'All signed-in models'} · {eligible.length}{' '}
+        {eligible.length === 1 ? 'account' : 'accounts'}
+        {automatic && (
+          <small className="rd-muted" style={{ display: 'block' }}>
+            This lead can send work to {providers} on new tasks. Uses account quota.
+          </small>
+        )}
+      </span>
+    </label>
+  )
 }
 
 export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubagents> }) {
@@ -60,6 +128,7 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
     : accounts
   return (
     <>
+      <AutomaticModels picker={picker} />
       <details className="rd-deps">
         <summary>
           <Layers size={15} />
@@ -70,6 +139,9 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
         </summary>
         <div className="rd-stack rd-tight">
           <span className="rd-muted">
+            {picker.automatic &&
+              slots > 0 &&
+              'Turn off automatic selection above to pick individual models. '}
             For this task, the lead can choose among the checked models for new helpers. Existing teammates
             keep their own settings. Unspecified workers use the lead’s account. To request a specific helper,
             name it in the goal.
@@ -107,7 +179,7 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
           />
           {!filtered.length && <span className="rd-muted">No available models match this search.</span>}
           {filtered.map((a) => {
-            const disabled = !slots || (checkoutOnly && a.provider !== 'codex')
+            const disabled = !slots || picker.automatic || (checkoutOnly && a.provider !== 'codex')
             const label = providerName[a.provider] + ' · ' + a.account
             const all = a.choices.every((r) => keys.includes(r.key))
             return (
@@ -139,7 +211,7 @@ export function SubagentPicker({ picker }: { picker: ReturnType<typeof useSubage
                     <input
                       type="checkbox"
                       checked={keys.includes(r.key)}
-                      disabled={disabled && !keys.includes(r.key)}
+                      disabled={disabled && (picker.automatic || !keys.includes(r.key))}
                       onChange={() => toggle([r])}
                     />
                     <span>{title(r)}</span>
