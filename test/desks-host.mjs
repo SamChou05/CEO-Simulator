@@ -318,6 +318,8 @@ test(
     await mobile.getByText(/This item changed/).waitFor()
     assert.equal(await notes.inputValue(), 'My unfinished local notes.')
     await button(mobile, 'Load saved version').click()
+    assert.equal(await notes.inputValue(), 'My unfinished local notes.')
+    await button(mobile, 'Discard changes and load saved version').click()
     assert.equal(await notes.inputValue(), 'Confirmed at the front desk.')
     await button(mobile, 'Archive').click()
     await desktop.getByText('No tasks yet', { exact: true }).waitFor()

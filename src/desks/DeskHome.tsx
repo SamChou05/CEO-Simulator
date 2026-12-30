@@ -158,7 +158,8 @@ function Area({ replaced, header, build, space, active, items, target, consume, 
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
   const [error, fail] = useState('')
-  const [confirm, discard] = useState(false)
+  const [confirm, discard] = useState<false | 'cancel' | { revision: number }>(false)
+  const bodyField = useRef<HTMLTextAreaElement>(null)
   const [previousBody, keepBody] = useState<string>()
   const [undo, remember] = useState<string>()
   const layout = useDeskViews(space)
@@ -171,6 +172,30 @@ function Area({ replaced, header, build, space, active, items, target, consume, 
         (k) => item[k as keyof DeskItem] !== saved[k as keyof DeskItem],
       ))
   const conflict = item && saved && item.revision !== saved.revision
+  useEffect(() => {
+    if (!active || (typeof confirm === 'object' && confirm.revision !== saved?.revision)) discard(false)
+  }, [active, confirm, saved?.revision])
+  const replacing = typeof confirm === 'object' && confirm.revision === saved?.revision
+  const replacement = replacing && !saved?.archived ? saved : undefined
+  const discardControls = (
+    <>
+      <button
+        type="button"
+        className="btn"
+        autoFocus
+        disabled={busy}
+        onClick={() => {
+          discard(false)
+          bodyField.current?.focus()
+        }}
+      >
+        Keep editing
+      </button>
+      <button type="button" className="btn" disabled={busy} onClick={() => edit(replacement)}>
+        {replacement ? 'Discard changes and load saved version' : 'Discard changes'}
+      </button>
+    </>
+  )
   function edit(row?: DeskItem) {
     if (lock.current) return
     discard(false)
@@ -295,16 +320,25 @@ function Area({ replaced, header, build, space, active, items, target, consume, 
                 )}
                 {conflict && (
                   <div className="desk-box" role="alert">
-                    A newer version exists. Retry an unconfirmed save, or keep your edits separately.
+                    {saved.archived
+                      ? `This ${singular} was archived. You can keep your edits as a new ${singular}.`
+                      : 'A newer version exists. Retry an unconfirmed save, or keep your edits separately.'}
                     <div className="desk-line">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busy}
-                        onClick={() => (saved.archived ? edit() : edit(saved))}
-                      >
-                        {saved.archived ? 'Close archived item' : 'Load saved version'}
-                      </button>
+                      {replacing ? (
+                        discardControls
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={busy}
+                          onClick={() => {
+                            if (touched) discard({ revision: saved.revision })
+                            else edit(saved.archived ? undefined : saved)
+                          }}
+                        >
+                          {saved.archived ? 'Close archived item' : 'Load saved version'}
+                        </button>
+                      )}
                       <button type="button" className="btn" disabled={busy} onClick={() => create(item)}>
                         Keep as new {singular}
                       </button>
@@ -356,6 +390,7 @@ function Area({ replaced, header, build, space, active, items, target, consume, 
                   <label>
                     {content ? 'Draft' : 'Notes'}
                     <textarea
+                      ref={bodyField}
                       aria-label={content ? 'Draft' : 'Notes'}
                       maxLength={50000}
                       rows={9}
@@ -372,20 +407,13 @@ function Area({ replaced, header, build, space, active, items, target, consume, 
                     <small>This date appears on your calendar. Relay won’t publish it automatically.</small>
                   )}
                   <div className="desk-line">
-                    {confirm ? (
-                      <>
-                        <button type="button" className="btn" onClick={() => edit()}>
-                          Discard changes
-                        </button>
-                        <button type="button" className="btn" onClick={() => discard(false)}>
-                          Keep editing
-                        </button>
-                      </>
+                    {confirm === 'cancel' ? (
+                      discardControls
                     ) : (
                       <button
                         type="button"
                         className="btn"
-                        onClick={() => (touched ? discard(true) : edit())}
+                        onClick={() => (touched ? discard('cancel') : edit())}
                       >
                         Cancel
                       </button>
