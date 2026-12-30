@@ -102,40 +102,208 @@ function serialize(node) {
     children: node.children.filter((c) => !c.hidden).map(serialize),
   }
 }
-export { React }
+const checkpointLimit = 131072
+const frameLimit = 512000
+const unsupportedCheckpoint = new Error('Unsupported workspace checkpoint.')
+
+// Encode only data properties and bound the work even when state never reaches
+// the visible tree. JSON.stringify alone can omit, coerce or execute values.
+function encodeCheckpoint(values) {
+  if (!values?.length) return
+  const seen = new Set()
+  const parts = []
+  let size = 0
+  function append(part) {
+    size += part.length
+    if (size > checkpointLimit) throw unsupportedCheckpoint
+    parts.push(part)
+  }
+  function quoted(text) {
+    if (text.length > checkpointLimit - size) throw unsupportedCheckpoint
+    append(JSON.stringify(text))
+  }
+  function property(object, key, depth) {
+    const field = Object.getOwnPropertyDescriptor(object, key)
+    if (!field?.enumerable || !Object.hasOwn(field, 'value')) throw unsupportedCheckpoint
+    write(field.value, depth + 1)
+  }
+  function write(value, depth) {
+    if (depth > 64) throw unsupportedCheckpoint
+    if (typeof value === 'string') return quoted(value)
+    if (value === null || typeof value === 'boolean') return append(String(value))
+    if (typeof value === 'number' && Number.isFinite(value))
+      return append(Object.is(value, -0) ? '-0' : String(value))
+    if (typeof value !== 'object' || seen.has(value)) throw unsupportedCheckpoint
+    seen.add(value)
+    const proto = Object.getPrototypeOf(value)
+    if (Array.isArray(value)) {
+      const length = value.length
+      if (
+        proto !== Array.prototype ||
+        length > (checkpointLimit - size) / 2 ||
+        Reflect.ownKeys(value).length !== length + 1
+      )
+        throw unsupportedCheckpoint
+      append('[')
+      for (let i = 0; i < length; i++) {
+        if (i) append(',')
+        property(value, i, depth)
+      }
+      return append(']')
+    }
+    if (proto !== Object.prototype) throw unsupportedCheckpoint
+    append('{')
+    let first = true
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key !== 'string' || key === '__proto__') throw unsupportedCheckpoint
+      if (!first) append(',')
+      first = false
+      quoted(key)
+      append(':')
+      property(value, key, depth)
+    }
+    append('}')
+  }
+  try {
+    write(values, 0)
+    return parts.join('')
+  } catch {
+    return undefined
+  }
+}
+
+function decodeCheckpoint(raw) {
+  if (typeof raw !== 'string' || raw.length > checkpointLimit) throw unsupportedCheckpoint
+  const values = JSON.parse(raw)
+  if (!Array.isArray(values) || !encodeCheckpoint(values)) throw unsupportedCheckpoint
+  return values
+}
+
+let tracking
+function stateHook(hook, args, resumedArgs) {
+  const frame = tracking
+  if (!frame?.renderingRoot) {
+    if (frame?.resume) throw unsupportedCheckpoint
+    if (frame) frame.unsupported = true
+    return hook(...args)
+  }
+  if (frame.resume) {
+    const index = frame.values.length
+    if (index >= frame.resume.length) throw unsupportedCheckpoint
+    args = resumedArgs(frame.resume[index])
+  }
+  const state = hook(...args)
+  frame.values.push(state[0])
+  return state
+}
+
+const workspaceReact = {
+  ...React,
+  useState(initial) {
+    return stateHook(React.useState, [initial], (saved) => [saved])
+  },
+  useReducer(reducer, initial, init) {
+    return stateHook(React.useReducer, [reducer, initial, init], (saved) => [reducer, saved])
+  },
+}
+// These hooks can keep separate mutable state or run callbacks during a
+// fresh mount. Leave the app usable, but decline a partial checkpoint.
+for (const name of [
+  'useRef',
+  'useActionState',
+  'useOptimistic',
+  'useTransition',
+  'useDeferredValue',
+  'useSyncExternalStore',
+  'useEffect',
+  'useLayoutEffect',
+  'useInsertionEffect',
+  'useImperativeHandle',
+]) {
+  const hook = React[name]
+  if (typeof hook !== 'function') continue
+  workspaceReact[name] = (...args) => {
+    if (tracking?.resume) throw unsupportedCheckpoint
+    if (tracking) tracking.unsupported = true
+    return hook(...args)
+  }
+}
+export { workspaceReact as React }
+
 export function start(Workspace) {
   let request = null,
     clicking = false,
-    result = null
+    result = null,
+    started = false,
+    unsupported = false
+  function CheckpointWorkspace(props) {
+    tracking.values = []
+    tracking.renderingRoot = true
+    try {
+      const view = Workspace(props)
+      if (tracking.resume && tracking.values.length !== tracking.resume.length) throw unsupportedCheckpoint
+      return view
+    } finally {
+      tracking.renderingRoot = false
+    }
+  }
+  const canTrack = typeof Workspace === 'function' && !Workspace.prototype?.isReactComponent
   function call(id, input = {}) {
     if (!clicking || request) throw Error('Only one API per button click.')
     request = { kind: 'api', id, input }
   }
   return (raw) => {
     request = null
+    const initial = !started
+    started = true
     const event = JSON.parse(raw)
-    renderer.flushSyncFromReconciler(() => {
-      if (event?.type === 'result') result = event.value
-      else if (event) {
-        const handler = handlers.get(event.id + ':' + event.type)
-        if (!handler) throw Error('Control changed.')
-        const target = { value: event.value, checked: event.checked }
-        clicking = event.type === 'onClick'
-        try {
-          handler({ target, currentTarget: target })
-        } finally {
-          clicking = false
+    const resuming = event?.type === 'resume'
+    if (
+      resuming &&
+      (!initial || !canTrack || Object.keys(event).length !== 2 || !Object.hasOwn(event, 'checkpoint'))
+    )
+      throw unsupportedCheckpoint
+    const frameState = { resume: resuming ? decodeCheckpoint(event.checkpoint) : undefined }
+    tracking = frameState
+    try {
+      renderer.flushSyncFromReconciler(() => {
+        if (event?.type === 'result') result = event.value
+        else if (event && !resuming) {
+          const handler = handlers.get(event.id + ':' + event.type)
+          if (!handler) throw Error('Control changed.')
+          const target = { value: event.value, checked: event.checked }
+          clicking = event.type === 'onClick'
+          try {
+            handler({ target, currentTarget: target })
+          } finally {
+            clicking = false
+          }
         }
+        renderer.updateContainerSync(
+          React.createElement(canTrack ? CheckpointWorkspace : Workspace, { call, result }),
+          container,
+          null,
+          null,
+        )
+      })
+      for (let i = 0; queue.length; i++) {
+        if (i > 50) throw Error('Update loop.')
+        queue.shift()()
+        renderer.flushSyncWork()
       }
-      renderer.updateContainerSync(React.createElement(Workspace, { call, result }), container, null, null)
-    })
-    for (let i = 0; queue.length; i++) {
-      if (i > 50) throw Error('Update loop.')
-      queue.shift()()
-      renderer.flushSyncWork()
+      if (failure) throw failure
+    } finally {
+      tracking = undefined
     }
-    if (failure) throw failure
+    unsupported ||= frameState.unsupported
+    if (resuming && (unsupported || frameState.values?.length !== frameState.resume.length))
+      throw unsupportedCheckpoint
     handlers.clear()
-    return JSON.stringify({ tree: root.children.filter((c) => !c.hidden).map(serialize), request })
+    const frame = JSON.stringify({ tree: root.children.filter((c) => !c.hidden).map(serialize), request })
+    if (unsupported || frame.length >= frameLimit) return frame
+    const checkpoint = encodeCheckpoint(frameState.values)
+    if (!checkpoint) return frame
+    const extra = ',"checkpoint":' + JSON.stringify(checkpoint)
+    return frame.length + extra.length <= frameLimit ? frame.slice(0, -1) + extra + '}' : frame
   }
 }
