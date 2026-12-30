@@ -97,31 +97,6 @@ function useDefaultConnection(fallback: boolean) {
   }
 }
 
-// A named profile may itself be called “Default Codex”. Use the same
-// identifying label in the picker, approved job and retry confirmation.
-function accountLabels(accounts: Account[]) {
-  const labels = new Map([['default', 'Default Codex']])
-  const key = (name: string) => name.normalize().trim().replace(/\s+/gu, ' ').toLowerCase()
-  const profiles = accounts.filter(({ id }) => id !== 'default')
-  const shortId = displayId(profiles.map(({ id }) => id))
-  const names = new Set(['default codex', 'unavailable account'])
-  const repeated = new Set<string>()
-  for (const { name } of profiles) {
-    if (names.has(key(name))) repeated.add(key(name))
-    names.add(key(name))
-  }
-  for (const { id, name } of profiles) {
-    let label = name
-    if (repeated.has(key(name))) {
-      label = name + ' · ' + shortId(id)
-      while (names.has(key(label))) label += ' · ' + shortId(id)
-      names.add(key(label))
-    }
-    labels.set(id, label)
-  }
-  return (id: string) => labels.get(id || 'default') ?? 'Unavailable account · ' + id
-}
-
 function jobSummary(job: Job) {
   const when = job.dueAt && dateTime.format(job.dueAt)
   switch (job.status) {
@@ -876,7 +851,7 @@ export default function Automations({ space, version, accounts, connection, clos
   const overLimit = length > instructionLimit
   const date = scheduleTime(form.due)
   const codex = workspaceAccount.choices
-  const accountLabel = accountLabels(codex)
+  const accountLabel = workspaceAccount.accountLabel
   const account = codex.find(({ id }) => id === (form.account || 'default'))
   function accountIssue(id: string) {
     if (!accounts?.length && (!id || id === 'default'))

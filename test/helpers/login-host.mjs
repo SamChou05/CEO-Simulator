@@ -9,7 +9,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { relayServer } from './relay-server.mjs'
 
-const cli = `#!/usr/bin/env node
+const cli = (confirmReadOnly) => `#!/usr/bin/env node
 const fs = require('node:fs')
 const home = process.env.CODEX_HOME
 let login
@@ -27,6 +27,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     fs.appendFileSync(home+'/work',login+' '+method+'\\n')
   if(method==='thread/start'||method==='thread/resume')
     result={thread:{id:params.threadId||crypto.randomUUID(),cwd:params.cwd,status:{type:'idle'}}}
+  if(${confirmReadOnly}&&method==='thread/start'&&params.ephemeral&&params.sandbox==='read-only'&&params.approvalPolicy==='never'){
+    result.thread.ephemeral=true
+    result.sandbox={type:'readOnly',networkAccess:false}
+    result.approvalPolicy='never'
+  }
   if(method==='turn/start')result={turn:{id:crypto.randomUUID(),status:'inProgress'}}
   console.log(JSON.stringify({id,result}))
 })
@@ -42,7 +47,7 @@ async function until(read) {
 }
 
 // Each scenario keeps its own CLI homes and SQLite database across process restarts.
-export function loginHost(t, name) {
+export function loginHost(t, name, { confirmReadOnly = false } = {}) {
   const relay = relayServer(name, { provider: 'fake.cjs' })
   let server, url
   t.after(async () => {
@@ -54,7 +59,7 @@ export function loginHost(t, name) {
   })
   const home = join(relay.home, 'work-profile')
   mkdirSync(home)
-  writeFileSync(relay.env.CODEX_BIN, cli, { mode: 0o700 })
+  writeFileSync(relay.env.CODEX_BIN, cli(confirmReadOnly), { mode: 0o700 })
   relay.env.CODEX_HOME = relay.home
   relay.env.RELAY_CODEX_ACCOUNTS = JSON.stringify([{ name: 'Work', home }])
   writeFileSync(join(relay.home, 'login'), 'independent')

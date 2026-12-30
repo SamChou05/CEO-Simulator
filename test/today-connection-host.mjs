@@ -286,3 +286,93 @@ test('late Today startup respects keyboard navigation and unrelated failures hav
   await page.getByRole('alert').getByText('Shorten your message.').waitFor()
   assert.equal(await button(page, 'Connection settings').count(), 0)
 })
+
+test('switching accounts in a second window cannot redirect a pending Today message', async (t) => {
+  const host = loginHost(t, 'today-account-windows', { confirmReadOnly: true })
+  const work = await host.boot()
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const context = await browser.newContext({ viewport: { width: 840, height: 560 } })
+  const first = await todayPage(context, host.url)
+  const account = (page) => page.getByRole('combobox', { name: 'Codex account' })
+  const prompt = 'Confirm the studio booking with my work profile.'
+  await first.page.goto(host.url + '/#start')
+  await account(first.page).selectOption(work.id)
+  await first.message.fill(prompt)
+  const other = await context.newPage()
+  other.setDefaultTimeout(6000)
+  await other.goto(host.url + '/#start')
+  assert.equal(await account(other).inputValue(), work.id)
+  await first.page.evaluate(() => {
+    window.addEventListener('storage', function watch(event) {
+      if (event.key !== 'relay:design-account:today') return
+      window.removeEventListener('storage', watch)
+      window.receivedProfileChange = true
+    })
+  })
+  await account(other).selectOption('default')
+  await first.page.waitForFunction(() => window.receivedProfileChange)
+  await first.page.bringToFront()
+  assert.equal(await first.message.inputValue(), prompt)
+  await first.message.press('Enter')
+  await poll(() => first.requests.length, 'sending the original message')
+  assert.deepEqual(first.requests, [{ mode: 'chat', prompt, history: [], account: work.id }])
+  await poll(() => host.trace().includes('original turn/start'), 'only the selected work profile started')
+  await button(first.page, 'Stop response').click()
+  await first.page.reload()
+  assert.equal(await account(first.page).inputValue(), work.id)
+  assert.equal(await account(other).inputValue(), 'default')
+  const next = await context.newPage()
+  await next.goto(host.url + '/#start')
+  assert.equal(await account(next).inputValue(), 'default')
+  assert.equal(first.requests.length, 1)
+})
+
+test('a full workspace request keeps its selected profile even without window storage', async (t) => {
+  const host = loginHost(t, 'designer-account-windows', { confirmReadOnly: true })
+  const work = await host.boot()
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const context = await browser.newContext()
+  context.setDefaultTimeout(6000)
+  await context.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() {
+        throw new DOMException('Unavailable', 'SecurityError')
+      },
+    })
+  })
+  async function designer() {
+    const page = await context.newPage()
+    await page.goto(host.url)
+    for (const name of ['Switch workspace', 'Operations', 'Build with Codex', 'Full workspace'])
+      await button(page, name).click()
+    const editor = page.getByRole('region', { name: 'Build a full workspace' })
+    return { page, editor, account: editor.getByRole('combobox', { name: 'Codex account' }) }
+  }
+  const first = await designer()
+  await first.account.selectOption(work.id)
+  const prompt = 'Make a calendar for studio bookings.'
+  const input = first.editor.getByRole('textbox', { name: 'Describe your workspace' })
+  await input.fill(prompt)
+  const peer = await designer()
+  assert.equal(await peer.account.inputValue(), work.id)
+  await first.page.evaluate(() => {
+    window.addEventListener('storage', function watch(event) {
+      if (event.key !== 'relay:design-account:operations') return
+      window.removeEventListener('storage', watch)
+      window.receivedProfileChange = true
+    })
+  })
+  await peer.account.selectOption('default')
+  await first.page.waitForFunction(() => window.receivedProfileChange)
+  await first.page.bringToFront()
+  const sent = first.page.waitForRequest(host.url + '/api/workspace-design')
+  await input.press('Meta+Enter')
+  const body = (await sent).postDataJSON()
+  assert.equal(body.account, work.id)
+  assert.equal(body.request, prompt)
+  assert.equal(body.space, 'operations')
+  await poll(() => host.trace().includes('original turn/start'), 'starting the design with Work')
+  await button(first.editor, 'Stop').click()
+})
