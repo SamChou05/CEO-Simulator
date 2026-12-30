@@ -1,5 +1,6 @@
 .continue-working {
   margin-top: 32px;
+  container-type: inline-size;
 }
 .continue-title,
 .continue-working button {
@@ -8,6 +9,7 @@
 }
 .continue-title {
   justify-content: space-between;
+  flex-wrap: wrap;
   margin-bottom: 6px;
 }
 .continue-title button {
@@ -68,31 +70,37 @@
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
-@media (min-width: 791px) {
+@media (min-width: 921px) {
   .relay-chat:has(.continue-working) {
     padding-top: clamp(24px, 6vh, 80px);
   }
 }
-@media (max-width: 790px) {
-  .continue-working {
-    display: none;
+/* Pane width can be much smaller than the window. Keep the title on its own line. */
+@container (max-width: 490px) {
+  .continue-working > button {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 4px 8px;
+    padding: 8px 4px;
+    text-align: start;
   }
-}
-@media (min-width: 791px) and (max-width: 920px) {
-  .relay-chat:has(.continue-working) {
-    padding-top: 0;
+  .continue-working strong {
+    grid-column: 2 / -1;
+    margin-right: 0;
   }
-  .relay-pair .relay-mobile-history button {
-    padding-inline: 6px;
-    white-space: nowrap;
+  .continue-working strong:has(+ svg) {
+    grid-column-end: -2;
   }
-  .relay-pair .relay-mobile-history select {
+  .continue-working span {
+    grid-area: 2 / 2;
     min-width: 0;
-    flex: 1;
   }
-}
-@media (max-width: 790px) {
-  .relay-mobile-history .drafts-shortcut {
-    display: none;
+  .continue-working .continue-workspace {
+    grid-column: 3;
+    max-width: 100%;
+  }
+  .continue-working time {
+    grid-area: 2 / 4;
+    min-width: 0;
   }
 }

@@ -69,6 +69,7 @@ const starters = [
 ]
 
 export function RoutineSetup({
+  openConnection,
   startApp,
   visible,
   openWorkspaceDraft,
@@ -79,6 +80,7 @@ export function RoutineSetup({
   customSpaces,
 }: Navigation & {
   sidebar: HTMLElement | null
+  openConnection: () => void
   visible: boolean
   openWorkspaceDraft: (draft: WorkspaceDraft) => void
   accounts?: Account[]
@@ -259,6 +261,7 @@ export function RoutineSetup({
           </div>
         )}
         <RelayChat
+          openConnection={openConnection}
           visible={visible}
           customSpaces={customSpaces}
           openWorkspaceDraft={openWorkspaceDraft}

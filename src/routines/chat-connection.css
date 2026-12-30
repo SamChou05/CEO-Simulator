@@ -1,0 +1,15 @@
+.chat-connection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 6px;
+  color: var(--secondary);
+  line-height: 1.5;
+}
+.chat-connection span {
+  flex: 1 1 280px;
+}
+.chat-connection .btn {
+  color: var(--text);
+}

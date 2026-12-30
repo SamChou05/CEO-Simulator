@@ -69,6 +69,24 @@
 }
 .relay-mobile-history {
   display: none;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.relay-mobile-history button {
+  flex: none;
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+.relay-mobile-history button[aria-label='Drafts']::after {
+  content: attr(aria-label);
+}
+.relay-mobile-history select {
+  min-width: 0;
+  flex: 1 0 min(120px, 100%);
+  margin-left: auto;
+}
+.relay-pair .relay-mobile-history select {
+  flex-basis: 80px;
 }
 .relay-return {
   margin-bottom: 14px;
@@ -346,7 +364,6 @@
   .relay-mobile-history {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     margin-bottom: 22px;
   }
   .relay-mobile-history select {
@@ -355,6 +372,50 @@
   }
   .relay-chat {
     padding: 0;
+  }
+}
+/* The workspace switcher can wrap to several lines on a short desktop. */
+.desk-stage:has(.relay-single > .relay-chat:not(.has-turns)) {
+  container: today / size;
+}
+@container today (max-width: 400px) {
+  .relay-single .relay-mobile-history select {
+    max-width: 100%;
+  }
+}
+@container today (max-height: 520px) or ((max-width: 500px) and (max-height: 650px)) {
+  .relay-single .relay-chat {
+    padding-top: 0;
+  }
+  .relay-single .relay-chat .relay-mobile-history {
+    margin-bottom: 6px;
+  }
+  .relay-chat > h2 {
+    font-size: 22px;
+    margin-bottom: 4px;
+  }
+  .relay-compose {
+    padding-top: 4px;
+  }
+  .relay-compose form {
+    padding: 8px;
+  }
+  .relay-compose textarea {
+    min-height: 42px;
+  }
+  .relay-toolbar {
+    margin-top: 2px;
+  }
+  .relay-meta {
+    margin-block: 4px;
+    min-height: 18px;
+  }
+  .relay-actions,
+  .continue-working {
+    margin-top: 8px;
+  }
+  .continue-title {
+    margin-bottom: 0;
   }
 }
 @media (max-width: 600px) {

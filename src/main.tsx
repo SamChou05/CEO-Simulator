@@ -1954,6 +1954,10 @@ function App() {
                 refreshSnapshot={refreshSnapshot}
                 customSpaces={s.customSpaces}
                 disconnected={disconnected}
+                openConnection={() => {
+                  selectDesk('coding')
+                  open({ kind: 'settings', tab: 'account' })
+                }}
                 decision={(project, id) => {
                   selectDesk('coding')
                   jump(project, { kind: 'issue', id })

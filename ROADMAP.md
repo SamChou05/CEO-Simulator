@@ -280,7 +280,7 @@ You inspect the relevant test, answer once, and both clients receive the same ve
 
 ## What has shipped
 
-**Resuming work in Today.** [Draft and chat search](test/chat-search-browser.test.mjs) keeps dates readable and shows both ends of long titles. Choose a routine description with Enter and [continue typing](test/setup-recovery-host.mjs) immediately after the restored text.
+**Resuming work in Today.** A new chat opens ready for typing. [Connection settings](test/today-connection-host.mjs) takes you directly to setup after an offline send and keeps the message for manual retry. [Drafts stays reachable](test/today-draft-discovery-host.mjs) on short screens and in split panes. [Draft and chat search](test/chat-search-browser.test.mjs) keeps dates readable and shows both ends of long titles. Choose a routine description with Enter and [continue typing](test/setup-recovery-host.mjs) immediately after the restored text.
 
 **First coding assignment.** [Restart and conflict recovery](test/first-assignment-recovery.test.mjs) restores the prompt, expected result, mode and review setting for the original project and folder. A stale window can keep its own copy. A [Mac restart check](test/macos-first-assignment.mjs) verifies that reopening a pair assignment leaves it unsent.
 

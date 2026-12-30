@@ -1,0 +1,147 @@
+// Production Today, local storage and SQLite. No provider is needed to resume unfinished work.
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import test from 'node:test'
+import { chromium } from 'playwright'
+import { relayServer } from './helpers/relay-server.mjs'
+
+const button = (root, name) => root.getByRole('button', { name, exact: typeof name === 'string' })
+const field = (root, name = 'Message Relay') => root.getByRole('textbox', { name, exact: true })
+const recent = (page) => page.getByRole('region', { name: 'Continue working' })
+const nav = (page) => page.getByRole('group', { name: 'Workspaces', exact: true })
+const title = 'Harbour revision 42'
+const note = 'Meet at 桜 Square on February 3'
+const message = 'What is still missing for next week’s outreach event? '.repeat(3)
+
+async function today(t) {
+  const relay = relayServer('today-discovery', { built: true })
+  let browser
+  t.after(() => relay.cleanup(browser))
+  const errors = []
+  t.after(() => assert.deepEqual(errors, []))
+  async function launch() {
+    const url = await relay.start()
+    browser = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
+      viewport: { width: 840, height: 560 },
+      env: relay.env,
+    })
+    browser.setDefaultTimeout(8000)
+    browser.on('weberror', (event) => errors.push(event.error().message))
+    await browser.route('**/*', (route) => {
+      const request = new URL(route.request().url())
+      if (request.origin === url && !request.pathname.endsWith('-assist')) return route.continue()
+      errors.push(request.pathname)
+      return route.abort()
+    })
+    const page = browser.pages()[0] ?? (await browser.newPage())
+    await page.goto(url + '/#start')
+    await field(page).waitFor()
+    return page
+  }
+  const page = await launch()
+  async function restart() {
+    await browser.close()
+    await relay.stop()
+    return launch()
+  }
+  return { page, restart }
+}
+
+async function entry(page) {
+  await button(page, /^Meeting follow-up/).click()
+  await button(page, 'Create workspace').click()
+  await field(page, 'Entry title').fill(title)
+  await field(page, 'Open questions').fill(note)
+  await button(nav(page), 'Today').click()
+  await button(recent(page), /Harbour revision/).waitFor()
+}
+
+async function unsent(page, text) {
+  await field(page).fill(text)
+  await page
+    .locator('.relay-meta')
+    .getByText(/Chats stay/)
+    .waitFor()
+  await button(page, 'New chat').click()
+}
+
+// Check clipping and hit testing before any Playwright action can scroll the control into view.
+async function discoverable(page) {
+  const drafts = button(page, 'Drafts')
+  const first = button(recent(page), /^Message ·/).first()
+  await first.waitFor()
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  for (const control of [drafts, button(recent(page), 'All drafts'), first]) {
+    const visible = await control.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return [box.top + 1, box.bottom - 1].every((y) =>
+        el.contains(document.elementFromPoint(box.left + box.width / 2, y)),
+      )
+    })
+    assert.ok(visible, String(control) + ' should be reachable without scrolling')
+  }
+  assert.ok(
+    await drafts.evaluate(
+      (el) => el.innerText.includes('Drafts') || getComputedStyle(el, '::after').content.includes('Drafts'),
+    ),
+  )
+  assert.ok(
+    await recent(page).evaluate((el) => {
+      const stage = el.closest('.desk-stage')
+      return el.scrollWidth <= el.clientWidth && stage.scrollWidth <= stage.clientWidth
+    }),
+  )
+}
+
+test('a busy Today keeps draft recovery visible after restart on a short desktop', async (t) => {
+  const { page, restart } = await today(t)
+  for (let i = 1; i <= 6; i++) {
+    const name = 'Riverside gallery planning department ' + i
+    await button(nav(page), 'New workspace').click()
+    const input = field(nav(page), 'Workspace name')
+    await input.fill(name)
+    await input.press('Enter')
+    await button(nav(page), name).waitFor()
+    await button(nav(page), 'Today').click()
+    await field(page).waitFor()
+  }
+  await entry(page)
+  for (let i = 1; i <= 4; i++) await unsent(page, message + i)
+  const reopened = await restart()
+  for (const width of [840, 790, 760, 680]) {
+    await reopened.setViewportSize({ width, height: 560 })
+    await discoverable(reopened)
+  }
+
+  // The older entry has fallen off the three-row preview.
+  await button(reopened, 'Drafts').press('Enter')
+  const search = reopened.getByRole('combobox', { name: 'Search drafts' })
+  await search.fill(title)
+  await search.press('Enter')
+  const review = reopened.getByRole('dialog', { name: 'Review browser draft' })
+  await button(review, 'Reopen draft').press('Enter')
+  assert.equal(await field(reopened, 'Open questions').inputValue(), note)
+})
+
+test('split panes keep drafts accessible independently of the desktop width', async (t) => {
+  const { page } = await today(t)
+  await entry(page)
+  await unsent(page, message)
+  await page.setViewportSize({ width: 1190, height: 650 })
+  await button(nav(page), 'Open panes').click()
+  await button(page, 'Split right').click()
+  await page.locator('[data-workspace-host][data-narrow]').waitFor()
+  for (const width of [1190, 790]) {
+    await page.setViewportSize({ width, height: 650 })
+    await discoverable(page)
+  }
+  await button(recent(page), 'All drafts').press('Enter')
+  await page.getByRole('combobox', { name: 'Search drafts' }).press('Escape')
+  await page.waitForFunction(() => document.activeElement?.textContent.trim() === 'All drafts')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  assert.equal(await field(page).inputValue(), message)
+  assert.ok(await field(page).evaluate((el) => el === document.activeElement))
+  await button(page, 'Drafts').press('Enter')
+  await page.getByRole('option').filter({ hasText: title }).waitFor()
+})

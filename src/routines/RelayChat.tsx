@@ -37,10 +37,12 @@ import { ContinueWorking, type TodayDraft } from './ContinueWorking'
 import { resumeDrafts, type ResumableDraft } from './resumeDrafts'
 import { ChatSearch } from './ChatSearch'
 import './relay-chat.css'
+import './chat-connection.css'
 
 const Message = memo(Rich)
 
 type Props = {
+  openConnection: () => void
   sidebar: HTMLElement | null
   selection: ReturnType<typeof useDesignAccount>
   review: (reply: Reply) => void
@@ -118,6 +120,7 @@ function Answer({
 }
 
 export function RelayChat({
+  openConnection,
   sidebar,
   selection,
   review,
@@ -142,6 +145,21 @@ export function RelayChat({
   const editorKey = useMemo(() => current?.chat.id, [current])
   const lastFocus = useRef<HTMLElement | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  // Chat storage opens asynchronously. Only offer initial focus once, and
+  // yield to anyone who has already started navigating while it opened.
+  const firstVisit = useRef(visible)
+  useLayoutEffect(() => {
+    if (!firstVisit.current || (visible && !current)) return
+    firstVisit.current = false
+    if (
+      visible &&
+      current?.chat.updated === 0 &&
+      document.activeElement === document.body &&
+      !document.querySelector('dialog[open]') &&
+      input.current?.getClientRects().length
+    )
+      input.current.focus({ preventScroll: true })
+  }, [current, visible])
   // Move focus as the dialog closes. Waiting a frame can redirect an edit
   // back into the message after the user has already returned to the draft.
   const pendingFocus = useRef<typeof current>(undefined)
@@ -235,6 +253,9 @@ export function RelayChat({
     }
   })
   if (!current || !chat) return <p role="status">Opening chats…</p>
+  const needsConnection =
+    current.error === 'Connect the Default Codex account to continue.' ||
+    current.error === 'Connect the selected Codex account or choose another one.'
   const home = !active && !chat.updated
   const available = chats.filter((t) => !t.removing)
   const draftCount = available.reduce(
@@ -492,7 +513,20 @@ export function RelayChat({
           )}
           {current.error && (
             <div role="alert" className="desk-error">
-              {current.error}
+              <div>{current.error}</div>
+              {needsConnection && (
+                <div className="chat-connection">
+                  <span>
+                    After connecting, return to Today and press Send.
+                    {!current.temporary &&
+                      !current.saving &&
+                      ' After a restart, find your message in Drafts.'}
+                  </span>
+                  <button type="button" className="btn" onClick={openConnection}>
+                    Connection settings <ArrowRight size={14} />
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {current.conflict && (

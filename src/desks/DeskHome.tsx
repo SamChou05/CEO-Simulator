@@ -33,6 +33,7 @@ type Props = Navigation & {
   projects: Project[]
   disconnected: boolean
   decision: (project: Project, id: string) => void
+  openConnection: () => void
 }
 type Target = { space: Space; id: string }
 const spaces: Space[] = ['content', 'operations']
@@ -513,6 +514,7 @@ function SpaceHome({
   accounts,
   projects,
   decision,
+  openConnection,
   disconnected,
   desks,
   initialApp,
@@ -690,6 +692,7 @@ function SpaceHome({
                 <Today
                   setup={
                     <RoutineSetup
+                      openConnection={openConnection}
                       sidebar={chatSidebar}
                       visible={visible}
                       openWorkspaceDraft={openDraft}
