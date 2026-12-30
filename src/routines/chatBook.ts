@@ -2,7 +2,15 @@ import { protectWork } from '../protectWork'
 import { useEffect, useSyncExternalStore } from 'react'
 import { chatRequest, validChatSource } from './chatRequest'
 import { deskRequest } from '../desks/data'
-import { deleteChat, listChats, writeChat, type Chat, type ChatSource, type DraftVersion } from './chatStore'
+import {
+  deleteChat,
+  listChats,
+  loadChat,
+  writeChat,
+  type Chat,
+  type ChatSource,
+  type DraftVersion,
+} from './chatStore'
 
 // Keep requests and writes attached to their conversation while a different
 // thread or workspace is on screen. Tab storage holds only a chat ID and reply index.
@@ -14,6 +22,7 @@ type Thread = {
   saving?: boolean
   removing?: boolean
   job?: AbortController
+  ownsSend?: boolean
   error?: string
   conflict?: boolean
   temporary?: boolean
@@ -125,6 +134,31 @@ async function refresh() {
   } else changed()
 }
 
+// An in-flight message is also its recovery copy after an interrupted send.
+// Peer edits fork through the usual revision conflict path. A web lock is
+// released even if the sending window disappears before a reply arrives.
+const sendLock = (t: Thread) => 'relay:chat-send:' + t.chat.id
+function whileIdle(t: Thread, write: () => Promise<boolean>) {
+  if (!navigator.locks || !t.saved || t.ownsSend) return write()
+  return navigator.locks.request(sendLock(t), { mode: 'shared', ifAvailable: true }, (lock) =>
+    lock ? write() : undefined,
+  )
+}
+
+function finishSaving(t: Thread, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    function finish() {
+      unsubscribe()
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    const unsubscribe = subscribe(() => {
+      if (!t.saving) finish()
+    })
+    signal.addEventListener('abort', finish, { once: true })
+  })
+}
+
 async function save(t: Thread) {
   if (t.saving || t.removing) return
   t.saving = true
@@ -132,7 +166,7 @@ async function save(t: Thread) {
   try {
     while (t.saved !== t.chat) {
       const next = t.chat
-      if (await writeChat(next, t.saved)) {
+      if (await whileIdle(t, () => writeChat(next, t.saved))) {
         t.saved = next
         t.temporary = false
       } else if (t.saved) {
@@ -171,9 +205,16 @@ async function remove(t: Thread) {
   t.newer = undefined
   changed()
   try {
-    if (t.saved && !(await deleteChat(t.saved))) {
-      t.error = 'This chat changed in another window. Open a new chat and refresh the list before deleting.'
-      return
+    const saved = t.saved
+    if (saved) {
+      const removed = await whileIdle(t, () => deleteChat(saved))
+      if (!removed) {
+        t.error =
+          removed === undefined
+            ? 'This chat is waiting for a reply in another window. Wait for it to finish before deleting.'
+            : 'This chat changed in another window. Open a new chat and refresh the list before deleting.'
+        return
+      }
     }
     threads = threads.filter((thread) => thread !== t)
     if (current === t) select()
@@ -194,18 +235,47 @@ async function send(t: Thread, account?: string) {
   changed()
   try {
     const body = chatRequest(t.chat, account)
-    const { result: reply } = await deskRequest('/routine-assist', body, job.signal)
+    async function request() {
+      if (job.signal.aborted) return
+      t.ownsSend = true
+      // A window may still show a prompt that another window already sent.
+      // Verify its saved revision after acquiring the lock, even without a focus event.
+      const saved = t.saved
+      if (saved) {
+        const latest = await loadChat(saved.id)
+        if (job.signal.aborted) return
+        if (!latest)
+          throw Error('Another window deleted this chat. Edit the message to keep a separate copy.')
+        if (latest.updated !== saved.updated) {
+          t.newer = restored(latest)
+          throw Error('Message not sent. Open the latest version to check what changed.')
+        }
+      }
+      const { result: reply } = await deskRequest('/routine-assist', body, job.signal)
+      if (job.signal.aborted) return
+      if (!reply?.text || typeof reply.text !== 'string' || !Array.isArray(reply.fields))
+        throw Error('No readable response. Please try again.')
+      // Keep the sent snapshot for inspection locally. chatRequest projects
+      // only prompt and reply from earlier turns, even after a reload.
+      const exchange = source ? { prompt, reply, source } : { prompt, reply }
+      t.job = undefined
+      update(t, { draft: '', source: undefined, turns: [...turns, exchange] })
+      // Keep the lock until the next window can read the completed exchange.
+      if (t.saving) await finishSaving(t, job.signal)
+    }
+    // The last keystroke can still be committing, or forking to a new ID.
+    if (t.saving) await finishSaving(t, job.signal)
     if (job.signal.aborted) return
-    if (!reply?.text || typeof reply.text !== 'string' || !Array.isArray(reply.fields))
-      throw Error('No readable response. Please try again.')
-    // Keep the sent snapshot for inspection locally. chatRequest projects
-    // only prompt and reply from earlier turns, even after a reload.
-    const exchange = source ? { prompt, reply, source } : { prompt, reply }
-    update(t, { draft: '', source: undefined, turns: [...turns, exchange] })
+    if (!navigator.locks) return await request()
+    await navigator.locks.request(sendLock(t), { ifAvailable: true }, (lock) => {
+      if (!lock) throw Error('This chat is busy in another window. Review it before sending again.')
+      return request()
+    })
   } catch (error) {
     if (!job.signal.aborted) t.error = error instanceof Error ? error.message : 'Could not reach Relay.'
   } finally {
-    t.job = undefined
+    t.ownsSend = false
+    if (t.job === job) t.job = undefined
     changed()
   }
 }

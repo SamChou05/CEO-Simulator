@@ -273,6 +273,18 @@ async function transact<T>(mode: 'readonly' | 'readwrite', start: (store: IDBObj
   }
 }
 
+export function loadChat(id: string): Promise<Chat | undefined> {
+  return transact('readonly', (store) => {
+    const request = store.get(id)
+    return () => {
+      const row = request.result
+      const chat = readChat(row)
+      if (row !== undefined && !chat) throw new Error('The saved chat could not be read.')
+      return chat
+    }
+  })
+}
+
 export async function listChats(): Promise<Chat[]> {
   return transact('readonly', (store) => {
     const request = store.getAll()
