@@ -111,6 +111,21 @@ test('pane content sessions in offline Chromium', async (t) => {
   }
   t.after(() => browser.close())
 
+  await t.test('a removal cannot commit against a newer unseen bookmark revision', async (t) => {
+    const { page, tabs } = await setup(t, browser)
+    const link = tabs[3]
+    const url = 'https://example.invalid/revenue'
+    await page.evaluate(({ link, url }) => window.session.change(link, { url }), { link, url })
+    await settled(page)
+    const attempts = await page.evaluate(async (link) => {
+      const { revision, url } = window.session.contents[link]
+      const changed = window.session.change(link, { url: '' }, { revision, url: url + '/old' })
+      const stale = window.session.change(link, { url: '' }, { revision: revision - 1, url })
+      return [changed, stale, window.session.settled(), (await window.read())[link].url]
+    }, link)
+    assert.deepEqual(attempts, [false, false, true, url])
+  })
+
   await t.test(
     'coalesces rapid edits per tab, drains after unmount and refreshes clean windows',
     async (t) => {

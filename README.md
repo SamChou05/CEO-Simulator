@@ -199,7 +199,7 @@ Choose **Open panes** in the workspace list. In Coding, open **Switch workspace*
 - In **Ask across panes**, select **All panes** or individual visible panes and preview the request. Codex can use selected saved documents and up to ten recent completed chat exchanges per chat. Layout-only sharing omits their text. A restored question needs a new selection. Web links, the original workspace and dashboards supply layout information only.
 - Follow a citation to the source, then choose **Resume review**. Check individual edits or layout changes and apply the selection. **Undo changes** restores the last review when the layout structure and edited versions still match. It survives a reload. Manual layout edits or subsequent edits to the same documents can make undo unavailable.
 
-Browser and connected-app tabs save links for external opening. They do not read the page or sign you into a service. Coding and App tabs link to the corresponding workspace tools.
+Browser and connected-app tabs save links for external opening. In the Mac app, choose **Copy link** and paste it into your browser. If another window changes a bookmark while you type, choose **Use saved address** or **Keep editing my address**. Keeping your address leaves it unsaved until you choose **Save bookmark**. They do not read the page or sign you into a service. Coding and App tabs link to the corresponding workspace tools.
 
 ## Work with a linked plan
 

@@ -50,7 +50,8 @@ private struct PaneFailure: LocalizedError {
       if (!field?.getClientRects().length || field.disabled || field.readOnly || field.closest('[inert]')) return false
       field.focus()
       if (document.activeElement !== field) return false
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, text)
+      const prototype = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, text)
       field.dispatchEvent(new Event('input', {bubbles:true}))
       return true
       """, ["selector": selector, "text": value])
@@ -61,6 +62,25 @@ private struct PaneFailure: LocalizedError {
       const field = document.querySelector(selector)
       return !!field?.getClientRects().length && field.value === text
       """, ["selector": documentField, "text": text])
+  }
+
+  func expectBookmark(_ address: String) async throws {
+    try await wait("the saved bookmark \(address)", """
+      const card = document.querySelector('[aria-label="Browser bookmark"]')
+      const field = card?.querySelector('input')
+      const save = card?.querySelector('button[type=submit]')
+      return !!field?.getClientRects().length && field.value === address &&
+        save?.disabled && save.textContent.trim() === 'Bookmarked' &&
+        !document.querySelector('.pane-alert')
+      """, ["address": address])
+  }
+
+  func activeTab() async throws -> String {
+    let tab = try await view.callAsyncJavaScript("""
+      return document.querySelector(scope + ' [role=tab][aria-selected=true]')?.id.slice('pane-tab-'.length)
+      """, arguments: ["scope": right], in: nil, contentWorld: .page) as? String
+    guard let tab, UUID(uuidString: tab) != nil else { throw PaneFailure("Missing active tab ID.") }
+    return tab
   }
 
   func expectDraft() async throws {
@@ -79,15 +99,19 @@ private struct PaneFailure: LocalizedError {
 }
 
 extension Relay {
-  private func popDocument(from today: PanePage, route: String, text: String) async throws -> PanePage {
-    try await today.click("Pop out Document", in: right)
+  private func popTab(from today: PanePage, named title: String, route: String) async throws -> PanePage {
+    try await today.click("Pop out " + title, in: right)
     for _ in 0..<100 where paneWindows[route] == nil {
       try await Task.sleep(nanoseconds: 50_000_000)
     }
     guard paneWindows.count == 1, let pane = paneWindows[route], pane.isVisible,
       let view = pane.contentView as? WKWebView, view !== today.view
-    else { throw PaneFailure("The document button did not open the expected native pane.") }
-    let page = PanePage(view: view)
+    else { throw PaneFailure("The \(title) button did not open the expected native pane.") }
+    return PanePage(view: view)
+  }
+
+  private func popDocument(from today: PanePage, route: String, text: String) async throws -> PanePage {
+    let page = try await popTab(from: today, named: "Document", route: route)
     try await page.wait("a document-only popout at the selected Today tab", """
       return location.hash === route && !document.querySelector('[data-frame-pane]') &&
         !document.querySelector(composer) && document.querySelectorAll(selector).length === 1
@@ -97,6 +121,10 @@ extension Relay {
   }
 
   private func closeDocument(_ route: String, usingButton: Bool) async throws {
+    try await closePopout(route, usingButton: usingButton)
+  }
+
+  private func closePopout(_ route: String, usingButton: Bool) async throws {
     guard let pane = paneWindows[route] else { throw PaneFailure("Missing native pane.") }
     if usingButton {
       try await PanePage(view: pane.contentView as! WKWebView).click("Close window")
@@ -107,8 +135,69 @@ extension Relay {
       try await Task.sleep(nanoseconds: 50_000_000)
     }
     guard paneWindows.isEmpty, pane.contentView == nil else {
-      throw PaneFailure("The document pane could not finish its writes and close.")
+      throw PaneFailure("The pane could not finish its writes and close.")
     }
+  }
+
+  private func checkBookmark(_ today: PanePage) async throws {
+    let field = "[aria-label='Browser bookmark'] input"
+    let original = "https://example.invalid/old-plan"
+    let approved = "https://example.invalid/approved-plan"
+    try await today.click("Open tab", in: right)
+    try await today.click("Browser", in: right + " .pane-action-list")
+    try await today.edit(field, original)
+    try await today.click("Save bookmark", in: right)
+    try await today.saved()
+    try await today.expectBookmark(original)
+
+    // A reverted edit must not mask a newer URL while Remove bookmark
+    // silently targets the other window's saved version.
+    try await today.edit(field, original + "-temporary")
+    try await today.edit(field, original)
+    try await today.expectBookmark(original)
+    let route = try await "#pane/today/" + today.activeTab()
+    let detached = try await popTab(from: today, named: "Browser", route: route)
+    try await detached.expectBookmark(original)
+    try await detached.edit(field, approved)
+    try await detached.click("Save bookmark")
+    try await closePopout(route, usingButton: false)
+    try await today.expectBookmark(approved)
+    try await today.saved()
+    let reopened = try await popTab(from: today, named: "Browser", route: route)
+    guard reopened.view !== detached.view else { throw PaneFailure("Expected a fresh Browser popout.") }
+    try await reopened.expectBookmark(approved)
+    print("Verified the new bookmark in Today and a fresh popout after closing the editor")
+
+    // Inspect the controls without writing the system clipboard or following a link.
+    try await reopened.wait("Copy link without Open in browser in the Mac popout", """
+      const card = document.querySelector('.pane-detached [aria-label="Browser bookmark"]')
+      return location.hash === route && !!card && !card.querySelector('a[href]') &&
+        Array.from(card.querySelectorAll('button')).some(button =>
+          button.textContent.trim() === 'Copy link' && !button.disabled && button.getClientRects().length)
+      """, ["route": route])
+
+    // An actual draft, unlike a reverted edit, stays visible until the user
+    // chooses which address to keep. Enter must not bypass that choice.
+    let draftURL = "https://example.invalid/working-copy"
+    let updated = "https://example.invalid/final-plan"
+    try await today.edit(field, draftURL)
+    try await reopened.edit(field, updated)
+    try await reopened.click("Save bookmark")
+    try await reopened.saved()
+    try await today.wait("a bookmark conflict with no remove or save action", """
+      const field = document.querySelector(selector)
+      const form = field.form
+      if (field.value !== draft || !form.querySelector('[role=alert]')?.innerText.includes(url)) return false
+      if (Array.from(form.querySelectorAll('button')).some(button =>
+        !button.disabled && ['Remove bookmark', 'Save bookmark'].includes(button.textContent.trim()))) return false
+      form.requestSubmit()
+      return true
+      """, ["selector": field, "draft": draftURL, "url": updated])
+    try await today.saved()
+    try await today.click("Use saved address", in: right)
+    try await today.expectBookmark(updated)
+    try await reopened.expectBookmark(updated)
+    try await closePopout(route, usingButton: true)
   }
 
   fileprivate func exercisePanes() async throws {
@@ -146,10 +235,7 @@ extension Relay {
     try await today.click("Restore panes", in: right)
     try await today.expectDraft()
     try await today.saved()
-    let tab = try await today.view.callAsyncJavaScript("""
-      return document.querySelector(scope + ' [role=tab][aria-selected=true]')?.id.slice('pane-tab-'.length)
-      """, arguments: ["scope": right], in: nil, contentWorld: .page) as? String
-    guard let tab, UUID(uuidString: tab) != nil else { throw PaneFailure("Missing active document tab ID.") }
+    let tab = try await today.activeTab()
     let route = "#pane/today/" + tab
     let first = try await popDocument(from: today, route: route, text: initial)
     guard let original = first.view.window, let bounds = original.screen?.visibleFrame else {
@@ -192,6 +278,7 @@ extension Relay {
       return document.querySelector(selector)?.value === text &&
         document.querySelector(scope + ' [role=tab][aria-selected=true]')?.id === 'pane-tab-' + tab
       """, ["selector": composer, "text": draft, "scope": right, "tab": tab])
+    try await checkBookmark(today)
   }
 }
 

@@ -11,7 +11,7 @@ import { relayServer } from './helpers/relay-server.mjs'
 const run = promisify(execFile)
 
 test(
-  'Mac Today splits into panes and a popped-out document stays editable without replacing the unsent chat',
+  'Mac Today preserves an unsent chat and syncs document and bookmark edits from detached panes',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const relay = relayServer('mac-panes', { built: true })
@@ -53,5 +53,7 @@ test(
     })
     t.diagnostic(stdout.trim())
     assert.match(stdout, /Verified the document and unfinished chat after reloading Today/)
+    assert.match(stdout, /Verified Copy link without Open in browser in the Mac popout/)
+    assert.match(stdout, /Verified the new bookmark in Today and a fresh popout after closing the editor/)
   },
 )

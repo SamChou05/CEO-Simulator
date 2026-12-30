@@ -345,7 +345,7 @@ export default function Shell({
         accounts={accounts}
         navigate={navigate}
         content={session.contents[tab.id] ?? { tab: tab.id, revision: 0, text: '', url: '', messages: [] }}
-        change={(patch) => session.change(tab.id, patch)}
+        change={(patch, expected) => session.change(tab.id, patch, expected)}
       />
     )
   }

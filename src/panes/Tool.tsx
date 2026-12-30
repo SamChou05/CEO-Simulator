@@ -22,7 +22,10 @@ type ToolProps = {
   space: string
   tab: Tab
   content: Content
-  change: (patch: Partial<Pick<Content, 'text' | 'url' | 'messages'>>) => void
+  change: (
+    patch: Partial<Pick<Content, 'text' | 'url' | 'messages'>>,
+    expected?: Pick<Content, 'revision' | 'url'>,
+  ) => boolean | void
   accounts?: Account[]
   navigate: (space: Destination) => void
 }
@@ -325,15 +328,29 @@ function Bookmark({
 }: Pick<ToolProps, 'content' | 'change'> & { connected: boolean }) {
   const id = useId()
   const addressInput = useRef<HTMLInputElement>(null)
-  const [edit, setEdit] = useState<string>()
+  const [edit, setEdit] = useState<{ value: string; base: string }>()
   const [copyStatus, setCopyStatus] = useState('')
-  const address = edit ?? content.url
+  const address = edit?.value ?? content.url
+  const conflict = edit && edit.base !== content.url && edit.value !== content.url
   const destination = externalAddress(address)
   const saved = externalAddress(content.url)
   const bookmark = destination && !destination.search && !destination.hash ? destination.href : undefined
   const savedAddress = saved && !saved.search && !saved.hash ? saved.href : undefined
-  const native = !!(window as Window & { webkit?: { messageHandlers?: { saveDraft?: object } } }).webkit
-    ?.messageHandlers?.saveDraft
+  const handlers = (
+    window as Window & { webkit?: { messageHandlers?: { saveDraft?: object; closePane?: object } } }
+  ).webkit?.messageHandlers
+  const native = !!(handlers?.saveDraft || handlers?.closePane)
+
+  useEffect(() => {
+    setCopyStatus('')
+    setEdit((current) => (current?.value === content.url ? undefined : current))
+  }, [content.url])
+
+  function useSavedAddress() {
+    setEdit(undefined)
+    setCopyStatus('')
+    addressInput.current?.focus()
+  }
 
   function selectAddress() {
     addressInput.current?.focus()
@@ -378,9 +395,8 @@ function Bookmark({
         className="pane-tool-fields"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!bookmark || bookmark === savedAddress) return
-          change({ url: bookmark })
-          setEdit(undefined)
+          if (conflict || !bookmark || bookmark === savedAddress) return
+          if (change({ url: bookmark }, content) !== false) setEdit(undefined)
         }}
       >
         <label htmlFor={id}>{connected ? 'App URL' : 'Website URL'}</label>
@@ -394,7 +410,8 @@ function Bookmark({
           value={address}
           placeholder="https://"
           onChange={(event) => {
-            setEdit(event.target.value)
+            const value = event.target.value
+            setEdit(value === content.url ? undefined : { value, base: edit?.base ?? content.url })
             setCopyStatus('')
           }}
         />
@@ -420,16 +437,44 @@ function Bookmark({
               <Copy size={14} aria-hidden="true" /> Copy link
             </button>
           )}
-          <button className="btn" type="submit" disabled={!bookmark || bookmark === savedAddress}>
-            {bookmark && bookmark === savedAddress ? 'Bookmarked' : 'Save bookmark'}
-          </button>
-          {savedAddress && (
+          {conflict ? (
+            <>
+              <p role="alert">
+                {savedAddress
+                  ? 'Another window saved ' + savedAddress
+                  : 'Another window removed this bookmark.'}{' '}
+                Your address is still in the field.
+              </p>
+              <button type="button" className="btn" onClick={useSavedAddress}>
+                {savedAddress ? 'Use saved address' : 'Clear address'}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setEdit({ value: address, base: content.url })
+                  addressInput.current?.focus()
+                }}
+              >
+                Keep editing my address
+              </button>
+            </>
+          ) : (
+            <button className="btn" type="submit" disabled={!bookmark || bookmark === savedAddress}>
+              {bookmark && bookmark === savedAddress ? 'Bookmarked' : 'Save bookmark'}
+            </button>
+          )}
+          {edit && savedAddress && !conflict && (
+            <button type="button" className="btn" onClick={useSavedAddress}>
+              Revert address
+            </button>
+          )}
+          {!edit && savedAddress && (
             <button
               className="btn"
               type="button"
               onClick={() => {
-                change({ url: '' })
-                setEdit(undefined)
+                change({ url: '' }, content)
                 setCopyStatus('')
               }}
             >

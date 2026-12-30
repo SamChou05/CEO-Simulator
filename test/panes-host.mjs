@@ -176,3 +176,82 @@ test('dropping a tab on the live Today editor moves it without replacing the dra
   assert.equal(await tab(2).getAttribute('id'), id)
   assert.equal(await doc(2).inputValue(), 'New schedule')
 })
+
+test('a detached bookmark edit updates a clean address and protects a competing unsaved address', async (t) => {
+  const relay = relayServer('pane-bookmarks', { built: true })
+  let context
+  t.after(() => relay.cleanup(context))
+  const url = await relay.start()
+  context = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
+    viewport: { width: 970, height: 660 },
+  })
+  context.setDefaultTimeout(5500)
+  const errors = []
+  const external = []
+  context.on('weberror', (event) => errors.push(event.error().message))
+  await context.route('https://**', (route) => {
+    external.push(route.request().url())
+    return route.abort()
+  })
+  const page = context.pages()[0]
+  await page.goto(url + '/#personal')
+  await button(page, 'Open panes').click()
+  const first = 'https://example.invalid/budget'
+  const second = 'https://example.invalid/revenue'
+  const unsaved = 'https://example.invalid/my-forecast'
+  for (const [tool, title, label] of [
+    ['Browser', 'Browser', 'Website URL'],
+    ['Connected workspace', 'Connected app', 'App URL'],
+  ]) {
+    await button(page, 'Open tab').click()
+    await button(page, tool).click()
+    const field = (owner) => owner.getByRole('textbox', { name: label, exact: true })
+    const save = async (owner, value) => {
+      await field(owner).fill(value)
+      await button(owner, 'Save bookmark').click()
+      await button(owner, 'Bookmarked').waitFor()
+      await owner.locator('.pane-saving').waitFor({ state: 'hidden' })
+    }
+    await save(page, first)
+    await field(page).fill(unsaved)
+    await field(page).fill(first)
+    const opened = context.waitForEvent('page')
+    await button(page, 'Pop out ' + title).click()
+    const other = await opened
+    await field(other).waitFor()
+    assert.equal(await field(other).inputValue(), first)
+    await save(other, second)
+    await poll(
+      async () => (await field(page).inputValue()) === second,
+      'reverted address followed detached edit',
+    )
+    await field(page).fill(unsaved)
+    await save(other, first)
+    const conflict = page.getByRole('alert').filter({ hasText: first })
+    await conflict.waitFor()
+    assert.equal(await field(page).inputValue(), unsaved)
+    assert.equal(await button(page, 'Remove bookmark').count(), 0)
+    assert.equal(await button(page, 'Save bookmark').count(), 0)
+    await field(page).press('Enter')
+    await button(page, 'Keep editing my address').click()
+    assert.equal(await field(page).inputValue(), unsaved)
+    await other.reload()
+    assert.equal(await field(other).inputValue(), first)
+    await save(other, second)
+    await button(page, 'Use saved address').click()
+    assert.equal(await field(page).inputValue(), second)
+    await field(page).fill(unsaved)
+    await button(other, 'Remove bookmark').click()
+    await button(page, 'Keep editing my address').click()
+    await button(page, 'Save bookmark').click()
+    await poll(
+      async () => (await field(other).inputValue()) === unsaved,
+      'explicit save after remote removal',
+    )
+    await other.close()
+    await page.reload()
+    assert.equal(await field(page).inputValue(), unsaved)
+  }
+  assert.deepEqual(errors, [])
+  assert.deepEqual(external, [])
+})

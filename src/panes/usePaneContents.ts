@@ -221,10 +221,13 @@ function createSession(space: string) {
     }
   }
 
-  function change(tab: string, patch: Patch) {
-    if (!uuid.test(tab)) return
+  function change(tab: string, patch: Patch, expected?: Pick<Content, 'revision' | 'url'>) {
+    if (!uuid.test(tab)) return false
     const prior = pending.get(tab)
     const base = prior?.content ?? saved[tab] ?? { tab, revision: 0, text: '', url: '', messages: [] }
+    // A refresh may have advanced the store before the clicked control
+    // has rerendered. Never apply a bookmark action to that unseen revision.
+    if (expected && (expected.revision !== base.revision || expected.url !== base.url)) return false
     const content = {
       tab,
       revision: base.revision,
@@ -237,6 +240,7 @@ function createSession(space: string) {
     pending.set(tab, draft)
     publish()
     void flush(tab)
+    return true
   }
 
   function retry() {
