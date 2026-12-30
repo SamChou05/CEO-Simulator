@@ -216,7 +216,13 @@ function LiveCanvas({
       if (!event && checkpoint !== undefined && frame.checkpoint !== checkpoint)
         throw Error('This session could not be reopened exactly. Your original work is still available.')
       if (!receivedData && !frame.request) {
-        capture(frame.checkpoint, event?.type === 'onClick')
+        // A row editor may never have a submit button. Its first edit creates
+        // a record checkpoint, including the identity absent from Field drafts.
+        capture(
+          frame.checkpoint,
+          event?.type === 'onClick' ||
+            (event?.type === 'onChange' && frame.checkpoint?.startsWith('{') === true),
+        )
         if (event && !frame.checkpoint)
           explain('Some interactions cannot be saved in App sessions. Copy important work before leaving.')
       }

@@ -147,8 +147,8 @@ export function sessionRecorder(space: string, app: Frontend, seed?: string) {
   let updated = 0
   let started = seed !== undefined
   let chain = Promise.resolve()
-  function capture(checkpoint: string | undefined, button: boolean) {
-    if (!started && !button) {
+  function capture(checkpoint: string | undefined, begin: boolean) {
+    if (!started && !begin) {
       last = checkpoint
       return
     }

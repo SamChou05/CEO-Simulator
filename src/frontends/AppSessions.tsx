@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { discardSession, readHistory, sameSession, useSessionHistory } from './sessionHistory'
 import type { AppSession } from './sessionStore'
 import type { Frontend } from './protocol'
+import { visibleJSON } from './reviewValues'
 import './field-drafts.css'
 import './app-sessions.css'
 
@@ -33,7 +34,21 @@ function asNotes(checkpoint: string) {
       for (const [key, child] of Object.entries(value)) visit(child, depth + 1, prefix + key + ' — ')
     }
   }
-  visit(JSON.parse(checkpoint), 0, '')
+  const data = JSON.parse(checkpoint)
+  if (Array.isArray(data)) visit(data, 0, '')
+  else {
+    visit(data.root, 0, '')
+    for (const [record, field, value] of data.records) {
+      const line =
+        visibleJSON(JSON.stringify(record)) +
+        ' · ' +
+        visibleJSON(JSON.stringify(field)) +
+        ' — ' +
+        visibleJSON(JSON.stringify(value))
+      length += line.length + 1
+      lines.push(line)
+    }
+  }
   return length <= 131072 ? lines.join('\n') || undefined : undefined
 }
 
