@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useDesign } from '../design/WorkspaceDesign'
+import AppSessions from '../frontends/AppSessions'
 import FieldDrafts from '../frontends/FieldDrafts'
 import { deskRequest } from './data'
 import './app-recovery.css'
@@ -41,6 +42,7 @@ export default function AppRecovery({ space, expanded = false }: { space: string
   const [open, setOpen] = useState(expanded)
   return (
     <section className="app-recovery" aria-label="App data history">
+      {!active && <AppSessions key={'sessions' + space} space={space} />}
       {!active && <FieldDrafts key={space} space={space} />}
       {!expanded && (
         <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>

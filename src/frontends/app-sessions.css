@@ -1,0 +1,42 @@
+.session-dialog {
+  color: var(--ink);
+}
+.session-values {
+  margin: 16px 0 8px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+}
+.session-dialog pre {
+  margin: 0 0 16px;
+  max-height: 38dvh;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg);
+  user-select: text;
+  font:
+    13px/1.5 ui-monospace,
+    monospace;
+}
+.session-dialog pre.session-notes {
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.8;
+}
+.front-surface .session-dialog p[role] {
+  padding: 0;
+}
+.session-limit {
+  padding: 6px 14px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.session-time {
+  display: block;
+  margin-top: 6px;
+}

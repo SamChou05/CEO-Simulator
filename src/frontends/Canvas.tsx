@@ -14,6 +14,8 @@ import { reviewTarget, perform, denied } from '../design/componentActions'
 import { startSession } from './runtime'
 import type { Frontend, Node, Control } from './protocol'
 import FieldDrafts, { type Fill } from './FieldDrafts'
+import AppSessions, { type Recovered } from './AppSessions'
+import { sessionRecorder } from './sessionHistory'
 import { fieldRecorder } from './fieldHistory'
 import { acceptsDraftField, draftControls } from './draftFields'
 
@@ -54,12 +56,107 @@ const style = `
  *{box-sizing:border-box;min-width:0}button,input,select,textarea{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:7px 11px;max-width:100%}button{cursor:pointer}button:hover{filter:brightness(.96)}:disabled{opacity:.55;cursor:default}
  table{border-collapse:collapse}th,td{padding:6px;text-align:left}p,h1,h2,h3,h4{margin:0 0 .55em}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent)}
 `
-export default function Canvas({ app, context, ready, earlier }: Props) {
+const ignoreReady = () => {}
+
+// Never hydrate over the running renderer. Keep the original mounted, even
+// when opening a saved copy fails or its code no longer renders.
+export default function Canvas(props: Props) {
+  const { app, context, earlier } = props
+  const [copy, open] = useState<Recovered>()
+  const [viewing, show] = useState(false)
+  const [closing, confirm] = useState(false)
+  const f = context.frontend
+  const visible = !!copy && viewing
+  return (
+    <>
+      {!earlier && (
+        <AppSessions
+          space={f.draftScope}
+          current={app}
+          versions={f.preview ? [] : f.versions}
+          resumed={!!copy}
+          openCopy={
+            copy
+              ? undefined
+              : (next) => {
+                  open(next)
+                  show(true)
+                }
+          }
+        />
+      )}
+      {copy && (
+        <div className="front-bar">
+          <strong>
+            {visible
+              ? copy.prior
+                ? copy.prior.app.name + ' · Earlier design · External actions off'
+                : 'Resumed session'
+              : 'Original session'}
+          </strong>
+          {closing ? (
+            <>
+              <span>Close the resumed copy? Temporary edits in that copy will be lost.</span>
+              <button type="button" className="btn" onClick={() => confirm(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  open(undefined)
+                  show(false)
+                  confirm(false)
+                }}
+              >
+                Close copy
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn" onClick={() => show(!viewing)}>
+                {visible ? 'Back to open work' : 'Return to resumed session'}
+              </button>
+              <button type="button" className="btn" onClick={() => confirm(true)}>
+                Close resumed session
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      <div style={{ display: visible ? 'none' : 'contents' }}>
+        <LiveCanvas {...props} hidden={visible} />
+      </div>
+      {copy && (
+        <div style={{ display: visible ? 'contents' : 'none' }}>
+          <LiveCanvas
+            {...props}
+            hidden={!visible}
+            ready={ignoreReady}
+            app={copy.prior?.app ?? app}
+            earlier={copy.prior?.stamp ?? earlier}
+            checkpoint={copy.session.checkpoint}
+          />
+        </div>
+      )}
+    </>
+  )
+}
+
+function LiveCanvas({
+  app,
+  context,
+  ready,
+  earlier,
+  checkpoint,
+  hidden,
+}: Props & { checkpoint?: string; hidden: boolean }) {
   const mount = useRef<HTMLDivElement>(null)
   const [root, attach] = useState<ShadowRoot>()
   const [tree, show] = useState<Node[]>([])
   const [drafts, setDrafts] = useState<Drafts>({})
   const [notice, inform] = useState('')
+  const [limitation, explain] = useState('')
   const [failure, fail] = useState('')
   const [review, ask] = useState<PermissionReview>()
   const [waiting, wait] = useState(false)
@@ -92,7 +189,10 @@ export default function Canvas({ app, context, ready, earlier }: Props) {
     inform('')
     fail('')
     ready(undefined)
-    const session = startSession(initial)
+    explain('')
+    const session = startSession(initial, checkpoint)
+    const capture = sessionRecorder(space, initial, checkpoint)
+    let receivedData = false
     const recorder = fieldRecorder(space, initial.name)
     let latestTree: Node[] = []
     const job = new AbortController()
@@ -104,6 +204,13 @@ export default function Canvas({ app, context, ready, earlier }: Props) {
       if (signal.aborted || stopped) return
       let frame = await session.send(event)
       if (signal.aborted) return
+      if (!event && checkpoint !== undefined && frame.checkpoint !== checkpoint)
+        throw Error('This session could not be reopened exactly. Your original work is still available.')
+      if (!receivedData && !frame.request) {
+        capture(frame.checkpoint, event?.type === 'onClick')
+        if (event && !frame.checkpoint)
+          explain('Some interactions cannot be saved in App sessions. Copy important work before leaving.')
+      }
       if (frame.request) {
         const app = currentApp.current
         const op = frame.request
@@ -144,7 +251,15 @@ export default function Canvas({ app, context, ready, earlier }: Props) {
             })
           })
           if (signal.aborted) return
-          result = consent && allowed() ? await perform(target, signal) : denied('Permission denied.')
+          if (consent && allowed()) {
+            // Later handlers can copy transformed result data into state. Even
+            // after an error, stop recording this worker before delivering it.
+            receivedData = true
+            explain(
+              'Session saving paused to keep action results private. Copy new work before leaving. Field drafts still work.',
+            )
+            result = await perform(target, signal)
+          } else result = denied('Permission denied.')
           pending = false
           if (signal.aborted) return
           wait(false)
@@ -256,7 +371,7 @@ export default function Canvas({ app, context, ready, earlier }: Props) {
       job.abort()
       session.close()
     }
-  }, [initial, ready, space])
+  }, [initial, ready, space, checkpoint])
   return (
     <>
       {(tree.length > 0 || failure) && (
@@ -266,12 +381,13 @@ export default function Canvas({ app, context, ready, earlier }: Props) {
           fill={earlier || waiting || failure ? undefined : restore.current}
         />
       )}
+      {limitation && <small className="session-limit">{limitation}</small>}
       {failure && <p role="alert">{failure}</p>}
       {!waiting && notice && <span role="status">{notice}</span>}
       {waiting && <span role="status">Waiting for approval or response…</span>}
       <div
         ref={mount}
-        className={earlier ? 'front-previous-canvas' : 'front-canvas'}
+        className={hidden ? 'front-hidden-canvas' : earlier ? 'front-previous-canvas' : 'front-canvas'}
         inert={waiting || !!failure}
         onKeyDown={(e) => e.stopPropagation()}
       >

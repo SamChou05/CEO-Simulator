@@ -157,8 +157,12 @@ test('two tabs keep independent copies and stale recovery never overwrites a cha
   const box = await drafts(other)
   await box.getByText('Second window', { exact: true }).waitFor()
   await field(page, 'Notes').fill('First window again')
+  // Wait for the other window's storage event to reorder the options while
+  // keeping the draft under review selected. Its text alone hasn't changed.
+  const menu = box.getByLabel('Choose a draft')
+  await menu.locator('option:nth-child(2):checked').waitFor({ state: 'attached' })
   await box.getByText('Second window', { exact: true }).waitFor()
-  await box.getByLabel('Choose a draft').selectOption({ index: 0 })
+  await menu.selectOption({ index: 0 })
   await box.getByText('First window again', { exact: true }).waitFor()
   await field(page, 'Notes').fill('First window third edit')
   await box.getByText(/draft has changed/).waitFor()

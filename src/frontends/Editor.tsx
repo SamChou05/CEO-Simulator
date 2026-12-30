@@ -8,6 +8,7 @@ import type { Frontend } from './protocol'
 import type { FrontendTurn } from './useFrontend'
 import { editablePreview, type DesignDraft, type DraftCode } from './designDraft'
 import { preflight } from './runtime'
+import AppSessions from './AppSessions'
 import FieldDrafts from './FieldDrafts'
 import './frontend.css'
 
@@ -299,7 +300,8 @@ function WorkspaceEditor({
             ? 'Codex receives your request and the app code. Saved records stay in Relay.'
             : 'Codex receives this request, the latest source and API definitions. Saved API records stay in Relay.')}
       </p>
-      <p>App field drafts stay in this browser. Other temporary state can reset.</p>
+      <p>Field drafts and supported app sessions stay in this browser. Save important records in the app.</p>
+      {!space && !f.active && <AppSessions key={'sessions' + f.draftScope} space={f.draftScope} />}
       {!space && !f.active && <FieldDrafts key={f.draftScope} space={f.draftScope} />}
       {f.storageChanges.needsConsent && <p>Review the storage changes in the preview before keeping it.</p>}
       {design.code?.pending && f.preview && (

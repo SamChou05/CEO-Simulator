@@ -1,6 +1,9 @@
 // Exercise the real TSX compiler, QuickJS renderer, browser and SQLite store.
 // Source is entered in the editor. No network interception or provider needed.
 import test from 'node:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { relayServer } from './helpers/relay-server.mjs'
@@ -25,13 +28,15 @@ const source = `function Workspace({call,result}){
  <h1>{name||'Writing'}</h1><button onClick={()=>call('count')}>Log</button>
  <p>{result?.ok?'Total '+result.data.n:result?.error}</p></main>
 }`
-async function setup(t) {
+async function setup(t, profile) {
   const relay = relayServer('tsx', { built: !process.argv.includes('--dev') })
   let browser
   t.after(() => relay.cleanup(browser))
   const url = await relay.start()
-  browser = await chromium.launch()
-  const page = await browser.newPage({ viewport: { width: 1280, height: 810 } })
+  const viewport = { width: 1280, height: 810 }
+  browser = profile ? await chromium.launchPersistentContext(profile, { viewport }) : await chromium.launch()
+  const context = profile ? browser : await browser.newContext({ viewport })
+  const page = await context.newPage()
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
   const click = (name, root) => button(name, root).click()
   const errors = [],
@@ -133,6 +138,183 @@ test('Coding /ui full rejects unsupported output and loops, then installs and re
   await canvas.getByText('My workbench').waitFor()
   await click('Use built-in view')
   await canvas.waitFor({ state: 'detached' })
+  assert.deepEqual(calls, [])
+  assert.deepEqual(errors, [])
+})
+
+// A local button can derive a new value from a previous approved action. The
+// later event itself contains no API request. The worker must stay excluded.
+async function board(t, profile) {
+  const host = await setup(t, profile)
+  const { page, click, preview, canvas } = host
+  await click('Switch workspace')
+  await click('Operations')
+  await click('Build with Codex')
+  await click('Full workspace')
+  await click('Frontend code')
+  await page.getByLabel('API definitions').fill(JSON.stringify([api]))
+  await preview(`function Workspace({call,result}){
+    const [items,append]=React.useReducer((xs,v)=>[...xs,v],[])
+    const [count]=React.useState(0)
+    return <main>
+      <button onClick={()=>append('Task '+(items.length+1))}>New task</button>
+      <button onClick={()=>call('count')}>Count</button>
+      {result?.ok && <button onClick={()=>append('Derived '+(result.data.n+40))}>Use answer</button>}
+      {items.map((text,i)=><p key={i}>{text}</p>)}
+    </main>
+  }`)
+  await click('Keep frontend')
+  await click('New task', canvas)
+  await canvas.getByText('Task 1').waitFor()
+  const sessions = page.getByRole('button', { name: /App sessions/ })
+  await sessions.waitFor()
+  return { ...host, sessions }
+}
+
+test('later changes derived from an approved result stay out of recovery, and resume leaves current work intact', async (t) => {
+  const { page, canvas, click, calls, errors, sessions, relay } = await board(t)
+  await click('Count', canvas)
+  await click('Allow once')
+  await click('Use answer', canvas)
+  await canvas.getByText('Derived 41').waitFor()
+  await page.getByText(/Session saving paused/).waitFor()
+  await sessions.click()
+  const dialog = page.getByRole('dialog', { name: 'App sessions' })
+  assert.equal(await dialog.locator('pre').innerText(), '• Task 1')
+  await click('Resume session', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+  await canvas.getByText('Task 1').waitFor()
+  assert.equal(await canvas.getByText('Derived 41').count(), 0)
+  await click('Back to open work')
+  await canvas.getByText('Derived 41').waitFor()
+  await relay.restart(page)
+  await sessions.click()
+  assert.equal(await dialog.locator('option').count(), 1)
+  assert.equal(await dialog.locator('pre').innerText(), '• Task 1')
+  await click('Resume session', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+  await canvas.getByText('Task 1').waitFor()
+  await click('Count', canvas)
+  await click('Deny')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(errors, [])
+})
+
+test('a revised session in another tab invalidates open removal and preserves new work', async (t) => {
+  const { page, canvas, click, sessions } = await board(t)
+  const second = await page.context().newPage()
+  await second.goto(page.url())
+  await second.getByRole('button', { name: /App sessions/ }).click()
+  const dialog = second.getByRole('dialog', { name: 'App sessions' })
+  await click('Remove this session', dialog)
+  await click('New task', canvas)
+  await canvas.getByText('Task 2').waitFor()
+  await dialog.getByText(/changed in another window/).waitFor()
+  assert.ok(await dialog.getByRole('button', { name: 'Delete session' }).isDisabled())
+  await click('Close app sessions', dialog)
+  await sessions.click()
+  const current = page.getByRole('dialog', { name: 'App sessions' })
+  assert.equal(await current.locator('pre').innerText(), '• Task 1\n• Task 2')
+  await click('Remove this session', current)
+  await click('Delete session', current)
+  await sessions.waitFor({ state: 'hidden' })
+  await canvas.getByText('Task 2').waitFor()
+})
+
+test('session storage failure keeps the latest copy available in this tab and preserves the earlier one on disk', async (t) => {
+  const { page, canvas, click, sessions } = await board(t)
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.transaction.db.name === 'relay-frontend-sessions') {
+        this.transaction.abort()
+        return
+      }
+      return put.apply(this, args)
+    }
+  })
+  await click('New task', canvas)
+  await canvas.getByText('Task 2').waitFor()
+  await page.getByText(/Some sessions are only in this tab/).waitFor()
+  await sessions.click()
+  const dialog = page.getByRole('dialog', { name: 'App sessions' })
+  assert.equal(await dialog.locator('pre').innerText(), '• Task 1\n• Task 2')
+  await click('Remove this session', dialog)
+  await click('Delete session', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+  await sessions.click()
+  assert.equal(await dialog.locator('pre').innerText(), '• Task 1')
+})
+
+test('a fresh browser process can recover a local list and keep editing after the host restarts', async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), 'relay-sessions-'))
+  t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 3 }))
+  const { page, relay } = await board(t, profile)
+  await page.context().close()
+  await relay.stop()
+  const url = await relay.start()
+  const reopened = await chromium.launchPersistentContext(profile, { viewport: { width: 390, height: 830 } })
+  try {
+    const tab = await reopened.newPage()
+    await tab.goto(url)
+    await tab.getByRole('button', { name: /App sessions/ }).click()
+    const dialog = tab.getByRole('dialog', { name: 'App sessions' })
+    assert.equal(await dialog.locator('pre').innerText(), '• Task 1')
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await dialog.getByRole('button', { name: 'Show JSON' }).click()
+    assert.deepEqual(JSON.parse(await dialog.locator('pre').innerText()), [['Task 1'], 0])
+    await dialog.getByRole('button', { name: 'Resume session' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    const canvas = tab.locator('.front-canvas')
+    await canvas.getByText('Task 1').waitFor()
+    await canvas.getByRole('button', { name: 'New task' }).click()
+    await canvas.getByText('Task 2').waitFor()
+    await tab.getByRole('button', { name: 'App sessions (2)' }).waitFor()
+  } finally {
+    await reopened.close()
+  }
+})
+
+test('Coding shares the installed app but isolates sessions between two projects', async (t) => {
+  const { page, click, canvas, preview, calls, errors } = await setup(t)
+  async function create(name) {
+    await page.locator('.side-bottom').getByText('New project').click()
+    await page.getByRole('dialog').getByLabel('Project name', { exact: true }).fill(name)
+    await click('Create project')
+    await page.locator('header h1').filter({ hasText: name }).waitFor()
+  }
+  await create('Prototype A')
+  await page.keyboard.press('ControlOrMeta+k')
+  const search = page.getByRole('combobox', { name: 'Search workspace' })
+  await search.fill('/ui full A project list')
+  await search.press('Enter')
+  await click('Frontend code')
+  await preview(`function Workspace(){
+    const [item,add]=React.useState('')
+    return <main><button onClick={()=>add('Review A')}>Add review</button><button onClick={()=>add('Review B')}>Add other</button><p>{item||'Empty project'}</p></main>
+  }`)
+  await click('Keep frontend')
+  await click('Add review', canvas)
+  await canvas.getByText('Review A').waitFor()
+  const sessions = page.getByRole('button', { name: /App sessions/ })
+  await sessions.waitFor()
+  await create('Prototype B')
+  await canvas.getByText('Empty project').waitFor()
+  assert.equal(await sessions.count(), 0)
+  await click('Add other', canvas)
+  await sessions.click()
+  const second = page.getByRole('dialog', { name: 'App sessions' })
+  assert.equal(await second.locator('option').count(), 1)
+  assert.equal(await second.locator('pre').innerText(), 'Review B')
+  await click('Close app sessions', second)
+  await page.getByText('Prototype A', { exact: true }).first().click()
+  await page.locator('header h1').filter({ hasText: 'Prototype A' }).waitFor()
+  await sessions.click()
+  const dialog = page.getByRole('dialog', { name: 'App sessions' })
+  assert.equal(await dialog.locator('pre').innerText(), 'Review A')
+  await click('Resume session', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+  await canvas.getByText('Review A').waitFor()
   assert.deepEqual(calls, [])
   assert.deepEqual(errors, [])
 })

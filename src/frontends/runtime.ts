@@ -1,6 +1,6 @@
 import { parseFrame, type Control, type Frame, type Frontend } from './protocol'
 
-export function startSession(app: Frontend) {
+export function startSession(app: Frontend, checkpoint?: string) {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
   let pending: ((e: Error) => void) | undefined
   let closed = false
@@ -38,7 +38,14 @@ export function startSession(app: Frontend) {
           fail(e instanceof Error ? e : new Error('Invalid workspace output.'))
         }
       }
-      worker.postMessage(event ? { event } : { event, source: app.source })
+      worker.postMessage(
+        event
+          ? { event }
+          : {
+              event: checkpoint === undefined ? null : { type: 'resume', checkpoint },
+              source: app.source,
+            },
+      )
     })
   }
   return { send, close }
