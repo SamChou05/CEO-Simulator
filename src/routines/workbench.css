@@ -368,3 +368,107 @@
     margin-inline-end: 0;
   }
 }
+
+.routine-workbench .routine-history li:has(.routine-next-entry) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.routine-workbench .routine-history .routine-next-entry {
+  background: transparent;
+  color: var(--accent);
+  border-color: transparent;
+  box-shadow: none;
+  padding-inline: 8px;
+}
+
+.routine-workbench .routine-history .routine-next-entry:hover:enabled {
+  background: var(--hover);
+}
+
+@container (width < 480px) {
+  .routine-workbench .routine-history .routine-next-entry span {
+    display: none;
+  }
+}
+
+.routine-workbench .routine-reuse {
+  width: min(580px, calc(100% - 32px));
+  padding: clamp(16px, 3vw, 24px);
+}
+
+.routine-workbench .routine-choices {
+  max-height: 49vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin-bottom: 16px;
+}
+
+.routine-workbench .routine-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  padding: 13px 15px;
+}
+
+.routine-workbench .routine-choice + .routine-choice {
+  border-top: 1px solid var(--line);
+}
+
+.routine-workbench .routine-choice:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+
+.routine-workbench .routine-choice label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.routine-workbench .routine-choice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.routine-workbench .routine-value {
+  grid-column: 1;
+  margin-left: 26px;
+  max-height: 6em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--secondary);
+  line-height: 1.5;
+  font-size: 13px;
+}
+
+.routine-workbench .routine-destination {
+  grid-area: 1 / 2 / 3 / 3;
+  color: var(--secondary);
+}
+
+.routine-workbench .routine-destination select {
+  width: 174px;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px;
+  text-overflow: ellipsis;
+}
+
+.routine-workbench .routine-dialog p[role='alert'] {
+  color: var(--danger, light-dark(#a12e39, #ffadb8));
+}
+
+@media (width < 575px) {
+  .routine-workbench .routine-destination {
+    grid-area: auto / 1;
+  }
+  .routine-workbench .routine-destination select {
+    width: min(calc(100% - 26px), 240px);
+  }
+}

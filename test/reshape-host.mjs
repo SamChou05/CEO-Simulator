@@ -418,3 +418,77 @@ test('set a proposal aside and compare a second idea without carrying over the f
   assert.equal(requests[1].previous, undefined)
   assert.deepEqual(errors, [])
 })
+
+test('starting from history keeps the current work through cancellation, storage failure and a stale selection', async (t) => {
+  const { page, click, field, errors } = await setup(t)
+  await click(/^Client update/)
+  await click('Create workspace')
+  await field('Client and project').fill('Friday notes')
+  await field('Entry title').fill('Friday report')
+  await field('Output').fill('Archived')
+  await click('Save entry')
+  const next = page.getByRole('button', { name: 'Start next entry from Friday report' })
+  await next.waitFor()
+  assert.ok((await next.locator('..').boundingBox()).height < 70)
+  await click('Clear for next')
+  await field('Entry title').fill('Current report')
+  await field('Output').fill('Unfinished')
+  const choose = async () => {
+    await next.click()
+    await page.getByLabel('Reuse Client and project').check()
+  }
+  await choose()
+  await page.keyboard.press('Escape')
+  assert.equal(await field('Output').inputValue(), 'Unfinished')
+
+  // Cancel even after the workspace check is in flight.
+  await choose()
+  const delayed = Promise.withResolvers()
+  await page.route('**/api/desks/routines', (route) => delayed.resolve(route), { times: 1 })
+  await click('Start draft')
+  const route = await delayed.promise
+  assert.equal(route.request().postDataJSON().action, 'inspect')
+  const canceled = page.waitForEvent('requestfailed', (request) => request === route.request())
+  await click('Cancel')
+  await canceled
+  assert.equal(await field('Output').inputValue(), 'Unfinished')
+
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('relay:routine-recovery:')) throw new DOMException('Full', 'QuotaExceededError')
+      write.call(this, key, value)
+    }
+  })
+  await field('Output').fill('New text with storage blocked')
+  await choose()
+  await click('Start draft')
+  const alert = page.getByRole('dialog').getByRole('alert')
+  await alert.getByText(/current entry is still open/).waitFor()
+  await click('Cancel')
+  await click('Open Friday report')
+  await click('Open entry')
+  await alert.getByText(/current entry is still open/).waitFor()
+  await click('Cancel')
+  assert.equal(await field('Output').inputValue(), 'New text with storage blocked')
+  await page.reload()
+  await click('Open Friday report')
+  await click('Open entry')
+  assert.equal(await field('Output').inputValue(), 'Archived')
+  await click('Review draft: Current report')
+  await click('Reopen draft')
+  assert.equal(await field('Output').inputValue(), 'New text with storage blocked')
+
+  await choose()
+  const other = await page.context().newPage()
+  other.setDefaultTimeout(9000)
+  await other.goto(page.url())
+  await other.getByRole('button', { name: 'Remove Friday report' }).click()
+  await other.getByRole('button', { name: 'Remove entry' }).click()
+  await other.getByText('Entry removed from history.').waitFor()
+  await click('Start draft')
+  await alert.getByText(/saved entry changed/).waitFor()
+  await click('Cancel')
+  assert.equal(await field('Output').inputValue(), 'New text with storage blocked')
+  assert.deepEqual(errors, [])
+})
