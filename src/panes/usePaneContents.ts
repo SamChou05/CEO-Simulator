@@ -297,7 +297,33 @@ function createSession(space: string) {
     }
   }
 
+  // Keep the store subscribed across workspace switches. Each chat only
+  // waits for its own writes, never a busy editor in another pane.
+  function drain(tab: string) {
+    if (!writing.has(tab)) return
+    return new Promise<void>((resolve) => {
+      function finish() {
+        if (writing.has(tab)) return
+        listeners.delete(finish)
+        resolve()
+      }
+      listeners.add(finish)
+    })
+  }
+
+  const chatStore = {
+    retain: () => subscribe(() => {}),
+    async checkpoint(tab: string) {
+      await drain(tab)
+      await refresh()
+      await drain(tab)
+      if (readFailure || pending.has(tab))
+        throw new Error('Check this chat’s saved copy before sending again.')
+      return saved[tab]
+    },
+  }
   const session = {
+    chatStore,
     subscribe,
     snapshot: () => snapshot,
     refresh,
@@ -313,5 +339,5 @@ export function usePaneContents(space: string) {
   const session = useMemo(() => sessions.get(space) ?? createSession(space), [space])
   const snapshot = useSyncExternalStore(session.subscribe, session.snapshot)
   const { change, refresh, retry, discard, settled } = session
-  return { ...snapshot, change, refresh, retry, discard, settled }
+  return { ...snapshot, change, refresh, retry, discard, settled, chatStore: session.chatStore }
 }

@@ -11,6 +11,7 @@ import Arrangements from './Arrangements'
 import { protectWork } from '../protectWork'
 import PaneReview from './PaneReview'
 import Tool from './Tool'
+import { cancelParkedChats } from './chatJobs'
 import { usePaneContents } from './usePaneContents'
 import './shell.css'
 
@@ -143,6 +144,7 @@ export default function Shell({
       open?.suspended && open.project !== next.current ? { ...open, suspended: false } : open,
     )
     current.current = next
+    cancelParkedChats(next)
     display(next)
   }, [])
   const refresh = useCallback(async () => {
@@ -344,6 +346,7 @@ export default function Shell({
         tab={tab}
         accounts={accounts}
         navigate={navigate}
+        chatStore={session.chatStore}
         content={session.contents[tab.id] ?? { tab: tab.id, revision: 0, text: '', url: '', messages: [] }}
         change={(patch, expected) => session.change(tab.id, patch, expected)}
       />

@@ -296,6 +296,53 @@ test('desktop pane tools with mocked Relay endpoints', async (t) => {
     },
   )
 
+  await t.test(
+    'a failed prompt commit blocks disclosure until storage recovers and the user retries',
+    async (t) => {
+      const { page, calls } = await setup(
+        t,
+        [],
+        (route) => route.fulfill({ json: { result: { text: 'Sorted by vendor.' } } }),
+        { shell: true },
+      )
+      page.setDefaultTimeout(6000)
+      const action = (name) => page.getByRole('button', { name, exact: true }).click()
+      await action('Split right')
+      const message = page.getByRole('textbox', { name: 'Message', exact: true })
+      const text = 'Sort these invoices by vendor.'
+      await message.fill(text)
+      await page.waitForFunction(async () =>
+        Object.values(await window.readPanes()).some((item) => item.text),
+      )
+      await page.evaluate(() => {
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (value, ...args) {
+          if (this.name === 'contents' && value.messages?.length) {
+            IDBObjectStore.prototype.put = put
+            this.transaction.abort()
+            return
+          }
+          return put.call(this, value, ...args)
+        }
+      })
+      await action('Send')
+      await page.getByText(/Check this chat’s saved copy/).waitFor()
+      assert.equal(calls.length, 0)
+      assert.equal(await message.inputValue(), text)
+      await action('Retry')
+      await page.waitForFunction(async () =>
+        Object.values(await window.readPanes()).some((item) => item.messages.length === 1),
+      )
+      assert.equal(calls.length, 0)
+      await action('Send')
+      await page.getByText('Sorted by vendor.', { exact: true }).waitFor()
+      assert.equal(calls.length, 1)
+      assert.equal(calls[0].body.prompt, text)
+      assert.deepEqual(calls[0].body.history, [])
+      assert.equal(await page.getByRole('list', { name: 'Chat messages' }).getByRole('listitem').count(), 2)
+    },
+  )
+
   await t.test('oversized edits stay out of storage and the last available chat reply fits', async (t) => {
     const { page, calls } = await setup(
       t,

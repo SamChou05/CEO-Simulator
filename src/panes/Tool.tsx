@@ -16,6 +16,8 @@ import { chatRequest } from '../routines/chatRequest'
 import type { Exchange } from '../routines/chatStore'
 import type { Account } from '../types'
 import type { Content, Message, Tab } from './model'
+import { useChatJob } from './chatJobs'
+import type { usePaneContents } from './usePaneContents'
 import './tools.css'
 
 type ToolProps = {
@@ -26,6 +28,7 @@ type ToolProps = {
     patch: Partial<Pick<Content, 'text' | 'url' | 'messages'>>,
     expected?: Pick<Content, 'revision' | 'url'>,
   ) => boolean | void
+  chatStore?: ReturnType<typeof usePaneContents>['chatStore']
   accounts?: Account[]
   navigate: (space: Destination) => void
 }
@@ -156,14 +159,14 @@ function hasRoom(messages: Message[], prompt: string) {
   return messages.length + (retrying(messages, prompt) ? 1 : 2) <= messageLimit
 }
 
-function PaneChat({ space, tab, content, change, accounts }: ToolProps) {
+function PaneChat({ space, tab, content, change, accounts, chatStore }: ToolProps) {
   const id = useId()
   const selection = useDesignAccount(space, accounts)
   const latest = useRef({ content, change })
-  const job = useRef<{ controller: AbortController; edited: boolean } | null>(null)
+  const job = useChatJob(space, tab)
   const compose = useRef<HTMLTextAreaElement>(null)
   const transcript = useRef<HTMLOListElement>(null)
-  const [busy, setBusy] = useState<false | 'waiting' | 'drafting'>(false)
+  const busy = job.phase
   const full = !hasRoom(content.messages, content.text)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -172,7 +175,8 @@ function PaneChat({ space, tab, content, change, accounts }: ToolProps) {
     latest.current = { content, change }
   }, [content, change])
 
-  useLayoutEffect(() => () => job.current?.controller.abort(), [])
+  // Standalone editors have no durable session to receive a late reply.
+  useLayoutEffect(() => (chatStore ? undefined : job.cancel), [chatStore])
 
   useLayoutEffect(() => {
     if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight
@@ -180,64 +184,75 @@ function PaneChat({ space, tab, content, change, accounts }: ToolProps) {
 
   async function send(event: FormEvent) {
     event.preventDefault()
-    const { tab: owner, text: prompt, messages } = latest.current.content
+    const { tab: owner, text: prompt, messages } = content
     if (
       owner !== tab.id ||
       selection.problem ||
-      job.current ||
+      busy ||
+      job.remote ||
       !messageText(prompt, promptLimit) ||
       !hasRoom(messages, prompt)
     )
       return
-    const controller = new AbortController()
-    const request = { controller, edited: false }
-    job.current = request
-    setBusy('waiting')
     setError('')
     setStatus('')
+    const same = (a: Message[], b: Message[]) => JSON.stringify(a) === JSON.stringify(b)
     try {
       const body = chatRequest(
         { id: tab.threadId ?? tab.id, updated: 0, draft: prompt, turns: recentTurns(messages) },
         selection.account,
       )
-      // Persist the prompt before the network wait. A canceled or interrupted
-      // request remains an unanswered message, excluded from future context.
-      const submitted: Message[] = retrying(messages, prompt)
-        ? messages
-        : [...messages, { role: 'user', text: prompt }]
-      if (submitted !== messages) change({ messages: submitted })
-      const { result } = await deskRequest('/routine-assist', body, controller.signal)
-      if (controller.signal.aborted) return
-      if (!messageText(result?.text, replyLimit)) throw new Error('Codex returned no readable answer.')
-      const current = latest.current
-      if (current.content.tab !== owner) return
-      if (JSON.stringify(current.content.messages) !== JSON.stringify(submitted)) {
-        throw new Error(
-          'This conversation changed while Codex was answering. Review the latest messages before sending again.',
-        )
-      }
-      current.change({
-        messages: [...submitted, { role: 'assistant', text: result.text }],
-        ...(!request.edited && current.content.text === prompt ? { text: '' } : {}),
+      await job.run(async (request) => {
+        const { signal } = request.controller
+        const release = chatStore?.retain()
+        try {
+          const prior = chatStore ? await chatStore.checkpoint(owner) : latest.current.content
+          if (signal.aborted) return
+          if (!prior || (!request.edited && prior.text !== prompt) || !same(prior.messages, messages))
+            throw new Error('This chat changed. Review the message before sending again.')
+          const submitted: Message[] = retrying(messages, prompt)
+            ? messages
+            : [...messages, { role: 'user', text: prompt }]
+          if (submitted !== messages) latest.current.change({ messages: submitted })
+          job.waiting()
+          // Do not contact the provider until the submitted prompt is durable.
+          const saved = chatStore ? await chatStore.checkpoint(owner) : undefined
+          if (signal.aborted) return
+          if (chatStore && (!saved || !same(saved.messages, submitted)))
+            throw new Error('The saved conversation changed. Check the chat and try again.')
+          const { result } = await deskRequest('/routine-assist', body, signal)
+          if (signal.aborted) return
+          if (!messageText(result?.text, replyLimit)) throw new Error('Codex returned no readable answer.')
+          const current = chatStore ? await chatStore.checkpoint(owner) : latest.current.content
+          if (signal.aborted) return
+          if (!current || current.tab !== owner || !same(current.messages, submitted)) {
+            throw new Error(
+              'This conversation changed while Codex was answering. Review the latest messages before sending again.',
+            )
+          }
+          // A new draft in a detached window may have identical text. Only
+          // clear a prompt whose committed revision has never advanced.
+          const clear =
+            !request.edited && current.text === prompt && (!saved || current.revision === saved.revision)
+          latest.current.change({
+            messages: [...submitted, { role: 'assistant', text: result.text }],
+            ...(clear ? { text: '' } : {}),
+          })
+          if (chatStore) await chatStore.checkpoint(owner)
+          if (!signal.aborted) setStatus('Answer received.')
+        } finally {
+          release?.()
+        }
       })
-      setStatus('Answer received.')
     } catch (error) {
-      if (!controller.signal.aborted)
-        setError(error instanceof Error ? error.message : 'Could not reach Codex.')
-    } finally {
-      if (job.current === request) {
-        job.current = null
-        if (!controller.signal.aborted) setBusy(false)
-      }
+      setError(error instanceof Error ? error.message : 'Could not reach Codex.')
     }
   }
 
   function cancel(event: MouseEvent<HTMLButtonElement>) {
     // Completing cancellation replaces this control with a submit button.
     event.preventDefault()
-    job.current?.controller.abort()
-    job.current = null
-    setBusy(false)
+    job.cancel()
     setStatus('Request canceled. Your message remains in this chat.')
     compose.current?.focus()
   }
@@ -251,7 +266,9 @@ function PaneChat({ space, tab, content, change, accounts }: ToolProps) {
             <p>{text}</p>
             {role === 'user' &&
               content.messages[index + 1]?.role !== 'assistant' &&
-              !(busy && index === content.messages.length - 1) && <small>No reply received</small>}
+              !((busy || job.remote) && index === content.messages.length - 1) && (
+                <small>No reply received</small>
+              )}
           </li>
         ))}
       </ol>
@@ -265,10 +282,7 @@ function PaneChat({ space, tab, content, change, accounts }: ToolProps) {
           limit={promptLimit}
           value={busy === 'waiting' && retrying(content.messages, content.text) ? '' : content.text}
           edit={(text) => {
-            if (job.current) {
-              job.current.edited = true
-              setBusy('drafting')
-            }
+            job.edit()
             change({ text })
           }}
         />
@@ -276,7 +290,7 @@ function PaneChat({ space, tab, content, change, accounts }: ToolProps) {
           Sending shares this message and up to six exchanges from this chat with Codex.
         </p>
         <div className="pane-tool-actions">
-          <DesignAccount selection={selection} disabled={!!busy} />
+          <DesignAccount selection={selection} disabled={!!busy || job.remote} />
           {busy ? (
             <button key="cancel" className="btn" type="button" onClick={cancel}>
               Cancel request
@@ -286,7 +300,7 @@ function PaneChat({ space, tab, content, change, accounts }: ToolProps) {
               key="send"
               className="btn primary"
               type="submit"
-              disabled={full || !!selection.problem || !messageText(content.text, promptLimit)}
+              disabled={job.remote || full || !!selection.problem || !messageText(content.text, promptLimit)}
             >
               <Send size={14} aria-hidden="true" /> Send
             </button>
@@ -299,9 +313,9 @@ function PaneChat({ space, tab, content, change, accounts }: ToolProps) {
         )}
         {selection.problem && <p className="pane-tool-note">{selection.problem} · Codex account</p>}
         {error && <p role="alert">{error}</p>}
-        {(busy || status) && (
+        {(busy || job.remote || status) && (
           <p className="pane-tool-note" role="status">
-            {busy ? 'Waiting for Codex…' : status}
+            {busy ? 'Waiting for Codex…' : job.remote ? 'Waiting for Codex in another window…' : status}
           </p>
         )}
       </form>
