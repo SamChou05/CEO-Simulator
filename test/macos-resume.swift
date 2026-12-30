@@ -231,6 +231,10 @@ private struct ResumePage {
       return true;
       """, ["name": routineName, "selector": setup + " .routine-starters button strong"])
     try await click(setup + " button", "the new routine", named: "Create workspace")
+    try await wait("the first report input has keyboard focus", """
+      const field = document.querySelector(selector);
+      return field === document.activeElement && field.getAttribute('aria-label') === source;
+      """, ["selector": entryFields, "source": reuseSource])
     try await click(routine + " .desk-controls button", "the routine designer", named: "Talk to Relay")
     try await fill(routine + " textarea[aria-label='Tell Relay what to change']", routineRequest, "the routine request can be edited")
     try await click(routine + " button", "a scripted routine proposal", named: "Suggest changes")
@@ -300,6 +304,9 @@ private struct ResumePage {
       """, ["selector": entryDialog + " select[aria-label='Destination for \(reuseSource)']",
              "source": reuseSource, "target": reuseDestination])
     try await click(entryDialog + " button", "a fresh entry from the one selected field", named: "Start draft")
+    try await wait("the new draft is ready for its title", """
+      return document.activeElement === document.querySelector(selector);
+      """, ["selector": workbench + " input[aria-label='Entry title']"])
     try await expectEntry("only the mapped input was copied and no second entry was saved",
       ["Entry title": "", "Output": "", reuseSource: "", reuseDestination: reuseText, excludedSource: ""], requests: 1)
     try await fillEntry([("Entry title", repeatDraftTitle)])

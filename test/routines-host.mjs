@@ -43,6 +43,9 @@ test('personal workspace from Today survives a restart without a repository or a
   assert.equal(await field('Field 5').inputValue(), 'Budget')
   await click('Create workspace')
   await field('Budget').waitFor()
+  // Start writing as soon as the new entry appears, without clicking a field.
+  await page.keyboard.type('Harbor / west wing')
+  assert.equal(await field('Project nickname').inputValue(), 'Harbor / west wing')
   assert.equal(new URL(page.url()).hash, '')
   assert.equal(await page.getByRole('button', { name: 'Workspace tools' }).count(), 0)
   await field('Budget').fill('Confidential figures')
@@ -58,8 +61,19 @@ test('personal workspace from Today survives a restart without a repository or a
     .filter({ hasText: /already in use/ })
     .waitFor()
   await field('Workspace name').fill('Team sync')
-  await click('Create workspace')
+  // The inspection may finish after the user has moved on to the sidebar.
+  const inspect = Promise.withResolvers()
+  await page.route('**/api/desks/routines', async (route) => {
+    if (route.request().postDataJSON().action === 'inspect') await inspect.promise
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Create workspace', exact: true }).press('Enter')
+  const today = page.getByRole('button', { name: 'Today', exact: true })
+  await page.getByRole('heading', { name: 'Team sync', exact: true }).waitFor()
+  await today.focus()
+  inspect.resolve()
   await field('Meeting and attendees').waitFor()
+  assert.ok(await today.evaluate((node) => document.activeElement === node))
   assert.equal(await field('Output').inputValue(), '')
   await click('Monday reviews')
   assert.equal(await field('Budget').inputValue(), 'Confidential figures')
@@ -68,6 +82,7 @@ test('personal workspace from Today survives a restart without a repository or a
   await click('Clear for next')
   await relay.restart(page)
   await click('Open Week one')
+  assert.equal(await field('Project nickname').inputValue(), 'Harbor / west wing')
   assert.equal(await field('Output').inputValue(), 'Ready for review.')
   assert.equal(await field('Budget').inputValue(), 'Confidential figures')
   const state = await relay.state()

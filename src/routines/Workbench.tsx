@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock, BookOpen, ChevronDown, Copy, Download, FilePlus2, Save, Sparkles } from 'lucide-react'
 import { deskRequest } from '../desks/data'
 import { onDemand } from '../onDemand'
@@ -189,6 +189,15 @@ function RoutineEditor({
   const requestedCopy =
     reviewEntry &&
     copies.find(({ id, updatedAt }) => id === reviewEntry.copyId && updatedAt === reviewEntry.updated)
+
+  // Opening a blank workbench is asynchronous. Accept typing on the first
+  // paint only if the user hasn't moved to another control while it loaded.
+  useLayoutEffect(() => {
+    if (!active || reviewEntry || hasContent || copies.length || entries.length) return
+    if (document.activeElement !== document.body || document.querySelector('dialog[open]')) return
+    const field = current.layout === 'writing-first' ? titleInput.current : firstInput.current
+    field?.focus({ preventScroll: true })
+  }, [])
 
   useEffect(() => {
     if (unfinished) ensureCopy()
