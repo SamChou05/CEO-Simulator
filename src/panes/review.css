@@ -169,6 +169,17 @@
   color: var(--text);
 }
 
+.pr-citations mark {
+  color: inherit;
+  background: light-dark(#fff0b6, #59461b);
+}
+
+.pr-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .pr-comparison {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));

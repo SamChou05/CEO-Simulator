@@ -224,3 +224,62 @@ test('an excluded document edit leaves the selected citation usable and the hidd
   )
   assert.deepEqual(requests, [selected])
 })
+
+test('repeated document citations highlight the chosen occurrence on either page without edits', async (t) => {
+  const relay = relayServer('repeated-passages', { built: true })
+  const browser = await chromium.launch()
+  t.after(() => relay.cleanup(browser))
+  const page = await browser.newPage({ viewport: { width: 840, height: 560 } })
+  page.setDefaultTimeout(6000)
+  const text =
+    '☕️ June briefing\nNot approved. Budget approved, scope approved.\nDraft approved. Copy approved.\nLaunch approved by the editor.'
+  let calls = 0
+  await page.route('**/api/desks/pane-assist', (route) => {
+    calls++
+    const { tab, revision } = route.request().postDataJSON().panes[0]
+    return route.fulfill({
+      json: {
+        result: {
+          answer: 'Review the approvals.',
+          citations: [{ tab, revision, quote: 'approved' }],
+          commands: [],
+          edits: [],
+        },
+      },
+    })
+  })
+  await page.goto((await relay.start()) + '/#personal')
+  await button(page, 'Open panes').click()
+  await button(pane(page, 1), 'Open tab').click()
+  await button(pane(page, 1), 'Document').click()
+  const editor = doc(page, 1)
+  await editor.fill(text)
+  await saved(page)
+  await button(page, 'Ask across panes').click()
+  const dialog = review(page)
+  await dialog.getByRole('textbox').fill('What was approved?')
+  await dialog.getByRole('checkbox', { name: 'All panes' }).check()
+  await button(dialog, 'Ask Relay').click()
+  await button(dialog, 'Next matches').click()
+  async function follow(label, at) {
+    const choice = dialog.getByRole('button', { name: label })
+    assert.equal(await choice.locator('mark').textContent(), 'approved')
+    assert.equal(await choice.locator('q').textContent(), text)
+    assert.equal(
+      await choice.locator('mark').evaluate((mark) => mark.previousSibling?.textContent.length),
+      at,
+    )
+    await choice.press('Enter')
+    await button(page, 'Resume review').waitFor()
+    await poll(
+      () => editor.evaluate((el, i) => el.selectionStart === i && el.selectionEnd === i + 8, at),
+      'selected approval',
+    )
+    assert.equal(await editor.inputValue(), text)
+  }
+  await follow(/Match 6 of 6/, text.lastIndexOf('approved'))
+  await button(page, 'Resume review').click()
+  await button(dialog, 'Previous matches').click()
+  await follow(/Match 1 of 6/, text.indexOf('approved'))
+  assert.equal(calls, 1)
+})

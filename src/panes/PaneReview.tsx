@@ -1,6 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUpRight, PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
+import { PanelsTopLeft, SendHorizontal, X } from 'lucide-react'
 import { blockedPaneText as blocked } from '../../server/pane-sharing.mjs'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import { deskRequest } from '../desks/data'
@@ -8,6 +8,7 @@ import { revisionDiff } from '../routines/revisionDiff'
 import type { Account } from '../types'
 import type { Command, Content, Edit, Kind, Message, Node, Project } from './model'
 import { useRequestDraft } from './requestDraft'
+import { CitationLinks, sharedMessages, type Passage } from './CitationLinks'
 import './review.css'
 
 type Props = {
@@ -17,7 +18,7 @@ type Props = {
   contents: Record<string, Content> | undefined
   accounts?: Account[]
   close: () => void
-  reveal: (tab: string, quote: string) => void
+  reveal: (tab: string, passage: Passage) => void
   suspended?: boolean
   projectChanged?: boolean
   returnToProject: () => void
@@ -89,15 +90,8 @@ function visibleSources(project: Project, contents: Record<string, Content>) {
     } else {
       // Only complete user/assistant exchanges. Do not copy a chat draft,
       // references, attachments or any other properties on a saved message.
-      const messages: Message[] = []
-      for (let i = 1; i < saved.messages.length; i++) {
-        const user = saved.messages[i - 1]
-        const reply = saved.messages[i]
-        if (user.role === 'user' && reply.role === 'assistant' && user.text.trim() && reply.text.trim())
-          messages.push({ role: 'user', text: user.text }, { role: 'assistant', text: reply.text })
-      }
-      if (!messages.length) return unavailable('No completed exchanges')
-      const recent = messages.slice(-20)
+      const recent = sharedMessages(saved.messages).map(({ role, text }) => ({ role, text }))
+      if (!recent.length) return unavailable('No completed exchanges')
       if (recent.some(({ text }) => blocked(text))) return unavailable(sensitive)
       if (JSON.stringify(recent).length > 47000) return unavailable('Messages exceed the sharing limit')
       source.messages = recent
@@ -390,7 +384,7 @@ function Review({
     )
   }
 
-  async function openSource(tab: string, quote: string) {
+  async function openSource(tab: string, passage: Passage) {
     if (!request || locked || job.current || committing.current) return
     const controller = new AbortController()
     job.current = controller
@@ -399,8 +393,17 @@ function Review({
     try {
       const valid = await current(request, controller.signal)
       if (controller.signal.aborted) return
-      if (valid) reveal(tab, quote)
-      else setRequest({ ...request, outdated: true })
+      if (!valid || !contents) {
+        setRequest({ ...request, outdated: true })
+        return
+      }
+      if (passage.message === undefined) reveal(tab, passage)
+      else {
+        // Map the index in the sent subset back to the same saved transcript.
+        const row = sharedMessages(contents[tab].messages)[passage.message]
+        if (!row || row.text !== passage.text) throw Error()
+        reveal(tab, { ...passage, message: row.index })
+      }
     } catch {
       if (!controller.signal.aborted) fail('Could not check the saved panes. Try opening the source again.')
     } finally {
@@ -672,15 +675,14 @@ function Review({
               {!!proposal.citations.length && (
                 <section aria-label="Citations" className="pr-citations">
                   {proposal.citations.map(({ tab, quote }, i) => (
-                    <button
+                    <CitationLinks
                       key={i}
-                      type="button"
-                      disabled={locked}
-                      onClick={() => void openSource(tab, quote)}
-                    >
-                      {sourceName(tab)} <ArrowUpRight size={13} />
-                      <q>{quote}</q>
-                    </button>
+                      source={request.scope.panes.find((s) => s.tab === tab)!}
+                      title={sourceName(tab)}
+                      quote={quote}
+                      disabled={!!locked}
+                      open={(passage) => void openSource(tab, passage)}
+                    />
                   ))}
                 </section>
               )}

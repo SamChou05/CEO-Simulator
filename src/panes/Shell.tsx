@@ -10,6 +10,8 @@ import PaneFrame from './PaneFrame'
 import Arrangements from './Arrangements'
 import { protectWork } from '../protectWork'
 import PaneReview from './PaneReview'
+import type { Passage } from './CitationLinks'
+import { revealDocument } from './revealDocument'
 import Tool from './Tool'
 import { cancelParkedChats } from './chatJobs'
 import { usePaneContents } from './usePaneContents'
@@ -43,29 +45,30 @@ function openWindow(space: string, tab: Tab) {
   else window.open('#pane/' + space + '/' + tab.id, '_blank', 'noopener')
 }
 
-function showQuote(tab: string, quote: string) {
+function showQuote(tab: string, { text, start, end, message }: Passage) {
   const host = document.querySelector('[data-tool-slot="' + tab + '"]')
-  const editor = host?.querySelector('textarea[aria-label="Document text"]')
-  if (editor instanceof HTMLTextAreaElement) {
-    const start = editor.value.indexOf(quote)
-    if (start < 0) return
-    editor.focus()
-    editor.setSelectionRange(start, start + quote.length)
-    return
+  if (message === undefined) {
+    const editor = host?.querySelector('textarea[aria-label="Document text"]')
+    // Textareas normalize CRLF to LF when assigning a saved document.
+    const normalized = (value: string) => value.replace(/\r\n?/g, '\n')
+    if (!(editor instanceof HTMLTextAreaElement) || editor.value !== normalized(text)) return false
+    revealDocument(editor, normalized(text.slice(0, start)).length, normalized(text.slice(0, end)).length)
+    return true
   }
-  for (const paragraph of host?.querySelectorAll('.pane-tool-transcript p') ?? []) {
-    const node = paragraph.firstChild
-    if (!node || node.nodeType !== Node.TEXT_NODE) continue
-    const at = node.textContent?.indexOf(quote) ?? -1
-    if (at < 0) continue
-    const range = new Range()
-    range.setStart(node, at)
-    range.setEnd(node, at + quote.length)
-    window.getSelection()?.removeAllRanges()
-    window.getSelection()?.addRange(range)
-    paragraph.scrollIntoView({ block: 'center' })
-    return
-  }
+  const paragraph = host?.querySelectorAll('.pane-tool-transcript li p')[message]
+  const node = paragraph?.firstChild
+  if (!paragraph || !node || node.nodeType !== Node.TEXT_NODE || node.textContent !== text) return false
+  const range = new Range()
+  range.setStart(node, start)
+  range.setEnd(node, end)
+  window.getSelection()?.removeAllRanges()
+  window.getSelection()?.addRange(range)
+  const transcript = paragraph.closest('.pane-tool-transcript')
+  paragraph.scrollIntoView({ block: 'nearest' })
+  if (transcript)
+    transcript.scrollTop +=
+      range.getBoundingClientRect().top - transcript.getBoundingClientRect().top - transcript.clientHeight / 2
+  return true
 }
 
 function Recovery({
@@ -434,9 +437,15 @@ export default function Shell({
               suspended={review.suspended}
               close={() => setReview(undefined)}
               checkSources={checkSources}
-              reveal={(tab, quote) => {
-                setReview({ ...review, suspended: true })
-                requestAnimationFrame(() => showQuote(tab, quote))
+              reveal={(tab, passage) => {
+                const paused = { ...review, suspended: true }
+                setReview(paused)
+                requestAnimationFrame(() => {
+                  if (!showQuote(tab, passage)) {
+                    setReview((open) => (open === paused ? review : open))
+                    void session.refresh()
+                  }
+                })
               }}
               approve={(commands, edits) => commit({ commands, edits })}
             />
