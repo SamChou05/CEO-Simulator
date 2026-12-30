@@ -6,7 +6,8 @@ import WebKit
 
 @main
 @MainActor
-final class Relay: NSObject, NSApplicationDelegate, WKNavigationDelegate {
+final class Relay: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
+  private static let minimumContentSize = NSSize(width: 840, height: 560)
   private var window: NSWindow!
   private var web: WKWebView?
   private var server: RelayServer?
@@ -46,12 +47,13 @@ final class Relay: NSObject, NSApplicationDelegate, WKNavigationDelegate {
       styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    window.contentMinSize = NSSize(width: 840, height: 560)
+    window.delegate = self
+    window.collectionBehavior.insert(.fullScreenPrimary)
+    window.contentMinSize = Self.minimumContentSize
     window.title = "Relay"
     window.center()
-    if let screen = window.screen {
-      window.setFrame(window.frame.intersection(screen.visibleFrame), display: false)
-    }
+    window.setFrameAutosaveName("Relay Workspace")
+    fitWindowToScreens()
     let status = NSTextField(labelWithString: "Opening Relay…")
     status.translatesAutoresizingMaskIntoConstraints = false
     let content = window.contentView!
@@ -163,6 +165,56 @@ final class Relay: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     !background
   }
 
+  func applicationDidChangeScreenParameters(_ notification: Notification) {
+    fitWindowToScreens()
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    fitWindowToScreens()
+  }
+
+  private func fitWindowToScreens() {
+    guard let window, !window.styleMask.contains(.fullScreen),
+      let main = NSScreen.main ?? NSScreen.screens.first
+    else { return }
+    let minimum = window.frameRect(
+      forContentRect: NSRect(origin: .zero, size: Self.minimumContentSize)
+    ).size
+    let frame = Self.visibleWindowFrame(
+      window.frame, on: NSScreen.screens.map(\.visibleFrame), fallback: main.visibleFrame,
+      minimum: minimum)
+    let content = window.contentRect(forFrameRect: frame).size
+    window.contentMinSize = NSSize(
+      width: min(Self.minimumContentSize.width, content.width),
+      height: min(Self.minimumContentSize.height, content.height))
+    if frame != window.frame { window.setFrame(frame, display: window.isVisible) }
+  }
+
+  private static func visibleWindowFrame(
+    _ frame: NSRect, on screens: [NSRect], fallback: NSRect, minimum: NSSize
+  ) -> NSRect {
+    var bounds = fallback
+    var overlap: CGFloat = 0
+    for screen in screens {
+      let intersection = frame.intersection(screen)
+      guard !intersection.isEmpty else { continue }
+      let area = intersection.width * intersection.height
+      if area > overlap {
+        overlap = area
+        bounds = screen
+      }
+    }
+    let width = min(max(frame.width, minimum.width), bounds.width)
+    let height = min(max(frame.height, minimum.height), bounds.height)
+    if overlap == 0 {
+      return NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+    }
+    return NSRect(
+      x: min(max(frame.minX, bounds.minX), bounds.maxX - width),
+      y: min(max(frame.maxY - height, bounds.minY), bounds.maxY - height),
+      width: width, height: height)
+  }
+
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
     showWindow()
@@ -171,6 +223,7 @@ final class Relay: NSObject, NSApplicationDelegate, WKNavigationDelegate {
 
   @objc private func showWindow() {
     guard !quitting, let window else { return }
+    if window.isMiniaturized { window.deminiaturize(nil) }
     window.makeKeyAndOrderFront(nil)
   }
 
@@ -278,6 +331,11 @@ final class Relay: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     ] {
       edit.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
     }
+    let view = NSMenu(title: "View")
+    bar.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = view
+    let fullScreen = view.addItem(
+      withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+    fullScreen.keyEquivalentModifierMask = [.control, .command]
     let windows = NSMenu(title: "Window")
     bar.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = windows
     windows.addItem(withTitle: "Show Relay", action: #selector(showWindow), keyEquivalent: "0")
@@ -285,8 +343,11 @@ final class Relay: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     windows.addItem(
       withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     windows.addItem(
+      withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    windows.addItem(
       withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     NSApp.mainMenu = bar
+    NSApp.windowsMenu = windows
   }
 }
 
