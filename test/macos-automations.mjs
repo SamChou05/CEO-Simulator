@@ -116,5 +116,9 @@ test(
     assert.doesNotMatch(JSON.stringify(requests), /EXCLUDED/)
     const { jobs } = await post('automations', { action: 'inspect' })
     assert.deepEqual(jobs, before.jobs)
+    const { entries } = await post('routines', { action: 'inspect' })
+    assert.equal(entries.length, 3)
+    assert.equal(entries[0].runId, job.runs[0].id)
+    assert.equal(entries[0].output, offlineOutput + ' Reviewed on Mac.')
   },
 )

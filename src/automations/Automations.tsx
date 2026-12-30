@@ -18,7 +18,7 @@ type Props = {
   connection?: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>
   close: () => void
   useDraft: (job: Job, run: Run) => void
-  matchesHistory?: (job: Job, run: Run) => boolean
+  historyNote?: (job: Job, run: Run) => string | undefined
 }
 type Form = Plan & { includePreference: boolean; due: string }
 type Exit = { job: Job; run: Run } | 'close'
@@ -350,7 +350,7 @@ function JobCard({
   submit,
   clear,
   openDraft,
-  matchesHistory,
+  historyNote,
 }: {
   job: Job
   label: string
@@ -363,7 +363,7 @@ function JobCard({
   submit: Submit
   clear: () => void
   openDraft: (job: Job, run: Run) => void
-  matchesHistory?: Props['matchesHistory']
+  historyNote?: Props['historyNote']
 }) {
   const headingId = useId()
   const weekly = job.dueAt !== null
@@ -508,10 +508,8 @@ function JobCard({
       {job.runs.length > 0 && (
         <div className="automation-runs">
           {job.runs.map((run) => {
-            const matchId =
-              run.status === 'complete' && matchesHistory?.(job, run)
-                ? `${headingId}-saved-${run.id}`
-                : undefined
+            const note = run.status === 'complete' && historyNote?.(job, run)
+            const matchId = note ? `${headingId}-saved-${run.id}` : undefined
             return (
               <details key={run.id}>
                 <summary>
@@ -525,7 +523,7 @@ function JobCard({
                 {run.output && <pre tabIndex={0}>{run.output}</pre>}
                 {matchId && (
                   <p role="status" id={matchId}>
-                    A saved entry has this title and output. Opening it again creates a separate draft.
+                    {note}
                   </p>
                 )}
                 {run.status === 'complete' && run.output && (
@@ -555,7 +553,7 @@ export default function Automations({
   connection,
   close,
   useDraft,
-  matchesHistory,
+  historyNote,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const instructions = useRef<HTMLTextAreaElement>(null)
@@ -1526,7 +1524,7 @@ export default function Automations({
                   <JobCard
                     key={job.id}
                     job={job}
-                    matchesHistory={matchesHistory}
+                    historyNote={historyNote}
                     label={jobLabel(job.id)}
                     version={version}
                     locked={!!pending}

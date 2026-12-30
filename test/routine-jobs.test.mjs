@@ -8,6 +8,7 @@ import test from 'node:test'
 import { routineJobs } from '../server/routine-jobs.mjs'
 import { routineStore } from '../server/routine-store.mjs'
 import { Store } from '../server/store.mjs'
+import { relayServer } from './helpers/relay-server.mjs'
 
 const time = new Date(2027, 1, 24, 10, 30).getTime()
 const routine = {
@@ -590,4 +591,136 @@ test('cancelling a weekly draft preserves the schedule and requires new inputs f
     jobFor(jobs, space, id).runs.map((run) => run.status),
     ['complete', 'cancelled'],
   )
+})
+
+test('only a completed run in this workspace and routine revision can back a saved entry', async (t) => {
+  const { db, jobs, space, other } = setup(t, (_, __, call) => (call === 1 ? null : result))
+  const entry = { ...result, id: randomUUID(), inputs: fresh }
+  const save = (runId, overrides) =>
+    routineStore(db, { action: 'save', space, revision: 1, runId, entry, ...overrides })
+  for (const bad of [null, undefined, '', 123, [randomUUID()], '00000000-0000-1000-8000-000000000000'])
+    assert.throws(() => save(bad), { status: 400 })
+  assert.throws(() => save(randomUUID()), { status: 409 })
+
+  jobs.act(space, approval())
+  const tick = jobs.tick()
+  const running = jobs.list(space)[0].runs[0]
+  assert.equal(running.status, 'running')
+  assert.throws(() => save(running.id), { status: 409 })
+  await tick
+  assert.equal(jobs.list(space)[0].runs[0].status, 'failed')
+  assert.throws(() => save(running.id), { status: 409 })
+
+  jobs.act(space, approval())
+  await jobs.tick()
+  const [job] = jobs.list(space)
+  const runId = job.runs[0].id
+  assert.throws(() => save(job.id), { status: 409 })
+  assert.throws(() => save(runId, { space: other }), { status: 409 })
+  assert.throws(() => routineStore(db, { action: 'save', space, entry: { ...entry, runId } }), {
+    status: 400,
+  })
+  routineStore(db, {
+    action: 'revise',
+    space,
+    revision: 1,
+    plan: { routine, sources: [1, 0], layout: 'columns', accent: 'default' },
+  })
+  assert.throws(() => save(runId), { status: 409 })
+  assert.throws(() => save(runId, { revision: 2 }), { status: 409 })
+  for (const id of [space, other])
+    assert.deepEqual(routineStore(db, { action: 'inspect', space: id }).entries, [])
+})
+
+test('identical content in separate runs or an ordinary entry does not claim another report', async (t) => {
+  const { db, jobs, space } = setup(t)
+  const save = (source) =>
+    routineStore(db, {
+      action: 'save',
+      space,
+      entry: { id: randomUUID(), ...result, inputs: fresh },
+      ...source,
+    })
+  assert.equal(Object.hasOwn(save(), 'runId'), false)
+  jobs.act(space, approval())
+  jobs.act(space, approval())
+  await jobs.tick()
+  for (const job of jobs.list(space)) {
+    const runId = job.runs[0].id
+    assert.equal(save({ runId }).runId, runId)
+    assert.throws(() => save({ runId }), {
+      status: 409,
+      message: 'This report was already saved. Your draft is still here.',
+    })
+  }
+  assert.equal(routineStore(db, { action: 'open', space }).entries.length, 3)
+})
+
+test('competing edits to one scheduled report save and learn once across requests and restart', async (t) => {
+  const relay = relayServer('report-save')
+  t.after(() => relay.cleanup())
+  const space = spaceId()
+  const store = new Store(relay.db)
+  const jobs = routineJobs(store.db, () => result)
+  let runId
+  try {
+    routineStore(store.db, { action: 'create', space, routine })
+    const setTime = clock(t)
+    jobs.act(space, approval({ action: 'schedule', dueAt: time + 100 }))
+    setTime(time + 100)
+    await jobs.tick()
+    runId = jobs.list(space)[0].runs[0].id
+  } finally {
+    t.mock.timers.reset()
+    jobs.stop()
+    store.close()
+  }
+
+  const origin = await relay.start()
+  async function post(body, path = 'routines') {
+    const response = await fetch(origin + '/api/desks/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: JSON.stringify({ space, ...body }),
+    })
+    return { status: response.status, ...(await response.json()) }
+  }
+  const save = (entry) => post({ action: 'save', revision: 1, runId, entry })
+  const duplicate = { status: 409, error: 'This report was already saved. Your draft is still here.' }
+  const entries = [
+    { ...result, inputs: fresh, id: randomUUID() },
+    { title: 'Edited title', output: 'Edited report', inputs: replacement, id: randomUUID() },
+  ]
+  assert.equal((await post({ action: 'learning', enabled: true }, 'automations')).status, 200)
+  const responses = await Promise.all(entries.map(save))
+  assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 409])
+  const i = responses.findIndex(({ status }) => status === 200)
+  const winner = entries[i]
+  const other = entries[1 - i]
+  const saved = responses[i].result
+  assert.deepEqual(saved, { ...winner, runId, createdAt: saved.createdAt, revision: 1 })
+  assert.deepEqual(responses[1 - i], duplicate)
+  await relay.stop()
+  assert.equal(await relay.start(), origin)
+  assert.deepEqual((await save(winner)).result, saved)
+  assert.equal((await save({ ...winner, output: 'Another edit' })).status, 409)
+  assert.deepEqual(await save(other), duplicate)
+  const state = await post({ action: 'inspect' })
+  assert.equal(state.historyRevision, 1)
+  assert.deepEqual(state.result.entries, [saved])
+  assert.equal((await post({ action: 'open' })).result.entries[0].runId, runId)
+  const { learning } = (await post({ action: 'inspect' }, 'automations')).result
+  assert.deepEqual(
+    learning.observations.map(({ id }) => id),
+    [winner.id],
+  )
+
+  assert.equal((await post({ action: 'remove', id: winner.id })).historyRevision, 2)
+  const removed = await save(winner)
+  assert.equal(removed.status, 409)
+  assert.match(removed.error, /entry was removed/)
+  const replacementSave = await save(other)
+  assert.equal(replacementSave.historyRevision, 3)
+  assert.equal(replacementSave.result.runId, runId)
+  assert.equal(replacementSave.result.id, other.id)
 })

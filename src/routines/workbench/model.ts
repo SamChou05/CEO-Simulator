@@ -7,10 +7,21 @@ export type Version = {
   accent: 'default' | 'teal' | 'amber' | 'rose' | 'blue'
 }
 export type Writing = { title: string; output: string }
-export type Entry = Writing & { id: string; inputs: string[]; createdAt: number; revision?: number }
+export type Entry = Writing & {
+  id: string
+  inputs: string[]
+  createdAt: number
+  revision?: number
+  runId?: string
+}
 type Field = { id: string; label: string; value: string }
 type Pending = { id: string; revision: number }
-export type Editor = Writing & { fields: Field[]; entryId?: string; pending?: Pending }
+export type Editor = Writing & {
+  fields: Field[]
+  entryId?: string
+  pending?: Pending
+  report?: { runId: string; revision: number }
+}
 type LegacyDraft = Writing & { inputs: string[]; entryId?: string; saveId?: string }
 export type StoredDraft = Editor | LegacyDraft
 
@@ -50,6 +61,10 @@ export function validDraft(draft: StoredDraft | null, mode: 'entry' | 'recovery'
   if ('fields' in draft) {
     return (
       Array.isArray(draft.fields) &&
+      (draft.report === undefined ||
+        (validId(draft.report?.runId) &&
+          Number.isSafeInteger(draft.report.revision) &&
+          draft.report.revision > 0)) &&
       draft.fields.every(
         (field) =>
           typeof field?.id === 'string' &&

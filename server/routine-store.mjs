@@ -296,13 +296,41 @@ function changeRoutine(db, space, original, body) {
   })
 }
 
+function requireAvailableRun(db, space, revision, runId, entryId) {
+  if (typeof runId !== 'string' || !uuid.test(runId)) fail('Invalid automation run ID.')
+  // The scheduler initializes its own tables, so they may not exist yet.
+  const runs = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='desk_routine_runs'").get()
+  const completed =
+    runs &&
+    db
+      .prepare(
+        `
+      SELECT 1 FROM desk_routine_runs AS run JOIN desk_routine_jobs AS job ON job.id=run.job
+      WHERE run.id=? AND run.status='complete' AND job.space=? AND job.revision=?
+    `,
+      )
+      .get(runId, space, revision)
+  if (!completed) fail('This report is unavailable for this routine version.', 409)
+
+  // BEGIN IMMEDIATE serializes this check with insertion. Only the bounded
+  // live history claims a run, so removing an entry frees it automatically.
+  const saved = db
+    .prepare("SELECT id FROM desk_routine_entries WHERE space=? AND json_extract(data, '$.runId')=? LIMIT 1")
+    .get(space, runId)
+  if (saved && saved.id !== entryId) fail('This report was already saved. Your draft is still here.', 409)
+}
+
 function saveEntry(db, space, original, body) {
   const versioned = Object.hasOwn(body, 'revision')
-  if (versioned) validateRevision(body.revision)
+  const revision = versioned ? body.revision : 1
+  const report = Object.hasOwn(body, 'runId')
+  validateRevision(revision)
   return transaction(db, () => {
+    if (report) requireAvailableRun(db, space, revision, body.runId, body.entry?.id)
     const current = currentVersion(db, space, original)
-    requireCurrent(versioned ? body.revision : 1, current)
+    requireCurrent(revision, current)
     const entry = validateEntry(body.entry, current.routine)
+    if (report) entry.runId = body.runId
     const data = JSON.stringify(entry)
     const prior = db
       .prepare(
@@ -356,8 +384,8 @@ function removeEntry(db, space, id) {
 export function routineStore(db, body) {
   const action = body?.action
   if (typeof action !== 'string' || !Object.hasOwn(actionFields, action)) fail('Unknown routine action.')
-  const fields = actionFields[action]
-  requireFields(body, action === 'save' && Object.hasOwn(body, 'revision') ? [...fields, 'revision'] : fields)
+  const optional = action === 'save' ? ['revision', 'runId'].filter((key) => Object.hasOwn(body, key)) : []
+  requireFields(body, [...actionFields[action], ...optional])
   const { space } = body
   requireRoutineSpace(space)
 

@@ -166,5 +166,22 @@ struct WeeklyCheck {
       const field=get('.routine-output textarea')
       return field?.value === output && !field.disabled && !field.readOnly
       """)
+    if args[3] == "schedule" {
+      try await verify("edit the generated report", """
+        fill(get('.routine-output textarea'), output + ' Reviewed on Mac.')
+        return true
+        """)
+      try await verify("save the reviewed output", "return click('Save entry')")
+      try await verify("save confirmed", """
+        return get('.routine-entry')?.innerText.includes('Entry saved.')
+        """)
+    } else {
+      try await verify("a second save requires an explicit copy after relaunch", """
+        return get('.routine-entry button[type=submit]')?.disabled &&
+          get('.routine-entry')?.innerText.includes('This report was already saved.') &&
+          get('.routine-entry')?.innerText.includes('Save as another entry') &&
+          get('.routine-output textarea')?.value === output
+        """)
+    }
   }
 }

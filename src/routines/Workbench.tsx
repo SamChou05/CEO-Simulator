@@ -66,6 +66,7 @@ type Confirm =
 type Notice = { text: string; error?: boolean }
 
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const alreadySaved = 'This report was already saved. Your draft is still here.'
 
 function failure(error: unknown, fallback: string): Notice {
   return { text: error instanceof Error && error.message ? error.message : fallback, error: true }
@@ -182,7 +183,7 @@ function RoutineEditor({
   const outputInput = useRef<HTMLTextAreaElement>(null)
   const saveCopy = useRef<HTMLButtonElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
-  const entryNotice = useRef<HTMLParagraphElement>(null)
+  const entryNotice = useRef<HTMLDivElement>(null)
   const backupWarning = useRef<HTMLParagraphElement>(null)
   const [retryFailed, setRetryFailed] = useState(false)
   const preview = useRef<HTMLElement>(null)
@@ -220,6 +221,17 @@ function RoutineEditor({
   const stale = staleRevision === revision
   const unfinished = dirty || retiredDirty
   const removed = editor.entryId && !editor.pending && !original
+  // Pending receipts belong to this window. Another entry from the same
+  // run needs a deliberate choice, even if the reviewer rewrote every word.
+  const report = editor.report
+  const reportWarning = !report
+    ? undefined
+    : report.revision !== revision
+      ? 'This report came from an earlier version of the routine.'
+      : message?.text === alreadySaved ||
+          history.some((entry) => entry.runId === report.runId && entry.id !== editor.pending?.id)
+        ? alreadySaved
+        : undefined
   const notice =
     message?.saveId && message.saveId === editor.entryId && !dirty && original
       ? { text: 'Entry saved.' }
@@ -258,6 +270,16 @@ function RoutineEditor({
     if (!stale && document.activeElement === document.body) saveButton.current?.focus({ preventScroll: true })
     entryNotice.current?.scrollIntoView({ block: 'nearest' })
   }, [active, stale, notice])
+
+  useLayoutEffect(() => {
+    // A peer may save while this window is still editing. Reveal the
+    // alternative only if the reviewer is already looking at Save.
+    const button = saveButton.current
+    if (!active || !reportWarning || !button || document.querySelector('dialog[open]')) return
+    const { left, top, width, height } = button.getBoundingClientRect()
+    if (button.contains(document.elementFromPoint(left + width / 2, top + height / 2)))
+      entryNotice.current?.scrollIntoView({ block: 'nearest' })
+  }, [active, reportWarning])
 
   useEffect(() => {
     if (!active) {
@@ -435,12 +457,19 @@ function RoutineEditor({
       throw Error('Review the latest workspace version before opening this report.')
     // A completed run owns its output. Never borrow inputs from the open
     // entry or a later scheduled run when making an independent draft.
-    if (!startDraft({ title: run.title, output: run.output, fields: [] }, unfinished))
+    const report = { runId: run.id, revision: job.revision }
+    if (!startDraft({ title: run.title, output: run.output, fields: [], report }, unfinished))
       throw Error('Could not keep both drafts. Free up local storage and try again.')
     showAutomations(false)
     resetDraftRequest()
     setRecoveryNotice(undefined)
-    setNotice({ text: unfinished ? 'Find your previous draft in Draft recovery.' : 'Report ready to edit.' })
+    setNotice(
+      unfinished
+        ? { text: 'Find your previous draft in Draft recovery.' }
+        : history.some((entry) => entry.runId === run.id)
+          ? undefined
+          : { text: 'Report ready to edit.' },
+    )
     requestAnimationFrame(() => {
       outputInput.current?.focus()
       entryNotice.current?.scrollIntoView({ block: 'nearest' })
@@ -527,8 +556,9 @@ function RoutineEditor({
     titleInput.current?.focus()
   }
 
-  async function saveEntry() {
+  async function saveEntry(separate = false) {
     if (!active || !dirty || stale || historyJob.current) return
+    if (!!reportWarning !== separate) return
     if (!checkLengths(true)) return
     if (!validTitle(editor.title)) {
       setNotice({ text: 'Enter a title using plain text on one line.', error: true })
@@ -545,15 +575,16 @@ function RoutineEditor({
       return
     }
     const job = new AbortController()
+    const source = separate ? undefined : report
     const entry = {
-      id: editor.pending?.revision === revision ? editor.pending.id : crypto.randomUUID(),
+      id: !separate && editor.pending?.revision === revision ? editor.pending.id : crypto.randomUUID(),
       title: editor.title,
       inputs,
       output: editor.output,
     }
     historyJob.current = job
     // Keep the request ID with the draft so a lost response can be retried after a reload.
-    write({ ...editor, pending: { id: entry.id, revision } }, true)
+    write({ ...editor, report: source, pending: { id: entry.id, revision } }, true)
     setNotice(undefined)
     setMutation('save')
     try {
@@ -563,23 +594,30 @@ function RoutineEditor({
         historyRevision: receipt,
       } = await deskRequest(
         '/routines',
-        { action: 'save', space, entry, ...(versioned ? { revision } : {}) },
+        {
+          action: 'save',
+          space,
+          entry,
+          ...(versioned ? { revision } : {}),
+          ...(source && { runId: source.runId }),
+        },
         job.signal,
       )
       if (job.signal.aborted) return
       if (
         result?.id !== entry.id ||
+        result.runId !== source?.runId ||
         typeof result.createdAt !== 'number' ||
         !Number.isFinite(result.createdAt) ||
         (versioned && result.revision !== revision)
       )
         throw new Error('Relay could not confirm the save. Try saving again.')
-      const saved = { ...entry, createdAt: result.createdAt, revision, receipt }
+      const saved = { ...entry, runId: result.runId, createdAt: result.createdAt, revision, receipt }
       setLocalEntries((rows) => [saved, ...rows.filter((row) => row.id !== saved.id)])
       showOffer(!!suggested)
       setLastSaved(saved.id)
       setHistoryNotice(undefined)
-      write({ ...editor, entryId: entry.id, pending: undefined }, !!retired.length)
+      write({ ...editor, entryId: entry.id, pending: undefined, report: undefined }, !!retired.length)
       setNotice({ text: 'Entry saved.', saveId: entry.id })
     } catch (error) {
       if (!job.signal.aborted) {
@@ -870,7 +908,8 @@ function RoutineEditor({
             ref={saveButton}
             className="btn primary"
             type="submit"
-            disabled={!!mutation || !dirty || stale}
+            disabled={!!mutation || !dirty || stale || !!reportWarning}
+            aria-describedby={reportWarning ? id + '-report-warning' : undefined}
           >
             <Save size={15} aria-hidden="true" /> {saving ? 'Saving…' : 'Save entry'}
           </button>
@@ -885,25 +924,39 @@ function RoutineEditor({
             If you reload, reopen your draft from Draft recovery.
           </p>
         )}
-        {stale && (
-          <p className="routine-message" role="alert" ref={entryNotice}>
-            This workspace has changed. Reload this page to get the latest version before drafting or saving.
-          </p>
-        )}
-        {removed && (
-          <p className="routine-message" role="status">
-            This entry was removed from history. Your draft is still here. Save to create a new entry.
-          </p>
-        )}
-        {notice && (
-          <p
-            className="routine-message"
-            role={notice.error ? 'alert' : 'status'}
-            ref={stale ? undefined : entryNotice}
-          >
-            {notice.text}
-          </p>
-        )}
+        <div ref={entryNotice} className="routine-notices">
+          {stale && (
+            <p className="routine-message" role="alert">
+              This workspace has changed. Reload this page to get the latest version before drafting or
+              saving.
+            </p>
+          )}
+          {removed && (
+            <p className="routine-message" role="status">
+              This entry was removed from history. Your draft is still here. Save to create a new entry.
+            </p>
+          )}
+          {reportWarning && (
+            <div className="routine-message">
+              <p role="status" id={id + '-report-warning'}>
+                {reportWarning}
+              </p>
+              <button
+                type="button"
+                className="link"
+                disabled={!!mutation || !dirty || stale}
+                onClick={() => void saveEntry(true)}
+              >
+                Save as another entry
+              </button>
+            </div>
+          )}
+          {notice && notice.text !== reportWarning && (
+            <p className="routine-message" role={notice.error ? 'alert' : 'status'}>
+              {notice.text}
+            </p>
+          )}
+        </div>
       </form>
       {suggestion && (
         <section
@@ -983,14 +1036,19 @@ function RoutineEditor({
           connection={connection}
           close={() => showAutomations(false)}
           useDraft={openReport}
-          matchesHistory={(job, run) =>
-            history.some(
+          historyNote={(job, run) => {
+            const saved = history.find((entry) => entry.runId === run.id)
+            if (saved) return 'Saved from this run · ' + saved.title
+            return history.some(
               (entry) =>
+                !entry.runId &&
                 (entry.revision ?? 1) === job.revision &&
                 entry.title === run.title &&
                 entry.output === run.output,
             )
-          }
+              ? 'A saved entry has this title and output. Opening it again creates a separate draft.'
+              : undefined
+          }}
         />
       )}
       {(!!copies.length || recoveryNotice) && (

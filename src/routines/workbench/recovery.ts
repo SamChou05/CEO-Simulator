@@ -137,6 +137,8 @@ function sameEditor(a: Editor, b: Editor) {
     a.title === b.title &&
     a.output === b.output &&
     a.entryId === b.entryId &&
+    a.report?.runId === b.report?.runId &&
+    a.report?.revision === b.report?.revision &&
     a.pending?.id === b.pending?.id &&
     a.pending?.revision === b.pending?.revision &&
     a.fields.length === b.fields.length &&
@@ -219,6 +221,7 @@ export function savedSnapshot(editor: Editor, entries: Entry[], initial: Version
   if (
     !row ||
     (row.revision ?? 1) !== pending.revision ||
+    row.runId !== editor.report?.runId ||
     row.title !== editor.title ||
     row.output !== editor.output
   )
@@ -358,7 +361,7 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
     // a restart. Reconcile only against confirmed history from the host.
     if (!entries?.length) return
     if (stored === latest.current && editor.pending && savedSnapshot(editor, entries, initial, versions)) {
-      writeSession({ ...editor, entryId: editor.pending.id, pending: undefined })
+      writeSession({ ...editor, entryId: editor.pending.id, pending: undefined, report: undefined })
       setBackupError(false)
     }
     let changed = false
@@ -466,6 +469,7 @@ export function useRoutineDraft(space: string, initial: Version, entries?: Entry
         output: next.output,
         fields: next.fields.map(({ id, label, value }) => ({ id, label, value })),
         ...(next.entryId !== undefined && { entryId: next.entryId }),
+        ...(next.report && { report: next.report }),
       }
       if (draft.entryId === undefined) {
         const copy = storeCopy(prefix, draft)
