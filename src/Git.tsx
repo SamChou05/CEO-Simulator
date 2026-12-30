@@ -266,13 +266,14 @@ function Patch({
             {line.kind === 'hunk' && question.options(index)}
             {(line.after || line.before) && (
               <InlineReview
+                key={JSON.stringify([review.scope, file.oldPath, line.before, line.after, line.text])}
                 review={review}
                 anchor={{
                   path: file.path,
                   previousPath: file.oldPath,
                   side: line.after ? 'current' : 'base',
                   number: (line.after || line.before)!,
-                  text: line.text.slice(0, 300),
+                  text: line.text,
                 }}
               />
             )}
@@ -663,6 +664,7 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
           disabled={!changes && !review.board}
           onClick={() => review.showBoard(!review.board)}
           aria-pressed={review.board}
+          aria-description={review.pending.size ? 'Includes unfinished comments' : undefined}
         >
           <MessagesSquare size={15} />
           Review{review.notes.length > 0 && <span>{review.notes.length}</span>}
@@ -853,13 +855,15 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
                       ? 'Archived agent'
                       : review.temporary
                         ? 'Review can’t be saved locally'
-                        : target
-                          ? 'Whole checkout · Committed only'
-                          : base
-                            ? 'Committed + local changes'
-                            : available
-                              ? 'Underlined numbers open in Files'
-                              : 'Comment beside a line to review'}
+                        : review.pending.size
+                          ? 'Unfinished comments in Review'
+                          : target
+                            ? 'Whole checkout · Committed only'
+                            : base
+                              ? 'Committed + local changes'
+                              : available
+                                ? 'Underlined numbers open in Files'
+                                : 'Comment beside a line to review'}
                 </span>
                 {changes?.truncated && (
                   <span role="status" className="git-mobile-limit">

@@ -30,6 +30,13 @@ const note = {
   comment: 'Keep this check.\nAdd a regression test.',
 }
 
+test('matching the full line locally does not expand the code excerpt shared with the agent', () => {
+  const prefix = 'x'.repeat(300)
+  const draft = gitReviewDraft(key, [{ ...note, text: prefix + ' private suffix' }])
+  assert.ok(draft.contextDraft.includes(prefix))
+  assert.ok(!JSON.stringify(draft).includes('private suffix'))
+})
+
 test('only numbered developer feedback becomes context, with matching review evidence in board order', () => {
   const notes = [
     note,

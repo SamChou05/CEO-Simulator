@@ -12,7 +12,8 @@
       if (url.pathname === '/api/action') {
         const action = JSON.parse(options?.body ?? '{}').type;
         window.firstActions.push(action);
-        if (action !== 'open') return Promise.reject(Error('Unexpected action during draft recovery'));
+        if (!['open', 'changes', 'diff'].includes(action))
+          return Promise.reject(Error('Unexpected action during draft recovery'));
       }
       return send(input, options);
     };
@@ -43,6 +44,7 @@ extension Relay {
       "repo": repo, "writing": writing,
       "goal": "  Fix the checkout total.\nVerify 5 × 4 and returns.  ",
       "expected": "  Include a café discount test.\n\nPreserve the API.  ",
+      "comment": "  What happens with no stock?\nKeep the café example.  ",
     ]
     func wait(_ label: String, _ script: String) async throws {
       for _ in 0..<120 {
@@ -114,14 +116,60 @@ extension Relay {
         form.querySelector('button[aria-label="Queue pair"]')?.disabled === false &&
         (writing || form.querySelector('.first-copy')?.textContent.includes('Rio + Scout · Default · main'));
       """)
-    let clear = await withCheckedContinuation { continuation in
-      quitCheck.check(browsers) { continuation.resume(returning: $0) }
-    }
-    guard clear else { throw AssignmentFailure("Native quit check could not confirm the draft save.") }
     let actions = try await view.evaluateJavaScript("window.firstActions") as? [String]
     guard actions == (writing ? ["open"] : []) else {
       throw AssignmentFailure("Unexpected actions while recovering a Coding draft.")
     }
+    if !writing {
+      func reviewFile(_ name: String) async throws {
+        try await wait("file " + name, """
+          const file = [...document.querySelectorAll('.git-file')].find(el => el.textContent.includes('\(name)'))
+          if (!file) return false
+          file.click()
+          return true
+          """)
+        try await wait("diff " + name, """
+          return !!document.querySelector('[aria-label="Diff for \(name)"] .git-line-comment')
+          """)
+      }
+      func startReview() async throws {
+        try await wait("Git", """
+          if (window.beforeReload || !document.querySelector('form.first-assignment')) return false
+          const open = document.querySelector('button[title="Review Git changes"]')
+          if (!open || open.disabled) return false
+          open.click()
+          return true
+          """)
+        try await reviewFile("alpha.js")
+      }
+      let restored = "return document.querySelector('.git-note-editor textarea')?.value === comment"
+      let readsOnly = "return firstActions.includes('diff') && firstActions.every(a => ['changes','diff'].includes(a))"
+      try await startReview()
+      try await wait("open comment", "document.querySelector('.git-line-comment').click(); return true")
+      try await wait("edit comment", """
+        const field = document.querySelector('.git-note-editor textarea')
+        if (!field) return false
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, comment)
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+        return true
+        """)
+      try await wait("draft", restored)
+      try await reviewFile("beta.js")
+      try await wait("same text in another file", "return !document.querySelector('.git-note-editor textarea')")
+      try await reviewFile("alpha.js")
+      try await wait("draft after file switch", restored)
+      try await wait("reads only", readsOnly)
+      _ = try await view.evaluateJavaScript("window.beforeReload = true")
+      view.reload()
+      try await startReview()
+      try await wait("draft after reload", restored)
+      try await wait("reads only after reload", readsOnly)
+      print("Recovered a Git comment after a file switch and WebKit reload.")
+    }
+    let clear = await withCheckedContinuation { continuation in
+      quitCheck.check(browsers) { continuation.resume(returning: $0) }
+    }
+    guard clear else { throw AssignmentFailure("Native quit check could not confirm the draft save.") }
     quitting = true
     finishQuit(saved: clear)
     for _ in 0..<240 where child.running { try await Task.sleep(nanoseconds: 50_000_000) }

@@ -157,8 +157,14 @@ test('Back to review keeps the Git board and edited draft in the original checko
   await press('Comment on line 1')
   await dialog.getByLabel('Review comment').fill(comment)
   await press('Add to review')
+  await press('Comment on line 1')
+  const unfinished = 'A private thought to finish later'
+  await dialog.getByLabel('Review comment').fill(unfinished)
   await dialog.getByRole('button', { name: /^Review\s*1$/ }).click()
   await press('Draft task')
+  assert.ok((await field('context').inputValue()).includes(comment))
+  assert.ok(!(await field('context').inputValue()).includes(unfinished))
+  assert.ok(!(await field('evidence').inputValue()).includes(unfinished))
   const goal = 'Restore keyboard focus'
   const reference = (await field('evidence').inputValue()) + '\nReviewed with keyboard only.'
   assert.ok(reference.includes(first.workers[0].cwd))

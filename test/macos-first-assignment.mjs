@@ -10,7 +10,7 @@ import { relayServer } from './helpers/relay-server.mjs'
 const run = promisify(execFile)
 
 test(
-  'Mac Coding restores an unsent pair assignment after both Relay and its server exit',
+  'Mac Coding restores an unsent pair after restart and keeps an unfinished Git comment through reload',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const { stdout: version } = await run('/usr/bin/sw_vers', ['-productVersion'])
@@ -75,6 +75,7 @@ test(
     })
     launched = true
     await launch('write')
+    for (const file of ['alpha.js', 'beta.js']) await writeFile(join(repo, file), 'const count = 1\n')
     await launch('read')
 
     // Reopen the real database after both processes have shut down.

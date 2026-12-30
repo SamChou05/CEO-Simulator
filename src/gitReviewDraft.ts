@@ -72,7 +72,8 @@ export function gitReviewDraft(key: string, notes: readonly Note[], worker?: str
           'Path ' + quote(note.path),
           ...(note.previousPath ? ['Previous path ' + quote(note.previousPath)] : []),
           'Line ' + note.number + ' (' + note.side + ')',
-          'Code ' + quote(note.text),
+          // Match the full line locally, but keep the task excerpt bounded.
+          'Code ' + quote(note.text.slice(0, 300)),
         ].join('\n'),
       )
     }
