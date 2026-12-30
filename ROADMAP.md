@@ -10,7 +10,7 @@ Focus on desktop first. Evaluate the Mac app at a desk and on a laptop before st
 
 **Bring a real project into Relay and change it in one conversation.** Start from Today with a launch plan and meeting notes. Ask Relay to build a timeline, task board and draft client update. Then ask “What changes if we move launch back two weeks?” Open the evidence behind each answer, approve two changes, leave one untouched and undo the update after reopening Relay. An unfinished paragraph in another window must survive the entire sequence.
 
-The first four capabilities come together in that Mac walkthrough. [Learning and automating repeated work](#learn-and-automate-repeated-work) is the next P0 desktop milestone. Track progress against the [desktop acceptance checks](AGENT-MANAGEMENT.md#desktop-ai-workspace). The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within one imported workspace. Next, verify two simultaneous native Mac windows, conflicting sources, and a software release plan. The current two-window trial runs in Chromium.
+The first four capabilities come together in that Mac walkthrough. [Learning and automating repeated work](#learn-and-automate-repeated-work) is the next P0 desktop milestone. Track progress against the [desktop acceptance checks](AGENT-MANAGEMENT.md#desktop-ai-workspace). The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within one imported workspace. Two native windows now share a release plan. Next, verify conflicting sources, a removed source and similarly named clients.
 
 | Priority | Capability | What the user can do |
 | --- | --- | --- |
@@ -239,6 +239,8 @@ When you return, the team map shows which agents are waiting on one decision.
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
 ## What has shipped
+
+**Two Mac windows.** The [Window menu check](test/macos-second-window.mjs) reopens the same page. [Two simultaneous AppKit windows](test/macos-linked-windows.mjs) share a software release plan, apply a selected change and undo after restart without losing a separate draft. This uses offline WebKit with a simulated response. The [quit check](test/macos-quit.mjs) waits for both windows. An [offline follow-up redesign](test/linked-redesign-host.mjs) preserves records, undo and an open draft across a failed write, retry and reload.
 
 **Linked launch plans on desktop.** [Local file import](test/linked-import-browser.mjs) turns CSV, Markdown and text into editable records. A [live Default Codex trial](scripts/live-linked.mjs) in Chromium used synthetic CSV and meeting notes, replaced views, checked the two-week delay against three quoted records, approved two changes, restarted and undid them with an unfinished paragraph intact. The first run interpreted “back” as earlier. The rerun passed after clarifying delay direction and displaying the calculated day difference for review. [Offline Chromium](test/linked-workspace-host.mjs) also blocks stale approvals across windows. [Native Mac WebKit](test/macos-linked.mjs) used an injected file and simulated response across process restarts. These checks cover one project and do not measure unaided use.
 

@@ -20,31 +20,65 @@ private final class QuitDelegate: NSObject, NSApplicationDelegate {
   }
 
   private let check = RelayQuitCheck()
-  private let browser: WKWebView
+  private let browsers: [WKWebView]
   private let timeout: TimeInterval
-  private let releaseSave: Bool
+  private let beforeCheck: @MainActor () -> Void
   private(set) var outcome: Outcome?
 
-  init(browser: WKWebView, timeout: TimeInterval, releaseSave: Bool) {
-    self.browser = browser
+  init(browsers: [WKWebView], timeout: TimeInterval, beforeCheck: @escaping @MainActor () -> Void) {
+    self.browsers = browsers
     self.timeout = timeout
-    self.releaseSave = releaseSave
+    self.beforeCheck = beforeCheck
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     let started = ProcessInfo.processInfo.systemUptime
-    if releaseSave {
-      browser.evaluateJavaScript("window.quitFixture.release()")
-    }
-    check.check(browser, timeout: timeout) { [self] safeToQuit in
+    beforeCheck()
+    let complete: @MainActor (Bool) -> Void = { [self] safeToQuit in
       outcome = Outcome(
         safeToQuit: safeToQuit, elapsed: ProcessInfo.processInfo.systemUptime - started,
         usedModalLoop: RunLoop.current.currentMode == .modalPanel)
       // Let the test inspect the result and reload the page without exiting.
       sender.reply(toApplicationShouldTerminate: false)
     }
+    if browsers.count == 1 {
+      check.check(browsers[0], timeout: timeout, completion: complete)
+    } else {
+      check.check(browsers, timeout: timeout, completion: complete)
+    }
     return .terminateLater
   }
+}
+
+@MainActor
+private func nativeQuit(
+  _ browsers: [WKWebView], timeout: TimeInterval = 3, beforeCheck: @escaping @MainActor () -> Void = {}
+) throws -> QuitDelegate.Outcome {
+  let delegate = QuitDelegate(browsers: browsers, timeout: timeout, beforeCheck: beforeCheck)
+  NSApp.delegate = delegate
+  defer { NSApp.delegate = nil }
+  NSApp.terminate(nil)
+  guard let result = delegate.outcome, result.usedModalLoop else {
+    throw CheckFailed("AppKit did not deliver the quit result in its modal run loop.")
+  }
+  return result
+}
+
+@MainActor
+private func waitForPage(
+  _ browser: WKWebView, _ label: String, _ script: String, _ arguments: [String: Any] = [:]
+) async throws {
+  var lastError: Error?
+  for _ in 0..<120 {
+    do {
+      if try await browser.callAsyncJavaScript(script, arguments: arguments, in: nil,
+        contentWorld: .page) as? Bool == true { return }
+    } catch {
+      lastError = error
+    }
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  throw CheckFailed("Failed \(label)" + (lastError.map { ": " + $0.localizedDescription } ?? ""))
 }
 
 @MainActor
@@ -100,17 +134,7 @@ private struct QuitPage {
   }
 
   func wait(_ label: String, _ script: String, _ arguments: [String: Any] = [:]) async throws {
-    var lastError: Error?
-    for _ in 0..<120 {
-      do {
-        if try await browser.callAsyncJavaScript(script, arguments: arguments, in: nil,
-          contentWorld: .page) as? Bool == true { return }
-      } catch {
-        lastError = error
-      }
-      try await Task.sleep(for: .milliseconds(100))
-    }
-    throw CheckFailed("Failed \(label)" + (lastError.map { ": " + $0.localizedDescription } ?? ""))
+    try await waitForPage(browser, label, script, arguments)
   }
 
   func edit(_ message: String, mode: String) async throws {
@@ -131,14 +155,65 @@ private struct QuitPage {
   }
 
   func attemptQuit(timeout: TimeInterval, releaseSave: Bool) throws -> QuitDelegate.Outcome {
-    let delegate = QuitDelegate(browser: browser, timeout: timeout, releaseSave: releaseSave)
-    NSApp.delegate = delegate
-    defer { NSApp.delegate = nil }
-    NSApp.terminate(nil)
-    guard let result = delegate.outcome, result.usedModalLoop else {
-      throw CheckFailed("AppKit did not deliver the quit result in its modal run loop.")
+    try nativeQuit([browser], timeout: timeout) {
+      if releaseSave { browser.evaluateJavaScript("window.quitFixture.release()") }
     }
-    return result
+  }
+}
+
+@MainActor
+private func offscreenWindow(_ browser: WKWebView) -> NSWindow {
+  let window = NSWindow(contentRect: browser.frame, styleMask: [.titled], backing: .buffered, defer: false)
+  window.contentView = browser
+  return window
+}
+
+@MainActor
+private struct QuitProbe {
+  let browser: WKWebView
+  let window: NSWindow
+
+  init(blockParity parity: Int) {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    browser = WKWebView(frame: NSRect(x: 0, y: 0, width: 340, height: 240), configuration: config)
+    window = offscreenWindow(browser)
+    browser.loadHTMLString("""
+      <script>
+        window.quitPolls = 0;
+        window.addEventListener('relay:can-quit', (event) => {
+          const round = ++window.quitPolls;
+          if (round < 5 && round % 2 === \(parity)) event.preventDefault();
+        });
+      </script>
+      """, baseURL: nil)
+  }
+
+  func ready() async throws {
+    try await waitForPage(browser, "loading the quit probe", "return window.quitPolls === 0;")
+  }
+
+  func pollCount() async throws -> Int? {
+    try await browser.evaluateJavaScript("window.quitPolls") as? Int
+  }
+}
+
+// Keep evaluations unresolved until the test explicitly delivers a late reply.
+@MainActor
+private final class StalledQuitView: WKWebView {
+  private var replies: [@MainActor @Sendable (Any?, Error?) -> Void] = []
+
+  override func evaluateJavaScript(
+    _ javaScriptString: String,
+    completionHandler: (@MainActor @Sendable (Any?, Error?) -> Void)? = nil
+  ) {
+    if let completionHandler { replies.append(completionHandler) }
+  }
+
+  func reply(_ saved: Bool) -> Bool {
+    guard !replies.isEmpty else { return false }
+    replies.removeFirst()(saved, nil)
+    return true
   }
 }
 
@@ -154,6 +229,44 @@ struct QuitSmoke {
       guard NSApp.activationPolicy() == .prohibited else {
         throw CheckFailed("Expected an offscreen AppKit application.")
       }
+
+      // Attach the offscreen windows before sending AppKit its first quit request.
+      let first = QuitProbe(blockParity: 0)
+      let second = QuitProbe(blockParity: 1)
+      try await first.ready()
+      try await second.ready()
+      let windows = [first.browser, second.browser]
+      let together = try nativeQuit(windows)
+      guard together.safeToQuit,
+        try await first.pollCount() == 5, try await second.pollCount() == 5
+      else { throw CheckFailed("Expected both windows to clear in the same round, got \(together).") }
+      print("Verified independently clearing windows must both clear in the same quit round")
+
+      let stalled = StalledQuitView(frame: NSRect(x: 0, y: 0, width: 340, height: 240))
+      let stalledWindow = offscreenWindow(stalled)
+      let stalledOutcome = try nativeQuit([stalled, first.browser], timeout: 0.5)
+      guard !stalledOutcome.safeToQuit, stalledOutcome.elapsed >= 0.45, stalledOutcome.elapsed < 3,
+        try await first.pollCount() == 6, stalled.reply(true)
+      else { throw CheckFailed("Expected a bounded quit with one stalled window, got \(stalledOutcome).") }
+      print("Verified a stalled window cannot block the native quit timeout or the peer evaluation")
+
+      let reused = RelayQuitCheck()
+      var abandonedCompletion = false
+      reused.check([stalled, first.browser]) { _ in abandonedCompletion = true }
+      reused.cancel()
+      var sentReplies = false
+      let timedOut = await withCheckedContinuation { continuation in
+        reused.check([stalled], timeout: 0.5) { saved in continuation.resume(returning: !saved) }
+        sentReplies = stalled.reply(true) && stalled.reply(false)
+      }
+      guard sentReplies, timedOut, !abandonedCompletion else {
+        throw CheckFailed("A reply from a cancelled quit check affected the next attempt.")
+      }
+      let reusedSuccessfully = await withCheckedContinuation { continuation in
+        reused.check(windows) { saved in continuation.resume(returning: saved) }
+      }
+      guard reusedSuccessfully else { throw CheckFailed("Could not reuse the cancelled quit checker.") }
+      print("Verified cancellation, late replies and successful reuse of the quit checker")
 
       let delayed = QuitPage(origin: origin)
       try await delayed.edit(savedDraft, mode: "delay")
@@ -184,6 +297,8 @@ struct QuitSmoke {
           document.querySelector('.relay-meta')?.textContent.includes('Only in this tab.');
         """, ["selector": composer, "message": volatileDraft])
       print("Verified AppKit requested confirmation after the failed save timed out")
+
+      withExtendedLifetime((first.window, second.window, stalledWindow)) {}
     } catch {
       FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
       exit(1)
