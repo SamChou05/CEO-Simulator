@@ -41,6 +41,7 @@ type Props = {
   space: string
   routine: Routine
   entries: Entry[]
+  historyRevision?: number
   accounts?: Account[]
   active: boolean
   versions?: Version[]
@@ -97,6 +98,7 @@ function RoutineEditor({
   space,
   routine: definition,
   entries,
+  historyRevision,
   accounts,
   active,
   versions,
@@ -127,9 +129,9 @@ function RoutineEditor({
   } = useRoutineDraft(space, initial, entries, versions)
   const inputs = inputsFor(editor, current)
   const retired = retiredFields(editor, current, versions ?? [])
-  const [localEntries, setLocalEntries] = useState<Entry[]>([])
+  const [localEntries, setLocalEntries] = useState<(Entry & { receipt?: number })[]>([])
   const [removedIds, setRemovedIds] = useState<string[]>([])
-  const [notice, setNotice] = useState<Notice>()
+  const [message, setNotice] = useState<Notice & { saveId?: string }>()
   const [staleRevision, setStaleRevision] = useState<number>()
   const [automations, showAutomations] = useState(false)
   const [offer, showOffer] = useState(!!suggested)
@@ -160,13 +162,20 @@ function RoutineEditor({
   const preview = useRef<HTMLElement>(null)
   const reportBusy = useRef(onBusyChange)
   const selection = useDesignAccount(space, accounts)
-  const history = useMemo(() => {
-    // A refreshed workspace snapshot can arrive before it includes a local save or removal.
+  const pendingEntries = useMemo(() => {
+    // Keep local receipts only until a snapshot covers them. A delayed
+    // response must not bring back a row already removed in another window.
     const incomingIds = new Set(entries.map((entry) => entry.id))
-    return [...localEntries.filter((entry) => !incomingIds.has(entry.id)), ...entries].filter(
-      (entry) => !removedIds.includes(entry.id),
+    return localEntries.filter(
+      ({ id, receipt }) =>
+        !incomingIds.has(id) &&
+        (receipt === undefined || historyRevision === undefined || receipt > historyRevision),
     )
-  }, [entries, localEntries, removedIds])
+  }, [entries, localEntries, historyRevision])
+  const history = useMemo(
+    () => [...pendingEntries, ...entries].filter((entry) => !removedIds.includes(entry.id)),
+    [entries, pendingEntries, removedIds],
+  )
   const original =
     history.find((entry) => entry.id === editor.pending?.id) ??
     history.find((entry) => entry.id === editor.entryId)
@@ -184,6 +193,13 @@ function RoutineEditor({
   const busy = !!mutation || drafting || !!suggestion || !!exporting
   const stale = staleRevision === revision
   const unfinished = dirty || retiredDirty
+  const removed = editor.entryId && !editor.pending && !original
+  const notice =
+    message?.saveId && message.saveId === editor.entryId && !dirty && original
+      ? { text: 'Entry saved.' }
+      : removed && message?.saveId
+        ? undefined
+        : message
   const titleWarning = lengthWarning(id + '-title-limit', editor.title, titleLimit)
   const outputWarning = lengthWarning(id + '-output-limit', editor.output, outputLimit)
   const requestedCopy =
@@ -257,11 +273,9 @@ function RoutineEditor({
   }, [busy, onBusyChange])
 
   useEffect(() => {
-    const ids = new Set(entries.map((entry) => entry.id))
-    setLocalEntries((rows) =>
-      rows.some((entry) => ids.has(entry.id)) ? rows.filter((entry) => !ids.has(entry.id)) : rows,
-    )
-  }, [entries])
+    if (pendingEntries.length !== localEntries.length)
+      setLocalEntries((rows) => (rows === localEntries ? pendingEntries : rows))
+  }, [pendingEntries, localEntries])
 
   useEffect(() => {
     return () => {
@@ -483,7 +497,11 @@ function RoutineEditor({
     setNotice(undefined)
     setMutation('save')
     try {
-      const { result, suggested } = await deskRequest(
+      const {
+        result,
+        suggested,
+        historyRevision: receipt,
+      } = await deskRequest(
         '/routines',
         { action: 'save', space, entry, ...(versioned ? { revision } : {}) },
         job.signal,
@@ -496,13 +514,13 @@ function RoutineEditor({
         (versioned && result.revision !== revision)
       )
         throw new Error('Relay could not confirm the save. Try saving again.')
-      const saved = { ...entry, createdAt: result.createdAt, revision }
+      const saved = { ...entry, createdAt: result.createdAt, revision, receipt }
       setLocalEntries((rows) => [saved, ...rows.filter((row) => row.id !== saved.id)])
       showOffer(!!suggested)
       setLastSaved(saved.id)
       setHistoryNotice(undefined)
       write({ ...editor, entryId: entry.id, pending: undefined }, !!retired.length)
-      setNotice({ text: 'Entry saved.' })
+      setNotice({ text: 'Entry saved.', saveId: entry.id })
     } catch (error) {
       if (!job.signal.aborted) {
         const response = failure(error, 'Could not save this entry.')
@@ -512,7 +530,7 @@ function RoutineEditor({
           )
         )
           setStaleRevision(revision)
-        else setNotice(response)
+        else setNotice({ ...response, saveId: entry.id })
       }
     } finally {
       if (historyJob.current === job) {
@@ -796,6 +814,11 @@ function RoutineEditor({
         {stale && (
           <p className="routine-message" role="alert" ref={saveError}>
             This workspace has changed. Reload this page to get the latest version and save your draft.
+          </p>
+        )}
+        {removed && (
+          <p className="routine-message" role="status">
+            This entry was removed from history. Your draft is still here. Save to create a new entry.
           </p>
         )}
         {notice && (

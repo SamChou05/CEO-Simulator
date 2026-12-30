@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createSpace, listSpaces } from '../server/desk-spaces.mjs'
-import { routineSpaces, routineStore } from '../server/routine-store.mjs'
+import { routineHistoryRevisions, routineSpaces, routineStore } from '../server/routine-store.mjs'
 import { Store } from '../server/store.mjs'
 
 const spaceId = () => `custom-${randomUUID()}`
@@ -91,6 +91,7 @@ test('routine definitions, entry order, and idempotent saves survive reopening S
       assert.deepEqual(routineSpaces(db), new Set())
       assert.deepEqual(create(db, space, { ...routine, name: ` ${routine.name} ` }), workspace)
       assert.deepEqual(open(db, space), { routine, entries: [] })
+      assert.equal(routineHistoryRevisions(db).get(space), 0)
       const before = Date.now()
       saved = save(db, space, value)
       assert.ok(
@@ -115,6 +116,7 @@ test('routine definitions, entry order, and idempotent saves survive reopening S
       assert.deepEqual(save(db, space, reversed(value)), saved)
       assert.throws(() => save(db, space, { ...value, output: 'Different output' }), { status: 409 })
       assert.deepEqual(open(db, space), { routine, entries: [second, saved] })
+      assert.equal(routineHistoryRevisions(db).get(space), 2)
       assert.deepEqual(remove(db, space, second.id), { id: second.id })
       assert.deepEqual(remove(db, space, second.id), { id: second.id })
     } finally {
@@ -125,6 +127,7 @@ test('routine definitions, entry order, and idempotent saves survive reopening S
     try {
       assert.throws(() => save(afterRemoval.db, space, next), { status: 409, message: /entry was removed/ })
       assert.deepEqual(open(afterRemoval.db, space), { routine, entries: [saved] })
+      assert.equal(routineHistoryRevisions(afterRemoval.db).get(space), 3)
     } finally {
       afterRemoval.close()
     }
@@ -504,6 +507,7 @@ test('opening a pre-revision database migrates entries and keeps removals throug
         entries: [{ ...oldValue, createdAt, revision: 1 }],
       })
       assert.deepEqual(save(db, space, oldValue), { ...oldValue, createdAt })
+      assert.equal(routineHistoryRevisions(db).get(space), 0)
       assert.throws(() => save(db, space, removed), { status: 409, message: /entry was removed/ })
       const firstChange = revise(db, space, 1, plan({ routine: { ...routine, name: 'Status report' } }))
       const newer = versionedSave(db, space, 2, entry())
@@ -514,6 +518,7 @@ test('opening a pre-revision database migrates entries and keeps removals throug
     const reopened = new Store(path)
     try {
       assert.deepEqual(inspect(reopened.db, space), changed)
+      assert.equal(routineHistoryRevisions(reopened.db).get(space), 1)
       assert.equal(listSpaces(reopened.db)[0].name, 'Status report')
     } finally {
       reopened.close()

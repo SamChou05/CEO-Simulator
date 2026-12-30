@@ -501,7 +501,11 @@ test('a missing save receipt reconciles only the complete matching snapshot afte
   await field('Client and project').fill('Juniper')
   await field('Output').fill('Week one')
   const saves = []
+  // Keep the history stream offline too, so the lost receipt still needs
+  // reconciliation after reload even on a fast machine.
+  let offline = true
   await page.route('**/api/desks/routines', async (route) => {
+    if (offline && route.request().postDataJSON().action === 'inspect') return route.abort()
     if (route.request().postDataJSON().action !== 'save') return route.continue()
     const response = await route.fetch()
     saves.push(response.status())
@@ -532,6 +536,7 @@ test('a missing save receipt reconciles only the complete matching snapshot afte
       ],
     }
   })
+  offline = false
   await page.reload()
   await page.getByRole('button', { name: 'Open Friday report' }).waitFor()
   await page.waitForFunction((keys) => keys.every((key) => localStorage.getItem(key) === null), keys.exact)

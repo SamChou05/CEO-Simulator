@@ -22,6 +22,7 @@ type Props = Navigation & {
   accounts?: ComponentProps<typeof Workbench>['accounts']
 }
 type Snapshot = {
+  historyRevision?: number
   suggested?: boolean
   versions: Version[]
   entries: ComponentProps<typeof Workbench>['entries']
@@ -84,32 +85,40 @@ export default function RoutineHome({
     const job = new AbortController()
     fail(false)
     void deskRequest('/routines', { action: 'inspect', space }, job.signal)
-      .then(({ result, suggested }) => {
+      .then(({ result, suggested, historyRevision }) => {
         if (!result?.versions?.[0] || !Array.isArray(result.entries)) throw Error()
-        if (!job.signal.aborted) setRecord({ ...result, suggested })
+        if (job.signal.aborted) return
+        setRecord((previous) => {
+          // Refresh the history without silently switching an open form to
+          // another window's field mapping or rolling back a local revision.
+          if (previous && (previous.historyRevision ?? 0) > historyRevision) return previous
+          if (previous && previous.versions[0].revision !== result.versions[0].revision)
+            return { ...previous, historyRevision, entries: result.entries, suggested: false }
+          return { ...result, suggested, historyRevision }
+        })
       })
       .catch(() => {
         if (!job.signal.aborted) fail(true)
       })
     return () => job.abort()
-  }, [space, attempt])
+  }, [space, attempt, workspace.historyRevision])
   const commit: ComponentProps<typeof ChangeRoutine>['commit'] = async (body) => {
     if (working || busy || body.revision !== current?.revision)
       throw Error('This workspace changed. Check the latest version before applying.')
     setWorking(true)
     try {
-      const { result } = await deskRequest('/routines', { space, ...body })
+      const { result, historyRevision } = await deskRequest('/routines', { space, ...body })
       if (result?.versions?.[0]?.revision !== body.revision + 1 || !Array.isArray(result.entries))
         throw Error('Could not confirm the change. Reload to check.')
-      setRecord(result)
+      applyVersion({ ...result, historyRevision })
       void navigation.refreshSnapshot()
     } catch (error) {
       // A concurrent edit or a lost response may have advanced the setup.
       // Refresh without remounting the workbench or replaying the request.
       try {
-        const { result } = await deskRequest('/routines', { action: 'inspect', space })
+        const { result, historyRevision } = await deskRequest('/routines', { action: 'inspect', space })
         if (result?.versions?.[0]?.revision > body.revision && Array.isArray(result.entries)) {
-          setRecord(result)
+          applyVersion({ ...result, historyRevision })
           void navigation.refreshSnapshot()
         }
       } catch {}
@@ -117,6 +126,13 @@ export default function RoutineHome({
     } finally {
       setWorking(false)
     }
+  }
+  function applyVersion(next: Snapshot) {
+    setRecord((previous) =>
+      previous && (previous.historyRevision ?? 0) > (next.historyRevision ?? 0)
+        ? { ...next, entries: previous.entries, historyRevision: previous.historyRevision }
+        : next,
+    )
   }
   return (
     <DesignContext.Provider
@@ -161,6 +177,14 @@ export default function RoutineHome({
           </div>
           {record && current ? (
             <>
+              {error && (
+                <div role="alert" className="desk-line desk-error">
+                  Could not refresh saved entries. History may be out of date.
+                  <button type="button" className="btn" onClick={() => retry((n) => n + 1)}>
+                    Retry
+                  </button>
+                </div>
+              )}
               <div className="desk-builder" hidden={!opened} inert={!!designer} aria-busy={!!designer}>
                 <div className="front-mode" role="group" aria-label="What to change">
                   <button
@@ -221,6 +245,7 @@ export default function RoutineHome({
                   space={space}
                   routine={current.routine}
                   entries={record.entries}
+                  historyRevision={record.historyRevision}
                   suggested={record.suggested}
                   versions={record.versions}
                   reviewEntry={working ? undefined : entry}

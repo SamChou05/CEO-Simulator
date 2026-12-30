@@ -138,18 +138,29 @@ function ensureTables(db) {
       db.exec(
         'ALTER TABLE desk_routine_entries ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1)',
       )
+    const routines = db.prepare('PRAGMA table_info(desk_routines)').all()
+    if (!routines.some(({ name }) => name === 'history_revision'))
+      db.exec('ALTER TABLE desk_routines ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0')
   })
   initialized.add(db)
 }
 
 export function routineSpaces(db) {
+  return new Set(routineHistoryRevisions(db).keys())
+}
+
+export function routineHistoryRevisions(db) {
   ensureTables(db)
-  return new Set(
+  return new Map(
     db
-      .prepare('SELECT space FROM desk_routines')
+      .prepare('SELECT space, history_revision AS revision FROM desk_routines')
       .all()
-      .map(({ space }) => space),
+      .map(({ space, revision }) => [space, revision]),
   )
+}
+
+function advanceHistory(db, space) {
+  db.prepare('UPDATE desk_routines SET history_revision = history_revision + 1 WHERE space=?').run(space)
 }
 
 function transaction(db, change, begin = 'BEGIN IMMEDIATE') {
@@ -319,6 +330,7 @@ function saveEntry(db, space, original, body) {
       )
       .run(space, entry.id, data, createdAt, current.revision)
     if (saved.changes !== 1) throw new Error('Could not save this routine entry.')
+    advanceHistory(db, space)
     recordRoutineObservation(db, space, entry)
     return versioned ? { ...entry, createdAt, revision: current.revision } : { ...entry, createdAt }
   })
@@ -334,6 +346,7 @@ function removeEntry(db, space, id) {
         .prepare('INSERT INTO desk_routine_entry_removals (space, id) VALUES (?, ?)')
         .run(space, id)
       if (recorded.changes !== 1) throw new Error('Could not record this routine entry removal.')
+      advanceHistory(db, space)
       removeRoutineObservation(db, space, id)
     }
     return { id }

@@ -1,7 +1,7 @@
 import { inspectDeskCopies } from './desk-portability.mjs'
 import { listSpaces, createSpace } from './desk-spaces.mjs'
 import { deskRecovery } from './component-api-store.mjs'
-import { routineSpaces, routineStore } from './routine-store.mjs'
+import { routineHistoryRevisions, routineStore } from './routine-store.mjs'
 import { automations } from './automations.mjs'
 import { routineAssistant } from './routine-assistant.mjs'
 import { paneAssistant } from './pane-assistant.mjs'
@@ -92,8 +92,10 @@ const leadDefaults = process.env.RELAY_DB ? [] : automaticLeadModels()
 // their separate desk data. Neither document bodies nor notes enter this snapshot.
 function workspaceList() {
   const spaces = listSpaces(store.db)
-  const routines = routineSpaces(store.db)
-  return spaces.map((space) => (routines.has(space.id) ? { ...space, routine: true } : space))
+  const routines = routineHistoryRevisions(store.db)
+  return spaces.map((space) =>
+    routines.has(space.id) ? { ...space, routine: true, historyRevision: routines.get(space.id) } : space,
+  )
 }
 const desktopSnapshot = () => ({
   ...workspace.snapshot(),
@@ -208,14 +210,15 @@ async function api(req, res, path) {
     if (path === '/api/desks/routines') {
       try {
         const result = routineStore(store.db, body)
-        if (['create', 'revise', 'restore'].includes(body.action)) events.publish()
+        if (['create', 'revise', 'restore', 'save', 'remove'].includes(body.action)) events.publish()
+        const historyRevision = routineHistoryRevisions(store.db).get(body.space)
         const suggested =
           body.action === 'inspect'
             ? automatic.hint(body.space, result)
             : body.action === 'save' || body.action === 'remove'
               ? automatic.hint(body.space)
               : undefined
-        return json(res, 200, { result, suggested })
+        return json(res, 200, { result, suggested, historyRevision })
       } catch (error) {
         if (error.status === 409 || error.status === 400)
           return json(res, error.status, { error: error.message })
