@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 })
-const { readDraftFile, draftCopyName } = await import(
+const { readDraftFile, draftCopyName, routineOutputName } = await import(
   'data:text/javascript,' + encodeURIComponent(outputFiles[0].text)
 )
 
@@ -152,4 +152,37 @@ test('limits the entire copy name without splitting surrogate pairs or leaving t
   assert.equal(draftCopyName(stem + '  later.md'), stem + '-copy.md')
   assert.equal(draftCopyName('😀'.repeat(120) + '.markdown'), '😀'.repeat(96) + '-copy.md')
   assert.equal(draftCopyName('z'.repeat(200)).length, 200)
+})
+
+test('suggests routine output filenames from the title and its text format', () => {
+  assert.equal(routineOutputName('  Quarterly review  '), 'Quarterly review.md')
+  assert.equal(routineOutputName('  Résumé.TXT  '), 'Résumé.txt')
+  assert.equal(routineOutputName('Résumé.MARKDOWN'), 'Résumé.md')
+  assert.equal(routineOutputName('Résumé.pdf'), 'Résumé.md')
+  assert.equal(routineOutputName('Release 2.1'), 'Release 2.1.md')
+  assert.equal(routineOutputName(''), 'Relay output.md')
+  assert.equal(routineOutputName('.txt'), 'Relay output.txt')
+  assert.equal(routineOutputName('... : / \\ \u202e .md'), 'Relay output.md')
+})
+
+test('sanitizes routine output titles without dropping earlier title segments', () => {
+  const name = routineOutputName('..Annual / Résumé\\計画:\nNotes\u202e\ud800?.txt')
+  assert.ok(name.isWellFormed())
+  assert.doesNotMatch(name, /^[.\s]|[/\\:*?"<>|\p{Cc}\p{Bidi_Control}\u2028\u2029]/u)
+  assert.match(name, /^Annual.*Résumé.*計画.*Notes\.txt$/u)
+})
+
+test('bounds routine output names in UTF-16 and UTF-8 without splitting Unicode', () => {
+  for (const [title, expected] of [
+    ['x'.repeat(250), 'x'.repeat(197) + '.md'],
+    ['界'.repeat(120), '界'.repeat(84) + '.md'],
+    ['😀'.repeat(100) + '.txt', '😀'.repeat(62) + '.txt'],
+    ['x'.repeat(196) + '😀.md', 'x'.repeat(196) + '.md'],
+  ]) {
+    const name = routineOutputName(title)
+    assert.equal(name, expected)
+    assert.ok(name.isWellFormed())
+    assert.ok(name.length <= 200)
+    assert.ok(Buffer.byteLength(name) <= 255)
+  }
 })

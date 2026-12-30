@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, FilePlus2, FolderOpen, Upload } from 'lucide-react'
-import { draftCopyName, readDraftFile } from './draftFiles'
+import { draftCopyName, outputNameByteLimit, readDraftFile, routineOutputName } from './draftFiles'
+import './draft-revision.css'
 import './draft-files.css'
 
 type Copy = { name: string; text: string }
@@ -216,20 +217,26 @@ function download({ name, text }: Copy) {
 export function SaveDraft({
   text,
   source,
+  output,
   close,
 }: {
   text: string
   source?: string
+  output?: { title: string; saved: boolean }
   close: (message?: string) => void
 }) {
-  const initial = source ? draftCopyName(source) : 'Relay draft.md'
+  const initial = output ? routineOutputName(output.title) : source ? draftCopyName(source) : 'Relay draft.md'
   const [name, type] = useState(initial.slice(0, initial.lastIndexOf('.')))
   const [ext, format] = useState(initial.endsWith('.md') ? '.md' : '.txt')
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
   const title = name.trim() + ext
   const problem =
-    !name.trim() || invalidName.test(name) || title.startsWith('.') || title.length > 200
+    !name.trim() ||
+    invalidName.test(name) ||
+    title.startsWith('.') ||
+    title.length > 200 ||
+    (output && new TextEncoder().encode(title).length > outputNameByteLimit)
       ? 'Use a short file name without a leading dot, slashes, colons or control characters.'
       : /[\0\ud800-\udfff]/u.test(text)
         ? 'Remove invalid characters before saving a copy.'
@@ -262,6 +269,12 @@ export function SaveDraft({
         <Download size={18} />
         <h2>Save a copy</h2>
       </header>
+      {output && (
+        <p className="file-output-source">
+          <span>{output.saved ? 'Saved output' : 'Current output'}</span>
+          <strong dir="auto">{output.title.trim() || 'Untitled entry'}</strong>
+        </p>
+      )}
       <div className="file-output">
         <label>
           File name
@@ -276,10 +289,16 @@ export function SaveDraft({
         </label>
       </div>
       <pre tabIndex={0}>{text || <span>Empty document</span>}</pre>
-      <p>
-        Only the text shown goes into <strong dir="auto">{title}</strong>. Chat messages and earlier versions
-        stay in Relay.
-      </p>
+      {output ? (
+        <p>
+          Only the previewed output goes into <strong dir="auto">{title}</strong>. Inputs stay in Relay.
+        </p>
+      ) : (
+        <p>
+          Only the text shown goes into <strong dir="auto">{title}</strong>. Chat messages and earlier
+          versions stay in Relay.
+        </p>
+      )}
       {(problem || error) && <p role="alert">{problem || error}</p>}
       <footer>
         <button className="btn" disabled={busy} onClick={() => close()}>

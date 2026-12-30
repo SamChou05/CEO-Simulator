@@ -2,8 +2,11 @@ const textLimit = 100_000
 // A UTF-16 code unit needs at most three UTF-8 bytes, plus an optional BOM.
 const byteLimit = 3 * textLimit + 3
 const copyNameLimit = 200
+export const outputNameByteLimit = 255
 const extension = /\.(txt|md|markdown)$/i
+const outputExtension = /\.[a-z][a-z0-9]{0,9}$/i
 const unsafeName = /[/\\:\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u
+const unsafeStem = /[/\\:*?"<>|\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]+/gu
 const binaryControls = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u
 const unavailable = 'Relay couldn’t read this file. Choose it again or try another file.'
 const tooLarge = 'This file is too large. Choose a text file with up to 100,000 characters.'
@@ -44,11 +47,29 @@ export function draftCopyName(name: string): string {
   const match = extension.exec(basename)
   const suffix = match && match[1].toLowerCase() !== 'txt' ? '-copy.md' : '-copy.txt'
   const stem = (match ? basename.slice(0, match.index) : basename)
-    .replace(/[:*?"<>|\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]+/gu, ' ')
+    .replace(unsafeStem, ' ')
     .replace(/^[.\s]+/u, '')
     .slice(0, copyNameLimit - suffix.length)
     // Trimming to the length limit can split an otherwise valid pair.
     .replace(/[\uD800-\uDBFF]$/, '')
     .replace(/[.\s]+$/u, '')
   return (stem || 'draft') + suffix
+}
+
+export function routineOutputName(title: string): string {
+  const name = title.trim()
+  const suffix = /\.txt$/i.test(name) ? '.txt' : '.md'
+  const stem = name
+    .replace(outputExtension, '')
+    .replace(unsafeStem, ' ')
+    .replace(/^[.\s]+/u, '')
+    .replace(/ {2,}/g, ' ')
+  // Reserve room for the extension and respect the desktop UTF-16 limit too.
+  const bytes = new Uint8Array(outputNameByteLimit - suffix.length)
+  const { read } = new TextEncoder().encodeInto(stem, bytes)
+  const shortened = stem
+    .slice(0, Math.min(read, copyNameLimit - suffix.length))
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .replace(/[.\s]+$/u, '')
+  return (shortened || 'Relay output') + suffix
 }

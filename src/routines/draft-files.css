@@ -17,6 +17,16 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 165px);
   gap: 12px;
 }
+.file-output-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 0;
+}
+.file-output-source strong {
+  color: var(--text);
+}
 .file-picker > div {
   display: flex;
   align-items: center;
