@@ -52,13 +52,20 @@ export function ChatConnectionDialog({
   close: (advanced?: boolean) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const back = useRef<HTMLButtonElement>(null)
   const [checking, check] = useState(false)
   const [feedback, report] = useState('')
   useLayoutEffect(() => {
     const el = dialog.current!
     el.showModal()
+    back.current?.focus()
     return () => el.close()
   }, [])
+  // WebKit can drop focus when the focused Reconnect button goes away.
+  useLayoutEffect(() => {
+    const el = dialog.current
+    if (el?.open && !el.contains(document.activeElement)) back.current?.focus()
+  }, [status.issue, checking])
   async function retry() {
     if (checking) return
     check(true)
@@ -111,7 +118,7 @@ export function ChatConnectionDialog({
           Advanced settings <ArrowUpRight size={13} />
         </button>
         <button
-          autoFocus
+          ref={back}
           type="button"
           className={status.issue ? 'btn' : 'btn primary'}
           onClick={() => close()}
@@ -119,7 +126,7 @@ export function ChatConnectionDialog({
           Back to chat
         </button>
         {status.issue && (
-          <button type="button" className="btn primary" onClick={retry} disabled={checking}>
+          <button type="button" className="btn primary" onClick={retry} aria-disabled={checking}>
             <RefreshCw size={14} /> Reconnect
           </button>
         )}
