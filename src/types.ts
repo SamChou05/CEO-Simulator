@@ -112,6 +112,7 @@ export type TokenBreakdown = {
   reasoningTokens: number
 }
 export type Attempt = {
+  noCheckout?: boolean
   planning?: boolean
   recovery?: { task: string; thread: string; version: string; revision?: string; moveSubmission?: string }
   provider?: Account['provider']
@@ -479,6 +480,7 @@ export type CompletionRuleCreate = Pick<
   titleContains?: string | null
 }
 export type Project = {
+  noRepository?: boolean
   trackedRepairs?: {
     id: string
     repo: string

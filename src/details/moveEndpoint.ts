@@ -1,3 +1,4 @@
+import { noCheckout } from '../../server/agent-modules.mjs'
 import { profileConflict } from '../../server/accounts/routing.mjs'
 import { loginChange } from '../work/loginChange.mjs'
 import { unique } from '../records'
@@ -14,8 +15,8 @@ export function moveEndpoint(p: Project, snapshot: Snapshot | undefined, worker:
   const id = worker.accountId ?? 'default'
   const endpoint = {
     agent: agentName(p, worker),
-    branch: (worker.cwd ? worker.branch : p.branch) || 'Branch unknown',
-    cwd: worker.cwd || p.cwd,
+    branch: noCheckout(worker) ? 'No checkout' : (worker.cwd ? worker.branch : p.branch) || 'Branch unknown',
+    cwd: noCheckout(worker) ? undefined : worker.cwd || p.cwd,
   }
   // The ID can now belong to another provider. Keep the saved reference
   // without borrowing the replacement profile's name or connection state.

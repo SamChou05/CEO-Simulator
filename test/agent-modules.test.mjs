@@ -68,6 +68,8 @@ function fixture(t, confirm = true) {
       if (method === 'thread/start' || method === 'thread/fork')
         return {
           thread: { id: id() },
+          cwd: params.cwd,
+          runtimeWorkspaceRoots: [],
           approvalPolicy: 'never',
           sandbox: { type: 'readOnly', networkAccess: !confirm },
         }
@@ -89,6 +91,44 @@ function fixture(t, confirm = true) {
   }
   return { db, c, p, act, replies, turns }
 }
+
+test('a researcher on an isolated Git team shares results, never a checkout or code prerequisite', async (t) => {
+  const { c, p, act, turns } = fixture(t)
+  p.isolated = true
+  p.workerLimit = 4
+  const profile = {
+    ...role,
+    role: 'Research',
+    lead: true,
+    modules: { ...modules, sandbox: 'no-checkout', tools: ['relay_lookup', 'web_search'] },
+  }
+  const yaml = agentYaml(profile)
+  assert.deepEqual(readAgentYaml(yaml).modules, profile.modules)
+  assert.throws(() => readAgentYaml(yaml.replace('no-checkout', 'read-only')))
+  const worker = await act('worker', profile)
+  const author = await act('worker', { name: 'Lee', role: 'Build', isolated: false })
+  const lead = p.workers.find((w) => w.id === worker)
+  assert.equal(lead.cwd, undefined)
+  for (const action of ['listFiles', 'changes'])
+    await assert.rejects(act(action, { worker }), /requires a repository/)
+  for (const fields of [{ files: 'index.js' }, { requireCheck: true }])
+    await assert.rejects(act('task', { worker, title: 'Read', ...fields }), /no checkout/)
+  await act('task', { worker, title: 'Compare sources' })
+  for (let i = 0; i < 100 && !turns.length; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(turns.length, 1)
+  assert.equal(turns[0].cwd, undefined)
+  const deps = [p.tasks[0].id]
+  const next = { worker: author, title: 'Use findings', deps }
+  await assert.rejects(act('task', { ...next, codeDeps: deps }), /cannot supply code/)
+  await act('task', next)
+  assert.deepEqual(p.tasks.find((t) => t.worker === author).deps, deps)
+  await c.agent(p, lead, 'relay_delegate', { to: 'Casey', role: 'Check citations', goal: 'Validate sources' })
+  const helper = p.workers.find((w) => w.name === 'Casey')
+  assert.equal(helper.modules.sandbox, 'no-checkout')
+  assert.deepEqual(helper.modules.tools, ['relay_lookup'])
+  assert.equal(helper.cwd, undefined)
+  await flush()
+})
 
 test('dispatch pins the reviewed revision, enforces disabled tools even on direct calls, and preserves the pin across forks', async (t) => {
   const { db, c, p, act, replies, turns } = fixture(t)

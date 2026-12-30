@@ -1,3 +1,4 @@
+import { noCheckout, withoutCheckout } from '../../server/agent-modules.mjs'
 import { ModuleSummary } from './ModuleSummary'
 import type { ReactNode } from 'react'
 import { Crown, GitBranch } from 'lucide-react'
@@ -80,14 +81,18 @@ export function MemberSummary({
           </div>
         ) : portable ? (
           <div className="rd-inline rd-muted rd-wrap rt-runtime">
-            <GitBranch size={13} />
-            <span>
-              {member.isolated === null
-                ? 'Project checkout default'
-                : member.isolated
-                  ? 'New worktree'
-                  : 'Shared checkout'}
-            </span>
+            {!noCheckout(member) && (
+              <>
+                <GitBranch size={13} />
+                <span>
+                  {member.isolated === null
+                    ? 'Project checkout default'
+                    : member.isolated
+                      ? 'New worktree'
+                      : 'Shared checkout'}
+                </span>
+              </>
+            )}
             <span>· {member.model || 'Default model'}</span>
             <span>· {member.effort || 'Default'} reasoning</span>
           </div>
@@ -95,9 +100,13 @@ export function MemberSummary({
           !p.demo && (
             <div className={'rd-inline rd-muted rd-wrap rt-runtime' + (defaultsOnly ? ' rt-defaults' : '')}>
               {account}
-              <GitBranch size={13} />
-              <span>{(member.isolated ?? p.isolated) ? 'New worktree' : 'Shared checkout'}</span>
-              <span>·</span>
+              {!noCheckout(member) && (
+                <>
+                  <GitBranch size={13} />
+                  <span>{(member.isolated ?? p.isolated) ? 'New worktree' : 'Shared checkout'}</span>
+                  <span>·</span>
+                </>
+              )}
               <span>{model?.name || member.model || projectModel || 'Codex default'}</span>
               {reasoning && (
                 <span>
@@ -119,10 +128,10 @@ function TextSettings({ member }: { member: DraftRole }) {
     <span className="rd-muted">
       Text only · {member.model} · {member.effort} effort
       <br />
-      Independent assignments receive the shared brief and required decisions. For file edits, open
-      Propose code changes in a fresh thread. No direct checkout, delegation or
-      automatic updates. Share a selected excerpt from a review receipt. A restart requires a new agent.
-      Remote access is unverified. API charges may apply.
+      Independent assignments receive the shared brief and required decisions. For file edits, open Propose
+      code changes in a fresh thread. No direct checkout, delegation or automatic updates. Share a selected
+      excerpt from a review receipt. A restart requires a new agent. Remote access is unverified. API charges
+      may apply.
     </span>
   )
 }
@@ -271,18 +280,47 @@ export function MemberFields({
             {!models.length && (
               <span className="rd-muted">Connect to Codex to choose models and reasoning effort.</span>
             )}
-            <label className="rd-field">
-              Checkout
-              <select
-                aria-label="Checkout"
-                value={member.isolated === null ? '' : member.isolated ? 'isolated' : 'shared'}
-                onChange={(e) => patch({ isolated: e.target.value ? e.target.value === 'isolated' : null })}
-              >
-                <option value="">Project default · {p.isolated ? 'New worktree' : 'Shared checkout'}</option>
-                <option value="shared">Shared checkout</option>
-                <option value="isolated">New isolated Git worktree</option>
-              </select>
-            </label>
+            {!p.noRepository && (
+              <label className="rd-field">
+                Checkout
+                <select
+                  aria-label="Checkout"
+                  value={
+                    noCheckout(member)
+                      ? 'none'
+                      : member.isolated === null
+                        ? ''
+                        : member.isolated
+                          ? 'isolated'
+                          : 'shared'
+                  }
+                  onChange={(e) => {
+                    const value = e.target.value
+                    patch({
+                      isolated: value ? value === 'isolated' : null,
+                      ...(value === 'none'
+                        ? { modules: withoutCheckout(member.modules) }
+                        : noCheckout(member) && member.modules
+                          ? {
+                              modules: {
+                                ...member.modules,
+                                sandbox: 'read-only',
+                                tools: member.modules.tools.filter((t) => t !== 'web_search'),
+                              },
+                            }
+                          : {}),
+                    })
+                  }}
+                >
+                  <option value="">
+                    Project default · {p.isolated ? 'New worktree' : 'Shared checkout'}
+                  </option>
+                  <option value="none">No checkout</option>
+                  <option value="shared">Shared checkout</option>
+                  <option value="isolated">New isolated Git worktree</option>
+                </select>
+              </label>
+            )}
           </>
         ))}
     </div>

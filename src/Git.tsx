@@ -1,3 +1,4 @@
+import { noCheckout } from '../server/agent-modules.mjs'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
@@ -318,7 +319,7 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
   const [wrap, setWrap] = useState(() => window.innerWidth < 700)
   const selected = p.workers.find((w) => w.id === worker)
   const isolated = p.workers.filter((w) => w.cwd)
-  const shared = p.workers.filter((w) => !w.archived && !w.cwd)
+  const shared = p.workers.filter((w) => !w.archived && !w.cwd && !noCheckout(w))
   const assignee = selected
     ? selected.archived
       ? isolated.find((w) => !w.archived && w.cwd === selected.cwd)

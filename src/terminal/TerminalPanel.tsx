@@ -1,3 +1,4 @@
+import { noCheckout } from '../../server/agent-modules.mjs'
 import { ActionCommands, ActionOptions, ActionPurpose } from '../ProjectActions'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -451,7 +452,7 @@ export default function TerminalPanel({
     onCheckout?.(next.worker)
   }
   const { worker } = checkout
-  const workers = uniqueById(p.workers).filter((w) => !w.archived)
+  const workers = uniqueById(p.workers).filter((w) => !w.archived && !noCheckout(w))
   const owner = workers.find((w) => w.id === worker)
   const unavailable = !!worker && !owner
   const ambiguous = !!snapshot && !unique(snapshot.projects, p.id)

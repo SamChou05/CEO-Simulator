@@ -1,3 +1,4 @@
+import { noCheckout } from '../../server/agent-modules.mjs'
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { ArrowRightLeft, History } from 'lucide-react'
 import { revisionFeedback } from '../../server/revision-input.mjs'
@@ -155,7 +156,8 @@ export function MoveReview({
     if (!pending) review.current?.scrollIntoView({ block: 'nearest' })
   }, [to.id, pending])
   const crossAccount = (from.accountId ?? 'default') !== (to.accountId ?? 'default')
-  const shared = (from.cwd || p.cwd) === (to.cwd || p.cwd)
+  const resultOnly = noCheckout(from) || noCheckout(to)
+  const shared = !resultOnly && (from.cwd || p.cwd) === (to.cwd || p.cwd)
   if (p.demo) return null
   const feedback = draft
     ? draft.revision?.goalOnly
@@ -220,18 +222,20 @@ export function MoveReview({
       <h4 className="rd-inline">
         <ArrowRightLeft size={14} aria-hidden />
         {crossAccount && 'Different accounts · '}
-        {shared ? 'Shared checkout' : 'Different checkouts'}
+        {resultOnly ? 'No shared checkout' : shared ? 'Shared checkout' : 'Different checkouts'}
       </h4>
       <dl>
         <Side label="From" value={source} />
         <Side label="To" value={destination} />
       </dl>
       <p>
-        {shared
-          ? 'Existing edits stay in place. Both agents can see uncommitted changes.'
-          : 'Existing edits stay in the original checkout. Relay won’t copy or merge files.'}
+        {resultOnly
+          ? 'Include any source material the next agent needs in the task context.'
+          : shared
+            ? 'Existing edits stay in place. Both agents can see uncommitted changes.'
+            : 'Existing edits stay in the original checkout. Relay won’t copy or merge files.'}
       </p>
-      {!shared && <MoveCheckout task={task} from={from} to={to} picker={picker} />}
+      {!shared && !resultOnly && <MoveCheckout task={task} from={from} to={to} picker={picker} />}
       <p>
         <strong>Moves with the task</strong> · {movingFields(task, draft, results, feedback)}.
       </p>

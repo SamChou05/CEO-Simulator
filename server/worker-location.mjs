@@ -1,3 +1,4 @@
+import { noCheckout } from './agent-modules.mjs'
 import { humanMessage } from './message-source.mjs'
 import { identifier } from './attempt-evidence.mjs'
 
@@ -31,14 +32,18 @@ export function messageAuthor(p, message) {
 }
 
 export const nameOf = (p, key) => uniqueWorker(p, key)?.name || 'Unavailable agent'
-export const checkout = (p, w) => w?.cwd || p.cwd
+export const checkout = (p, w) => (noCheckout(w) ? undefined : w?.cwd || p.cwd)
 // Binding still verifies the project root. Only workers with file access
 // reserve that checkout against other turns, reviewed checks and recovery.
-export const reservationCheckout = (p, w) => (w.provider === 'claude' ? null : checkout(p, w))
+export const reservationCheckout = (p, w) =>
+  w.provider === 'claude' || noCheckout(w) ? null : checkout(p, w)
 export const locationOf = (p, w) =>
   w?.provider === 'claude'
     ? 'text only (no checkout)'
-    : w?.cwd
-      ? 'isolated branch ' + w.branch + ' at ' + w.cwd
-      : 'shared checkout ' + p.branch
-export const sameCheckout = (p, w, key) => checkout(p, w) === checkout(p, owner(p, key))
+    : noCheckout(w)
+      ? 'no checkout'
+      : w?.cwd
+        ? 'isolated branch ' + w.branch + ' at ' + w.cwd
+        : 'shared checkout ' + p.branch
+export const sameCheckout = (p, w, key) =>
+  !noCheckout(w) && !noCheckout(owner(p, key)) && checkout(p, w) === checkout(p, owner(p, key))

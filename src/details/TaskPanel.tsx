@@ -250,7 +250,8 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
     (x) =>
       !x.archived &&
       x.id !== parent?.worker &&
-      (!checkout || (x.cwd || p.cwd) === (checkout.owner?.cwd || p.cwd)) &&
+      (!checkout ||
+        (x.modules?.sandbox !== 'no-checkout' && (x.cwd || p.cwd) === (checkout.owner?.cwd || p.cwd))) &&
       canReceive(x),
   )
   const copy = unique(p.tasks, panel.task)

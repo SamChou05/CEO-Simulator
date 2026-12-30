@@ -70,3 +70,68 @@ skills:
     )
   },
 )
+
+test(
+  'a research project runs without Git, including a fork and cold resume',
+  { timeout: 30000 },
+  async (t) => {
+    const { c, root, requests } = await isolated(t, () => 'Evidence summarized')
+    const db = new Store(':memory:')
+    t.after(() => db.close())
+    const noGit = () => assert.fail('No checkout operations expected')
+    const relay = new Coordinator(db, c, undefined, { observeCheckout: noGit, prepareWorktree: noGit })
+    const rpc = t.mock.method(c, 'rpc')
+    const create = { type: 'createWorkspace', name: 'Research', key: id() }
+    const project = await relay.action(create)
+    assert.equal(await relay.action(create), project)
+    const p = relay.projects.find((p) => p.id === project)
+    assert.equal(p.cwd, undefined)
+    const act = (type, fields) => relay.action({ type, project, key: id(), ...fields })
+    const researcher = await act('worker', {
+      name: 'Sage',
+      role: 'Analyze evidence',
+      modules: { sandbox: 'no-checkout', skills: [], tools: ['web_search', 'relay_lookup'] },
+    })
+    async function assign(worker, title, web) {
+      const key = await act('task', { worker, title })
+      const task = p.tasks.find((t) => t.id === key)
+      await until(() => task.status === 'completed' || p.issues.some((i) => !i.closed), title)
+      assert.equal(task.status, 'completed', JSON.stringify(p.issues))
+      assert.equal(task.attempts[0].cwd, '')
+      const turn = requests.at(-1)
+      if (!web) assert.ok(!turn.tools.some((tool) => tool.type === 'web_search'))
+      assert.equal(
+        turn.tools.some((tool) => tool.type === 'web_search' && tool.external_web_access),
+        web,
+      )
+      assert.ok(
+        !turn.tools.some((tool) =>
+          /shell|exec_command|apply_patch|view_image|read_file/.test(tool.name || tool.type),
+        ),
+      )
+      assert.ok(turn.tools.some((tool) => tool.name === 'relay_lookup'))
+      assert.ok(!JSON.stringify(turn.input).includes('<cwd>' + root + '<'))
+      assert.match(JSON.stringify(turn.input), /No checkout/)
+    }
+    await assign(researcher, 'Compare options', true)
+    const fork = await act('worker', { fork: researcher, name: 'Analyst', role: 'Evaluate' })
+    await assign(fork, 'Check assumptions', true)
+    const offline = once(c, 'offline')
+    c.close()
+    await offline
+    await c.connect()
+    await assign(researcher, 'Compare again', true)
+    const writer = await act('worker', { name: 'Writer', role: 'Summarize' })
+    await assign(writer, 'Summarize the notes', false)
+    for (const {
+      arguments: [method, params],
+    } of rpc.mock.calls) {
+      if (['thread/start', 'thread/fork', 'thread/resume', 'turn/start'].includes(method)) {
+        assert.deepEqual(params.environments, [])
+        assert.notEqual(params.cwd, root)
+        assert.equal(params.approvalPolicy, 'never')
+      }
+    }
+    assert.equal(db.load().find((row) => row.id === project).noRepository, true)
+  },
+)

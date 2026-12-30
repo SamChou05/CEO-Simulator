@@ -41,8 +41,9 @@ function reviewEvidence(p: Project, task: Task, issue: Issue) {
     !issue.result?.trim() ||
     issue.result !== task.result ||
     (issue.turn != null && issue.turn !== last.turn) ||
-    !last.cwd ||
-    last.cwd !== (match.worker.cwd || p.cwd) ||
+    (last.noCheckout
+      ? last.cwd !== '' || match.worker.modules?.sandbox !== 'no-checkout'
+      : !last.cwd || last.cwd !== (match.worker.cwd || p.cwd)) ||
     !last.endedAt ||
     last.endedAt > issue.at
   )
@@ -176,6 +177,12 @@ export function ResultEvidence({ task, issue }: { task: Task; issue: Issue }) {
   const { p, open, act, run, busy } = usePanel()
   const evidence = reviewEvidence(p, task, issue)
   const attempt = evidence?.attempt
+  if (attempt?.noCheckout)
+    return (
+      <p className="rd-muted">
+        Attempt {task.attempts?.length} · No checkout · {date(attempt.endedAt!)}
+      </p>
+    )
   const final =
     attempt &&
     issue.kind === 'review' &&

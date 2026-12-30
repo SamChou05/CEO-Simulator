@@ -1,3 +1,4 @@
+import { defaultModules, noCheckout, webSearch, withoutCheckout } from '../../server/agent-modules.mjs'
 import { RoleAccountAdvice } from '../teams/RoleAccountAdvice'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { resolveTurnPlan, resolveTurnSettings, roleModel } from '../../server/turn-settings.mjs'
@@ -75,28 +76,77 @@ function AgentSettings({
   const summary = [plan.settings.model, plan.settings.effort].filter(Boolean).join(' · ')
   return (
     <>
-      {!p.demo && allowCheckout && (
+      {!p.demo && allowCheckout && !p.noRepository && (
         <div className="rd-stack rd-tight">
           <label className="rd-field rd-agent-checkout">
             Checkout
             <select
               aria-label="Checkout"
               name="checkout"
-              value={isolated ? 'isolated' : 'shared'}
-              onChange={(e) => change({ isolated: e.target.value === 'isolated' })}
+              value={noCheckout(draft) ? 'none' : isolated ? 'isolated' : 'shared'}
+              onChange={(e) => {
+                const choice = e.target.value
+                const modules = draft.modules ?? defaultModules()
+                const patch =
+                  choice === 'none'
+                    ? { modules: withoutCheckout(modules) }
+                    : noCheckout(draft)
+                      ? {
+                          modules: {
+                            ...modules,
+                            sandbox: 'read-only' as const,
+                            tools: modules.tools.filter((t) => t !== 'web_search'),
+                          },
+                        }
+                      : {}
+                change({ isolated: choice === 'isolated', ...patch })
+              }}
             >
+              <option value="none">No checkout · Research and chat</option>
               <option value="shared">Shared checkout{p.branch ? ' · ' + p.branch : ''}</option>
               <option value="isolated">New isolated Git worktree</option>
             </select>
           </label>
-          {isolated && (
+          {!noCheckout(draft) && isolated && (
             <span className="rd-muted">
               Starts from the latest commit on a new branch. Uncommitted changes stay in the shared checkout.
             </span>
           )}
         </div>
       )}
-      {!p.demo && !allowCheckout && (
+      {!p.demo && noCheckout(draft) && (
+        <div className="rd-stack rd-tight">
+          <span className="rd-muted">
+            No local files or shell. Use the conversation, shared project context and selected tools.
+          </span>
+          {creating && draft.modules && (
+            <label className="rd-check">
+              <input
+                type="checkbox"
+                checked={webSearch(draft)}
+                onChange={(e) => {
+                  const modules = draft.modules!
+                  change({
+                    modules: {
+                      ...modules,
+                      tools: e.target.checked
+                        ? [...modules.tools, 'web_search']
+                        : modules.tools.filter((tool) => tool !== 'web_search'),
+                    },
+                  })
+                }}
+              />
+              Allow hosted web search
+            </label>
+          )}
+          {webSearch(draft) && (
+            <span className="rd-muted">
+              When supported by your model, search queries can leave the project.
+            </span>
+          )}
+        </div>
+      )}
+      {!p.demo && !allowCheckout && !noCheckout(draft) && (
         <div className="rd-stack rd-tight">
           <span className="rd-name rd-inline">
             <GitBranch size={14} />
@@ -312,7 +362,7 @@ function WorkerFields({
     model: source?.model || '',
     effort: source?.effort || '',
     instructions: source?.instructions || '',
-    modules: source?.modules,
+    modules: source?.modules ?? (p.noRepository && !source ? defaultModules(true) : undefined),
     isolated: !!p.isolated,
     lead: w?.lead || false,
     expectedLeadId: currentLead?.id ?? null,
@@ -396,6 +446,7 @@ function WorkerFields({
   const leadChanged = changingLead && (currentLead?.id ?? null) !== expectedLeadId
   const blocked =
     profileBlocked ||
+    (creating && !allowCheckout && noCheckout(draft) && !p.noRepository) ||
     !!account?.selected?.accountChanged ||
     leadChanged ||
     delegationChanged ||
@@ -563,6 +614,7 @@ function WorkerFields({
     !w.threadAccountMismatch &&
     unique(p.workers, panel.id) === w
   function applyRole(values: RoleDraft & { isolated?: boolean }) {
+    if (p.noRepository) values = { ...values, modules: withoutCheckout(values.modules), isolated: false }
     const undo: Partial<Draft> = {}
     if (draft.name !== values.name) undo.name = draft.name
     for (const key of ['role', 'instructions'] as const)
@@ -718,7 +770,7 @@ function WorkerFields({
               instead to copy chat history.
             </div>
           )}
-          {!p.demo && !w && !forking && !parent && (
+          {!p.demo && !p.noRepository && !w && !forking && !parent && (
             <div className="rd-tabs">
               <button type="button" aria-pressed={!importing} onClick={() => setImporting(false)}>
                 Create
@@ -877,6 +929,11 @@ function WorkerFields({
               placeholder="e.g. Analyze customer feedback"
             />
           </div>
+          {creating && !allowCheckout && noCheckout(draft) && !p.noRepository && (
+            <p role="alert" className="rd-warn">
+              Choose a role with a checkout for file assignments.
+            </p>
+          )}
           {creating && (
             <label className="rd-field">
               <span>

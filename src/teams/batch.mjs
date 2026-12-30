@@ -1,3 +1,4 @@
+import { noCheckout, withoutCheckout } from '../../server/agent-modules.mjs'
 import { hasAccountPool, portablePreset, resolveNames } from './presets.mjs'
 
 /**
@@ -25,7 +26,13 @@ function batch(project, preset, key, snapshot) {
   /** @type {Row[]} */
   let rows = resolveNames(preset.members, project.workers).map((member, slot) => ({
     slot,
-    member: pooled ? { ...member, accountId: 'default' } : member,
+    member: {
+      ...member,
+      ...(pooled && { accountId: 'default' }),
+      ...(project.noRepository || noCheckout(member)
+        ? { modules: withoutCheckout(member.modules), isolated: false }
+        : {}),
+    },
     result: { status: 'pending' },
   }))
   return {

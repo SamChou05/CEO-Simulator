@@ -1,4 +1,4 @@
-import { toolEnabled } from './agent-modules.mjs'
+import { noCheckout, toolEnabled } from './agent-modules.mjs'
 import { permissionRequest } from './codex-approvals.mjs'
 import { toolResult } from './codex.mjs'
 import { requestContext } from './context-tools.mjs'
@@ -94,7 +94,8 @@ export async function handleCodexRequest(c, { method, id: request, params: q }) 
       questions: q.questions,
     })
   }
-  if (w.modules?.sandbox === 'read-only') return reject('This agent has a pinned read-only sandbox.')
+  if (noCheckout(w) || w.modules?.sandbox === 'read-only')
+    return reject('This agent has a pinned read-only sandbox.')
   const permission = permissionRequest(c, w, method, q)
   if (!permission) return reject('Request unavailable in Relay')
   const requestActor = { project: p.name, name: w.name, role: w.role ?? '', checkout: checkout(p, w) }

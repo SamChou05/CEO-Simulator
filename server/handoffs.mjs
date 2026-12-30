@@ -1,3 +1,4 @@
+import { noCheckout } from './agent-modules.mjs'
 import { inspectCheckout } from './checks/checkout.mjs'
 import { matchesRequiredCheckout, requiredCheckout } from './move-checkout-git.mjs'
 import { dispatchBranches, git, inspect } from './git.mjs'
@@ -28,6 +29,8 @@ export function codeDependencies(p, deps, value = [], existing = []) {
   for (const key of value) {
     if (existing.includes(key)) continue
     const producer = p.tasks.find((t) => t.id === key)
+    if (noCheckout(p.workers.find((w) => w.id === producer?.worker)))
+      throw new Error('A no-checkout agent can provide a result but cannot supply code.')
     if (producer?.planOnly || producer?.status === 'cancelled')
       throw new Error(
         'A read-only plan or cancelled assignment cannot provide code. Choose Result available.',
@@ -44,19 +47,26 @@ export function attemptOf(p, run) {
 }
 
 export function recordAttempt(p, w, run, record, before, verified) {
-  const textOnly = w.provider === 'claude'
+  const textOnly = w.provider === 'claude' || noCheckout(w)
   const cwd = textOnly ? '' : w.cwd || p.cwd
   const peers = textOnly
     ? []
     : p.workers.filter(
         (other) =>
-          other !== w && other.provider !== 'claude' && !other.archived && (other.cwd || p.cwd) === cwd,
+          other !== w &&
+          !noCheckout(other) &&
+          other.provider !== 'claude' &&
+          !other.archived &&
+          (other.cwd || p.cwd) === cwd,
       )
   const attempt = {
     id: run.key,
     worker: w.id,
     cwd,
-    ...(textOnly && { provider: 'claude', after: { error: 'No checkout for a text assignment.' } }),
+    ...(textOnly && {
+      ...(noCheckout(w) ? { noCheckout: true } : { provider: 'claude' }),
+      after: { error: 'No checkout for a text assignment.' },
+    }),
     shared: !textOnly && (!w.cwd || peers.length > 0),
     status: 'working',
     startedAt: Date.now(),

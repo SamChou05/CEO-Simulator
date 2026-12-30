@@ -34,7 +34,14 @@ export function replyPath(input: string, root: string) {
 export function replyCheckout(p: Project, worker?: string) {
   if (p.demo || p.storageHold || p.activityStale) return
   const w = unique(p.workers, worker)
-  if (!w || w.archived || w.provider === 'claude' || w.threadAccountMismatch) return
+  if (
+    !w ||
+    w.modules?.sandbox === 'no-checkout' ||
+    w.archived ||
+    w.provider === 'claude' ||
+    w.threadAccountMismatch
+  )
+    return
   const cwd = w.cwd || p.cwd
   const branch = w.cwd ? w.branch : p.branch
   const target = threadTarget(p, worker)

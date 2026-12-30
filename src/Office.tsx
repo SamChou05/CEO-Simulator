@@ -389,7 +389,11 @@ export function Office({
             <div className="empty-office">
               <UserRoundPlus size={32} />
               <h2>Start with one agent</h2>
-              <p>Create a new Codex thread or bring in a conversation from this repository.</p>
+              <p>
+                {p.noRepository
+                  ? 'Describe what you need help with and choose the tools your agent can use.'
+                  : 'Create a new Codex thread or bring in a conversation from this repository.'}
+              </p>
               <button className="btn primary" onClick={() => open({ kind: 'worker' })}>
                 <Plus size={16} /> Add agent
               </button>

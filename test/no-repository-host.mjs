@@ -1,0 +1,63 @@
+// Production UI and real local server with a disposable database and Codex offline.
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
+import { relayServer } from './helpers/relay-server.mjs'
+
+const relay = relayServer('no-repository', { built: true })
+const browser = await chromium.launch()
+const page = await browser.newPage({ viewport: { width: 1366, height: 860 } })
+page.setDefaultTimeout(4500)
+const errors = []
+page.on('pageerror', (error) => errors.push(error.message))
+const button = (name) => page.getByRole('button', { name, exact: true })
+const modal = page.getByRole('dialog')
+const field = (name) => modal.getByLabel(name, { exact: true })
+const project = async () => (await relay.state()).projects.find((p) => p.name === 'Interviews')
+try {
+  await page.goto(await relay.start())
+  await page.locator('.side-bottom').getByText('New project').click()
+  await field('Project name').fill('Interviews')
+  await button('Create project').click()
+  await page.locator('header h1').filter({ hasText: 'Interviews' }).waitFor()
+  assert.doesNotMatch(await page.locator('.empty-office').innerText(), /repository|checkout/i)
+  await page.keyboard.press('Control+Shift+a')
+  await field('Agent name').fill('Maya')
+  await field('Role or purpose').fill('Analyze customer interviews')
+  assert.equal(await field('Checkout').count(), 0)
+  assert.equal(await button('Import from Codex').count(), 0)
+  const web = field('Allow hosted web search')
+  assert.ok(!(await web.isChecked()))
+  await web.check()
+  await button('Skills & tools').click()
+  await field('Source checks').check()
+  await button('Apply modules').click()
+  await button('Agent YAML').click()
+  const yaml = await field('Agent definition').inputValue()
+  assert.match(yaml, /sandbox: no-checkout/)
+  assert.match(yaml, /web_search/)
+  await button('Back to draft').click()
+  await button('Create agent').click()
+  await page.getByText('Queue an assignment').waitFor()
+  assert.equal(await button('Git changes').count(), 0)
+  await modal.getByRole('button', { name: 'Close', exact: true }).click()
+  await button('New task').click()
+  await modal.locator('[name=title]').fill('Identify recurring themes')
+  assert.equal(await modal.locator('[name=files],[name=requireCheck]').count(), 0)
+  await button('Assign task').click()
+  await modal.waitFor({ state: 'hidden' })
+  await relay.restart(page)
+  const p = await project()
+  assert.equal(p.noRepository, true)
+  assert.equal(p.cwd, undefined)
+  assert.equal(p.workers[0].modules.sandbox, 'no-checkout')
+  assert.equal(p.workers[0].modules.skills[0].name, 'Source checks')
+  assert.ok(p.workers[0].modules.tools.includes('web_search'))
+  assert.equal(p.tasks[0].status, 'queued')
+  assert.deepEqual(errors, [])
+  console.log('Passed creating a project, agent, and queued task without Git, including restart.')
+} catch (e) {
+  console.error(errors, (await page.locator('body').innerText()).slice(-1250))
+  throw e
+} finally {
+  await relay.cleanup(browser)
+}

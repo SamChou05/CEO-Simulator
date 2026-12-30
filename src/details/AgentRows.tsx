@@ -1,3 +1,4 @@
+import { noCheckout, webSearch } from '../../server/agent-modules.mjs'
 import { ChevronRight, FileDiff, GitBranch, Pencil } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { TurnSettings } from '../TurnSettings'
@@ -88,6 +89,7 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
   const account = threadAccount(scope, worker)
   const { textOnly, next } = account
   const policy = withModel && !p.activityStale ? policyEffort(p, worker) : undefined
+  const detached = noCheckout(worker)
   const branch = worker.branch || p.branch || 'No branch'
   const cwd = worker.cwd || p.cwd
   const id = worker.run ? worker.run.settings?.model : next?.model
@@ -116,9 +118,9 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
         </div>
       )}
       <details className="rd-fill">
-        <summary title={textOnly ? 'Text only · No checkout or tools' : cwd}>
-          {!textOnly && <GitBranch size={13} />}
-          <span className="rd-ellipsis">{textOnly ? 'Text only' : branch}</span>
+        <summary title={detached ? 'No checkout' : textOnly ? 'Text only · No checkout or tools' : cwd}>
+          {!textOnly && !detached && <GitBranch size={13} />}
+          <span className="rd-ellipsis">{detached ? 'No checkout' : textOnly ? 'Text only' : branch}</span>
           {withModel && (
             <span className="rd-ellipsis rd-muted">
               ·{' '}
@@ -132,7 +134,12 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
           <ChevronRight size={13} />
         </summary>
         <div className="rd-stack rd-tight">
-          {textOnly ? (
+          {detached ? (
+            <span>
+              No local files or shell.{' '}
+              {webSearch(worker) ? 'Hosted web search enabled.' : 'Web search is off.'}
+            </span>
+          ) : textOnly ? (
             <span>
               Claude receives text. No checkout, tools, delegation or steering. A fresh agent can propose
               edits to files you review. A restart or disconnect requires a new agent.
@@ -156,7 +163,7 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
           )}
         </div>
       </details>
-      {!textOnly && (
+      {!detached && !textOnly && (
         <button type="button" className="rd-link" onClick={() => open({ kind: 'git', worker: worker.id })}>
           <FileDiff size={14} />
           Git changes

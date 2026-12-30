@@ -54,8 +54,10 @@ export function ToolPanel(props: DetailProps & { jump: Jump; actFor: (project: s
 
 export { toolIcons } from './projectToolCatalog'
 
+const repoTools = new Set(['discover', 'files', 'terminal', 'git', 'github'])
 function pinned(p: Project, prefs: Prefs) {
-  return prefs.projectViews[p.id]?.tool || 'git'
+  const tool = prefs.projectViews[p.id]?.tool || 'git'
+  return p.noRepository && repoTools.has(tool) ? 'teams' : tool
 }
 export function PinnedTool({ p, prefs, open }: { p: Project; prefs: Prefs; open: (panel: Panel) => void }) {
   const tool = catalog.find((t) => t.id === pinned(p, prefs)) || catalog.find((t) => t.id === 'git')!
@@ -127,39 +129,43 @@ export function ProjectTools({
         />
       )}
       <div className="tl-items" hidden={available && editing}>
-        {catalog.map(({ id, name, description, icon: Icon }) => {
-          const binding = shortcut(ui.prefs, id)
-          const title = active === id ? name + ' pinned to toolbar' : 'Pin ' + name + ' to toolbar'
-          return (
-            <div className="tl-item" key={id}>
-              <button
-                className="tl-launch"
-                aria-label={name}
-                onClick={() => jump(project, { kind: id, worker: project.id === p.id ? worker : undefined })}
-              >
-                <Icon size={19} />
-                <span>
-                  <strong>
-                    {name}
-                    {binding && <kbd>{displayKey(binding)}</kbd>}
-                  </strong>
-                  <small>{description}</small>
-                </span>
-              </button>
-              {id !== 'brief' && (
+        {catalog
+          .filter((t) => !project.noRepository || !repoTools.has(t.id))
+          .map(({ id, name, description, icon: Icon }) => {
+            const binding = shortcut(ui.prefs, id)
+            const title = active === id ? name + ' pinned to toolbar' : 'Pin ' + name + ' to toolbar'
+            return (
+              <div className="tl-item" key={id}>
                 <button
-                  className="icon-btn tl-pin"
-                  aria-label={title}
-                  title={title}
-                  aria-pressed={active === id}
-                  onClick={() => ui.view(project.id, { tool: id })}
+                  className="tl-launch"
+                  aria-label={name}
+                  onClick={() =>
+                    jump(project, { kind: id, worker: project.id === p.id ? worker : undefined })
+                  }
                 >
-                  <Pin size={14} />
+                  <Icon size={19} />
+                  <span>
+                    <strong>
+                      {name}
+                      {binding && <kbd>{displayKey(binding)}</kbd>}
+                    </strong>
+                    <small>{description}</small>
+                  </span>
                 </button>
-              )}
-            </div>
-          )
-        })}
+                {id !== 'brief' && (
+                  <button
+                    className="icon-btn tl-pin"
+                    aria-label={title}
+                    title={title}
+                    aria-pressed={active === id}
+                    onClick={() => ui.view(project.id, { tool: id })}
+                  >
+                    <Pin size={14} />
+                  </button>
+                )}
+              </div>
+            )
+          })}
       </div>
       <p hidden={available && editing}>Pin a tool to keep it on this project’s toolbar.</p>
     </section>

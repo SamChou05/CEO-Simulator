@@ -1,3 +1,4 @@
+import { noCheckout } from '../../server/agent-modules.mjs'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -340,7 +341,9 @@ function Checkout({
     lifetime.current = controller
     return () => controller.abort()
   }, [expectedBranch])
-  const agents = p.workers.filter((w) => !w.archived && (w.cwd || p.cwd) === (selected?.cwd || p.cwd))
+  const agents = p.workers.filter(
+    (w) => !w.archived && !noCheckout(w) && (w.cwd || p.cwd) === (selected?.cwd || p.cwd),
+  )
   // For a shared checkout without an explicit owner, the task form chooses a
   // shared agent. Keep the draft key stable when it creates the first one.
   const assignee =

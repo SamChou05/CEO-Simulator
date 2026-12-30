@@ -1,3 +1,4 @@
+import { noCheckout, withoutCheckout } from '../../server/agent-modules.mjs'
 import { ModuleSummary } from '../teams/ModuleSummary'
 import { RoleAccountAdvice } from '../teams/RoleAccountAdvice'
 import { useMemo, useState } from 'react'
@@ -134,7 +135,13 @@ export function RolePicker({
   const { member } = selected
   const [useCheckout, setUseCheckout] = useState(false)
   const differs =
-    !p.demo && allowCheckout && typeof member.isolated === 'boolean' && member.isolated !== draft.isolated
+    !p.noRepository &&
+    !noCheckout(member) &&
+    !noCheckout(draft) &&
+    !p.demo &&
+    allowCheckout &&
+    typeof member.isolated === 'boolean' &&
+    member.isolated !== draft.isolated
   const { model, effort, warning, chooseModel } = roleSettings(member, p, snapshot, accountDefault, lead)
   const { settings: effective, hold } = resolveTurnPlan(p, { model, effort, accountId, lead }, snapshot)
   const managed = p.effortPolicy && p.effortPolicy !== 'off'
@@ -146,7 +153,9 @@ export function RolePicker({
       ? draft.name
       : resolveNames([{ ...member, name: member.name.replace(/[\r\n]+/g, ' ') }], p.workers)[0].name,
     role: member.role.replace(/[\r\n]+/g, ' '),
-    modules: member.modules ?? draft.modules,
+    modules: p.noRepository
+      ? withoutCheckout(member.modules ?? draft.modules)
+      : (member.modules ?? draft.modules),
     instructions: member.instructions.replace(/\r\n?/g, '\n'),
     model,
     effort,

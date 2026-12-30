@@ -682,7 +682,7 @@ function Board({
     tab.current?.focus({ preventScroll: true })
   }
 
-  const discover = !p.demo && !scope && (
+  const discover = !p.demo && !p.noRepository && !scope && (
     <button
       type="button"
       aria-label="Find Codex threads"

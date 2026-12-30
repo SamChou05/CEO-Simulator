@@ -1,3 +1,4 @@
+import { noCheckout } from '../../server/agent-modules.mjs'
 import { createContext, memo, useContext, type CSSProperties } from 'react'
 import {
   CircleAlert,
@@ -69,7 +70,7 @@ export function mapAccounts(p: Project, accounts?: Account[]) {
 }
 
 export function checkoutPath(p: Project, w: Worker) {
-  return w.provider === 'claude' ? null : w.cwd || p.cwd || undefined
+  return w.provider === 'claude' || noCheckout(w) ? null : w.cwd || p.cwd || undefined
 }
 
 // Forks can share the same worktree. A matching branch name alone says
@@ -159,11 +160,13 @@ export const MapCard = memo(function MapCard({
   const isolated = !!w.cwd && w.cwd !== p.cwd
   const branch = (isolated ? w.branch : p.branch) || 'No branch'
   const sharing = group.length > 1 ? 'shared ×' + group.length : isolated ? 'isolated' : 'solo'
-  const textOnly = w.provider === 'claude'
+  const textOnly = w.provider === 'claude' || noCheckout(w)
   const showCheckout = look.checkout || textOnly
   const heading = look.heading === 'role' && w.role ? w.role : title
   const checkout = textOnly
-    ? 'Text only · No checkout or tools'
+    ? noCheckout(w)
+      ? 'No checkout'
+      : 'Text only · No checkout or tools'
     : [branch, sharing, ...group.slice(1).map((peer) => peer.name)].join(' · ')
   const hint = modelHint(p, w, accounts)
   const details = [
@@ -271,7 +274,7 @@ export const MapCard = memo(function MapCard({
             {textOnly ? (
               <>
                 <MessageSquare size={13} aria-hidden />
-                <span>Text only</span>
+                <span>{noCheckout(w) ? 'No checkout' : 'Text only'}</span>
               </>
             ) : (
               <>

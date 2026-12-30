@@ -1,4 +1,5 @@
-import { confirmSandbox, sandboxOptions, toolEnabled } from './agent-modules.mjs'
+import { inConversation } from './conversation-runtime.mjs'
+import { confirmSandbox, noCheckout, sandboxOptions, toolEnabled } from './agent-modules.mjs'
 import { bindClaude, registerTextWorker } from './providers/claude/dispatch.mjs'
 import { realpathSync } from 'node:fs'
 import { belongsTo } from './accounts/routing.mjs'
@@ -17,9 +18,10 @@ import { check } from './validation.mjs'
 import { checkThreadAccount, validateWorkerAccount, workerAccount, workerFields } from './worker-profiles.mjs'
 
 export async function bindThread(c, p, w) {
+  check(!p.noRepository || w.provider === 'claude' || noCheckout(w), 'This project has no repository.')
   const accountId = workerAccount(c, w)
   // A loaded Codex thread can outlive a branch switch or a removed checkout.
-  const branches = dispatchBranches(p.cwd, checkout(p, w))
+  const branches = noCheckout(w) || p.noRepository ? new Map() : dispatchBranches(p.cwd, checkout(p, w))
   let changed = false
   for (const location of [p, ...p.workers]) {
     const branch = branches.get(location.cwd)
@@ -38,14 +40,19 @@ export async function bindThread(c, p, w) {
   if (w.provider === 'claude') return bindClaude(c, p, w)
   const prior = c.threadActivity.marker(w.codex)
   const { cwd, model } = c.config(p, w)
-  const config = { ...options(cwd), ...sandboxOptions(w), model }
+  const config = noCheckout(w) ? { model } : { ...options(cwd), ...sandboxOptions(w), model }
   const connection = c.connectionFor(w)
   const { codex } = w
-  const response = codex
-    ? await resumeThread(c.client, codex, config)
-    : await c
-        .transport(w)
-        .rpc('thread/start', { ...config, dynamicTools: tools.filter((tool) => toolEnabled(w, tool.name)) })
+  const response = await inConversation(w, config, (config) =>
+    codex
+      ? resumeThread(c.client, codex, config)
+      : c
+          .transport(w)
+          .rpc('thread/start', {
+            ...config,
+            dynamicTools: tools.filter((tool) => toolEnabled(w, tool.name)),
+          }),
+  )
   check(
     connection === c.connectionFor(w) &&
       accountId === workerAccount(c, w) &&
@@ -70,6 +77,7 @@ export async function bindThread(c, p, w) {
 }
 
 export async function isolatedWorker(c, p, a, register) {
+  check(!p.noRepository && p.cwd, 'A worktree requires a local repository.')
   const fields = workerFields(p, a, c.modelCatalog(a))
   const connection = c.connectionFor(a)
   const pending = c.preparing.get(p) || new Set()
@@ -116,7 +124,7 @@ export async function addWorker(c, p, a) {
   check(!c.preparing.get(p)?.has(fields.name.toLowerCase()), 'This worktree is already being prepared')
   check(!a.fork || !a.importId, 'Choose either fork or import')
   if (a.forkPoint !== undefined) return forkAtReply(c, p, a, fields)
-  if (!a.fork && !a.importId && !p.demo && (a.isolated ?? p.isolated))
+  if (!noCheckout(fields) && !a.fork && !a.importId && !p.demo && (a.isolated ?? p.isolated))
     return (await isolatedWorker(c, p, a)).id
   let extra = {}
   if (a.fork) {
@@ -138,14 +146,18 @@ export async function addWorker(c, p, a) {
     if (src.cwd) await verifyCheckout(src.cwd)
     current()
     if (threadId) {
-      const response = await c.client.rpc('thread/fork', {
-        threadId,
-        ...options(checkout(p, src)),
-        ...sandboxOptions(src),
-        model: c.config(p, fields).model,
-        excludeTurns: true,
-        deferGoalContinuation: true,
-      })
+      const response = await inConversation(
+        src,
+        noCheckout(src) ? {} : { ...options(checkout(p, src)), ...sandboxOptions(src) },
+        (config) =>
+          c.client.rpc('thread/fork', {
+            threadId,
+            ...config,
+            model: c.config(p, fields).model,
+            excludeTurns: true,
+            deferGoalContinuation: true,
+          }),
+      )
       current()
       confirmSandbox(src, response)
       const { thread } = response
@@ -271,6 +283,7 @@ export function previewText(text, limit) {
 // Keep reads pinned to the selected account for the entire operation. Other
 // accounts can reconnect independently, even with identical native IDs.
 export function threadScope(c, p, accountId = 'default') {
+  check(!p.noRepository, 'Thread imports require a repository.')
   const account = { accountId }
   workerAccount(c, account)
   const { client } = c

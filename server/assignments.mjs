@@ -1,3 +1,5 @@
+import { checkWorkspaceTask } from './conversation-runtime.mjs'
+import { noCheckout } from './agent-modules.mjs'
 import { requireAssignmentVersion } from './assignment-version.mjs'
 import { checkRepairUpdate } from './checks/repair-write.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
@@ -79,7 +81,11 @@ export function newTask(p, w, a, repair) {
     id: a.key || id(),
     worker: w.id,
     title,
-    expected: a.expected || 'Complete the goal, verify the result and summarize changes.',
+    expected:
+      a.expected ||
+      (noCheckout(w)
+        ? 'Answer the question and distinguish evidence from uncertainty.'
+        : 'Complete the goal, verify the result and summarize changes.'),
     context: a.context || '',
     ...(evidence !== undefined && { evidence }),
     files: a.files || '',
@@ -98,6 +104,7 @@ export function newTask(p, w, a, repair) {
     review: !!(a.planOnly || (a.review ?? p.defaultReview)),
   }
   check(!p.tasks.some((x) => x.id === t.id), 'Task already exists')
+  checkWorkspaceTask(w, { ...t, requireCheck: a.requireCheck })
   if (a.requireCheck !== undefined) setCheckRequirement(p, t, a.requireCheck)
   return t
 }

@@ -1,3 +1,4 @@
+import { noCheckout, withoutCheckout } from '../../server/agent-modules.mjs'
 /**
  * @typedef {import('./presets.mjs').DraftRole} DraftRole
  * @typedef {import('../types').Project} Project
@@ -15,7 +16,9 @@ export function workerPayload(member, p) {
     name: member.name.trim(),
     role: member.role.trim(),
     instructions: member.instructions.trim(),
-    ...(member.modules && { modules: member.modules }),
+    ...(p.noRepository && member.provider !== 'claude'
+      ? { modules: withoutCheckout(member.modules) }
+      : member.modules && { modules: member.modules }),
     skin: member.skin,
     lead: member.lead,
     // Hold the approved lead ID across the entire batch, including worktree preparation.
@@ -28,7 +31,7 @@ export function workerPayload(member, p) {
     ...(member.provider === 'claude' && { expectedProvider: 'claude', receiveDelegation: false }),
     model: member.model.trim(),
     effort: member.effort.trim(),
-    isolated: member.isolated ?? p.isolated ?? false,
+    isolated: p.noRepository || noCheckout(member) ? false : (member.isolated ?? p.isolated ?? false),
   }
 }
 

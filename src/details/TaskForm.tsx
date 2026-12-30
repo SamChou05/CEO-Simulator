@@ -1,3 +1,4 @@
+import { noCheckout } from '../../server/agent-modules.mjs'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Link2, ListChecks, Plus } from 'lucide-react'
 import { codexStatus } from '../codexStatus'
@@ -72,7 +73,8 @@ function DependencyChoice({
     !!task.parent &&
     task.parent === panel.id &&
     p.tasks.find((t) => t.id === panel.id)?.deps.includes(task.id)
-  const noCode = task.planOnly || task.status === 'cancelled'
+  const resultOnly = noCheckout(assigned) || noCheckout(byId(p, task.worker))
+  const noCode = resultOnly || task.planOnly || task.status === 'cancelled'
   const chosen = form.deps.includes(task.id)
   if (textOnly && !chosen) return null
   const requireCode = form.codeDeps.includes(task.id)
@@ -123,19 +125,21 @@ function DependencyChoice({
           </div>
           {omitted && <p role="status">Result excerpt omitted on the next attempt.</p>}
           <p className="rd-muted">
-            {noCode
-              ? task.planOnly
-                ? 'A read-only plan provides a result only. Choose an implementation task to require code.'
-                : 'The lead will receive the cancellation report. Select Result available to continue without code.'
-              : p.demo
-                ? 'Demo tasks share results only.'
-                : requireCode
-                  ? 'Requires a new commit in a clean checkout without overlapping work. ' +
-                    (assigned?.name || 'The agent') +
-                    ' must have that commit with matching files in a clean checkout. Relay won’t merge changes.'
-                  : omitted
-                    ? 'The prerequisite still applies.'
-                    : 'Share the result when complete. Files stay in their checkout.'}
+            {resultOnly
+              ? 'An agent without a checkout can share results only.'
+              : noCode
+                ? task.planOnly
+                  ? 'A read-only plan provides a result only. Choose an implementation task to require code.'
+                  : 'The lead will receive the cancellation report. Select Result available to continue without code.'
+                : p.demo
+                  ? 'Demo tasks share results only.'
+                  : requireCode
+                    ? 'Requires a new commit in a clean checkout without overlapping work. ' +
+                      (assigned?.name || 'The agent') +
+                      ' must have that commit with matching files in a clean checkout. Relay won’t merge changes.'
+                    : omitted
+                      ? 'The prerequisite still applies.'
+                      : 'Share the result when complete. Files stay in their checkout.'}
           </p>
         </div>
       )}
@@ -202,6 +206,10 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   // Switching agents must never discard a file scope, check or other requirement.
   // Let the author remove incompatible inputs or return to the previous agent.
   const draftOwner = !t && !p.demo ? (assigned ?? unique(p.workers, worker)) : undefined
+  const detached = noCheckout(assigned)
+  const needsCheckout =
+    detached &&
+    !!(content.files.trim() || form.requireCheck || form.codeDeps.length || form.claudeHandoff || checkout)
   const textOnly = draftOwner?.provider === 'claude' ? threadAccount(scope, draftOwner) : undefined
   const unsupported =
     textOnly &&
@@ -263,8 +271,9 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const fixedReview = form.planOnly || repair
   const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent || repair)
   const delegatedReview = hasDelegatedReview(p.tasks, t)
-  const check = useDelegationCheck(form, policy, !t && !parent)
-  const canHandoff = canSetCeiling && p.cwd && assigned && !assigned.imported && !textOnly && !repair
+  const check = useDelegationCheck(form, policy, !t && !parent && !detached)
+  const canHandoff =
+    canSetCeiling && !detached && p.cwd && assigned && !assigned.imported && !textOnly && !repair
   const helpers = useSubagents(
     !t && !parent && policy.editable && form.policy.mode === 'project' && !assigned?.imported
       ? assigned?.id
@@ -337,6 +346,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     busy ||
     uncertainProject ||
     updates.blocked ||
+    needsCheckout ||
     !!textHold ||
     changedSettings ||
     staleDecision ||
@@ -677,6 +687,15 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   )}
                 </p>
               )}
+              {detached &&
+                (needsCheckout ? (
+                  <p role="alert" className="rd-warn">
+                    Remove file scope, code requirements or handoff options, or choose an agent with a
+                    checkout.
+                  </p>
+                ) : (
+                  <p className="rd-muted">No checkout. Share source material in the task context.</p>
+                ))}
               {textOnly && (
                 <div className="rd-stack rd-tight rd-muted" role={textHold ? 'alert' : 'status'}>
                   <span>
@@ -915,13 +934,15 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   name="expected"
                   required={repair}
                   placeholder={
-                    textOnly ? 'What should the answer include?' : 'Verified changes and a summary'
+                    textOnly || detached
+                      ? 'What should the answer include?'
+                      : 'Verified changes and a summary'
                   }
                   value={content.expected}
                   onChange={(e) => setContent({ ...content, expected: e.target.value })}
                 />
               </label>
-              {(!textOnly || content.files) && (
+              {((!textOnly && !detached) || content.files) && (
                 <label className="rd-field">
                   File scope
                   <input
@@ -964,7 +985,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                       : 'Ask me to review the result before marking this task complete'}
                 </span>
               </label>
-              {!p.demo && (!textOnly || form.requireCheck) && (
+              {!p.demo && ((!textOnly && !detached) || form.requireCheck) && (
                 <>
                   <label className="rd-check">
                     <input

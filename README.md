@@ -299,6 +299,16 @@ Each direction supports one completion rule. To add the other direction, select 
 
 If an automatic update is still waiting for an assignment, open its receipt. **Deliver separately → Confirm separate turn** moves that same update into its own turn. This uses tokens and counts toward the original task’s limits. It is available before the first attempt when the recipient is idle and no assignment filters or unresolved reviews apply. Pauses, account holds and capacity limits still apply. You can withdraw a queued update before dispatch.
 
+### Work without a repository
+
+Choose **New project → No repository**, name it and add an agent. In a Git project, choose **Add agent → Checkout → No checkout** to mix researchers, writers or other specialists with coding agents. Give them source material in the task context. A teammate can depend on their result. File scopes, code prerequisites and repository checks require an agent with a checkout.
+
+These Codex agents use conversation context, skills and authorized Relay tools. They have no local shell or file tools. **Allow hosted web search** is off by default. Enable it only for work where sending queries outside the project is appropriate and the provider supports it. Agent YAML records `sandbox: no-checkout` and includes `web_search` in `tools` only when selected. Choose the workspace and web access when creating the agent. Full forks inherit them. A new helper created by a checkout-free lead also runs without Git and starts with web search off. Existing teammates keep their own access.
+
+Relay still runs the local Codex app server. It supplies a temporary empty directory for thread setup, removes it before work starts and requests an empty execution environment. Project context, shared findings and delegation permissions still apply. This setting does not isolate confidential data from other authorized project members.
+
+Run `npm run build && node test/no-repository-host.mjs` to check creation, task queuing and restart locally with Codex offline.
+
 ### Reuse a role or team
 
 In **Add agent**, enter a name and describe any ongoing responsibility in **Role or purpose**. For example, an agent can summarize customer interviews. Use **Custom instructions** for standing guidance such as “Group feedback by theme and cite the original notes.” Give the agent its first assignment after creation.

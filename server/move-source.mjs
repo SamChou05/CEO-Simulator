@@ -1,3 +1,4 @@
+import { noCheckout } from './agent-modules.mjs'
 import { identifier } from './attempt-evidence.mjs'
 
 // Both the browser and the coordinator use the last attempt on the current
@@ -37,6 +38,7 @@ export function checkoutObservation(state) {
 }
 
 export function canCompareCheckouts(p, task, from, to) {
+  if (noCheckout(from) || noCheckout(to)) return false
   const source = from.cwd || p.cwd
   const target = to.cwd || p.cwd
   const attempt = task.attempts?.at(-1)

@@ -1,4 +1,5 @@
-import { toolEnabled } from './agent-modules.mjs'
+import { checkWorkspaceTask, createWorkspace, requireRepository } from './conversation-runtime.mjs'
+import { defaultModules, noCheckout, toolEnabled } from './agent-modules.mjs'
 import { handoffDirection, handoffText, handoffTitle } from './providers/claude/handoff.mjs'
 import { LoginReviews } from './accounts/login-review.mjs'
 import {
@@ -920,10 +921,10 @@ export class Coordinator {
       threadId: w.codex,
       input: input(text),
       clientUserMessageId: r.key,
-      cwd: checkout(p, w),
+      ...(noCheckout(w) ? { environments: [] } : { cwd: checkout(p, w) }),
       ...settings,
       ...policy,
-      ...(w.modules?.sandbox === 'read-only' && {
+      ...((noCheckout(w) || w.modules?.sandbox === 'read-only') && {
         sandboxPolicy: { type: 'readOnly', networkAccess: false },
         approvalPolicy: 'never',
       }),
@@ -973,6 +974,7 @@ export class Coordinator {
       )
     try {
       saveDispatch(this, p, w)
+      checkWorkspaceTask(w, t)
       const proof = needsCode && (await verifyHandoff(p, t, cwd))
       if (w.run !== r) return
       if (proof?.reason || blocked()) return this.deferStart(p, w, t, messages, proof?.reason)
@@ -980,7 +982,7 @@ export class Coordinator {
       await this.bind(p, w)
       if (w.run !== r) return
       if (blocked()) return this.deferStart(p, w, t, messages)
-      const before = claude ? undefined : await this.observeCheckout(cwd)
+      const before = claude || noCheckout(w) ? undefined : await this.observeCheckout(cwd)
       if (w.run !== r) return
       if (proof?.moveCommit) {
         // Thread binding may yield. A replacement checkout can have the
@@ -1368,7 +1370,15 @@ export class Coordinator {
       if (route && route.provider !== 'codex')
         return this.subagents.consult(p, w, parent, route, a, ticket, authorize)
       const destination = route ?? w
-      const fields = { name, role: required(a.role, 'New worker role'), ...(route && { model: route.model }) }
+      const fields = {
+        name,
+        role: required(a.role, 'New worker role'),
+        ...(route && { model: route.model }),
+        ...(noCheckout(w) && {
+          type: 'worker',
+          modules: { ...defaultModules(true), tools: w.modules.tools.filter((tool) => tool !== 'web_search') },
+        }),
+      }
       const register = (worktree) => {
         authorize()
         recheck()
@@ -1388,7 +1398,9 @@ export class Coordinator {
           true,
         )
       }
-      return p.isolated && !p.demo ? isolatedWorker(this, p, fields, register) : register()
+      return p.isolated && !p.demo && !p.noRepository && !noCheckout(w)
+        ? isolatedWorker(this, p, fields, register)
+        : register()
     }
     throw new Error('Unsupported Relay tool')
   }
@@ -1467,7 +1479,7 @@ export class Coordinator {
     usageEnded(p, w)
     const t = r.task && task(p, r.task)
     const attempt = attemptOf(p, r)
-    if (attempt && w.provider !== 'claude') {
+    if (attempt && w.provider !== 'claude' && !noCheckout(w)) {
       const observed = this.observeCheckout(attempt.cwd)
       const after = observed instanceof Promise ? await observed : observed
       if (w.run !== r) return
@@ -1923,7 +1935,10 @@ export class Coordinator {
     checkResultUpdate(t, next, a)
     if (a.type === 'reassign')
       check(!t.moveCommit, 'Review the pending commit requirement in Edit before changing agents.')
-    if (a.type === 'reassign') verifyFinding(p, t.evidence, next, a.worker)
+    if (a.type === 'reassign') {
+      checkWorkspaceTask(next, { ...t, moveCommit: a.moveCommit ?? t.moveCommit })
+      verifyFinding(p, t.evidence, next, a.worker)
+    }
     check(!terminal(t), 'This assignment has already ended.')
     check(!t.proposal, 'Open the proposal to launch or decline this mission.')
     check(
@@ -1946,6 +1961,7 @@ export class Coordinator {
       check(next.id !== task(p, t.parent).worker, 'Choose a different worker than the delegating lead')
     if (a.type === 'editTask') {
       const fields = editFields(p, t, next, a)
+      checkWorkspaceTask(next, { ...t, ...fields, requireCheck: a.requireCheck ?? t.requireCheck })
       if (a.completionUpdate !== undefined)
         fields.completionUpdate = reviewCompletionUpdate(this, p, t, next, a)
       else if (fields.worker !== t.worker && t.completionUpdate?.mode === 'once')
@@ -2380,6 +2396,7 @@ export class Coordinator {
     if (a.type === 'workspaceCapacity') return this.capacity.set(this, key, a)
     if (a.type === 'shareNote') return shareNote(this, a, key)
     if (a.type === 'sendResult') return sendResult(this, a)
+    if (a.type === 'createWorkspace') return createWorkspace(this, a, key)
     if (a.type === 'open') {
       const spec = repository(a.cwd)
       const existing = this.projects.find((x) => x.cwd === spec.cwd)
@@ -2412,6 +2429,7 @@ export class Coordinator {
       this.projects.find((x) => x.id === a.project),
       'Project not found',
     )
+    requireRepository(p, a)
     const reader = this.readers.get(a.type)
     if (reader) return reader(p, a)
     if (a.type === 'recoverResult') return recoverResult(this, p, a)

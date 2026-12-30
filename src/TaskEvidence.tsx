@@ -32,6 +32,7 @@ const when = (at: number) =>
 
 function change(a: Attempt) {
   if (a.reason) return a.reason
+  if (a.noCheckout) return 'No checkout'
   if (a.before?.error || a.after?.error) return 'Git state unavailable'
   if (a.before?.dirty || a.after?.dirty) return 'Uncommitted changes'
   if (!a.endedAt) return 'In progress'
@@ -560,10 +561,14 @@ export function AttemptHistory({ p, open, attempts, commandTask, moving, linkedS
           </button>
         ))}
         {a.brief && <BriefReceipt p={p} open={open} receipt={a.brief} />}
-        <code>{a.cwd}</code>
-        <GitState title="Before" value={a.before} />
-        <GitState title="After" value={a.after} />
-        {commandTask && <AttemptCommands task={commandTask} attempt={a} />}
+        {!a.noCheckout && (
+          <>
+            <code>{a.cwd}</code>
+            <GitState title="Before" value={a.before} />
+            <GitState title="After" value={a.after} />
+            {commandTask && <AttemptCommands task={commandTask} attempt={a} />}
+          </>
+        )}
         {a.recoveredAt && (
           <p className="rd-muted">
             Original reply recovered {when(a.recoveredAt)}. No final checkout was observed.

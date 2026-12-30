@@ -14,6 +14,7 @@ export function hasForkSource(p: Project, w: Worker): w is Worker & { codex: str
     !p.demo &&
     !w.archived &&
     !!w.id &&
+    w.modules?.sandbox !== 'no-checkout' &&
     !!(w.cwd || p.cwd) &&
     !!w.codex?.trim() &&
     p.workers.filter((other) => other.id === w.id || other.codex === w.codex).length === 1

@@ -4,6 +4,7 @@ import type { Action, Project } from './types'
 import './repo.css'
 
 type Props = {
+  blank?: boolean
   close: () => void
   openProject: (id: string) => void
   act: Action
@@ -42,7 +43,9 @@ function repositoryPath(input: string): { path: string } | { error: string } {
   return { path }
 }
 
-export function Repo({ close, openProject, act, projects }: Props) {
+export function Repo({ close, openProject, act, projects, blank = false }: Props) {
+  const [standalone, setStandalone] = useState(blank)
+  const [name, setName] = useState('')
   const [cwd, setCwd] = useState('')
   const [base, setBase] = useState('')
   const [busy, setBusy] = useState(false)
@@ -76,6 +79,23 @@ export function Repo({ close, openProject, act, projects }: Props) {
     setCwd(value)
   }
 
+  async function create() {
+    const picker = form.current
+    if (!picker || busy || !name.trim()) return
+    setBusy(true)
+    setError('')
+    try {
+      const id = await act('createWorkspace', { name: name.trim() })
+      if (!id || typeof id !== 'string') throw new Error('Could not confirm this project.')
+      if (picker.isConnected) openProject(id)
+    } catch (reason) {
+      if (picker.isConnected)
+        setError(reason instanceof Error ? reason.message : 'Could not create this project.')
+    } finally {
+      if (picker.isConnected) setBusy(false)
+    }
+  }
+
   async function submit(target: ReturnType<typeof repositoryPath>, expected?: string) {
     const picker = form.current
     if (busy || !picker) return
@@ -107,98 +127,165 @@ export function Repo({ close, openProject, act, projects }: Props) {
       className="utility repo-picker"
       onSubmit={(event) => {
         event.preventDefault()
-        void submit(parsed)
+        if (standalone) void create()
+        else void submit(parsed)
       }}
     >
       <h2>
         <FolderOpen size={20} />
-        Open repository
-        <button type="button" className="icon-btn" aria-label="Close repository picker" onClick={close}>
+        {standalone ? 'New project' : 'Open repository'}
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={standalone ? 'Close project picker' : 'Close repository picker'}
+          onClick={close}
+        >
           <X size={18} />
         </button>
       </h2>
-      <label>
-        Repository path
-        <input
-          ref={input}
-          autoFocus
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder="~/Projects/my-app"
-          value={cwd}
-          readOnly={busy}
-          aria-describedby={status}
-          aria-invalid={!!error}
-          onChange={(event) => change(event.target.value)}
-          onPaste={(event) => {
-            // Single-line inputs strip newlines and could join two different paths.
-            const text = event.clipboardData.getData('text/plain')
-            if (!busy && controls.test(text.trim())) {
-              event.preventDefault()
-              change('')
-              setError(single)
-            }
-          }}
-          required
-        />
-      </label>
-      <div className="repo-hint" role="status" id={status} data-error={!!error}>
-        {error ||
-          (preview ? (
-            <>
-              Local path · <bdi dir="ltr">{preview}</bdi>
-            </>
-          ) : (
-            'Paste a local Git folder path or file URL. Quotes are fine.'
-          ))}
-      </div>
-      {base && (
+      <div className="seg" role="group" aria-label="Project type">
         <button
-          className="quick-path"
           type="button"
           disabled={busy}
+          className={standalone ? 'chosen' : ''}
+          aria-pressed={standalone}
           onClick={() => {
-            change(base)
-            input.current?.focus()
+            setError('')
+            setStandalone(true)
           }}
         >
-          <Folder size={17} />
-          Use current folder<small dir="ltr">{base}</small>
+          No repository
         </button>
-      )}
-      <div className="ends">
-        <button className="btn" type="button" onClick={close}>
-          {busy ? 'Dismiss' : 'Cancel'}
-        </button>
-        <button disabled={!cwd.trim() || busy} className="btn primary">
-          {busy ? 'Opening…' : 'Open repository'}
+        <button
+          type="button"
+          disabled={busy}
+          className={!standalone ? 'chosen' : ''}
+          aria-pressed={!standalone}
+          onClick={() => {
+            setError('')
+            setStandalone(false)
+          }}
+        >
+          Git repository
         </button>
       </div>
-      {recent.length > 0 && (
-        <section aria-label="Recently active repositories" className="repo-recent">
-          <h3>
-            <History size={15} />
-            Recently active
-          </h3>
-          {recent.map((project) => (
+      {standalone ? (
+        <>
+          <label>
+            Project name
+            <input
+              autoFocus
+              required
+              maxLength={100}
+              autoComplete="off"
+              readOnly={busy}
+              value={name}
+              aria-describedby={status}
+              placeholder="e.g. Customer research"
+              onChange={(e) => {
+                setError('')
+                setName(e.target.value)
+              }}
+            />
+          </label>
+          <div className="repo-hint" role="status" id={status} data-error={!!error}>
+            {error || 'Organize conversations, tasks and shared findings. No folder or Git setup needed.'}
+          </div>
+          <div className="ends">
+            <button className="btn" type="button" onClick={close}>
+              {busy ? 'Dismiss' : 'Cancel'}
+            </button>
+            <button disabled={busy || !name.trim()} className="btn primary">
+              {busy ? 'Creating…' : 'Create project'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <label>
+            Repository path
+            <input
+              ref={input}
+              autoFocus
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="~/Projects/my-app"
+              value={cwd}
+              readOnly={busy}
+              aria-describedby={status}
+              aria-invalid={!!error}
+              onChange={(event) => change(event.target.value)}
+              onPaste={(event) => {
+                // Single-line inputs strip newlines and could join two different paths.
+                const text = event.clipboardData.getData('text/plain')
+                if (!busy && controls.test(text.trim())) {
+                  event.preventDefault()
+                  change('')
+                  setError(single)
+                }
+              }}
+              required
+            />
+          </label>
+          <div className="repo-hint" role="status" id={status} data-error={!!error}>
+            {error ||
+              (preview ? (
+                <>
+                  Local path · <bdi dir="ltr">{preview}</bdi>
+                </>
+              ) : (
+                'Paste a local Git folder path or file URL. Quotes are fine.'
+              ))}
+          </div>
+          {base && (
             <button
+              className="quick-path"
               type="button"
               disabled={busy}
-              key={project.id}
               onClick={() => {
-                change(project.cwd)
-                void submit(repositoryPath(project.cwd), project.id)
+                change(base)
+                input.current?.focus()
               }}
             >
-              <span>
-                <strong>{project.name}</strong>
-                <small dir="ltr">{project.cwd}</small>
-              </span>
-              <ArrowUpRight size={16} />
+              <Folder size={17} />
+              Use current folder<small dir="ltr">{base}</small>
             </button>
-          ))}
-        </section>
+          )}
+          <div className="ends">
+            <button className="btn" type="button" onClick={close}>
+              {busy ? 'Dismiss' : 'Cancel'}
+            </button>
+            <button disabled={!cwd.trim() || busy} className="btn primary">
+              {busy ? 'Opening…' : 'Open repository'}
+            </button>
+          </div>
+          {recent.length > 0 && (
+            <section aria-label="Recently active repositories" className="repo-recent">
+              <h3>
+                <History size={15} />
+                Recently active
+              </h3>
+              {recent.map((project) => (
+                <button
+                  type="button"
+                  disabled={busy}
+                  key={project.id}
+                  onClick={() => {
+                    change(project.cwd)
+                    void submit(repositoryPath(project.cwd), project.id)
+                  }}
+                >
+                  <span>
+                    <strong>{project.name}</strong>
+                    <small dir="ltr">{project.cwd}</small>
+                  </span>
+                  <ArrowUpRight size={16} />
+                </button>
+              ))}
+            </section>
+          )}
+        </>
       )}
     </form>
   )

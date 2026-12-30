@@ -560,6 +560,8 @@ function App() {
     return true
   }
   const go: Go = (panel, project = p) => {
+    if (project.noRepository && ['files', 'git', 'terminal', 'github', 'discover', 'review'].includes(panel.kind))
+      return notify('This project has no repository.')
     if (panel.kind === 'settings') return showSettings(panel, project)
     if (project !== contextual && departure.guard(() => go(panel, project))) return
     if (
@@ -1228,7 +1230,7 @@ function App() {
                 ))}
               </div>
             ) : panel.kind === 'repo' ? (
-              <Repo projects={projects} openProject={openProject} act={act} close={close} />
+              <Repo blank={panel.tab === 'blank'} projects={projects} openProject={openProject} act={act} close={close} />
             ) : panel.kind === 'settings' ? (
               <PreferencesPanel
                 {...detail}
@@ -1438,6 +1440,9 @@ function App() {
                 <SquareSlash size={17} />
                 Saved prompts
               </button>
+              <button onClick={() => go({ kind: 'repo', tab: 'blank' })}>
+                <Plus size={17} /> New project
+              </button>
               <button onClick={() => go({ kind: 'repo' })}>
                 <FolderPlus size={17} />
                 Open repository
@@ -1487,10 +1492,12 @@ function App() {
           </div>
           {local ? (
             <>
-              <span className="branch">
-                <GitBranch size={14} />
-                {p.branch}
-              </span>
+              {!p.noRepository && (
+                <span className="branch">
+                  <GitBranch size={14} />
+                  {p.branch}
+                </span>
+              )}
               <b className="vr" />
               <button className="brief-btn" onClick={() => go({ kind: 'brief' })} title="Project brief">
                 <BookOpen size={16} />

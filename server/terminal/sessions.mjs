@@ -16,6 +16,7 @@ export function scopeFor(projects, project, worker) {
   const p = projects.find((p) => p.id === project)
   if (!p || !p.cwd || p.demo) throw new Error('Open a local repository to use the terminal.')
   const w = worker && p.workers.find((w) => w.id === worker && !w.archived)
+  if (w?.modules?.sandbox === 'no-checkout') throw new Error('This agent has no checkout.')
   if (worker && !w) throw new Error('Choose an active agent.')
   return { project: p.id, root: p.cwd, cwd: w?.cwd || p.cwd }
 }

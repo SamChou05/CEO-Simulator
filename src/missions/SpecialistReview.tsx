@@ -147,7 +147,9 @@ function Review({
   })
   async function create() {
     if (locked || pending.current || matches.length || receipt || issue) return
-    const payload = { ...workerPayload({ ...member, lead: false }, p), receiveDelegation, specialistFor }
+    // The specialist endpoint pins the project default and rejects module overrides.
+    const { modules: _modules, ...fields } = workerPayload({ ...member, lead: false }, p)
+    const payload = { ...fields, receiveDelegation, specialistFor }
     pending.current = true
     setBusy(true)
     fail('')
@@ -370,18 +372,20 @@ function NewAgent({
         member={member}
         choose={(m) => patch({ accountId: m.accountId ?? 'default', model: '', effort: '' })}
       />
-      <label className="ms-field">
-        Checkout
-        <select
-          aria-label="Checkout"
-          value={member.isolated === null ? '' : member.isolated ? 'isolated' : 'shared'}
-          onChange={(e) => patch({ isolated: e.target.value ? e.target.value === 'isolated' : null })}
-        >
-          <option value="">Project default · {p.isolated ? 'New worktree' : 'Shared checkout'}</option>
-          <option value="shared">Shared checkout</option>
-          <option value="isolated">New isolated Git worktree</option>
-        </select>
-      </label>
+      {!p.noRepository && (
+        <label className="ms-field">
+          Checkout
+          <select
+            aria-label="Checkout"
+            value={member.isolated === null ? '' : member.isolated ? 'isolated' : 'shared'}
+            onChange={(e) => patch({ isolated: e.target.value ? e.target.value === 'isolated' : null })}
+          >
+            <option value="">Project default · {p.isolated ? 'New worktree' : 'Shared checkout'}</option>
+            <option value="shared">Shared checkout</option>
+            <option value="isolated">New isolated Git worktree</option>
+          </select>
+        </label>
+      )}
       <label className="ms-field">
         Model
         <select

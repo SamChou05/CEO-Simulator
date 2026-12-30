@@ -20,7 +20,11 @@ export function ModuleButton({ value, change, revision, open }: Props & { open: 
   const current = value ?? defaultModules()
   const description = [
     current.skills.map((s) => s.name + ' v' + s.version).join(', '),
-    current.sandbox === 'read-only' ? 'Read-only' : 'Workspace write',
+    current.sandbox === 'no-checkout'
+      ? 'No checkout'
+      : current.sandbox === 'read-only'
+        ? 'Read-only'
+        : 'Workspace write',
     current.tools.length + (current.tools.length === 1 ? ' tool' : ' tools'),
   ]
     .filter(Boolean)
@@ -296,28 +300,35 @@ export function ModulesPanel({ value, change, revision, back }: Props & { back: 
                 Roster, messaging, decisions and lead permissions follow project rules.
               </p>
             </section>
-            <label className="rd-field">
-              Codex sandbox
-              <select
-                aria-label="Codex sandbox"
-                value={current.sandbox}
-                onChange={(e) =>
-                  setCurrent({
-                    ...current,
-                    sandbox: e.target.value === 'read-only' ? 'read-only' : 'workspace-write',
-                  })
-                }
-              >
-                <option value="workspace-write">Workspace write · ask for approvals</option>
-                <option value="read-only">Read-only · no network or escalation</option>
-              </select>
-              <span className="rd-muted">
-                {p.demo
-                  ? 'Simulated in demo.'
-                  : 'The sandbox applies to Codex commands. Relay tools are separate.'}{' '}
-                These settings stay with the thread.
-              </span>
-            </label>
+            {current.sandbox === 'no-checkout' ? (
+              <p className="rd-muted">
+                No checkout or shell.{' '}
+                {current.tools.includes('web_search') ? 'Hosted web search enabled.' : 'Web search is off.'}
+              </p>
+            ) : (
+              <label className="rd-field">
+                Codex sandbox
+                <select
+                  aria-label="Codex sandbox"
+                  value={current.sandbox}
+                  onChange={(e) =>
+                    setCurrent({
+                      ...current,
+                      sandbox: e.target.value === 'read-only' ? 'read-only' : 'workspace-write',
+                    })
+                  }
+                >
+                  <option value="workspace-write">Workspace write · ask for approvals</option>
+                  <option value="read-only">Read-only · no network or escalation</option>
+                </select>
+                <span className="rd-muted">
+                  {p.demo
+                    ? 'Simulated in demo.'
+                    : 'The sandbox applies to Codex commands. Relay tools are separate.'}{' '}
+                  These settings stay with the thread.
+                </span>
+              </label>
+            )}
           </>
         )}
         {store.temporary && (

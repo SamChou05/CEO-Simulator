@@ -113,6 +113,24 @@ test('Add agent role presets', async (t) => {
   const start = 'Use a role preset',
     apply = 'Apply role',
     create = 'Create agent'
+  await scenario('a repository teammate can work without a checkout', async ({ page, field, click }) => {
+    await field('Agent name').fill('Indigo')
+    await field('Role or purpose').fill('Research')
+    await field('Checkout').selectOption('none')
+    const web = field('Allow hosted web search')
+    assert.equal(await web.isChecked(), false)
+    await web.check()
+    await field('Checkout').selectOption('shared')
+    assert.equal(await web.count(), 0)
+    await field('Checkout').selectOption('none')
+    assert.equal(await web.isChecked(), false)
+    await web.check()
+    await click(create)
+    const [sent] = await page.evaluate(() => window.calls)
+    assert.equal(sent.modules.sandbox, 'no-checkout')
+    assert.ok(sent.modules.tools.includes('web_search'))
+    assert.equal(sent.isolated, false)
+  })
   await scenario(
     'create a custom role directly without picking a template or a skill',
     async ({ page, field, button, click }) => {

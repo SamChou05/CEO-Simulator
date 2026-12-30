@@ -1,4 +1,4 @@
-import { moduleIssue } from './agent-modules.mjs'
+import { defaultModules, moduleIssue, noCheckout } from './agent-modules.mjs'
 import { requestDigest } from './request-digest.mjs'
 import { isAbsolute } from 'node:path'
 import { accountId as storedAccount, accountPattern, belongsTo } from './accounts/routing.mjs'
@@ -219,7 +219,18 @@ export function workerFields(p, a, catalog, except) {
       !inherited && a.type === 'worker' && !a.importId && !a.specialistFor && !claude,
       'Choose modules on a new Codex agent. Existing threads keep their original modules.',
     )
-  const modules = inherited ? inherited.modules : a.modules
+  const modules = inherited
+    ? inherited.modules
+    : a.modules === undefined && p.noRepository && !claude
+      ? defaultModules(true)
+      : a.modules
+  if (p.noRepository && !claude)
+    check(noCheckout({ modules }) && !a.importId, 'This project has no repository. Choose No checkout.')
+  if (noCheckout({ modules }))
+    check(
+      !a.isolated && !a.importId && !a.forkPoint,
+      'A no-checkout agent needs a fresh conversation or a full thread fork without a worktree.',
+    )
   if (modules !== undefined) {
     const issue = moduleIssue(modules)
     check(!issue, issue)

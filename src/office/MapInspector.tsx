@@ -1,3 +1,4 @@
+import { noCheckout } from '../../server/agent-modules.mjs'
 import {
   Component,
   createRef,
@@ -659,7 +660,12 @@ export function MapInspector({
           <div className="mi-peers" data-pair={!!pair || undefined}>
             {worker && (
               <div className="mi-checkout">
-                {worker.provider === 'claude' ? (
+                {noCheckout(worker) ? (
+                  <>
+                    <MessageSquare size={14} aria-hidden />
+                    <span>No checkout</span>
+                  </>
+                ) : worker.provider === 'claude' ? (
                   <>
                     <MessageSquare size={14} aria-hidden />
                     <span>Text only</span>No checkout or tools
@@ -768,7 +774,7 @@ export function MapInspector({
                 {messageEmpty ? (
                   <span>Choose All messages to see the full history.</span>
                 ) : (
-                  !worker && <span>Select an agent to inspect its work and checkout.</span>
+                  !worker && <span>Select an agent to inspect its work.</span>
                 )}
               </>
             )}

@@ -2,7 +2,7 @@
 // declarative data. Nothing in a file resolves a path, command or credential.
 /**
  * @typedef {{ name: string, version: number, instructions: string }} AgentSkill
- * @typedef {{ skills: AgentSkill[], tools: string[], sandbox: 'workspace-write' | 'read-only' }} AgentModules
+ * @typedef {{ skills: AgentSkill[], tools: string[], sandbox: 'workspace-write' | 'read-only' | 'no-checkout' }} AgentModules
  */
 export const optionalTools = {
   relay_lookup: 'Search project decisions and findings',
@@ -11,8 +11,12 @@ export const optionalTools = {
 }
 
 /** @returns {AgentModules} */
-export function defaultModules() {
-  return { skills: [], tools: Object.keys(optionalTools), sandbox: 'workspace-write' }
+export function defaultModules(detached = false) {
+  return {
+    skills: [],
+    tools: Object.keys(optionalTools),
+    sandbox: detached ? 'no-checkout' : 'workspace-write',
+  }
 }
 
 /** @param {unknown} row @param {string[]} keys */
@@ -45,12 +49,16 @@ export function validSkill(skill) {
 export function moduleIssue(value) {
   if (
     !exact(value, ['sandbox', 'skills', 'tools']) ||
-    !['workspace-write', 'read-only'].includes(value.sandbox)
+    !['workspace-write', 'read-only', 'no-checkout'].includes(value.sandbox)
   )
-    return 'Choose a workspace-write or read-only Codex sandbox.'
+    return 'Choose a valid Codex workspace.'
   if (
     !Array.isArray(value.tools) ||
-    value.tools.some((tool) => typeof tool !== 'string' || !Object.hasOwn(optionalTools, tool)) ||
+    value.tools.some(
+      (tool) =>
+        typeof tool !== 'string' ||
+        (!Object.hasOwn(optionalTools, tool) && !(value.sandbox === 'no-checkout' && tool === 'web_search')),
+    ) ||
     new Set(value.tools).size !== value.tools.length
   )
     return 'Choose each optional Relay tool at most once. Unknown tools cannot be loaded.'
@@ -79,19 +87,34 @@ export function agentInstructions(worker) {
     .join('\n\n')
 }
 
+/** @param {{modules?:AgentModules} | undefined} worker */
+export function noCheckout(worker) {
+  return worker?.modules?.sandbox === 'no-checkout'
+}
+
+/** @param {{modules?:AgentModules} | undefined} worker */
+export function webSearch(worker) {
+  return noCheckout(worker) && !!worker?.modules?.tools.includes('web_search')
+}
+
 export const readOnlyOptions = { sandbox: 'read-only', approvalPolicy: 'never' }
 
 /** @param {{modules?:AgentModules}} worker */
 export function sandboxOptions(worker) {
-  return worker.modules?.sandbox === 'read-only' ? readOnlyOptions : {}
+  return worker.modules?.sandbox === 'read-only' || noCheckout(worker) ? readOnlyOptions : {}
 }
 
 export function confirmSandbox(worker, response) {
   if (
-    worker.modules?.sandbox === 'read-only' &&
+    (worker.modules?.sandbox === 'read-only' || noCheckout(worker)) &&
     (response.sandbox?.type !== 'readOnly' ||
       response.sandbox.networkAccess !== false ||
       response.approvalPolicy !== 'never')
   )
     throw new Error('Codex did not confirm the pinned read-only sandbox. No turn was started.')
+}
+
+/** @param {AgentModules} [modules] @returns {AgentModules} */
+export function withoutCheckout(modules = defaultModules()) {
+  return { ...modules, sandbox: 'no-checkout' }
 }
