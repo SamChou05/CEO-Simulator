@@ -248,7 +248,10 @@ function LiveCanvas({
           apis: app.apis,
         }
         const target = reviewTarget(op, c.project, component, c.accounts, undefined, c.space, c.spaceName)
-        let result = denied(c.frontend.preview ? 'Keep the frontend to use its APIs.' : 'Action unavailable.')
+        const previewNotice = c.space?.startsWith('custom-')
+          ? 'Choose “Use this app” before running actions. Relay will ask for approval.'
+          : 'Keep the frontend to use its APIs.'
+        let result = denied(c.frontend.preview ? previewNotice : 'Action unavailable.')
         if (target && allowed() && !document.querySelector('dialog[open]')) {
           pending = true
           wait(true)

@@ -43,7 +43,7 @@ try {
   const request =
     'Replace the whole main workspace with a warm ivory and navy writing studio dashboard. Use React hooks to switch between the Dashboard and a Help page with buttons named Dashboard and Help. Help shows the heading How it works. On Dashboard, add a button named Log session that calls a new generated storage API to increment a persistent writing session count. Display its approved response in a separate text element as Sessions N, replacing N with the actual total. Handle denial. No other changes.'
   await page.getByRole('textbox', { name: 'Describe your workspace' }).fill(request)
-  await click('Build frontend')
+  await click('Build preview')
   const alert = page.locator('.front-editor [role=alert]')
   const view = button(page, 'View preview')
   await alert.or(view).first().waitFor({ timeout: 930000 })
@@ -56,9 +56,13 @@ try {
   await canvas.getByText(/^how it works$/i).waitFor()
   await click('Dashboard', canvas)
   await click('Log session', canvas)
-  await page.locator('.front-surface > [role=status]').filter({ hasText: 'Keep the frontend' }).waitFor()
+  const surface = page.getByRole('region', { name: 'Workspace frontend' })
+  await surface
+    .getByText(/Choose “Use this app” before running actions/)
+    .first()
+    .waitFor()
   assert.equal(calls.length, 0)
-  await click('Keep frontend')
+  await click('Use this app')
   const dialog = page.getByRole('dialog', { name: 'Allow component action?' })
   await click('Log session', canvas)
   await click('Deny', dialog)
@@ -81,6 +85,16 @@ try {
   console.log(
     'Passed live TSX generation, hook navigation, permission denial, SQLite tally after restart and built-in recovery.',
   )
+} catch (error) {
+  const page = browser.contexts()[0]?.pages()[0]
+  const surface = page?.getByRole('region', { name: 'Workspace frontend' })
+  if (surface && (await surface.count()))
+    console.error(
+      'Preview status:',
+      await surface.getByRole('status').allTextContents(),
+      await surface.getByRole('alert').allTextContents(),
+    )
+  throw error
 } finally {
   await relay.cleanup(browser)
 }

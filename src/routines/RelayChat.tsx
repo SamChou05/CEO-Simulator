@@ -200,6 +200,7 @@ export function RelayChat({
   })
   const end = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
+  const composer = useRef<HTMLDivElement>(null)
   const previousEditor = useRef<string>(undefined)
   const chat = current?.chat
   const waiting = !!current?.job
@@ -527,7 +528,18 @@ export function RelayChat({
         )}
         {!active && <h2>What are you working on?</h2>}
         {active && (
-          <div className="relay-transcript" ref={transcript} aria-label="Conversation" role="log">
+          <div
+            className="relay-transcript"
+            ref={transcript}
+            aria-label="Conversation"
+            role="log"
+            onFocus={({ target }) => {
+              // Native Tab scrolling doesn't account for the sticky composer.
+              if (!target.matches(':focus-visible') || !composer.current) return
+              if (target.getBoundingClientRect().bottom + 20 > composer.current.getBoundingClientRect().top)
+                target.scrollIntoView({ block: 'start', inline: 'nearest' })
+            }}
+          >
             {chat.turns.map(({ prompt, reply, source }, index) => (
               <article key={chat.id + ':' + index}>
                 <div className="relay-message">
@@ -563,7 +575,7 @@ export function RelayChat({
             )}
           </div>
         )}
-        <div className="relay-compose">
+        <div className="relay-compose" ref={composer}>
           {contextError && (
             <div role="alert" className="desk-error">
               {contextError}

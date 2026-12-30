@@ -1,5 +1,5 @@
 import { FrontendSurface } from '../frontends/Surface'
-import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Archive, ArrowRight, CalendarDays, Columns3, List, Plus, RotateCcw, Hammer, X } from 'lucide-react'
 import {
   DesignContext,
@@ -560,6 +560,14 @@ function SpaceHome({
     expand(true)
     stage.current?.scrollTo({ top: 0 })
   }, [draft])
+  function focusRequest() {
+    stage.current?.querySelector<HTMLTextAreaElement>('.desk-builder .layout-request textarea')?.focus()
+  }
+  // The editor stays mounted when a preview opens. On return, autoFocus won't
+  // run again and the next Tab from Edit app would go to Discard preview.
+  useLayoutEffect(() => {
+    if (builder) focusRequest()
+  }, [builder, prompt])
   function build(text: string) {
     if (generating) return false
     show({ text })
@@ -582,14 +590,12 @@ function SpaceHome({
         return
       e.preventDefault()
       if (!prompt) build('')
+      else if (builder) focusRequest()
       else expand(true)
-      requestAnimationFrame(() =>
-        stage.current?.querySelector<HTMLTextAreaElement>('.layout-request textarea')?.focus(),
-      )
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [visible, prompt, generating])
+  }, [visible, prompt, generating, builder])
   function header(controls?: ReactNode) {
     return (
       <>
