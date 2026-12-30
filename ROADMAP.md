@@ -47,7 +47,7 @@ The [linked plan walkthrough](README.md#work-with-a-linked-plan) works within on
 
 ### Learn and automate repeated work
 
-**Desktop P0.** Today, [Start next entry](scripts/live-next-entry.mjs) lets someone choose details to reuse. The goal is for Relay to recognize a repeated process, explain what it learned and carry out the next run with permission.
+**Desktop P0.** Writing routines support [manual reuse](scripts/live-next-entry.mjs) and [approved weekly drafts](#what-has-shipped). Extend learning beyond explicit report corrections, test approved data sources that refresh automatically and measure time saved with returning users.
 
 **Mac walkthrough.** A consultant opts in and prepares two weekly reports. Both times they compare the current figures with the previous week and shorten the summary to three bullets. Relay shows the two examples and offers to prepare the next report every Friday. The consultant can change the steps, approve the three-bullet preference, try it once or dismiss the suggestion.
 
@@ -262,6 +262,8 @@ When you return, the team map shows which agents are waiting on one decision.
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
 ## What has shipped
+
+**Weekly report drafts.** With learning enabled in one writing routine, Relay [matches two distinct reports locally](test/routine-patterns.test.mjs) and proposes steps and supported corrections for review. A [live Default Codex trial](scripts/live-automations.mjs) in Chromium generated a scheduled third report from synthetic figures with the approved three-bullet summary. One run returned seven bullets. Two consecutive reruns passed after the editable steps specified a single summary. Disabling, restarting and recovering another client’s draft passed. The [native WebKit check](test/macos-automations.mjs) used preloaded examples and a simulated provider response. [Offline scheduler tests](test/routine-jobs.test.mjs) advance time to check the following week. Relay must be running. Each run needs manually supplied values. A restart clears queued values and preserves schedules and results. No external delivery or participant timing was tested.
 
 **Two Mac windows.** The [Window menu check](test/macos-second-window.mjs) reopens the same page. [Two simultaneous AppKit windows](test/macos-linked-windows.mjs) share a software release plan, apply a selected change and undo after restart without losing a separate draft. This uses offline WebKit with a simulated response. The [quit check](test/macos-quit.mjs) waits for both windows. An [offline follow-up redesign](test/linked-redesign-host.mjs) preserves records, undo and an open draft across a failed write, retry and reload.
 

@@ -21,7 +21,11 @@ type Props = Navigation & {
   visible: boolean
   accounts?: ComponentProps<typeof Workbench>['accounts']
 }
-type Snapshot = { versions: Version[]; entries: ComponentProps<typeof Workbench>['entries'] }
+type Snapshot = {
+  suggested?: boolean
+  versions: Version[]
+  entries: ComponentProps<typeof Workbench>['entries']
+}
 
 export default function RoutineHome({
   workspace,
@@ -80,9 +84,9 @@ export default function RoutineHome({
     const job = new AbortController()
     fail(false)
     void deskRequest('/routines', { action: 'inspect', space }, job.signal)
-      .then(({ result }) => {
+      .then(({ result, suggested }) => {
         if (!result?.versions?.[0] || !Array.isArray(result.entries)) throw Error()
-        if (!job.signal.aborted) setRecord(result)
+        if (!job.signal.aborted) setRecord({ ...result, suggested })
       })
       .catch(() => {
         if (!job.signal.aborted) fail(true)
@@ -217,6 +221,7 @@ export default function RoutineHome({
                   space={space}
                   routine={current.routine}
                   entries={record.entries}
+                  suggested={record.suggested}
                   versions={record.versions}
                   reviewEntry={working ? undefined : entry}
                   onReviewed={onHandled}

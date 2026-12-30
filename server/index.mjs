@@ -2,6 +2,7 @@ import { inspectDeskCopies } from './desk-portability.mjs'
 import { listSpaces, createSpace } from './desk-spaces.mjs'
 import { deskRecovery } from './component-api-store.mjs'
 import { routineSpaces, routineStore } from './routine-store.mjs'
+import { automations } from './automations.mjs'
 import { routineAssistant } from './routine-assistant.mjs'
 import { linkedAssistant } from './linked-assistant.mjs'
 import { deskAssistant } from './desk-assistant.mjs'
@@ -125,6 +126,7 @@ async function api(req, res, path) {
     path === '/api/desks/portability' ||
     path === '/api/desks/recovery' ||
     path === '/api/desks/routines' ||
+    path === '/api/desks/automations' ||
     path === '/api/desks/routine-assist' ||
     path === '/api/desks/linked-assist' ||
     path === '/api/desks/assist'
@@ -192,11 +194,26 @@ async function api(req, res, path) {
         return json(res, 500, { error: 'App data unavailable. Try again.' })
       }
     }
+    if (path === '/api/desks/automations') {
+      try {
+        return json(res, 200, { result: automatic.request(body) })
+      } catch (error) {
+        if ([400, 404, 409].includes(error.status))
+          return json(res, error.status, { error: error.message })
+        return json(res, 500, { error: 'Automations unavailable. Check run history before retrying.' })
+      }
+    }
     if (path === '/api/desks/routines') {
       try {
         const result = routineStore(store.db, body)
         if (['create', 'revise', 'restore'].includes(body.action)) events.publish()
-        return json(res, 200, { result })
+        const suggested =
+          body.action === 'inspect'
+            ? automatic.hint(body.space, result)
+            : body.action === 'save' || body.action === 'remove'
+              ? automatic.hint(body.space)
+              : undefined
+        return json(res, 200, { result, suggested })
       } catch (error) {
         if (error.status === 409 || error.status === 400)
           return json(res, error.status, { error: error.message })
@@ -322,6 +339,7 @@ const subscriptions = providerConnections({
 })
 const askDesk = deskAssistant(workspace)
 const askRoutine = routineAssistant(workspace)
+const automatic = automations(store.db, askRoutine)
 const askLinked = linkedAssistant(workspace)
 const generateDesign = workspaceDesigner(workspace)
 const terminals = mountTerminals(
@@ -345,8 +363,10 @@ server.listen(port, '127.0.0.1', () => {
         accounts.length ? 'Check the configured Codex clients.' : err.message,
       ),
     )
+    .finally(() => automatic.start())
 })
 async function close() {
+  automatic.stop()
   workspace.ci.close()
   phone?.close()
   server.close()

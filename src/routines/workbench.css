@@ -38,6 +38,26 @@
   --accent: light-dark(var(--primary), #93c5fd);
 }
 
+.routine-workbench-tools {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.routine-workbench-tools .routine-guidance {
+  flex: 1 1 250px;
+}
+.routine-workbench-tools .btn {
+  min-height: 43px;
+}
+.routine-workbench-tools .routine-offer {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
 .routine-workbench .routine-guidance {
   min-width: 0;
   border: 1px solid var(--line);

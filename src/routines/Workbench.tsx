@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { BookOpen, ChevronDown, Copy, Download, FilePlus2, Save, Sparkles } from 'lucide-react'
+import { CalendarClock, BookOpen, ChevronDown, Copy, Download, FilePlus2, Save, Sparkles } from 'lucide-react'
 import { deskRequest } from '../desks/data'
+import { onDemand } from '../onDemand'
+import type { Job, Run } from '../automations/model'
 import { DesignAccount, useDesignAccount } from '../design/DesignAccount'
 import type { Account } from '../types'
 import {
@@ -31,6 +33,8 @@ import './workbench.css'
 
 export type { Version } from './workbench/model'
 
+const Automations = onDemand(() => import('../automations/Automations'), 'Opening Automations…')
+
 type Suggestion = Writing & { inputs: string[]; revision: number }
 type EntryReview = { copyId: string; updated: number }
 type Props = {
@@ -40,6 +44,7 @@ type Props = {
   accounts?: Account[]
   active: boolean
   versions?: Version[]
+  suggested?: boolean
   draftListRef?: (list: HTMLUListElement | null) => void
   onBusyChange?: (busy: boolean) => void
   reviewEntry?: EntryReview
@@ -81,6 +86,7 @@ function RoutineEditor({
   accounts,
   active,
   versions,
+  suggested,
   draftListRef,
   onBusyChange,
   reviewEntry,
@@ -109,6 +115,9 @@ function RoutineEditor({
   const [removedIds, setRemovedIds] = useState<string[]>([])
   const [notice, setNotice] = useState<Notice>()
   const [staleRevision, setStaleRevision] = useState<number>()
+  const [automations, showAutomations] = useState(false)
+  const [offer, showOffer] = useState(!!suggested)
+  useEffect(() => showOffer(!!suggested), [suggested, revision])
   const [historyNotice, setHistoryNotice] = useState<Notice>()
   const [lastSaved, setLastSaved] = useState<string>()
   const [exporting, setExporting] = useState<Writing & { saved: boolean }>()
@@ -165,6 +174,7 @@ function RoutineEditor({
   useEffect(() => {
     if (!active) {
       setExporting(undefined)
+      showAutomations(false)
       return
     }
     function shortcut(event: KeyboardEvent) {
@@ -306,6 +316,20 @@ function RoutineEditor({
     return true
   }
 
+  function openReport(job: Job, run: Run) {
+    if (!active || busy || stale || job.revision !== revision || run.status !== 'complete')
+      throw Error('Review the latest workspace version before opening this report.')
+    // A completed run owns its output. Never borrow inputs from the open
+    // entry or a later scheduled run when making an independent draft.
+    if (!startDraft({ title: run.title, output: run.output, fields: [] }, unfinished))
+      throw Error('Could not keep both drafts. Free up local storage and try again.')
+    showAutomations(false)
+    setAssistNotice(undefined)
+    setRecoveryNotice(undefined)
+    setNotice({ text: unfinished ? 'Find your previous draft in Draft recovery.' : 'Report ready to edit.' })
+    requestAnimationFrame(() => outputInput.current?.focus())
+  }
+
   function startButton(entry: Entry, inHistory = false) {
     const from = versionOf(entry)
     if (!from || !entry.inputs.some((value) => value.trim())) return null
@@ -398,7 +422,7 @@ function RoutineEditor({
     setNotice(undefined)
     setMutation('save')
     try {
-      const { result } = await deskRequest(
+      const { result, suggested } = await deskRequest(
         '/routines',
         { action: 'save', space, entry, ...(versioned ? { revision } : {}) },
         job.signal,
@@ -413,6 +437,7 @@ function RoutineEditor({
         throw new Error('Relay could not confirm the save. Try saving again.')
       const saved = { ...entry, createdAt: result.createdAt, revision }
       setLocalEntries((rows) => [saved, ...rows.filter((row) => row.id !== saved.id)])
+      showOffer(!!suggested)
       setLastSaved(saved.id)
       setHistoryNotice(undefined)
       write({ ...editor, entryId: entry.id, pending: undefined }, !!retired.length)
@@ -443,9 +468,14 @@ function RoutineEditor({
     setMutation('remove')
     setHistoryNotice(undefined)
     try {
-      const { result } = await deskRequest('/routines', { action: 'remove', space, id: entry.id }, job.signal)
+      const { result, suggested } = await deskRequest(
+        '/routines',
+        { action: 'remove', space, id: entry.id },
+        job.signal,
+      )
       if (job.signal.aborted) return
       if (result?.id !== entry.id) throw new Error('Relay could not confirm the removal.')
+      showOffer(!!suggested)
       setRemovedIds((ids) => [...ids, entry.id])
       setLocalEntries((rows) => rows.filter((row) => row.id !== entry.id))
       setHistoryNotice({ text: 'Entry removed from history.' })
@@ -737,15 +767,43 @@ function RoutineEditor({
       data-accent={current.accent}
       hidden={!active}
     >
-      <details className="routine-guidance">
-        <summary>
-          <BookOpen size={17} aria-hidden="true" />
-          Routine instructions
-          <ChevronDown className="routine-chevron" size={16} aria-hidden="true" />
-        </summary>
-        <p>{routine.instructions}</p>
-      </details>
-
+      <div className="routine-workbench-tools">
+        <details className="routine-guidance">
+          <summary>
+            <BookOpen size={17} aria-hidden="true" />
+            Routine instructions
+            <ChevronDown className="routine-chevron" size={16} aria-hidden="true" />
+          </summary>
+          <p>{routine.instructions}</p>
+        </details>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || stale}
+          aria-label="Automations"
+          aria-haspopup="dialog"
+          onClick={() => {
+            showAutomations(true)
+            showOffer(false)
+          }}
+        >
+          <CalendarClock size={16} aria-hidden="true" /> Automations
+          {offer && (
+            <span className="routine-offer" role="status">
+              Suggestion ready
+            </span>
+          )}
+        </button>
+      </div>
+      {active && automations && (
+        <Automations
+          space={space}
+          version={current}
+          accounts={accounts}
+          close={() => showAutomations(false)}
+          useDraft={openReport}
+        />
+      )}
       {(!!copies.length || recoveryNotice) && (
         <section className="routine-recovery" aria-labelledby={id + '-recovery'}>
           <h2 id={id + '-recovery'}>Draft recovery</h2>

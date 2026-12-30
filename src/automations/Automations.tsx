@@ -1,0 +1,1106 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { CalendarClock, History, Play, Repeat2, X } from 'lucide-react'
+import { deskRequest } from '../desks/data'
+import { useDesignAccount } from '../design/DesignAccount'
+import { protectWork } from '../protectWork'
+import { inputLimit, validText, type Version } from '../routines/workbench/model'
+import type { Account } from '../types'
+import { accountProblem } from '../work/loginChange.mjs'
+import type { Action, Job, Plan, Run, State } from './model'
+import './automations.css'
+
+type Props = {
+  space: string
+  version: Version
+  accounts?: Account[]
+  close: () => void
+  useDraft: (job: Job, run: Run) => void
+}
+type Form = Plan & { includePreference: boolean; due: string }
+type Exit = { job: Job; run: Run } | 'close'
+type Command = 'pause' | 'disable' | 'cancel' | 'retry' | 'resume'
+type Submit = (action: Action, success?: () => void) => Promise<void>
+type Approval = { key: string; id: string }
+type SupplyDraft = { generation: number; inputs: string[] }
+type CorrectionDraft = { title: string; revision: number; expected: string; text: string }
+type ReviewDraft = {
+  at: number
+  form: Form
+  corrections: Record<string, CorrectionDraft>
+  supplies: Record<string, SupplyDraft>
+  approval?: Approval
+}
+type Recovery = { key: string; raw: string; revision: number; draft: ReviewDraft }
+
+const instructionLimit = 2000
+const correctionLimit = 300
+const pollInterval = 2000
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const statusLabel: Record<Job['status'], string> = {
+  scheduled: 'Scheduled',
+  paused: 'Paused',
+  disabled: 'Disabled',
+  'needs-input': 'Needs fresh inputs',
+  running: 'Running',
+  complete: 'Complete',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+}
+const commandLabel: Record<Command, string> = {
+  pause: 'Pause',
+  disable: 'Disable',
+  cancel: 'Cancel run',
+  retry: 'Retry',
+  resume: 'Resume',
+}
+const fresh = (fields: string[]) => fields.map(() => '')
+
+function recoveryCopies(prefix: string): Recovery[] {
+  const copies: Recovery[] = []
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index)
+      if (!key?.startsWith(prefix)) continue
+      const revision = Number(key.slice(prefix.length).split(':')[0])
+      if (!Number.isSafeInteger(revision) || revision < 1) continue
+      const raw = localStorage.getItem(key)
+      if (!raw) continue
+      try {
+        const draft: ReviewDraft = JSON.parse(raw)
+        const form = draft?.form
+        const inputValues = (value: unknown) =>
+          Array.isArray(value) &&
+          value.length >= 1 &&
+          value.length <= 6 &&
+          value.every((input) => typeof input === 'string' && input.length <= inputLimit)
+        if (
+          form &&
+          Number.isSafeInteger(draft.at) &&
+          draft.at > 0 &&
+          draft.at < 8.64e15 &&
+          typeof form.instructions === 'string' &&
+          form.instructions.length <= instructionLimit &&
+          typeof form.preference === 'string' &&
+          form.preference.length <= instructionLimit &&
+          typeof form.includePreference === 'boolean' &&
+          typeof form.account === 'string' &&
+          /^(?:[A-Za-z0-9_-]{1,40})?$/.test(form.account) &&
+          typeof form.due === 'string' &&
+          form.due.length <= 32 &&
+          inputValues(form.inputs) &&
+          draft.corrections &&
+          typeof draft.corrections === 'object' &&
+          Object.values(draft.corrections).every(
+            (entry) =>
+              entry &&
+              typeof entry.title === 'string' &&
+              entry.title.length <= 160 &&
+              Number.isSafeInteger(entry.revision) &&
+              entry.revision > 0 &&
+              typeof entry.expected === 'string' &&
+              entry.expected.length <= correctionLimit &&
+              typeof entry.text === 'string' &&
+              entry.text.length <= correctionLimit,
+          ) &&
+          draft.supplies &&
+          typeof draft.supplies === 'object' &&
+          Object.values(draft.supplies).every(
+            (entry) =>
+              entry &&
+              Number.isSafeInteger(entry.generation) &&
+              entry.generation >= 1 &&
+              inputValues(entry.inputs),
+          ) &&
+          (draft.approval === undefined ||
+            (draft.approval &&
+              typeof draft.approval.key === 'string' &&
+              /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+                draft.approval.id,
+              )))
+        )
+          copies.push({ key, raw, revision, draft })
+      } catch {
+        // Leave malformed copies alone.
+      }
+    }
+  } catch {
+    return []
+  }
+  return copies.sort((left, right) => right.draft.at - left.draft.at)
+}
+
+function reviewText({ form, corrections, supplies }: ReviewDraft) {
+  return [
+    'Reusable instructions\n' + form.instructions,
+    form.preference && 'Preference\n' + form.preference,
+    form.due && 'Proposed time\n' + form.due,
+    ...form.inputs.map((text, index) => text && 'Fresh input ' + (index + 1) + '\n' + text),
+    ...Object.values(corrections).map(({ title, text }) => 'Correction for ' + title + '\n' + text),
+    ...Object.values(supplies).flatMap(({ inputs }) =>
+      inputs.map((text, index) => text && 'Next run input ' + (index + 1) + '\n' + text),
+    ),
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+function canRun(inputs: string[], fields: string[]) {
+  return (
+    inputs.length === fields.length && inputs.every((input) => !!input.trim() && validText(input, inputLimit))
+  )
+}
+
+function scheduleTime(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(value)) return null
+  const date = new Date(value)
+  const time = date.getTime()
+  if (!Number.isFinite(time) || time <= Date.now()) return null
+  const local = new Date(time - date.getTimezoneOffset() * 60_000).toISOString().slice(0, value.length)
+  return local === value ? time : null
+}
+
+function planFor(form: Form): Plan {
+  return {
+    instructions: form.instructions,
+    preference: form.includePreference ? form.preference : '',
+    inputs: form.inputs,
+    account: form.account,
+  }
+}
+
+function approvalKey(action: 'once' | 'schedule', revision: number, plan: Plan, dueAt: number | null) {
+  return JSON.stringify({ action, revision, plan, dueAt })
+}
+
+function Inputs({
+  fields,
+  values,
+  prefix,
+  write,
+}: {
+  fields: string[]
+  values: string[]
+  prefix: string
+  write: (next: string[]) => void
+}) {
+  return (
+    <div className="automation-inputs">
+      {fields.map((field, index) => (
+        <label key={field}>
+          <span>{field}</span>
+          <textarea
+            aria-label={prefix + field}
+            rows={2}
+            maxLength={inputLimit}
+            value={values[index] ?? ''}
+            onChange={(event) =>
+              write(
+                fields.map((_, position) =>
+                  position === index ? event.target.value : (values[position] ?? ''),
+                ),
+              )
+            }
+          />
+        </label>
+      ))}
+    </div>
+  )
+}
+
+function JobCard({
+  job,
+  version,
+  locked,
+  supply,
+  write,
+  submit,
+  clear,
+  openDraft,
+}: {
+  job: Job
+  version: Version
+  locked: boolean
+  supply?: SupplyDraft
+  write: (inputs: string[]) => void
+  submit: Submit
+  clear: () => void
+  openDraft: (job: Job, run: Run) => void
+}) {
+  const weekly = job.dueAt !== null
+  const current = job.revision === version.revision
+  const readyToRetry = canRun(job.plan.inputs, version.routine.fields)
+  const needsInputs = current && (job.status === 'needs-input' || job.status === 'failed')
+  const outdatedSupply = !!supply && (supply.generation !== job.generation || !needsInputs)
+  const inputs = supply?.inputs ?? fresh(version.routine.fields)
+  const commands: Command[] = []
+  if (job.status === 'scheduled' || job.status === 'needs-input' || (weekly && job.status === 'running'))
+    commands.push('pause')
+  if (job.status === 'paused') commands.push('resume')
+  if (job.status === 'running') commands.push('cancel')
+  if (job.status === 'failed') commands.push('retry')
+  if (weekly && !['disabled', 'cancelled', 'complete'].includes(job.status)) commands.push('disable')
+  const next = weekly && !['disabled', 'cancelled', 'complete'].includes(job.status)
+  return (
+    <article className="automation-job">
+      <div className="automation-row automation-job-heading">
+        <h3>
+          {weekly
+            ? 'Weekly automation'
+            : ['disabled', 'cancelled'].includes(job.status)
+              ? 'Automation'
+              : 'One-time run'}
+        </h3>
+        <span className="automation-status" data-status={job.status}>
+          {statusLabel[job.status]}
+        </span>
+      </div>
+      {next && (
+        <p>
+          <strong>{job.status === 'paused' ? 'Scheduled time' : 'Next run'}</strong> ·{' '}
+          {dateTime.format(job.dueAt!)}
+        </p>
+      )}
+      {!current && <p>Approved for version {job.revision}. Approve a new plan to run the current version.</p>}
+      <details>
+        <summary>Approved instructions</summary>
+        <pre>{job.plan.instructions}</pre>
+        {job.plan.preference && (
+          <p>
+            <strong>Preference</strong> · {job.plan.preference}
+          </p>
+        )}
+        <p>
+          <strong>Codex account</strong> · {job.plan.account || 'Default'}
+        </p>
+      </details>
+      {commands.length > 0 && (
+        <div className="automation-row">
+          {commands.map((action) => (
+            <button
+              key={action}
+              type="button"
+              className="btn"
+              disabled={
+                locked ||
+                (!current && (action === 'resume' || action === 'retry')) ||
+                (action === 'retry' && !readyToRetry)
+              }
+              onClick={() => void submit({ action, id: job.id, generation: job.generation })}
+            >
+              {commandLabel[action]}
+            </button>
+          ))}
+        </div>
+      )}
+      {outdatedSupply && (
+        <div className="automation-feedback">
+          <p role="alert">
+            The automation changed after these inputs were entered. Review or discard them before entering
+            fresh inputs.
+          </p>
+          <details>
+            <summary>Review previous inputs</summary>
+            <dl className="automation-previous">
+              {inputs.map((text, index) => (
+                <div key={index}>
+                  <dt>{current ? version.routine.fields[index] : 'Field ' + (index + 1)}</dt>
+                  <dd>{text || 'Empty'}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+          <button type="button" className="btn" disabled={locked} onClick={clear}>
+            Discard previous inputs
+          </button>
+        </div>
+      )}
+      {needsInputs && !outdatedSupply && (
+        <fieldset className="automation-supply" disabled={locked}>
+          <legend>Fresh inputs for the next run</legend>
+          {job.status === 'failed' && (
+            <p>
+              {readyToRetry
+                ? 'Fresh inputs supplied. Select Retry to run again.'
+                : 'Supply fresh inputs before retrying.'}
+            </p>
+          )}
+          <Inputs fields={version.routine.fields} values={inputs} prefix="Next run " write={write} />
+          <button
+            type="button"
+            className="btn primary"
+            disabled={!canRun(inputs, version.routine.fields)}
+            onClick={() => {
+              if (supply?.generation === job.generation)
+                void submit({ action: 'supply', id: job.id, generation: supply.generation, inputs }, clear)
+            }}
+          >
+            Supply fresh inputs
+          </button>
+        </fieldset>
+      )}
+      {job.runs.length > 0 && (
+        <div className="automation-runs">
+          {job.runs.map((run) => (
+            <details key={run.id}>
+              <summary>
+                <strong>{run.title || statusLabel[run.status]}</strong>
+                <span>
+                  {run.title ? statusLabel[run.status] + ' · ' : ''}
+                  {dateTime.format(run.at)}
+                </span>
+              </summary>
+              {run.error && <p>{run.error}</p>}
+              {run.output && <pre tabIndex={0}>{run.output}</pre>}
+              {run.status === 'complete' && run.output && (
+                <button type="button" className="btn" disabled={locked} onClick={() => openDraft(job, run)}>
+                  Open as draft
+                </button>
+              )}
+            </details>
+          ))}
+        </div>
+      )}
+    </article>
+  )
+}
+
+export default function Automations({ space, version, accounts, close, useDraft }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const readable = useRef<AbortController>(undefined)
+  const writable = useRef<AbortController>(undefined)
+  const approval = useRef<Approval>(undefined)
+  const [snapshot, setSnapshot] = useState<State>()
+  const [readError, setReadError] = useState('')
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState<Action['action']>()
+  const [learningChoice, chooseLearning] = useState<boolean>()
+  const [approvedVersion] = useState(version)
+  const workspaceAccount = useDesignAccount(space, accounts)
+  const fields = approvedVersion.routine.fields
+  const stale = version.revision !== approvedVersion.revision
+  const [form, setForm] = useState<Form>(() => ({
+    instructions: version.routine.instructions,
+    preference: '',
+    includePreference: false,
+    inputs: fresh(fields),
+    account: workspaceAccount.account ?? '',
+    due: '',
+  }))
+  const [clean, setClean] = useState(form)
+  const [corrections, setCorrections] = useState<Record<string, CorrectionDraft>>({})
+  const [supplies, setSupplies] = useState<Record<string, SupplyDraft>>({})
+  const [forgetAll, confirmForgetAll] = useState(false)
+  const [exit, setExit] = useState<Exit>()
+  const discard = useRef<HTMLButtonElement>(null)
+  const [prefix] = useState(() => 'relay:automation-review:v1:' + space + ':')
+  const [reviewKey] = useState(() => prefix + version.revision + ':' + crypto.randomUUID())
+  const [recoveries, setRecoveries] = useState(() => recoveryCopies(prefix))
+  const [backedUp, setBackedUp] = useState(false)
+
+  useLayoutEffect(() => {
+    const box = dialog.current!
+    box.showModal()
+    return () => box.close()
+  }, [])
+  useLayoutEffect(() => {
+    if (exit) discard.current?.focus()
+  }, [exit])
+
+  const inspect = useCallback(async () => {
+    if (readable.current || writable.current) return
+    const controller = new AbortController()
+    readable.current = controller
+    try {
+      const { result } = await deskRequest('/automations', { space, action: 'inspect' }, controller.signal)
+      if (controller.signal.aborted) return
+      setSnapshot(result)
+      setReadError('')
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setReadError(cause instanceof Error ? cause.message : 'Could not check local automations.')
+    } finally {
+      if (readable.current === controller) readable.current = undefined
+    }
+  }, [space])
+
+  useEffect(() => {
+    void inspect()
+    const timer = window.setInterval(inspect, pollInterval)
+    return () => {
+      window.clearInterval(timer)
+      readable.current?.abort()
+      readable.current = undefined
+      writable.current?.abort()
+      writable.current = undefined
+    }
+  }, [inspect])
+
+  const learning = snapshot?.learning
+  const observed = learning?.observations ?? []
+  const detached = Object.entries(corrections).filter(([id]) => !observed.some((item) => item.id === id))
+  const suggestion = snapshot?.suggestion?.revision === version.revision ? snapshot.suggestion : undefined
+  const dirty =
+    JSON.stringify(form) !== JSON.stringify(clean) ||
+    Object.keys(corrections).length > 0 ||
+    Object.values(supplies).some(({ inputs }) => inputs.some((input) => input !== ''))
+
+  function saveReview() {
+    try {
+      if (dirty)
+        localStorage.setItem(
+          reviewKey,
+          JSON.stringify({
+            at: Date.now(),
+            form,
+            corrections,
+            supplies,
+            approval: approval.current,
+          }),
+        )
+      else localStorage.removeItem(reviewKey)
+      setBackedUp(dirty)
+      return true
+    } catch {
+      setBackedUp(false)
+      return false
+    }
+  }
+  useLayoutEffect(() => {
+    saveReview()
+  }, [dirty, form, corrections, supplies, reviewKey])
+  useEffect(() => {
+    function keepOpenCopy(event: StorageEvent) {
+      if (dirty && event.key === reviewKey && event.newValue === null) saveReview()
+    }
+    window.addEventListener('storage', keepOpenCopy)
+    return () => window.removeEventListener('storage', keepOpenCopy)
+  }, [dirty, form, corrections, supplies, reviewKey])
+  useLayoutEffect(() => {
+    if (!(dirty && !backedUp) && !pending) return
+    const protect = protectWork()
+    protect(true)
+    return () => protect(false)
+  }, [dirty, backedUp, pending])
+
+  function restore(copy: Recovery) {
+    if (
+      dirty ||
+      pending ||
+      stale ||
+      copy.revision !== version.revision ||
+      copy.draft.form.inputs.length !== fields.length
+    )
+      return
+    try {
+      if (localStorage.getItem(copy.key) !== copy.raw) {
+        setRecoveries(recoveryCopies(prefix).filter(({ key }) => key !== reviewKey))
+        setError('That review changed in another window. Choose the latest copy.')
+        return
+      }
+      const { draft } = copy
+      const plan = planFor(draft.form)
+      const due = new Date(draft.form.due).getTime()
+      const approvedKey = draft.approval?.key
+      const alreadyApproved =
+        draft.approval &&
+        snapshot?.jobs.some(({ id }) => id === draft.approval?.id) &&
+        (approvedKey === approvalKey('once', version.revision, plan, null) ||
+          (Number.isFinite(due) && approvedKey === approvalKey('schedule', version.revision, plan, due)))
+      const next = alreadyApproved
+        ? { ...draft, form: { ...draft.form, inputs: fresh(fields), due: '' }, approval: undefined }
+        : draft
+      localStorage.setItem(reviewKey, JSON.stringify(next))
+      if (localStorage.getItem(copy.key) === copy.raw) localStorage.removeItem(copy.key)
+      approval.current = next.approval
+      setForm(next.form)
+      setCorrections(next.corrections)
+      setSupplies(next.supplies)
+      setRecoveries((previous) => previous.filter(({ key }) => key !== copy.key))
+      setError('')
+    } catch {
+      setError('Could not reopen that local review. Your saved copy is still available.')
+    }
+  }
+
+  function discardRecovery(copy: Recovery) {
+    try {
+      if (localStorage.getItem(copy.key) !== copy.raw) {
+        setRecoveries(recoveryCopies(prefix).filter(({ key }) => key !== reviewKey))
+        setError('That review changed in another window.')
+        return
+      }
+      localStorage.removeItem(copy.key)
+      setRecoveries((previous) => previous.filter(({ key }) => key !== copy.key))
+    } catch {
+      setError('Could not discard the saved review.')
+    }
+  }
+
+  function clearCorrection(id: string) {
+    setCorrections((old) => {
+      const next = { ...old }
+      delete next[id]
+      return next
+    })
+  }
+
+  async function copyText(text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setError('')
+    } catch {
+      setError('Select the saved text to copy it.')
+    }
+  }
+
+  const submit: Submit = async (action, success) => {
+    if (writable.current) return
+    readable.current?.abort()
+    readable.current = undefined
+    const controller = new AbortController()
+    writable.current = controller
+    setPending(action.action)
+    setError('')
+    try {
+      const { result } = await deskRequest('/automations', { space, ...action }, controller.signal)
+      if (controller.signal.aborted) return
+      setSnapshot(result)
+      setReadError('')
+      success?.()
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setError(cause instanceof Error ? cause.message : 'Could not update the Automation.')
+    } finally {
+      if (writable.current === controller) {
+        writable.current = undefined
+        setPending(undefined)
+      }
+    }
+  }
+
+  function leave(next: Exit, discardEdits = false) {
+    try {
+      if (!discardEdits && dirty && !saveReview()) {
+        setError('Could not save these edits on this device. Copy your text before leaving.')
+        setExit(undefined)
+        return
+      }
+      if (next !== 'close') useDraft(next.job, next.run)
+      if (discardEdits && backedUp) localStorage.removeItem(reviewKey)
+      if (next === 'close') close()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not open this draft.')
+      setExit(undefined)
+    }
+  }
+
+  function requestExit(next: Exit) {
+    if (writable.current) return
+    if (dirty) setExit(next)
+    else leave(next)
+  }
+
+  function patchForm(patch: Partial<Form>) {
+    setForm((previous) => ({ ...previous, ...patch }))
+  }
+
+  const selectedPreference = form.includePreference ? form.preference : ''
+  const length = form.instructions.length + (selectedPreference ? selectedPreference.length + 2 : 0)
+  const overLimit = length > instructionLimit
+  const date = scheduleTime(form.due)
+  const codex = accounts?.filter(({ provider }) => provider === 'codex') ?? []
+  const account = codex.find(({ id }) => id === (form.account || 'default'))
+  const problem = accounts?.length || form.account ? accountProblem(account) : undefined
+  const ready =
+    !stale &&
+    !pending &&
+    !problem &&
+    !overLimit &&
+    !!form.instructions.trim() &&
+    validText(form.instructions, instructionLimit) &&
+    (!form.includePreference || (!!form.preference.trim() && validText(form.preference, instructionLimit))) &&
+    canRun(form.inputs, fields)
+
+  function run(action: 'once' | 'schedule') {
+    const dueAt = action === 'once' ? null : scheduleTime(form.due)
+    if (!ready || (action === 'schedule' && dueAt === null)) return
+    const plan = planFor(form)
+    const key = approvalKey(action, version.revision, plan, dueAt)
+    if (approval.current?.key !== key) approval.current = { key, id: crypto.randomUUID() }
+    saveReview()
+    void submit({ action, id: approval.current.id, revision: version.revision, plan, dueAt }, () => {
+      approval.current = undefined
+      const next = { ...form, inputs: fresh(fields), due: action === 'schedule' ? '' : form.due }
+      setForm(next)
+      setClean({ ...next, due: '' })
+    })
+  }
+
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className="automation-dialog"
+      aria-label="Automations"
+      onKeyDown={(event) => event.stopPropagation()}
+      onCancel={(event) => {
+        event.preventDefault()
+        if (exit) setExit(undefined)
+        else requestExit('close')
+      }}
+    >
+      <header className="automation-header">
+        <span className="automation-icon">
+          <Repeat2 size={21} aria-hidden="true" />
+        </span>
+        <div>
+          <h1>Automations</h1>
+          <p>{version.routine.name}</p>
+        </div>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Close automations"
+          disabled={!!pending}
+          onClick={() => requestExit('close')}
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+      </header>
+      {exit && (
+        <div className="automation-confirm" role="status">
+          <p>Keep your unfinished automation edits for later?</p>
+          <div className="automation-row">
+            <button ref={discard} className="btn" type="button" onClick={() => setExit(undefined)}>
+              Keep editing
+            </button>
+            {backedUp && (
+              <button className="btn primary" type="button" onClick={() => leave(exit)}>
+                {exit === 'close' ? 'Keep for later' : 'Keep edits and open draft'}
+              </button>
+            )}
+            <button className="btn" type="button" onClick={() => leave(exit, true)}>
+              {exit === 'close' ? 'Discard and close' : 'Discard and open draft'}
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="automation-body" inert={!!exit}>
+        {!snapshot && !readError && <p role="status">Opening automations…</p>}
+        {readError && (
+          <div className="automation-feedback" role="alert">
+            {readError}{' '}
+            <button className="link" type="button" onClick={() => void inspect()}>
+              Retry loading
+            </button>
+          </div>
+        )}
+        {error && (
+          <p className="automation-feedback" role="alert">
+            {error}
+          </p>
+        )}
+        {stale && (
+          <p className="automation-feedback" role="alert">
+            The routine changed. Reopen Automations to approve the new version.
+          </p>
+        )}
+        {dirty && !backedUp && (
+          <p className="automation-feedback" role="alert">
+            Your automation edits are only in this window. Keep it open or copy your text.
+          </p>
+        )}
+        {snapshot && recoveries.length > 0 && (
+          <section
+            className="automation-section automation-recovery"
+            aria-label="Unfinished automation reviews"
+          >
+            <h2>Unfinished automation reviews</h2>
+            <p>Reopen a local review to continue editing before approving a run or schedule.</p>
+            {recoveries.map((copy) =>
+              copy.revision === version.revision && copy.draft.form.inputs.length === fields.length ? (
+                <button
+                  key={copy.key}
+                  type="button"
+                  className="btn"
+                  disabled={dirty || !!pending || stale}
+                  onClick={() => restore(copy)}
+                >
+                  Reopen review · {dateTime.format(copy.draft.at)}
+                </button>
+              ) : (
+                <details key={copy.key}>
+                  <summary>
+                    Review version {copy.revision} edits · {dateTime.format(copy.draft.at)}
+                  </summary>
+                  <p>
+                    These edits belong to a previous routine version. Copy any details you need for a new
+                    review.
+                  </p>
+                  <pre tabIndex={0}>{reviewText(copy.draft)}</pre>
+                  <div className="automation-row">
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void copyText(reviewText(copy.draft))}
+                    >
+                      Copy previous review
+                    </button>
+                    <button type="button" className="link" onClick={() => discardRecovery(copy)}>
+                      Discard previous review
+                    </button>
+                  </div>
+                </details>
+              ),
+            )}
+          </section>
+        )}
+        {snapshot && (
+          <div className="automation-grid">
+            <div className="automation-column">
+              <section aria-label="Learning" className="automation-section">
+                <h2>Learning</h2>
+                <label className="automation-check">
+                  <input
+                    type="checkbox"
+                    checked={learningChoice ?? learning?.enabled ?? false}
+                    disabled={!!pending || stale}
+                    onChange={(event) => {
+                      const enabled = event.target.checked
+                      chooseLearning(enabled)
+                      void submit({ action: 'learning', enabled }).finally(() => chooseLearning(undefined))
+                    }}
+                  />
+                  Learn from saved reports
+                </label>
+                <p>
+                  Relay learns from reports saved after you turn this on and corrections you mark here. These
+                  examples stay on this device.
+                </p>
+                {observed.length ? (
+                  <div className="automation-observations">
+                    <h3>Saved examples</h3>
+                    {observed.map(({ id, title, createdAt, correction, revision }) => {
+                      const draft = corrections[id]
+                      const conflict =
+                        !!draft && (draft.revision !== revision || draft.expected !== correction)
+                      const value = draft?.text ?? correction
+                      const editable =
+                        !!learning?.enabled && !stale && revision === version.revision && !conflict
+                      return (
+                        <details key={id}>
+                          <summary>
+                            <strong>{title}</strong>
+                            <time dateTime={new Date(createdAt).toISOString()}>
+                              {dateTime.format(createdAt)}
+                            </time>
+                          </summary>
+                          <label>
+                            <span>Correction</span>
+                            <textarea
+                              aria-label={'Correction for ' + title}
+                              rows={2}
+                              maxLength={correctionLimit}
+                              value={value}
+                              readOnly={!editable}
+                              disabled={!!pending}
+                              onChange={(event) => {
+                                const text = event.target.value
+                                setCorrections((old) => {
+                                  const item = old[id] ?? { title, revision, expected: correction, text }
+                                  if (text !== item.expected) return { ...old, [id]: { ...item, text } }
+                                  const next = { ...old }
+                                  delete next[id]
+                                  return next
+                                })
+                              }}
+                            />
+                          </label>
+                          <div className="automation-row">
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled={
+                                !!pending ||
+                                !editable ||
+                                value === correction ||
+                                !validText(value, correctionLimit)
+                              }
+                              onClick={() => {
+                                if (draft && editable)
+                                  void submit(
+                                    { action: 'correct', id, correction: value, expected: draft.expected },
+                                    () => clearCorrection(id),
+                                  )
+                              }}
+                            >
+                              Save correction
+                            </button>
+                            <button
+                              type="button"
+                              className="link"
+                              disabled={!!pending || stale}
+                              onClick={() => void submit({ action: 'forget', id })}
+                            >
+                              Forget report
+                            </button>
+                          </div>
+                          {conflict && (
+                            <p role="alert">
+                              The saved correction changed. Copy or discard your earlier text before marking a
+                              new correction.
+                            </p>
+                          )}
+                          {draft && !editable && (
+                            <div className="automation-row">
+                              <button className="btn" type="button" onClick={() => void copyText(draft.text)}>
+                                Copy correction
+                              </button>
+                              <button className="link" type="button" onClick={() => clearCorrection(id)}>
+                                Discard correction draft
+                              </button>
+                            </div>
+                          )}
+                        </details>
+                      )
+                    })}
+                    {forgetAll ? (
+                      <div className="automation-row">
+                        <span>Forget all learning examples?</span>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={!!pending}
+                          onClick={() => confirmForgetAll(false)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={!!pending || stale}
+                          onClick={() =>
+                            void submit({ action: 'forget', id: '*' }, () => confirmForgetAll(false))
+                          }
+                        >
+                          Confirm forget all
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="link"
+                        disabled={!!pending || stale}
+                        onClick={() => confirmForgetAll(true)}
+                      >
+                        Forget all reports
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <p>No saved examples yet.</p>
+                )}
+                {detached.map(([id, draft]) => (
+                  <details key={id} open>
+                    <summary>Unfinished correction for {draft.title}</summary>
+                    <p>The saved example was removed. Your unfinished text stays here to copy or discard.</p>
+                    <pre tabIndex={0}>{draft.text}</pre>
+                    <div className="automation-row">
+                      <button className="btn" type="button" onClick={() => void copyText(draft.text)}>
+                        Copy correction
+                      </button>
+                      <button className="link" type="button" onClick={() => clearCorrection(id)}>
+                        Discard correction draft
+                      </button>
+                    </div>
+                  </details>
+                ))}
+              </section>
+              {suggestion && (
+                <section aria-label="Suggested routine" className="automation-section automation-suggestion">
+                  <h2>Suggested routine</h2>
+                  <p>{suggestion.reason}</p>
+                  <ul>
+                    {suggestion.exampleIds.map((id) => (
+                      <li key={id}>
+                        {observed.find((example) => example.id === id)?.title ?? 'Saved report'}
+                      </li>
+                    ))}
+                  </ul>
+                  <pre>{suggestion.instructions}</pre>
+                  {suggestion.preference && (
+                    <p>
+                      <strong>Repeated correction</strong> · {suggestion.preference}
+                    </p>
+                  )}
+                  <div className="automation-row">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!!pending || stale}
+                      onClick={() => patchForm({ instructions: suggestion.instructions })}
+                    >
+                      Use suggested steps
+                    </button>
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={!!pending || stale}
+                      onClick={() => void submit({ action: 'dismiss', id: suggestion.id })}
+                    >
+                      Dismiss suggestion
+                    </button>
+                  </div>
+                </section>
+              )}
+            </div>
+            <section aria-label="Review a plan" className="automation-section automation-plan">
+              <h2>Review a plan</h2>
+              <p>
+                Codex receives the field labels, approved instructions and preference, and the fresh inputs
+                below. Results return here as drafts for review.
+              </p>
+              <fieldset disabled={!!pending || stale}>
+                <label>
+                  <span>Reusable instructions</span>
+                  <textarea
+                    rows={5}
+                    maxLength={instructionLimit}
+                    value={form.instructions}
+                    onChange={(event) => patchForm({ instructions: event.target.value })}
+                  />
+                </label>
+                {(suggestion?.preference || form.preference || form.includePreference) && (
+                  <div className="automation-preference">
+                    <label className="automation-check">
+                      <input
+                        type="checkbox"
+                        checked={form.includePreference}
+                        onChange={(event) =>
+                          patchForm({
+                            includePreference: event.target.checked,
+                            ...(event.target.checked &&
+                              !form.preference && { preference: suggestion?.preference ?? '' }),
+                          })
+                        }
+                      />
+                      Include preference
+                    </label>
+                    {form.includePreference && (
+                      <label>
+                        <span>Preference</span>
+                        <textarea
+                          rows={2}
+                          maxLength={instructionLimit}
+                          value={form.preference}
+                          onChange={(event) => patchForm({ preference: event.target.value })}
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+                <p className="automation-length" role={overLimit ? 'alert' : undefined}>
+                  {overLimit
+                    ? 'Shorten the instructions and preference to 2,000 characters.'
+                    : length.toLocaleString() + ' / 2,000 characters'}
+                </p>
+                <fieldset className="automation-fresh">
+                  <legend>Fresh inputs</legend>
+                  <Inputs
+                    fields={fields}
+                    values={form.inputs}
+                    prefix="Fresh "
+                    write={(inputs) => patchForm({ inputs })}
+                  />
+                </fieldset>
+                <label>
+                  <span>Codex account</span>
+                  <select
+                    value={form.account}
+                    onChange={(event) => patchForm({ account: event.target.value })}
+                  >
+                    <option value="">Default Codex</option>
+                    {form.account && !account && <option value={form.account}>Unavailable account</option>}
+                    {codex
+                      .filter(({ id }) => id !== 'default')
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {problem && <p role="alert">Choose a connected Codex account. {problem}.</p>}
+                <div className="automation-trigger">
+                  <button type="button" className="btn" disabled={!ready} onClick={() => run('once')}>
+                    <Play size={15} aria-hidden="true" /> Run once
+                  </button>
+                </div>
+                <div className="automation-trigger">
+                  <h3>Weekly schedule</h3>
+                  <p>Choose the first run in your local time. Each following week needs fresh inputs.</p>
+                  <label>
+                    <span>Next run</span>
+                    <input
+                      type="datetime-local"
+                      step={1}
+                      value={form.due}
+                      onChange={(event) => patchForm({ due: event.target.value })}
+                    />
+                  </label>
+                  {form.due && date === null && <p role="alert">Choose a valid time in the future.</p>}
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={!ready || date === null}
+                    onClick={() => run('schedule')}
+                  >
+                    <CalendarClock size={15} aria-hidden="true" /> Approve weekly schedule
+                  </button>
+                </div>
+              </fieldset>
+            </section>
+            <section className="automation-section automation-history" aria-label="Run history">
+              <h2>
+                <History size={16} aria-hidden="true" /> Run history
+              </h2>
+              {snapshot.jobs.length ? (
+                snapshot.jobs.map((job) => (
+                  <JobCard
+                    key={job.id}
+                    job={job}
+                    version={version}
+                    locked={!!pending}
+                    supply={supplies[job.id]}
+                    write={(inputs) =>
+                      setSupplies((previous) => {
+                        const saved = previous[job.id]
+                        if (saved && saved.generation !== job.generation) return previous
+                        return {
+                          ...previous,
+                          [job.id]: { generation: saved?.generation ?? job.generation, inputs },
+                        }
+                      })
+                    }
+                    submit={submit}
+                    clear={() =>
+                      setSupplies((previous) => {
+                        const next = { ...previous }
+                        delete next[job.id]
+                        return next
+                      })
+                    }
+                    openDraft={(job, run) => requestExit({ job, run })}
+                  />
+                ))
+              ) : (
+                <p>No runs or schedules yet.</p>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </dialog>,
+    document.body,
+  )
+}

@@ -1,0 +1,554 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { routineJobs } from '../server/routine-jobs.mjs'
+import { routineStore } from '../server/routine-store.mjs'
+import { Store } from '../server/store.mjs'
+
+const time = new Date(2027, 1, 24, 10, 30).getTime()
+const routine = {
+  name: 'Private client name',
+  instructions: 'Write a weekly update.',
+  fields: ['Progress', 'Next actions'],
+}
+const result = { title: 'Reviewable draft', output: 'Work is ready for review.' }
+const previousInputs = ['Saved client example', 'Unshared client detail']
+const fresh = ['This week’s shipped work', 'Confirm Friday’s agenda']
+const replacement = ['This week’s revised work', 'Check next week’s commitments']
+const spaceId = () => 'custom-' + randomUUID()
+const plan = (options = {}) => ({
+  instructions: 'Summarize progress and end with a request for decisions.',
+  preference: 'Use active voice.',
+  inputs: fresh,
+  account: 'approved-codex',
+  ...options,
+})
+const approval = (options = {}) => ({
+  action: 'once',
+  id: randomUUID(),
+  revision: 1,
+  plan: plan(),
+  dueAt: null,
+  ...options,
+})
+
+function setup(t, ask) {
+  const store = new Store(':memory:')
+  const { db } = store
+  const space = spaceId()
+  const other = spaceId()
+  const calls = []
+  for (const [id, name] of [
+    [space, routine.name],
+    [other, 'Other private client'],
+  ])
+    routineStore(db, { action: 'create', space: id, routine: { ...routine, name } })
+  const jobs = routineJobs(db, (body, signal) => {
+    calls.push({ body, signal })
+    return ask ? ask(body, signal, calls.length) : result
+  })
+  t.after(() => {
+    jobs.stop()
+    store.close()
+  })
+  return { db, space, other, calls, jobs }
+}
+
+function clock(t) {
+  t.mock.timers.enable({ apis: ['Date'], now: time })
+  return (nextTime) => t.mock.timers.setTime(nextTime)
+}
+
+function jobFor(jobs, space, id) {
+  return jobs.list(space).find((job) => job.id === id)
+}
+
+function command(jobs, space, action, id, fields = {}) {
+  return jobs.act(space, { action, id, generation: jobFor(jobs, space, id).generation, ...fields })
+}
+
+test('a one-time approval is idempotent across concurrent ticks and sends only current approved inputs', async (t) => {
+  const pending = Promise.withResolvers()
+  const { db, jobs, calls, space, other } = setup(t, () => pending.promise)
+  routineStore(db, {
+    action: 'save',
+    space,
+    revision: 1,
+    entry: {
+      id: randomUUID(),
+      title: 'Saved private title',
+      output: 'Private historical output',
+      inputs: previousInputs,
+    },
+  })
+  const requested = approval()
+  jobs.act(space, requested)
+  jobs.act(space, requested)
+  assert.equal(jobFor(jobs, space, requested.id).generation, 1)
+  assert.equal(
+    routineJobs(db, () => assert.fail('A second scheduler replaced the approved account')),
+    jobs,
+  )
+  assert.throws(() => jobs.act(other, requested), { status: 409 })
+  const first = jobs.tick()
+  await jobs.tick()
+  assert.equal(calls.length, 1)
+  assert.equal(jobs.list(space)[0].status, 'running')
+  assert.equal(jobFor(jobs, space, requested.id).generation, 2)
+  assert.deepEqual(jobs.list(space)[0].plan.inputs, [])
+  assert.equal(jobs.list(space)[0].runs[0].status, 'running')
+  assert.deepEqual(calls[0].body, {
+    mode: 'draft',
+    routine: {
+      name: 'Routine report',
+      fields: routine.fields,
+      instructions: requested.plan.instructions + '\n\n' + requested.plan.preference,
+    },
+    inputs: fresh,
+    account: 'approved-codex',
+  })
+  assert.doesNotMatch(
+    JSON.stringify(calls[0].body),
+    /private client|saved private title|historical output|saved client example/i,
+  )
+
+  pending.resolve(result)
+  await first
+  jobs.act(space, { ...requested, plan: { ...requested.plan, inputs: replacement } })
+  await jobs.tick()
+  assert.equal(calls.length, 1)
+  assert.deepEqual(jobs.list(other), [])
+  const [job] = jobs.list(space)
+  assert.equal(job.id, requested.id)
+  assert.equal(job.status, 'complete')
+  assert.equal(job.generation, 3)
+  assert.equal(job.dueAt, null)
+  assert.deepEqual(job.plan.inputs, [])
+  assert.deepEqual(
+    job.runs.map(({ status, title, output, error }) => ({ status, title, output, error })),
+    [{ status: 'complete', ...result, error: '' }],
+  )
+  assert.equal(routineStore(db, { action: 'inspect', space }).entries.length, 1)
+})
+
+test('weekly jobs require new approved inputs for each occurrence and disabling prevents the following run', async (t) => {
+  const setTime = clock(t)
+  const { jobs, calls, space } = setup(t)
+  const dueAt = time + 60_000
+  const requested = approval({ action: 'schedule', dueAt, plan: plan({ account: '' }) })
+  jobs.act(space, requested)
+  await jobs.tick()
+  assert.equal(calls.length, 0)
+  setTime(dueAt)
+  await jobs.tick()
+  assert.equal(calls.length, 1)
+  assert.equal(Object.hasOwn(calls[0].body, 'account'), false)
+  assert.deepEqual(calls[0].body.inputs, fresh)
+  const next = new Date(dueAt)
+  next.setDate(next.getDate() + 7)
+  let [job] = jobs.list(space)
+  assert.equal(job.dueAt, next.getTime())
+  assert.equal(job.status, 'needs-input')
+  assert.deepEqual(job.plan.inputs, [])
+
+  command(jobs, space, 'supply', requested.id, { inputs: replacement })
+  command(jobs, space, 'pause', requested.id)
+  await jobs.tick()
+  assert.equal(calls.length, 1)
+  command(jobs, space, 'resume', requested.id)
+  setTime(next.getTime())
+  await jobs.tick()
+  assert.deepEqual(
+    calls.map(({ body }) => body.inputs),
+    [fresh, replacement],
+  )
+  ;[job] = jobs.list(space)
+  assert.equal(job.status, 'needs-input')
+  assert.equal(job.runs.length, 2)
+
+  command(jobs, space, 'supply', requested.id, { inputs: fresh })
+  command(jobs, space, 'disable', requested.id)
+  setTime(job.dueAt)
+  await jobs.tick()
+  assert.equal(calls.length, 2)
+  assert.equal(jobs.list(space)[0].status, 'disabled')
+  assert.deepEqual(jobs.list(space)[0].plan.inputs, [])
+  assert.throws(() => command(jobs, space, 'resume', requested.id), { status: 409 })
+})
+
+test('competing windows and delayed supply replays cannot replace or recycle approved inputs', async (t) => {
+  const setTime = clock(t)
+  const { jobs, calls, space } = setup(t)
+  const requested = approval({ action: 'schedule', dueAt: time + 1000 })
+  jobs.act(space, requested)
+  assert.throws(() => command(jobs, space, 'supply', requested.id, { inputs: replacement }), { status: 409 })
+  setTime(requested.dueAt)
+  await jobs.tick()
+  const firstWindow = jobFor(jobs, space, requested.id)
+  const secondWindow = jobFor(jobs, space, requested.id)
+  const firstSupply = {
+    action: 'supply',
+    id: requested.id,
+    generation: firstWindow.generation,
+    inputs: replacement,
+  }
+  const secondSupply = {
+    action: 'supply',
+    id: requested.id,
+    generation: secondWindow.generation,
+    inputs: fresh,
+  }
+  const [winner, loser] = await Promise.allSettled([
+    Promise.resolve().then(() => jobs.act(space, firstSupply)),
+    Promise.resolve().then(() => jobs.act(space, secondSupply)),
+  ])
+  assert.equal(winner.status, 'fulfilled')
+  assert.equal(loser.status, 'rejected')
+  assert.equal(loser.reason.status, 409)
+  const queued = jobFor(jobs, space, requested.id)
+  assert.deepEqual(queued.plan.inputs, replacement)
+  assert.equal(queued.generation, firstWindow.generation + 1)
+  for (const action of ['pause', 'disable', 'cancel', 'resume', 'retry'])
+    assert.throws(() => jobs.act(space, { action, id: requested.id, generation: firstWindow.generation }), {
+      status: 409,
+    })
+
+  setTime(queued.dueAt)
+  await jobs.tick()
+  assert.deepEqual(
+    calls.map(({ body }) => body.inputs),
+    [fresh, replacement],
+  )
+  assert.throws(() => jobs.act(space, firstSupply), { status: 409 })
+  const waiting = jobFor(jobs, space, requested.id)
+  assert.deepEqual(waiting.plan.inputs, [])
+  assert.equal(waiting.status, 'needs-input')
+  setTime(waiting.dueAt + 1)
+  assert.throws(() => command(jobs, space, 'supply', requested.id, { inputs: replacement }), { status: 409 })
+  assert.equal(jobFor(jobs, space, requested.id).generation, waiting.generation)
+  await jobs.tick()
+  assert.equal(calls.length, 2)
+  assert.ok(jobFor(jobs, space, requested.id).dueAt > waiting.dueAt)
+})
+
+test('a failed attempt clears inputs and can be retried only with fresh values and an explicit request', async (t) => {
+  const { jobs, space, calls } = setup(t, (_, __, count) => {
+    if (count === 1) throw new Error('Provider diagnostic contains unshared client detail')
+    return result
+  })
+  const requested = approval()
+  jobs.act(space, requested)
+  await jobs.tick()
+  const [failed] = jobs.list(space)
+  assert.equal(failed.status, 'failed')
+  assert.deepEqual(failed.plan.inputs, [])
+  assert.match(failed.runs[0].error, /fresh inputs and retry/)
+  assert.doesNotMatch(JSON.stringify(failed), /unshared client detail/)
+  assert.throws(() => command(jobs, space, 'supply', requested.id, { inputs: ['only one'] }), {
+    status: 400,
+  })
+  command(jobs, space, 'retry', requested.id)
+  await jobs.tick()
+  assert.equal(calls.length, 1)
+  assert.equal(jobs.list(space)[0].status, 'needs-input')
+  command(jobs, space, 'supply', requested.id, { inputs: replacement })
+  await jobs.tick()
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1].body.inputs, replacement)
+  assert.equal(calls[1].body.account, 'approved-codex')
+  const [complete] = jobs.list(space)
+  assert.equal(complete.status, 'complete')
+  assert.deepEqual(
+    complete.runs.map(({ status }) => status),
+    ['complete', 'failed'],
+  )
+  assert.notEqual(complete.runs[0].id, complete.runs[1].id)
+})
+
+test('obsolete routine revisions are rejected before execution and during a running draft', async (t) => {
+  const setTime = clock(t)
+  const pending = Promise.withResolvers()
+  const { db, jobs, calls, space } = setup(t, () => pending.promise)
+  const future = approval({ action: 'schedule', dueAt: time + 60_000 })
+  const now = approval()
+  jobs.act(space, future)
+  jobs.act(space, now)
+  const running = jobs.tick()
+  assert.equal(calls.length, 1)
+  routineStore(db, {
+    action: 'revise',
+    space,
+    revision: 1,
+    plan: {
+      routine: { ...routine, instructions: 'Draft content for the revised scope.' },
+      sources: [0, 1],
+      layout: 'columns',
+      accent: 'default',
+    },
+  })
+  pending.resolve(result)
+  await running
+  setTime(future.dueAt)
+  await jobs.tick()
+  assert.equal(calls.length, 1)
+  for (const job of jobs.list(space)) {
+    assert.equal(job.status, 'failed')
+    assert.equal(job.runs[0].output, '')
+    assert.match(job.runs[0].error, /routine changed/)
+    assert.deepEqual(job.plan.inputs, [])
+    assert.throws(() => command(jobs, space, 'retry', job.id), { status: 409 })
+  }
+  assert.throws(() => jobs.act(space, approval()), { status: 409 })
+})
+
+test('cancellation, disabling and shutdown abort inflight work and ignore late provider results', async (t) => {
+  const pending = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()]
+  const { jobs, calls, space } = setup(t, (_, __, count) => pending[count - 1].promise)
+  for (const [index, action] of ['cancel', 'disable', 'stop'].entries()) {
+    const requested = approval()
+    jobs.act(space, requested)
+    const running = jobs.tick()
+    assert.equal(calls.at(-1).signal.aborted, false)
+    if (action === 'stop') assert.equal(jobs.stop(), undefined)
+    else command(jobs, space, action, requested.id)
+    assert.equal(calls.at(-1).signal.aborted, true)
+    pending[index].resolve(result)
+    await running
+    assert.equal(calls.length, index + 1)
+    const job = jobs.list(space).find(({ id }) => id === requested.id)
+    assert.equal(job.status, { cancel: 'cancelled', disable: 'disabled', stop: 'failed' }[action])
+    assert.equal(job.runs[0].status, action === 'stop' ? 'failed' : 'cancelled')
+    assert.equal(job.runs[0].output, '')
+    assert.deepEqual(job.plan.inputs, [])
+  }
+  await jobs.tick()
+  assert.equal(calls.length, 3)
+})
+
+test('an actual process restart requires new inputs even for future and paused schedules', async (t) => {
+  const setTime = clock(t)
+  const folder = mkdtempSync(join(tmpdir(), 'relay-routine-jobs-'))
+  const path = join(folder, 'relay.sqlite')
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const space = spaceId()
+  const active = approval()
+  const missed = approval({ action: 'schedule', dueAt: time + 1000 })
+  const future = approval({ action: 'schedule', dueAt: time + 30_000 })
+  const paused = approval({ action: 'schedule', dueAt: time + 35_000 })
+  const module = (name) => JSON.stringify(new URL('../server/' + name + '.mjs', import.meta.url).href)
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import { Store } from ${module('store')};
+    import { routineStore } from ${module('routine-store')};
+    import { routineJobs } from ${module('routine-jobs')};
+    Date.now = () => ${time};
+    const store = new Store(${JSON.stringify(path)});
+    const space = ${JSON.stringify(space)};
+    routineStore(store.db, { action:'create', space, routine: ${JSON.stringify(routine)} });
+    let started = 0;
+    const jobs = routineJobs(store.db, () => { started++; return new Promise(() => {}); });
+    for (const approval of ${JSON.stringify([active, missed, future, paused])}) jobs.act(space, approval);
+    jobs.act(space, { action:'pause', id:${JSON.stringify(paused.id)}, generation:1 });
+    void jobs.tick();
+    process.exit(started === 1 ? 0 : 1);
+  `,
+    ],
+    { encoding: 'utf8' },
+  )
+  assert.equal(child.status, 0, child.stderr)
+
+  setTime(time + 20_000)
+  const store = new Store(path)
+  const calls = []
+  const jobs = routineJobs(store.db, (body) => {
+    calls.push(body)
+    return result
+  })
+  t.after(() => {
+    jobs.stop()
+    store.close()
+  })
+  const rows = new Map(jobs.list(space).map((job) => [job.id, job]))
+  assert.equal(rows.get(active.id).status, 'failed')
+  assert.match(rows.get(active.id).runs[0].error, /closed during this run/)
+  assert.equal(rows.get(missed.id).status, 'failed')
+  assert.match(rows.get(missed.id).runs[0].error, /missed this run/)
+  assert.equal(rows.get(future.id).status, 'needs-input')
+  assert.equal(rows.get(future.id).dueAt, future.dueAt)
+  assert.equal(rows.get(future.id).generation, 2)
+  assert.equal(rows.get(paused.id).status, 'paused')
+  assert.equal(rows.get(paused.id).dueAt, paused.dueAt)
+  assert.deepEqual(rows.get(active.id).plan.inputs, [])
+  assert.deepEqual(rows.get(missed.id).plan.inputs, [])
+  assert.deepEqual(rows.get(future.id).plan.inputs, [])
+  assert.deepEqual(rows.get(paused.id).plan.inputs, [])
+  await jobs.tick()
+  assert.equal(calls.length, 0)
+  jobs.act(space, future)
+  assert.deepEqual(jobFor(jobs, space, future.id).plan.inputs, [])
+  assert.throws(() => jobs.act(space, { action: 'supply', id: future.id, generation: 1, inputs: fresh }), {
+    status: 409,
+  })
+  command(jobs, space, 'supply', future.id, { inputs: replacement })
+  command(jobs, space, 'resume', paused.id)
+  assert.equal(jobFor(jobs, space, paused.id).status, 'needs-input')
+  setTime(future.dueAt)
+  await jobs.tick()
+  assert.deepEqual(
+    calls.map(({ inputs }) => inputs),
+    [replacement],
+  )
+  setTime(paused.dueAt)
+  await jobs.tick()
+  assert.equal(calls.length, 1)
+})
+
+test('a login hold blocks model dispatch and cannot complete a held run with a late response', async (t) => {
+  const pending = Promise.withResolvers()
+  const { db, jobs, calls, space } = setup(t, () => pending.promise)
+  const requested = approval()
+  jobs.act(space, requested)
+  const hold = (value) =>
+    db
+      .prepare(
+        value
+          ? 'INSERT INTO codex_login_holds(account) VALUES(?)'
+          : 'DELETE FROM codex_login_holds WHERE account=?',
+      )
+      .run('approved-codex')
+  hold(true)
+  await jobs.tick()
+  assert.equal(calls.length, 0)
+  assert.equal(jobFor(jobs, space, requested.id).status, 'failed')
+  assert.deepEqual(jobFor(jobs, space, requested.id).plan.inputs, [])
+  assert.match(jobFor(jobs, space, requested.id).runs[0].error, /review the approved Codex login/i)
+
+  hold(false)
+  command(jobs, space, 'supply', requested.id, { inputs: replacement })
+  assert.throws(() => command(jobs, space, 'supply', requested.id, { inputs: fresh }), { status: 409 })
+  command(jobs, space, 'retry', requested.id)
+  const running = jobs.tick()
+  assert.equal(calls.length, 1)
+  hold(true)
+  pending.resolve(result)
+  await running
+  const job = jobFor(jobs, space, requested.id)
+  assert.equal(job.status, 'failed')
+  assert.equal(job.runs[0].output, '')
+  assert.match(job.runs[0].error, /review the approved Codex login/i)
+})
+
+test('a scheduler wake-up six days late needs fresh inputs and an explicit retry', async (t) => {
+  const setTime = clock(t)
+  const { jobs, calls, space } = setup(t)
+  const requested = approval({ action: 'schedule', dueAt: time + 1000 })
+  jobs.act(space, requested)
+  setTime(requested.dueAt + 6 * 24 * 60 * 60 * 1000)
+  await jobs.tick()
+  const failed = jobFor(jobs, space, requested.id)
+  assert.equal(failed.status, 'failed')
+  assert.equal(calls.length, 0)
+  assert.deepEqual(failed.plan.inputs, [])
+  assert.match(failed.runs[0].error, /missed this run/i)
+  command(jobs, space, 'retry', requested.id)
+  setTime(failed.dueAt + 1)
+  command(jobs, space, 'supply', requested.id, { inputs: replacement })
+  await jobs.tick()
+  assert.deepEqual(
+    calls.map(({ body }) => body.inputs),
+    [replacement],
+  )
+})
+
+test('completion storage failures retry the same receipt and persistent failures leave a reviewable status', async (t) => {
+  const { db, jobs, calls, space } = setup(t)
+  function failCompletion() {
+    db.exec(`CREATE TRIGGER block_receipt BEFORE UPDATE ON desk_routine_jobs
+      WHEN NEW.status='complete' BEGIN SELECT RAISE(ABORT, 'Scripted unavailable receipt storage'); END;`)
+  }
+
+  const first = approval()
+  jobs.act(space, first)
+  failCompletion()
+  await assert.rejects(jobs.tick(), /unavailable receipt storage/)
+  const waiting = jobFor(jobs, space, first.id)
+  assert.equal(waiting.status, 'running')
+  assert.equal(waiting.runs[0].status, 'running')
+  db.exec('DROP TRIGGER block_receipt')
+  await jobs.tick()
+  assert.equal(calls.length, 1)
+  const saved = jobFor(jobs, space, first.id)
+  assert.equal(saved.status, 'complete')
+  assert.equal(saved.runs[0].id, waiting.runs[0].id)
+  assert.equal(saved.runs[0].output, result.output)
+
+  const second = approval()
+  jobs.act(space, second)
+  failCompletion()
+  await assert.rejects(jobs.tick(), /unavailable receipt storage/)
+  await jobs.tick()
+  assert.equal(calls.length, 2)
+  const failed = jobFor(jobs, space, second.id)
+  assert.equal(failed.status, 'failed')
+  assert.deepEqual(failed.plan.inputs, [])
+  assert.equal(failed.runs.length, 1)
+  assert.equal(failed.runs[0].status, 'failed')
+  assert.match(failed.runs[0].error, /could not save this draft/i)
+  assert.equal(failed.runs[0].output, '')
+})
+
+test('an existing jobs table gains generations without losing approvals', (t) => {
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  const space = spaceId()
+  routineStore(store.db, { action: 'create', space, routine })
+  const first = routineJobs(store.db, () => assert.fail('A migrated approval ran unexpectedly'))
+  const requested = approval()
+  first.act(space, requested)
+  first.stop()
+  store.db.exec('ALTER TABLE desk_routine_jobs DROP COLUMN generation')
+
+  const next = routineJobs(store.db, () => assert.fail('A migrated approval ran unexpectedly'))
+  const migrated = jobFor(next, space, requested.id)
+  assert.equal(migrated.generation, 1)
+  assert.equal(migrated.status, 'scheduled')
+  assert.deepEqual(migrated.plan, requested.plan)
+  assert.throws(() => next.act(space, { action: 'pause', id: requested.id }), { status: 400 })
+  command(next, space, 'pause', requested.id)
+  assert.equal(jobFor(next, space, requested.id).generation, 2)
+})
+
+test('rejects malformed approvals, wrong scope, missing fresh data and unapproved schedule changes', async (t) => {
+  const { jobs, space, calls } = setup(t)
+  assert.throws(() => jobs.list('today'), { status: 400 })
+  for (const bad of [
+    approval({ id: 'not-a-job-id' }),
+    approval({ plan: plan({ inputs: ['', 'Fresh'] }) }),
+    approval({ plan: plan({ inputs: ['x'.repeat(8001), 'Fresh'] }) }),
+    approval({ plan: plan({ account: 'account with spaces' }) }),
+    approval({ plan: plan({ instructions: 'x'.repeat(1995), preference: 'Too long' }) }),
+    approval({ plan: { ...plan(), title: 'Unapproved title' } }),
+    approval({ dueAt: time }),
+    approval({ action: 'schedule', dueAt: null }),
+    approval({ action: 'schedule', dueAt: 1 }),
+  ])
+    assert.throws(() => jobs.act(space, bad), { status: 400 })
+  assert.equal(jobs.list(space).length, 0)
+  const requested = approval()
+  jobs.act(space, requested)
+  assert.throws(() => jobs.act(space, { ...requested, plan: plan({ account: 'different-account' }) }), {
+    status: 409,
+  })
+  command(jobs, space, 'cancel', requested.id)
+  await jobs.tick()
+  assert.equal(calls.length, 0)
+  assert.deepEqual(jobs.list(space)[0].plan.inputs, [])
+})

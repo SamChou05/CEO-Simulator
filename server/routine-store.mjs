@@ -1,4 +1,5 @@
 import { createSpace, hasSpace } from './desk-spaces.mjs'
+import { recordRoutineObservation, removeRoutineObservation } from './routine-learning.mjs'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const spacePrefix = 'custom-'
@@ -318,6 +319,7 @@ function saveEntry(db, space, original, body) {
       )
       .run(space, entry.id, data, createdAt, current.revision)
     if (saved.changes !== 1) throw new Error('Could not save this routine entry.')
+    recordRoutineObservation(db, space, entry)
     return versioned ? { ...entry, createdAt, revision: current.revision } : { ...entry, createdAt }
   })
 }
@@ -332,6 +334,7 @@ function removeEntry(db, space, id) {
         .prepare('INSERT INTO desk_routine_entry_removals (space, id) VALUES (?, ?)')
         .run(space, id)
       if (recorded.changes !== 1) throw new Error('Could not record this routine entry removal.')
+      removeRoutineObservation(db, space, id)
     }
     return { id }
   })
