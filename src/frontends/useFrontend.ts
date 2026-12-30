@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { readLocalText, useLocalText } from '../localDrafts'
 import { validFrontend } from '../../server/frontend-spec.mjs'
 import type { Frontend } from './protocol'
-import { useDesignDraft, type DesignDraft, type DraftCode } from './designDraft'
+import { editablePreview, useDesignDraft, type DesignDraft, type DraftCode } from './designDraft'
 
 export type FrontendTurn = { request: string; change: string }
 type Version = { app: Frontend; stamp: number; key?: string; conversation?: FrontendTurn[] }
@@ -105,14 +105,23 @@ export function useFrontend(space?: string, projectId?: string) {
   const [error, warn] = useState('')
   const stale = !!preview && preview.original !== stored.text
   const current = saved?.versions[0].app
-  const conversation = preview?.conversation ?? saved?.versions[0].conversation ?? []
   const storageChanges = compareStores(preview ? current : undefined, preview?.app)
   const invalid = !!stored.text && !saved
   const base = invalid ? 'unavailable' : designBase(saved)
   const draftStale = !!design.draft && design.draft.base !== base
+  const reviewCode = !preview && design.draft?.reviewCode
   const recovery =
-    design.paused || (!preview && (draftStale || design.draft?.preview)) ? design.draft : undefined
+    design.paused || (!preview && (draftStale || (design.draft?.preview && !reviewCode)))
+      ? design.draft
+      : undefined
   const draftCode = recovery ? undefined : design.draft?.code
+  // The installed Coding frontend can come from another project. Keep its
+  // metadata and history out of any code recovered from this project's draft.
+  const original = reviewCode ? design.draft?.preview : undefined
+  const checkedCode = editablePreview(original?.app)
+  const conversation = reviewCode
+    ? (readConversation(original?.conversation) ?? [])
+    : (preview?.conversation ?? saved?.versions[0].conversation ?? [])
   const conflict = 'This workspace changed. Discard any stale preview and try again.'
   const latestPreview = () => (latest.current?.storage === storage ? latest.current : undefined)
   function checkBaseline() {
@@ -179,22 +188,30 @@ export function useFrontend(space?: string, projectId?: string) {
       invalid: design.invalid,
       stale: draftStale,
       code: draftCode,
+      reviewCode,
+      checkedApp: original && validFrontend(original.app, space) ? (original.app as Frontend) : undefined,
+      canRevert:
+        !reviewCode ||
+        (!!checkedCode &&
+          (checkedCode.source !== draftCode?.source || checkedCode.definitions !== draftCode?.definitions)),
       edit(code: DraftCode) {
         if (recovery || design.invalid) return
         design.write({ ...design.draft, base: design.draft?.base ?? base, code })
       },
       revert() {
         if (!draftCode) return
-        if (design.draft?.preview) design.write({ ...design.draft, code: undefined })
+        if (reviewCode && design.draft) {
+          if (checkedCode) design.write({ ...design.draft, code: checkedCode })
+        } else if (design.draft?.preview) design.write({ ...design.draft, code: undefined })
         else design.write()
       },
       recoverCode(draft: DesignDraft, code: DraftCode) {
         checkBaseline()
         if (preview || draft !== recovery) throw Error(conflict)
-        design.write({ base, code })
+        design.write({ base, code, preview: draft.preview, reviewCode: true })
       },
       discard() {
-        if (!preview && (recovery || design.invalid)) design.write()
+        if (!preview && (recovery || reviewCode || design.invalid)) design.write()
       },
     },
     propose(app: Frontend, turns = conversation, options?: { code?: DraftCode; recovery?: DesignDraft }) {

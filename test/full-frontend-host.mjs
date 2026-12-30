@@ -1,5 +1,5 @@
 // Exercise the real TSX compiler, QuickJS renderer, browser and SQLite store.
-// Source is entered in the editor. No network interception or provider needed.
+// Sources are entered in the editor or supplied by scripted offline generation.
 import test from 'node:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -460,5 +460,155 @@ test('an empty volunteer list accepts its first shift when list styling appears 
     await canvas.getByRole('listitem').filter({ hasText: name }).waitFor()
   }
   assert.equal(await canvas.getByRole('listitem').count(), 2)
+  assert.deepEqual(errors, [])
+})
+
+test('Coding keeps a stale project preview and conversation through recovery, restart and explicit recheck', async (t) => {
+  const relay = relayServer('stale-coding-preview', { built: true })
+  let context, page
+  t.after(() => relay.cleanup(context))
+  const url = await relay.start()
+  const amber = {
+    name: 'Amber desk',
+    summary: 'Created the Amber reading list.',
+    source: 'function Workspace() { return <h1>Amber reading list</h1> }',
+    apis: [api],
+  }
+  const blue = {
+    name: 'Blue desk',
+    summary: 'Built the Blue schedule.',
+    source: 'function Workspace() { return <h1>Blue schedule</h1> }',
+    apis: [],
+  }
+  const original = 'Give Amber a reading list'
+  const other = 'Build a schedule for Blue'
+  const followup = '  Group the reading list by topic.\nKeep the book counts.  '
+  const pending = 'function Workspace() {\n  return <main'
+  const definitions = '[ // unfinished count action\n'
+  const requests = [],
+    checks = [],
+    errors = []
+  async function launch() {
+    context = await chromium.launchPersistentContext(join(relay.home, 'profile'), {
+      viewport: { width: 1200, height: 800 },
+    })
+    context.setDefaultTimeout(8000)
+    await context.route(url + '/api/workspace-design', (route) => {
+      const { request } = route.request().postDataJSON()
+      requests.push(request)
+      if (request !== original && request !== other) return route.abort()
+      return route.fulfill({ json: { design: request === original ? amber : blue } })
+    })
+    context.on('request', (r) => {
+      if (r.url() === url + '/api/component-api/test') checks.push(r.postDataJSON())
+      if (r.url() === url + '/api/component-api') errors.push('Unexpected action')
+    })
+    page = context.pages()[0] ?? (await context.newPage())
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.goto(url)
+    await button('Switch workspace').waitFor()
+  }
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const click = (name) => button(name).click()
+  const field = (name = 'Describe your workspace') => page.getByRole('textbox', { name, exact: true })
+  const saved = () =>
+    page
+      .getByRole('region', { name: 'Saved designer drafts' })
+      .getByText('Saved on this device', { exact: true })
+      .waitFor()
+  const canvas = (text) => page.locator('.front-canvas').getByText(text, { exact: true }).waitFor()
+  async function selectProject(name, create = false) {
+    if (create) {
+      await page.locator('.side-bottom').getByText('New project').click()
+      await page.getByRole('dialog').getByLabel('Project name', { exact: true }).fill(name)
+      await click('Create project')
+    } else {
+      await page.getByText(name, { exact: true }).first().click()
+    }
+    await page.locator('header h1').filter({ hasText: name }).waitFor()
+  }
+  async function generate(request) {
+    await page.keyboard.press('ControlOrMeta+,')
+    await click('Workspace')
+    await click('Full workspace')
+    assert.equal(await field().inputValue(), '')
+    await field().fill(request)
+    await click('Build frontend')
+    await button('View preview').waitFor()
+  }
+  async function recover() {
+    await click('Resume design draft')
+    await button('Revert edits').waitFor()
+    await saved()
+    assert.equal(await field().inputValue(), followup)
+    assert.equal(await field('Workspace.tsx').inputValue(), pending)
+    assert.equal(await field('API definitions').inputValue(), definitions)
+    assert.equal(await button('View preview').count(), 0)
+    await canvas('Blue schedule')
+    assert.deepEqual(checks, [{ api }])
+  }
+
+  await launch()
+  await selectProject('Design A', true)
+  await selectProject('Design B', true)
+  await selectProject('Design A')
+  await generate(original)
+  await field().fill(followup)
+  await click('Frontend code')
+  await field('Workspace.tsx').fill(pending)
+  await field('API definitions').fill(definitions)
+  await saved()
+  await click('View preview')
+  await canvas('Amber reading list')
+
+  await selectProject('Design B')
+  await generate(other)
+  await click('View preview')
+  await click('Keep frontend')
+  await button('Use built-in view').waitFor()
+  await selectProject('Design A')
+  await click('Edit frontend')
+  await recover()
+
+  // A new browser process cannot restore the original preview from tab memory.
+  await context.close()
+  await relay.stop()
+  assert.equal(await relay.start(), url)
+  await launch()
+  await selectProject('Design A')
+  await canvas('Blue schedule')
+  await click('Edit frontend')
+  await click('Reopen request')
+  await click('Open design draft')
+  await recover()
+  await click('Revert edits')
+  await saved()
+  assert.equal(await field('Workspace.tsx').inputValue(), amber.source)
+  assert.deepEqual(JSON.parse(await field('API definitions').inputValue()), [api])
+  assert.equal(await field().inputValue(), followup)
+  await canvas('Blue schedule')
+  assert.deepEqual(checks, [{ api }])
+  await click('Preview TSX')
+  await button('View preview').waitFor()
+  assert.deepEqual(checks, [{ api }, { api }])
+  const turns = page.getByRole('region', { name: 'Workspace conversation' })
+  const expected = ['You ' + original, 'Codex ' + amber.summary]
+  assert.deepEqual(await turns.locator('p').allTextContents(), expected)
+  assert.equal(await field().inputValue(), followup)
+  await click('View preview')
+  await canvas('Amber reading list')
+  const observer = await context.newPage()
+  await observer.goto(url)
+  await observer.locator('.front-canvas').getByText('Blue schedule').waitFor()
+  await observer.close()
+  await click('Keep frontend')
+  await button('Use built-in view').waitFor()
+  await page.reload()
+  await canvas('Amber reading list')
+  await click('Edit frontend')
+  await turns.waitFor()
+  assert.deepEqual(await turns.locator('p').allTextContents(), expected)
+  assert.equal(await field().inputValue(), followup)
+  assert.deepEqual(requests, [original, other])
   assert.deepEqual(errors, [])
 })

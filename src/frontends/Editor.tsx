@@ -42,7 +42,7 @@ function WorkspaceEditor({
   const [source, edit] = useState<string>()
   const [handlers, apis] = useState<string>()
   const [showCode, inspect] = useState(!!design.code?.pending)
-  const candidate = f.preview?.app ?? f.current
+  const candidate = design.reviewCode ? design.checkedApp : (f.preview?.app ?? f.current)
   const sourceText = design.code?.source ?? source ?? candidate?.source ?? ''
   const definitions = design.code?.definitions ?? handlers ?? JSON.stringify(candidate?.apis ?? [], null, 2)
   const job = useRef<AbortController | null>(null)
@@ -99,6 +99,7 @@ function WorkspaceEditor({
     const recovery = design.recovery
     if (!recovery || job.current) return
     const app = recovery.preview?.app
+    if (recovery.reviewCode) return recoverCode(recovery)
     if (!app || design.stale || !validFrontend(app, space)) {
       recoverCode(recovery, app && !design.stale ? 'Review the saved code before previewing.' : '')
       return
@@ -223,7 +224,9 @@ function WorkspaceEditor({
               ? 'This design draft could not be read.'
               : design.stale
                 ? 'The installed frontend changed since this draft. You can recover the code and review it before previewing.'
-                : 'Your design is paused. Resume to check and preview it.'}
+                : design.reviewCode
+                  ? 'Resume to review your saved code before previewing.'
+                  : 'Your design is paused. Resume to check and preview it.'}
           </p>
           <div className="front-actions">
             {design.recovery && (
@@ -297,6 +300,11 @@ function WorkspaceEditor({
       {f.storageChanges.needsConsent && <p>Review the storage changes in the preview before keeping it.</p>}
       {design.code?.pending && f.preview && (
         <p>The preview shows the last checked version. Preview TSX to try your latest edits.</p>
+      )}
+      {design.reviewCode && !recoveryBlocked && (
+        <p>
+          Review your recovered code. Choose Preview TSX to check it before changing the installed frontend.
+        </p>
       )}
       {candidate && (
         <p>
@@ -386,7 +394,7 @@ function WorkspaceEditor({
             <button
               type="button"
               className="btn"
-              disabled={!dirty}
+              disabled={!dirty || !design.canRevert}
               onClick={() => {
                 design.revert()
                 edit(undefined)
@@ -396,6 +404,11 @@ function WorkspaceEditor({
             >
               Revert edits
             </button>
+            {design.reviewCode && !recoveryBlocked && (
+              <button type="button" className="btn" onClick={discardDraft}>
+                Discard design draft
+              </button>
+            )}
           </div>
         </fieldset>
       )}

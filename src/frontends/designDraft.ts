@@ -6,6 +6,8 @@ export type DesignDraft = {
   base: string
   preview?: { app: unknown; conversation?: unknown }
   code?: DraftCode
+  // Keep the previous preview for comparison without starting it on resume.
+  reviewCode?: true
 }
 
 export function readDesignDraft(raw: string): DesignDraft | undefined {
@@ -15,6 +17,7 @@ export function readDesignDraft(raw: string): DesignDraft | undefined {
     if (
       typeof draft?.base !== 'string' ||
       (!draft.preview && !draft.code) ||
+      (draft.reviewCode !== undefined && (draft.reviewCode !== true || draft.code?.pending !== true)) ||
       (draft.preview && (typeof draft.preview !== 'object' || !Object.hasOwn(draft.preview, 'app'))) ||
       (draft.code &&
         (typeof draft.code.source !== 'string' ||
