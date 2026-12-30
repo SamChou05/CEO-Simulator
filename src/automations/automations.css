@@ -118,6 +118,22 @@
   margin-bottom: 12px;
 }
 
+.automation-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+}
+.automation-copy .btn {
+  white-space: normal;
+  text-align: left;
+}
+.automation-copy details[open] {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
 .automation-history {
   grid-column: 1 / -1;
   background: var(--bg);

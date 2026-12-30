@@ -80,6 +80,9 @@ test(
         .filter((line) => line.startsWith(prefix))
         .map((line) => JSON.parse(line.slice(prefix.length)))
     }
+    assert.deepEqual(await check('recover'), [])
+    assert.equal(requests.length, 0)
+    assert.deepEqual((await post('automations', { action: 'inspect' })).jobs, [])
     const approvals = await check('schedule')
     assert.deepEqual(
       approvals.map((window) => window.length),

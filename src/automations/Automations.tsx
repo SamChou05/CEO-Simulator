@@ -10,6 +10,7 @@ import type { ChatConnection } from '../routines/ChatConnection'
 import type { Account, Snapshot } from '../types'
 import { accountProblem } from '../work/loginChange.mjs'
 import type { Action, Job, Plan, ReportDecision, Run, State } from './model'
+import { holdReview, retireReview } from './reviewBackup'
 import './automations.css'
 
 type Props = {
@@ -246,12 +247,15 @@ function recoveryCopies(prefix: string): Recovery[] {
   return copies.sort((left, right) => right.draft.at - left.draft.at)
 }
 
-function reviewText({ form, corrections, supplies }: ReviewDraft) {
+function reviewText({ form, corrections, supplies }: ReviewDraft, fields?: string[]) {
   return [
+    ...form.inputs.map(
+      (text, index) => text && (fields?.[index] ?? 'Fresh input ' + (index + 1)) + '\n' + text,
+    ),
     'Reusable instructions\n' + form.instructions,
-    form.preference && 'Preference\n' + form.preference,
+    form.preference &&
+      (form.includePreference ? 'Preference' : 'Preference (excluded)') + '\n' + form.preference,
     form.due && 'Proposed time\n' + form.due,
-    ...form.inputs.map((text, index) => text && 'Fresh input ' + (index + 1) + '\n' + text),
     ...Object.values(corrections).map(({ title, text }) => 'Correction for ' + title + '\n' + text),
     ...Object.values(supplies).flatMap(({ inputs }) =>
       inputs.map((text, index) => text && 'Next run input ' + (index + 1) + '\n' + text),
@@ -715,6 +719,7 @@ export default function Automations({
   const [reviewId, setReviewId] = useState<string>(() => crypto.randomUUID())
   const [recoveries, setRecoveries] = useState(() => recoveryCopies(prefix))
   const [backedUp, setBackedUp] = useState(false)
+  useLayoutEffect(() => holdReview(reviewKey), [reviewKey])
 
   useLayoutEffect(() => {
     const box = dialog.current!
@@ -871,6 +876,16 @@ export default function Automations({
     return () => protect(false)
   }, [dirty, backedUp, pending])
 
+  const focusRestored = useRef(false)
+  useLayoutEffect(() => {
+    if (!focusRestored.current) return
+    focusRestored.current = false
+    const field =
+      dialog.current?.querySelector<HTMLTextAreaElement>('[data-correction-draft]') ?? instructions.current
+    field?.focus({ preventScroll: true })
+    field?.scrollIntoView({ block: 'center' })
+  })
+
   function restore(copy: Recovery) {
     if (
       dirty ||
@@ -897,7 +912,9 @@ export default function Automations({
             ? 'schedule'
             : undefined
       localStorage.setItem(reviewKey, JSON.stringify(draft))
-      if (localStorage.getItem(copy.key) === copy.raw) localStorage.removeItem(copy.key)
+      // Commit the new backup before retiring an inactive source. If cleanup
+      // fails, leave both copies available rather than risk losing an edit.
+      void retireReview(copy).catch(() => {})
       setReviewId(draft.reviewId)
       approval.current = draft.approval
       // Reconcile the original window's receipt even if the first inspection
@@ -906,13 +923,7 @@ export default function Automations({
         action && draft.approval ? { id: draft.approval.id, action, form: draft.form } : undefined
       setForm(draft.form)
       setCorrections(draft.corrections)
-      requestAnimationFrame(() => {
-        const field =
-          dialog.current?.querySelector<HTMLTextAreaElement>('[data-correction-draft]') ??
-          instructions.current
-        field?.focus()
-        field?.scrollIntoView({ block: 'center' })
-      })
+      focusRestored.current = true
       setSupplies(draft.supplies)
       setRecoveries((previous) => previous.filter(({ key }) => key !== copy.key))
       setError('')
@@ -921,14 +932,18 @@ export default function Automations({
     }
   }
 
-  function discardRecovery(copy: Recovery) {
+  async function discardRecovery(copy: Recovery) {
     try {
-      if (localStorage.getItem(copy.key) !== copy.raw) {
+      const result = await retireReview(copy)
+      if (result === 'open') {
+        setError('This review is open in another window. Close it there before discarding it.')
+        return
+      }
+      if (result === 'changed') {
         setRecoveries(recoveryCopies(prefix).filter(({ key }) => key !== reviewKey))
         setError('That review changed in another window.')
         return
       }
-      localStorage.removeItem(copy.key)
       setRecoveries((previous) => previous.filter(({ key }) => key !== copy.key))
     } catch {
       setError('Could not discard the saved review.')
@@ -1254,17 +1269,26 @@ export default function Automations({
           >
             <h2>Unfinished automation reviews</h2>
             <p>Reopen a local review to continue editing before approving a run or schedule.</p>
-            {recoveries.map((copy) =>
+            {recoveries.map((copy, index) =>
               copy.revision === version.revision && copy.draft.form.inputs.length === fields.length ? (
-                <button
-                  key={copy.key}
-                  type="button"
-                  className="btn"
-                  disabled={dirty || !!pending || stale}
-                  onClick={() => restore(copy)}
-                >
-                  Reopen review · {dateTime.format(copy.draft.at)}
-                </button>
+                <article className="automation-copy" key={copy.key}>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={dirty || !!pending || stale}
+                    onClick={() => restore(copy)}
+                  >
+                    Reopen review{recoveries.length > 1 && ' ' + (index + 1)} ·{' '}
+                    {dateTime.format(copy.draft.at)}
+                  </button>
+                  <details>
+                    <summary>Preview edits</summary>
+                    <p>
+                      Codex account · <bdi>{accountLabel(copy.draft.form.account)}</bdi>
+                    </p>
+                    <pre tabIndex={0}>{reviewText(copy.draft, fields)}</pre>
+                  </details>
+                </article>
               ) : (
                 <details key={copy.key}>
                   <summary>

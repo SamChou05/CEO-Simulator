@@ -57,6 +57,48 @@ struct WeeklyCheck {
       exit(1)
     }
     try await verify("workspace", "return click('Automations')")
+    if args[3] == "recover" {
+      let (second, other) = openWindow()
+      defer { second.close() }
+      try await verify("original unsent review", """
+        const field = get('.automation-fresh textarea');
+        if (!field || !navigator.locks) return false;
+        window.addEventListener('storage', e => e.stopImmediatePropagation(), true);
+        fill(field, privateEdit);
+        return true;
+        """)
+      try await verify("second window opens review list", "return click('Automations')", in: other)
+      try await verify("reopen in second window", """
+        const button = get('.automation-recovery button');
+        if (!button || button.disabled) return false;
+        button.click();
+        return true;
+        """, in: other)
+      try await verify("edit shared copy", """
+        const field = get('.automation-fresh textarea');
+        if (field?.value !== privateEdit) return false;
+        fill(field, 'Different local client');
+        return true;
+        """, in: other)
+      try await verify("close competing copy", "return click('Close automations')", in: other)
+      try await verify("discard only competing copy", "return click('Discard and close')", in: other)
+      try await verify("original still open", "return get('.automation-fresh textarea')?.value === privateEdit")
+      try await verify("one protected backup before navigation", """
+        window.leaving = true;
+        const keys = Object.keys(localStorage).filter(k => k.startsWith('relay:automation-review:'));
+        return keys.length === 1 && JSON.parse(localStorage.getItem(keys[0])).form.inputs[0] === privateEdit;
+        """)
+      browser.reload()
+      try await verify("return to Automations", "return !window.leaving && click('Automations')")
+      try await verify("recover after reload without a storage event", """
+        const rows = document.querySelectorAll('.automation-recovery button');
+        if (rows.length !== 1 || rows[0].disabled) return false;
+        rows[0].click();
+        return true;
+        """)
+      try await verify("original still recovered", "return get('.automation-fresh textarea')?.value === privateEdit")
+      return
+    }
     if args[3] == "schedule" {
       let (second, other) = openWindow()
       defer { second.close() }
