@@ -85,3 +85,27 @@ test('enforces the checkpoint and frame size limits independently', () => {
     /output is too large/,
   )
 })
+
+test('list markers allow text-only styles on a later render and reject image sources', () => {
+  const render = (listStyle) =>
+    parseFrame(
+      JSON.stringify({
+        tree: [{ tag: 'ul', id: 1, props: { style: { listStyle } }, children: [] }],
+        request: null,
+      }),
+      { apis: [] },
+      true,
+    )
+  for (const value of ['none', 'disc', 'decimal inside', 'square outside'])
+    assert.equal(render(value).tree[0].props.style.listStyle, value)
+  for (const value of [
+    'url(https://example.invalid)',
+    'none url(x)',
+    'var(--marker)',
+    'image-set("x")',
+    'none; color:red',
+    1,
+    null,
+  ])
+    assert.throws(() => render(value), /Unsupported style/)
+})

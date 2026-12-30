@@ -57,6 +57,16 @@ export function parseFrame(json: string, app: Frontend, click: boolean): Frame {
     for (const [key, v] of Object.entries(node.props)) {
       if (key === 'style' && plain(v)) {
         for (const [property, value] of Object.entries(v as object)) {
+          // Generated lists often use the shorthand only once their first
+          // item appears. Accept plain markers without permitting images.
+          if (
+            property === 'listStyle' &&
+            typeof value === 'string' &&
+            /^(?:none|disc|circle|square|decimal|lower-alpha|upper-alpha|lower-roman|upper-roman)(?: (?:inside|outside))?$/.test(
+              value,
+            )
+          )
+            continue
           if (
             !styles.has(property) ||
             !css(value) ||

@@ -437,3 +437,28 @@ test('a pending action cannot expose a session for review and switching the desi
   assert.equal(calls.length, 1)
   assert.deepEqual(errors, [])
 })
+
+test('an empty volunteer list accepts its first shift when list styling appears on click', async (t) => {
+  const { page, canvas, click, preview, errors } = await setup(t)
+  await click('Switch workspace')
+  await click('Operations')
+  await click('Build with Codex')
+  await click('Full workspace')
+  await click('Frontend code')
+  await preview(`function Workspace(){
+    const [name,edit]=React.useState('')
+    const [shifts,save]=React.useState([])
+    return <main>
+      <label>Volunteer<input value={name} onChange={e=>edit(e.target.value)}/></label>
+      <button onClick={()=>{save([...shifts,name]); edit('')}}>Add shift</button>
+      {shifts.length ? <ul style={{listStyle:'none'}}>{shifts.map((shift,i)=><li key={i}>{shift}</li>)}</ul> : <p>No shifts</p>}
+    </main>
+  }`)
+  for (const name of ['Garden team 572', 'Kitchen team 412']) {
+    await canvas.getByLabel('Volunteer').fill(name)
+    await click('Add shift', canvas)
+    await canvas.getByRole('listitem').filter({ hasText: name }).waitFor()
+  }
+  assert.equal(await canvas.getByRole('listitem').count(), 2)
+  assert.deepEqual(errors, [])
+})
