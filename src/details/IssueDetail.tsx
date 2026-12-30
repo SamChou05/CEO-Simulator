@@ -756,13 +756,19 @@ function ReviewFeedback({
             placeholder="What should the agent revise?"
             autoComplete="off"
             spellCheck={false}
-            aria-describedby={feedback.text ? hint : undefined}
+            readOnly={feedback.readOnly}
+            aria-describedby={feedback.readOnly || feedback.text ? hint : undefined}
             value={feedback.text}
             onChange={(e) => feedback.edit(e.target.value)}
           />
         </label>
       )}
-      {feedback.text && !textOnly && (
+      {feedback.readOnly && !textOnly && (
+        <span id={hint} className="rd-muted" role="status">
+          Waiting for confirmation. Feedback is read-only.
+        </span>
+      )}
+      {!feedback.readOnly && feedback.text && !textOnly && (
         <span id={hint} className="rd-muted">
           {feedback.localOnly
             ? 'This feedback stays in the open panel only.'

@@ -191,20 +191,15 @@ test('Overview closes only the locally accepted review across snapshot orderings
     assert.ok(await receipt.isVisible())
   })
 
-  await t.test(
-    'an intervening feedback edit prevents dismissal even when the receipt prunes it',
-    async (t) => {
-      const { accept, accepted, feedback, receipt, release, dialog } = await fixture(t)
-      await accept()
-      await feedback.fill('A newer edit')
-      await accepted()
-      await receipt.waitFor()
-      release()
-      await dialog
-        .locator('.rd-head')
-        .getByText(/API refreshed/)
-        .waitFor()
-      assert.ok(await receipt.isVisible())
-    },
-  )
+  await t.test('acceptance prevents edits that the incoming receipt would discard', async (t) => {
+    const { accept, accepted, feedback, receipt, release, dialog } = await fixture(t)
+    await accept()
+    assert.ok(!(await feedback.isEditable()))
+    await feedback.press('x')
+    assert.equal(await feedback.inputValue(), '')
+    await accepted()
+    await receipt.waitFor()
+    release()
+    await dialog.waitFor({ state: 'hidden' })
+  })
 })

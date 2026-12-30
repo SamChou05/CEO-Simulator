@@ -704,6 +704,10 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     await review()
     await feedback.fill('Check the axis')
     const release = await delayAnswer(page, button, 'Send back')
+    assert.ok(!(await feedback.isEditable()))
+    await feedback.press('End')
+    await page.keyboard.type(' unsent edit')
+    assert.equal(await feedback.inputValue(), 'Check the axis')
     issue.closed = 'Check the axis'
     await publish()
     await feedback.waitFor({ state: 'hidden' })
@@ -713,6 +717,45 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     await publish()
     await review()
     assert.equal(await feedback.inputValue(), '')
+  })
+
+  await t.test('a delayed rejection unlocks the exact feedback for editing and retry', async (t) => {
+    const { page, review, feedback, button, dialog, actions, checkStorage } = await reviewFixture(t)
+    const gate = Promise.withResolvers()
+    await page.route(
+      '**/api/action',
+      async (route) => {
+        actions.push(route.request().postDataJSON())
+        await gate.promise
+        await route.fulfill({ status: 409, json: { error: 'Try again fixture' } })
+      },
+      { times: 1 },
+    )
+    await review()
+    const text = '  DRAFT_ONLY Correct the total.\nKeep the rounding.  '
+    await feedback.fill(text)
+    await Promise.all([page.waitForRequest('**/api/action'), button('Send back').press('Enter')])
+    try {
+      assert.ok(!(await feedback.isEditable()))
+      assert.equal(await feedback.inputValue(), text)
+      await dialog.getByRole('status').filter({ hasText: 'Feedback is read-only' }).waitFor()
+      assert.ok(await button('Send back').isDisabled())
+      assert.ok(await button('Accept result').isDisabled())
+    } finally {
+      gate.resolve()
+    }
+    await page.getByText('Try again fixture').click()
+    assert.ok(await feedback.isEditable())
+    assert.equal(await feedback.inputValue(), text)
+    const revised = text + '\nCover zero quantities too.'
+    await feedback.fill(revised)
+    await button('Send back').click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.deepEqual(
+      actions.map((a) => a.answer),
+      [text, revised],
+    )
+    await checkStorage()
   })
 
   await t.test('a live replacement retires the editor while a delayed request is pending', async (t) => {
@@ -738,28 +781,31 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
   })
 
   await t.test(
-    'a late receipt retires only its submitted edit and never closes a replacement panel',
+    'a delayed receipt locks only the submitted feedback and leaves a reopened panel in place',
     async (t) => {
       const { page, review, feedback, button, dialog, actions } = await reviewFixture(t)
       const text = 'DRAFT_ONLY delivered'
       await review()
-      for (const newer of [false, true]) {
+      for (const reopen of [false, true]) {
         await feedback.fill(text)
         const release = await delayAnswer(page, button, 'Send back')
         await review('Harbor')
-        if (newer) {
+        assert.ok(await feedback.isEditable())
+        if (reopen) {
           await review()
           assert.ok(await button('Send back').isDisabled())
           assert.ok(await button('Accept result').isDisabled())
-          await feedback.fill('DRAFT_ONLY different')
-          await feedback.fill(text)
+          assert.ok(!(await feedback.isEditable()))
+          assert.equal(await feedback.inputValue(), text)
         }
         await release()
         assert.ok(await dialog.isVisible())
-        if (newer) await review('Harbor')
+        if (reopen) await review('Harbor')
         await review()
-        assert.equal(await feedback.inputValue(), newer ? text : '')
+        assert.ok(await feedback.isEditable())
+        assert.equal(await feedback.inputValue(), '')
       }
+      await feedback.fill(text)
       await button('Accept result').press('Enter')
       await page.getByText('Try again fixture').waitFor()
       assert.equal(await feedback.inputValue(), text)

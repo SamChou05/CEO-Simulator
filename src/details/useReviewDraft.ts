@@ -111,7 +111,9 @@ export function reviewContext(p: Project, i: Issue, projects?: Project[]) {
 type Draft = { text: string }
 type Entry = { project: string; issue: string; draft: Draft; expires: number; timer: number }
 const drafts = new Map<string, Entry>()
-const pending = new Set<string>()
+// Block duplicate submissions for the issue, but lock edits only on the
+// submitted review. A replacement result can reuse the same issue ID.
+const pending = new Map<string, string>()
 const listeners = new Set<(scope: string, next?: Draft) => void>()
 const resolved = { text: '' }
 
@@ -173,14 +175,13 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
     const entry = drafts.get(scope)
     return entry && entry.expires > Date.now() ? entry.draft : { text: '' }
   })
-  const [sending, setSending] = useState(() => pending.has(request))
+  const [pendingScope, setPendingScope] = useState(() => pending.get(request))
   const current = useRef(draft)
   const visible = useRef(false)
   const edited = useRef(false)
 
   function show(next: Draft) {
-    // Pruning a closed review clears its text, even if a newer edit
-    // arrived during the request. Keep that edit distinct from settlement.
+    // Keep a changed review distinct from settlement of the submitted one.
     if (next !== resolved) edited.current = true
     current.current = next
     setDraft(next)
@@ -190,7 +191,7 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
     visible.current = foreground !== false
     const receive = (key: string, next?: Draft) => {
       if (key === scope && next) show(next)
-      setSending(pending.has(request))
+      setPendingScope(pending.get(request))
     }
     receive(scope)
     listeners.add(receive)
@@ -201,6 +202,7 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
   }, [scope, request, foreground])
 
   function edit(text: string) {
+    if (pending.get(request) === scope) return
     const next = { text }
     if (!scope) return show(next)
     forget(scope)
@@ -217,7 +219,7 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
     if (checking || (!revise && checkRequired)) return
     if (pending.has(request) || current.current !== draft || (revise && !draft.text.trim())) return
     edited.current = false
-    pending.add(request)
+    pending.set(request, scope)
     notify(scope)
     try {
       const data = revise
@@ -250,7 +252,8 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
     text: draft.text,
     edit,
     submit,
-    sending,
+    sending: pendingScope !== undefined,
+    readOnly: pendingScope === scope,
     checking,
     checkRequired,
     localOnly: !scope || draft.text.length > maxLength || sensitive(draft.text),
