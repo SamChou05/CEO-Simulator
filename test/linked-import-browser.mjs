@@ -294,3 +294,92 @@ test('reviews a built-in sample locally before replacing it or creating a worksp
   await dialog.waitFor({ state: 'hidden' })
   assert.deepEqual(requests, [])
 })
+
+async function inView(locator) {
+  assert.ok(
+    await locator.evaluate((element) => {
+      const { top, bottom, left, right } = element.getBoundingClientRect()
+      const x = (left + right) / 2
+      return [top + 1, bottom - 1].every((y) => element.contains(document.elementFromPoint(x, y)))
+    }),
+    'The message or action must be visible without scrolling',
+  )
+}
+
+test('wide launch import keeps date and save errors visible and retries the exact reviewed rows', async (t) => {
+  const fixture = await launch(t)
+  if (!fixture) return
+  const { page, dialog, picker, name, create, preview } = fixture
+  await page.setViewportSize({ width: 1024, height: 620 })
+  const header =
+    'Ticket,Summary,Region,Department,Tags,Client,Milestone,Contact,Assignee,Due date,State,Priority,Estimate,Version,Comments,URL'
+  const rows = Array.from(
+    { length: 40 },
+    (_, i) =>
+      'L-' +
+      i +
+      ',Task ' +
+      i +
+      ',West,Art,Launch,Company A,Rollout,Les,Sam,04/18/2027,Open,Medium,2,V2,Review pending,https://example.invalid',
+  )
+  await picker.setInputFiles([
+    file('Launch.csv', [header, ...rows].join('\r\n')),
+    file('Update.md', '# Update: Spring launch\n\nAsk the client to check the proofs.'),
+  ])
+  const issue = dialog.getByRole('alert')
+  await issue.filter({ hasText: 'YYYY-MM-DD' }).waitFor()
+  await inView(issue)
+  await inView(create)
+  assert.equal(await create.isEnabled(), false)
+  await name.fill('April review')
+  const date = dialog.getByLabel('Map Due date')
+  await date.selectOption('')
+  assert.equal(await date.locator('option:checked').innerText(), 'Source only')
+  await dialog.getByText(/full CSV row on this device/).waitFor()
+  await dialog.getByLabel('Map Comments').selectOption('body')
+  await preview.locator('summary').last().click()
+  await create.click()
+  await page.evaluate(() => globalThis.failCreate())
+  await issue.filter({ hasText: 'The workspace could not be saved.' }).waitFor()
+  await inView(issue)
+  await inView(create)
+  assert.equal(await create.evaluate((button) => button === document.activeElement), true)
+  assert.equal(await preview.locator('li').count(), 41)
+  assert.equal(await name.inputValue(), 'April review')
+  assert.equal(await date.inputValue(), '')
+  assert.equal(await dialog.getByLabel('Map Comments').inputValue(), 'body')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => globalThis.creates.length === 2)
+  const [first, retry] = await page.evaluate(() => globalThis.creates)
+  assert.deepEqual(retry, first)
+  assert.equal(retry.items[0].source.text, rows[0])
+  assert.equal(retry.items[0].body, 'Review pending')
+  assert.equal(retry.items[0].date, '')
+  await page.evaluate(() => globalThis.finishCreate())
+  await dialog.waitFor({ state: 'hidden' })
+})
+
+test('a Markdown web link reports its actual line with a correction while preserving ID checks', async (t) => {
+  const fixture = await launch(t)
+  if (!fixture) return
+  const { dialog, picker, create, preview } = fixture
+  const batch = (meta) => [
+    file('Launch.csv', 'id,title\nl,Rollout'),
+    file('Notes.md', '# Update: Proof review\nOwner: Sam\n' + meta),
+  ]
+  await picker.setInputFiles(batch('Links: https://example.invalid'))
+  await dialog
+    .getByRole('alert')
+    .filter({ hasText: /Notes.md \(line 3\).*Website/ })
+    .waitFor()
+  assert.equal(await create.isDisabled(), true)
+  await picker.setInputFiles(batch('Links: missing'))
+  await dialog
+    .getByRole('alert')
+    .filter({ hasText: /line 3.*record ID/ })
+    .waitFor()
+  assert.equal(await create.isDisabled(), true)
+  await picker.setInputFiles(batch('Links: l\nWebsite: https://example.invalid'))
+  await preview.getByText('Proof review', { exact: true }).waitFor()
+  assert.equal(await create.isEnabled(), true)
+})

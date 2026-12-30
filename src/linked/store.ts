@@ -406,7 +406,7 @@ export async function undoLast(base: Project, dirtyIds: string[]): Promise<Proje
       if (undo.changes.some(({ id }) => dirty.has(id)))
         throw new LinkedStoreError(
           'dirty',
-          'Finish or set aside edits to the affected records before undoing.',
+          'Undo is blocked by an unfinished draft. Open the draft under Unfinished and discard it only if you no longer need it.',
         )
       const restore = new Map(undo.changes.map(({ id, patch }) => [id, patch]))
       const restored = {

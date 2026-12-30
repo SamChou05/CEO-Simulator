@@ -161,6 +161,18 @@ test('compare and write serialize across windows and reject outdated item approv
   assert.equal(await call(first, 'undoInfo', wrongBase), undefined)
   await rejects(first, 'undoLast', 'stale', wrongBase, [])
   assert.deepEqual(await call(first, 'loadProject', base.id), committed)
+
+  // Matching text cannot revive an undo approval from an earlier revision.
+  const edited = await call(second, 'applyChanges', committed, [change(changed, { body: 'Intermediate' })])
+  const restored = await call(second, 'applyChanges', edited, [
+    change(
+      edited.items.find(({ id }) => id === changed.id),
+      { body: changed.body },
+    ),
+  ])
+  assert.equal(await call(first, 'undoInfo', committed), undefined)
+  await rejects(first, 'undoLast', 'stale', committed, [])
+  assert.deepEqual(await call(first, 'loadProject', base.id), restored)
 })
 
 test('view-only changes are undoable and the approved input is captured before storage opens', async (t) => {

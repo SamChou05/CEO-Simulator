@@ -87,7 +87,7 @@ function ColumnMapping({
                 change(name, position, (event.currentTarget.value || null) as ColumnKey | null)
               }
             >
-              <option value="">Not imported</option>
+              <option value="">Source only</option>
               {Object.entries(columnLabels).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
@@ -211,6 +211,7 @@ export default function ImportPlan({ close, create }: Props) {
   const id = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const submit = useRef<HTMLButtonElement>(null)
   const generation = useRef(0)
   const creating = useRef(false)
   const [selection, setSelection] = useState<Selection>()
@@ -231,6 +232,11 @@ export default function ImportPlan({ close, create }: Props) {
   const name = editedName ?? preview?.name ?? selection?.plan.name ?? ''
   const title = name.trim()
   const badName = name.length > nameLimit || unsafeName.test(name)
+  const issue = error || review?.error
+
+  useLayoutEffect(() => {
+    if (error && preview && !saving) submit.current?.focus()
+  }, [error, preview, saving])
 
   useLayoutEffect(() => {
     const element = dialog.current!
@@ -298,7 +304,8 @@ export default function ImportPlan({ close, create }: Props) {
       if (ticket !== generation.current) return
       creating.current = false
       setSaving(false)
-      setError(failure instanceof Error ? failure.message : 'Could not create the workspace. Try again.')
+      const reason = failure instanceof Error ? failure.message : 'Could not create the workspace.'
+      setError(reason + ' Your preview is still here. Retry with Create workspace.')
     }
   }
 
@@ -405,6 +412,9 @@ export default function ImportPlan({ close, create }: Props) {
           {selection && selection.plan.mappings.length > 0 && (
             <section className="linked-import-mappings" aria-labelledby={`${id}-mapping`}>
               <h3 id={`${id}-mapping`}>Column mapping</h3>
+              <p>
+                Each record keeps the full CSV row on this device, including columns marked “Source only”.
+              </p>
               {selection.plan.mappings.map((file) => (
                 <ColumnMapping
                   key={`${selection.generation}:${file.name}`}
@@ -416,16 +426,22 @@ export default function ImportPlan({ close, create }: Props) {
               ))}
             </section>
           )}
-          {(error || review?.error) && <p role="alert">{error || review?.error}</p>}
           {preview && <ImportPreview preview={preview} heading={`${id}-preview`} />}
         </div>
         <footer>
+          {issue && (
+            <p role="alert" id={`${id}-issue`}>
+              {issue}
+            </p>
+          )}
           <button type="button" className="btn" disabled={saving} onClick={cancel}>
             Cancel
           </button>
           <button
+            ref={submit}
             type="submit"
             className="btn primary"
+            aria-describedby={issue ? `${id}-issue` : undefined}
             disabled={!preview?.items.length || !title || badName || reading || saving}
           >
             {saving ? 'Creating workspace…' : 'Create workspace'}

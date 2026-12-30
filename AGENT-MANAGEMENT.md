@@ -18,6 +18,8 @@ The [current desktop priority](ROADMAP.md#p0-product-quality-and-ease-of-use) ap
 
 ## Desktop AI workspace
 
+**Linked plan quality pass.** A [99-record Chromium check](test/linked-workspace-host.mjs) covers an interrupted save, draft recovery and rejecting an old Undo after a second window changes and restores the same text. The [two-window Mac check](test/macos-linked-windows.mjs) used simulated responses. A separate [live Default Codex trial](scripts/live-linked.mjs) passed two turns with synthetic records, selective approval, citations, restart, Undo and draft recovery. Unsent questions and uncoached use remain open.
+
 Use the [launch delay walkthrough](ROADMAP.md#first-desktop-milestone) for integration. The four pieces share [record IDs, revisions and source locations](src/linked/model.ts). The [two-window trial](test/helpers/linked-walkthrough.mjs) runs in Chromium. The [native software release check](test/macos-linked-windows.mjs) exercises two AppKit windows, a simulated reply, restart and undo. A [separate menu check](test/macos-second-window.mjs) verifies reopening a closed window. Keep the existing [personal workspace checks](#personal-workspaces) passing.
 
 ### P0 · Multi-pane workspaces and cross-pane chat

@@ -16,6 +16,8 @@ type Undo = Awaited<ReturnType<typeof undoInfo>>
 
 export default function Workspace({ initial, accounts, close }: Props) {
   const box = useRef<HTMLDialogElement>(null)
+  const undoButton = useRef<HTMLButtonElement>(null)
+  const cancelUndo = useRef<HTMLButtonElement>(null)
   const [project, setProject] = useState(initial)
   const [tab, select] = useState('')
   const [opened, open] = useState<{ id: string; draft?: Edit }>()
@@ -37,6 +39,19 @@ export default function Workspace({ initial, accounts, close }: Props) {
   const active = views.find((v) => v.name === tab) ?? views[0]
   const item = project.items.find((i) => i.id === opened?.id)
   const dirtyIds = Array.from(new Set(edits.map((edit) => edit.item)))
+  const unfinished = edits.filter((edit) => edit.item === item?.id)
+  function draftButton(edit: Edit, resume = false) {
+    const label = resume ? 'Resume draft' : edit.values.title.trim() || 'Untitled'
+    return (
+      <button key={edit.key} onClick={() => open({ id: edit.item, draft: edit })}>
+        {label} ·{' '}
+        <time>
+          {new Date(edit.at).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })}
+        </time>
+        {edits.length > 1 && ` · #${edits.indexOf(edit) + 1}`}
+      </button>
+    )
+  }
   function readDrafts() {
     try {
       setEdits(readEdits(id))
@@ -78,6 +93,10 @@ export default function Workspace({ initial, accounts, close }: Props) {
   useEffect(() => {
     let ignore = false
     setUndo(undefined)
+    if (review && review !== project) {
+      report('')
+      fail('The workspace changed after you opened Undo. Review the latest change before undoing it.')
+    }
     reviewUndo(undefined)
     void undoInfo(project).then(
       (result) => {
@@ -91,6 +110,12 @@ export default function Workspace({ initial, accounts, close }: Props) {
       ignore = true
     }
   }, [project])
+  useLayoutEffect(() => {
+    if (review && review === project) {
+      cancelUndo.current?.focus()
+      cancelUndo.current?.closest('.lk-undo')?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [review, project])
   function latestDirty() {
     try {
       return Array.from(new Set(readEdits(id).map((e) => e.item)))
@@ -105,6 +130,7 @@ export default function Workspace({ initial, accounts, close }: Props) {
     report('')
     try {
       const next = await operation()
+      reviewUndo(undefined)
       setProject((prev) => (prev.revision > next.revision ? prev : next))
       notify.current?.postMessage(id)
       report(message)
@@ -144,7 +170,16 @@ export default function Workspace({ initial, accounts, close }: Props) {
         </button>
         <h1>{project.name}</h1>
         <span>{project.items.length} records</span>
-        <button className="btn" disabled={!undo || busy} onClick={() => reviewUndo(project)}>
+        <button
+          ref={undoButton}
+          className="btn"
+          disabled={!undo || busy}
+          onClick={() => {
+            fail('')
+            report('')
+            reviewUndo(project)
+          }}
+        >
           <Undo2 size={15} /> Undo last change
         </button>
       </div>
@@ -161,11 +196,15 @@ export default function Workspace({ initial, accounts, close }: Props) {
               )
             })}
           </nav>
-          {unavailable && (
-            <p role="alert">Local drafts are unavailable. Copy any unfinished text before closing.</p>
+          {(unavailable || error || notice) && (
+            <div className="lk-feedback">
+              {unavailable && (
+                <p role="alert">Local drafts are unavailable. Copy any unfinished text before closing.</p>
+              )}
+              {error && <p role="alert">{error}</p>}
+              {!error && notice && <p role="status">{notice}</p>}
+            </div>
           )}
-          {error && <p role="alert">{error}</p>}
-          {notice && <p role="status">{notice}</p>}
           {review === project && undo && (
             <div className="lk-undo">
               <strong>Undo these changes?</strong>
@@ -176,7 +215,15 @@ export default function Workspace({ initial, accounts, close }: Props) {
                 ].join(' · ')}
               </p>
               <div className="lk-row">
-                <button className="btn" disabled={busy} onClick={() => reviewUndo(undefined)}>
+                <button
+                  ref={cancelUndo}
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => {
+                    reviewUndo(undefined)
+                    undoButton.current?.focus()
+                  }}
+                >
                   Cancel
                 </button>
                 <button
@@ -196,14 +243,7 @@ export default function Workspace({ initial, accounts, close }: Props) {
           {edits.length > 0 && (
             <div className="lk-edits">
               <strong>Unfinished</strong>
-              {edits.map((e) => (
-                <button key={e.key} onClick={() => open({ id: e.item, draft: e })}>
-                  {e.values.title || 'Untitled'}{' '}
-                  <time>
-                    {new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-                  </time>
-                </button>
-              ))}
+              {edits.map((edit) => draftButton(edit))}
             </div>
           )}
           <Records items={project.items} view={active} open={reveal} dirtyIds={dirtyIds} />
@@ -220,10 +260,11 @@ export default function Workspace({ initial, accounts, close }: Props) {
       </div>
       {item && (
         <RecordEditor
-          key={item.id}
+          key={opened?.draft?.key ?? item.id}
           project={project}
           item={item}
           draft={opened?.draft}
+          resumeDrafts={unfinished.length > 0 && unfinished.map((edit) => draftButton(edit, true))}
           view={active}
           update={readDrafts}
           reveal={reveal}

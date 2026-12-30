@@ -280,6 +280,8 @@ You inspect the relevant test, answer once, and both clients receive the same ve
 
 ## What has shipped
 
+**Launch plan recovery.** [Import checks](test/linked-import-browser.mjs) cover preserving the file mapping and record IDs on retry. Source-only CSV columns remain in the local row. Open a saved record to resume a draft, or review Undo in place even at the end of a long list.
+
 **Laptop pane controls.** Nested splits now share limited space while retaining saved proportions for wider windows. The [keyboard and layout check](test/pane-frame-browser.test.mjs) follows the selected tab, its close button and the tool menu through a five-pane layout at 1024 × 640.
 
 **Cross-pane request recovery.** [Two-window Chromium checks](test/pane-request-recovery-host.mjs) cover an interrupted save, retry and reopening in the original project. An open review stays with that project when another window switches. Relay asks before discarding a request that exists only in memory. [Source checks](test/pane-assistant.test.mjs) require a fresh selection after a document changes and reject additional forms of credential disclosure before a provider call.

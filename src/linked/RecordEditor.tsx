@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { protectWork } from '../protectWork'
 import { FileText, Link2, X } from 'lucide-react'
 import { fieldKeys, fields, forgetEdit, saveEdit, type Edit } from './edits'
@@ -8,6 +8,7 @@ type Props = {
   project: Project
   item: Item
   draft?: Edit
+  resumeDrafts: ReactNode
   view?: View
   update: () => void
   close: () => void
@@ -16,7 +17,17 @@ type Props = {
 }
 const labels = { title: 'Title', date: 'Date', status: 'Status', owner: 'Owner', body: 'Notes' }
 
-export default function RecordEditor({ project, item, draft, view, update, close, reveal, save }: Props) {
+export default function RecordEditor({
+  project,
+  item,
+  draft,
+  resumeDrafts,
+  view,
+  update,
+  close,
+  reveal,
+  save,
+}: Props) {
   const box = useRef<HTMLDialogElement>(null)
   const [base, setBase] = useState(draft?.base ?? item.revision)
   const [values, setValues] = useState(draft?.values ?? fields(item))
@@ -96,6 +107,12 @@ export default function RecordEditor({ project, item, draft, view, update, close
           <X size={16} />
         </button>
       </div>
+      {!copy && !temporary && !stale && resumeDrafts && (
+        <div className="lk-edits">
+          <span>This is the saved record. Editing here starts a separate draft.</span>
+          {resumeDrafts}
+        </div>
+      )}
       {item.source && (
         <details open>
           <summary>
@@ -152,6 +169,10 @@ export default function RecordEditor({ project, item, draft, view, update, close
         </div>
       )}
       {error && <p role="alert">{error}</p>}
+      {!values.title.trim() && <p role="alert">Enter a title before saving.</p>}
+      {copy && !temporary && !stale && !changed.length && (
+        <p>This draft matches the saved record. Choose Discard draft to clear it before undoing a change.</p>
+      )}
       {temporary && (
         <p role="alert">
           Local storage is full or unavailable. Keep this window open until you save the record or copy your

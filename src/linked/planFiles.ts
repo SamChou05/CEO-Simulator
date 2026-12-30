@@ -5,7 +5,13 @@ export type PlanFile = { name: string; text: string }
 type Column = { header: string; field: string }
 type FileMapping = { name: string; count: number; columns?: Column[] }
 type PlanImport = { name: string; items: Item[]; files: FileMapping[] }
-type RecordDraft = Fields & { source: Source; kind: Kind; key: string; dependencies: string[] }
+type RecordDraft = Fields & {
+  source: Source
+  kind: Kind
+  key: string
+  dependencies: string[]
+  dependencyRow?: number
+}
 type ParsedNotes = { records: RecordDraft[]; heading?: string }
 
 const textLimit = 100_000
@@ -255,7 +261,7 @@ function mapCsv(file: PreparedCsv, keys: readonly ColumnMatch[]) {
   if (!seen.has('title')) problem(file.name, file.headerLine, 'Match one column to Title.')
   const columns = file.columns.map(({ header }, index) => ({
     header,
-    field: keys[index] === null ? 'Not imported' : columnLabels[keys[index]],
+    field: keys[index] === null ? 'Source only' : columnLabels[keys[index]],
   }))
   const records = file.rows.map(({ cells, line, raw }) => {
     const data: Partial<Record<ColumnKey, string>> = {}
@@ -353,11 +359,15 @@ function parseNotes(file: PlanFile): ParsedNotes {
     const data: Partial<Record<ColumnKey, string>> = { title: marker.title }
     const body: string[] = []
     let inMetadata = true
-    for (const line of lines.slice(row, end)) {
+    let dependencyRow: number | undefined
+    for (let index = row; index < end; index++) {
+      const line = lines[index]
       const field = inMetadata && /^[ \t]*([a-z_-]+(?:[ \t]+[a-z_-]+)*)[ \t]*:(.*)$/i.exec(line.text)
       const key = field ? columnKey(field[1]) : undefined
       if (field && key && noteMetadata.has(key)) {
-        if (Object.hasOwn(data, key)) problem(name, row, `Use one ${columnLabels[key]} line per record.`)
+        if (Object.hasOwn(data, key))
+          problem(name, index + 1, `Use one ${columnLabels[key]} line per record.`)
+        if (key === 'dependencies') dependencyRow = index + 1
         data[key] = field[2]
       } else {
         if (line.text.trim()) inMetadata = false
@@ -366,7 +376,7 @@ function parseNotes(file: PlanFile): ParsedNotes {
     }
     data.body = body.join('').trim()
     data.status ??= marker.status
-    records.push(makeRecord({ file: name, row, text: raw }, data, marker.kind))
+    records.push({ ...makeRecord({ file: name, row, text: raw }, data, marker.kind), dependencyRow })
   })
   return { records, heading: markers.find((marker) => marker.heading)?.title }
 }
@@ -379,12 +389,20 @@ function resolveLinks(records: RecordDraft[], ids: string[]): Item[] {
       problem(source.file, source.row, 'Use a distinct record ID across the selected files.')
     byKey.set(key, ids[index])
   })
-  return records.map(({ key, dependencies, ...record }, index) => {
+  return records.map(({ key, dependencies, dependencyRow, ...record }, index) => {
     const { file, row } = record.source
+    const line = dependencyRow ?? row
     const links = dependencies.map((dependency) => {
-      if (dependency === key) problem(file, row, 'A record cannot depend on itself.')
+      if (dependency === key) problem(file, line, 'A record cannot depend on itself.')
       const linked = byKey.get(dependency)
-      if (!linked) problem(file, row, 'A dependency is missing its matching record ID in the selected files.')
+      if (!linked && dependencyRow && /https?:\/\//i.test(dependency))
+        problem(
+          file,
+          line,
+          'Links and Dependencies expect record IDs. Move the address below the record fields and label it “Website” to keep it in your notes.',
+        )
+      if (!linked)
+        problem(file, line, 'A dependency is missing its matching record ID in the selected files.')
       return linked
     })
     return { ...record, source: { ...record.source }, id: ids[index], revision: 1, links }

@@ -219,7 +219,7 @@
 .lk-item:hover {
   background: var(--lk-tint);
 }
-.lk-canvas > p,
+.lk-feedback p,
 .lk-empty,
 .linked-record p {
   color: var(--secondary);
@@ -229,6 +229,21 @@
 }
 .linked-workspace [role='alert'] {
   color: light-dark(#a12e39, #ffadb8);
+}
+.lk-feedback {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  padding-block: 6px;
+  margin-bottom: 12px;
+}
+.lk-feedback p {
+  margin: 0;
+}
+.lk-undo p {
+  max-height: 25dvh;
+  overflow: auto;
 }
 .lk-edits,
 .lk-undo,
@@ -250,6 +265,9 @@
   border: 1px solid var(--line);
   padding: 7px 10px;
   border-radius: 7px;
+}
+.linked-record .lk-edits {
+  margin-top: 12px;
 }
 .lk-undo p,
 .lk-conflict p {
