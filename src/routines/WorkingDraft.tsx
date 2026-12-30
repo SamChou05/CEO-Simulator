@@ -1,5 +1,8 @@
 import { useRef, useState } from 'react'
-import { Check, Copy, FileText, TextQuote, X } from 'lucide-react'
+import { Check, Copy, FileText, History, WandSparkles, TextQuote, X } from 'lucide-react'
+import { DraftRevision, type Review } from './DraftRevision'
+import type { useDesignAccount } from '../design/DesignAccount'
+import type { DraftVersion } from './chatStore'
 import './working-draft.css'
 
 type Props = {
@@ -11,7 +14,10 @@ type Props = {
   blocked: boolean
   readOnly: boolean
   remaining: number
-  edit: (text: string) => void
+  selection: ReturnType<typeof useDesignAccount>
+  versions?: DraftVersion[]
+  original: string
+  edit: Review['edit']
   quote: (text: string) => void
   close: () => void
 }
@@ -25,6 +31,9 @@ export function WorkingDraft({
   blocked,
   readOnly,
   remaining,
+  selection,
+  versions,
+  original,
   edit,
   quote,
   close,
@@ -32,6 +41,33 @@ export function WorkingDraft({
   const field = useRef<HTMLTextAreaElement>(null)
   const [copied, mark] = useState<string>()
   const [error, fail] = useState('')
+  const [review, open] = useState<Review>()
+  // Textarea offsets count a CRLF pair as one character. Map back to the
+  // source before slicing so a selection never shares an adjacent character.
+  function range() {
+    const { selectionStart: start, selectionEnd: end } = field.current!
+    if (start === end) return { start: 0, end: text.length, selected: false }
+    let left = start,
+      right = end
+    for (let i = 0; i < right; i++) {
+      if (text[i] === '\r' && text[i + 1] === '\n') {
+        if (i < left) left++
+        right++
+        i++
+      }
+    }
+    return { start: left, end: right, selected: true }
+  }
+  function show(history: boolean) {
+    fail('')
+    const passage = range()
+    if (!history) {
+      const excerpt = text.slice(passage.start, passage.end)
+      if (!excerpt.trim()) return fail('Select a passage that contains text.')
+      if (excerpt.length > 24000) return fail('Select up to 24,000 characters to revise at a time.')
+    }
+    open({ text, edit, original, versions: versions ?? [], passage: history ? undefined : passage })
+  }
   const words = text.match(/\S+/g)?.length ?? 0
   async function copy() {
     fail('')
@@ -44,8 +80,8 @@ export function WorkingDraft({
     }
   }
   function add() {
-    const el = field.current!
-    const excerpt = text.slice(el.selectionStart, el.selectionEnd) || text
+    const { start, end } = range()
+    const excerpt = text.slice(start, end)
     if (excerpt.length > remaining) {
       fail(
         remaining > 0
@@ -63,11 +99,27 @@ export function WorkingDraft({
         <FileText size={17} />
         <h2>Working draft</h2>
         <span>Reply {turn + 1}</span>
+        <button
+          aria-label="Draft history"
+          title="Draft history"
+          onClick={() => show(true)}
+          disabled={readOnly}
+        >
+          <History size={16} />
+        </button>
         <button aria-label="Close draft" title="Close draft" onClick={close}>
           <X size={16} />
         </button>
       </header>
       <div className="working-tools">
+        <button
+          className="draft-revise"
+          onClick={() => show(false)}
+          title="Revise a selection or the whole draft"
+          disabled={!text.trim() || readOnly || text.length > 100000}
+        >
+          <WandSparkles size={15} /> Revise
+        </button>
         <button onClick={copy} disabled={!text}>
           {copied === text ? <Check size={15} /> : <Copy size={15} />}{' '}
           {copied === text ? 'Copied' : 'Copy draft'}
@@ -117,8 +169,18 @@ export function WorkingDraft({
       <p>
         {text.length > 100000
           ? 'Over the save limit. Copy the draft or shorten it to 100,000 characters.'
-          : 'Edits stay local. Add a passage to your message to share it with Relay.'}
+          : 'Select a passage to revise or add to your message. With no selection, Relay uses the whole draft.'}
       </p>
+      {review && (
+        <DraftRevision
+          review={review}
+          selection={selection}
+          close={() => {
+            open(undefined)
+            requestAnimationFrame(() => field.current?.focus())
+          }}
+        />
+      )}
     </section>
   )
 }

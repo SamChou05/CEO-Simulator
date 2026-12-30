@@ -41,17 +41,24 @@ struct WorkflowSmoke {
     }
     try await check(
       "!!document.querySelector('textarea[aria-label=\"Message Relay\"]')", "Today chat on first launch")
-    // Script one reply in the offscreen WebKit process. No provider or
+    // Script the reply and suggested edit in the offscreen WebKit process. No provider or
     // system clipboard is involved. Exercise the production local store.
     try await check(
       """
       (() => {
         const send = window.fetch.bind(window)
-        window.fetch = (url,options) => String(url).endsWith('/api/desks/routine-assist')
-          ? Promise.resolve(Response.json({result: {
-              kind:'answer', text:'Original draft', fields:[], name:'', instructions:''
-            }}))
-          : send(url,options)
+        window.fetch = (url,options) => {
+          if (!String(url).endsWith('/api/desks/routine-assist')) return send(url,options)
+          const body = JSON.parse(options.body)
+          if (body.mode === 'rewrite') {
+            if (body.text !== 'revision' || body.prompt !== 'Use a synonym' || 'history' in body)
+              throw new Error('Unexpected revision scope')
+            return Promise.resolve(Response.json({result:{text:'edit'}}))
+          }
+          return Promise.resolve(Response.json({result:{
+            kind:'answer', text:'Original draft', fields:[], name:'', instructions:''
+          }}))
+        }
         window.fillText = (el,text) => {
           Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,text)
           el.dispatchEvent(new Event('input',{bubbles:true}))
@@ -74,6 +81,26 @@ struct WorkflowSmoke {
     try await check(
       "document.querySelector('.working-draft footer')?.innerText.includes('Saved in this chat')",
       "draft persistence")
+    try await check(
+      "(document.querySelector('.working-draft textarea').setSelectionRange(11,19),true)",
+      "select one word")
+    try await press(".working-tools button", "Revise")
+    try await check(
+      "fillText(document.querySelector('dialog[open] textarea'),'Use a synonym')",
+      "revision instructions")
+    try await press("dialog[open] button", "Suggest changes")
+    try await check(
+      "document.querySelector('dialog[open] ins')?.textContent==='edit' && document.querySelector('.working-draft textarea').value==='My private revision'",
+      "review a suggestion without changing the draft")
+    try await press("dialog[open] button", "Apply revision")
+    try await check(
+      "document.querySelector('.working-draft textarea')?.value==='My private edit'",
+      "apply the selection only")
+    try await press(".working-draft button", "Draft history")
+    try await press("dialog[open] button", "Restore version")
+    try await check(
+      "document.querySelector('.working-draft textarea')?.value==='My private revision' && document.querySelector('.working-draft footer')?.innerText.includes('Saved in this chat')",
+      "restore the previous version")
     try await check(
       "window.dispatchEvent(new KeyboardEvent('keydown',{key:'n',metaKey:true}))",
       "new chat shortcut")

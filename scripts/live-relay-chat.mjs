@@ -8,6 +8,7 @@ import { relayServer } from '../test/helpers/relay-server.mjs'
 
 if (process.argv[2] !== '--live') {
   console.log('Pass --live after building Relay for two Default Codex turns on synthetic work.')
+  console.log('Add --rewrite for a third turn revising a selection in a working draft.')
   process.exit(0)
 }
 const relay = relayServer('live-relay-chat', { built: true })
@@ -16,10 +17,12 @@ relay.env.CODEX_HOME = process.env.CODEX_HOME || join(homedir(), '.codex')
 let browser
 try {
   const url = await relay.start()
-  await poll(async () => {
-    const state = await relay.state()
-    return state.online && state.signedIn
-  }, 'Default Codex')
+  const waitForAccount = () =>
+    poll(async () => {
+      const state = await relay.state()
+      return state.online && state.signedIn
+    }, 'Default Codex')
+  await waitForAccount()
   browser = await chromium.launch()
   const page = await browser.newPage()
   const errors = [],
@@ -70,6 +73,48 @@ try {
   console.log(
     'Reviewed the follow-up, created a routine, then reopened both the routine and conversation after restart.',
   )
+  if (process.argv.includes('--rewrite')) {
+    await waitForAccount()
+    await button(page, 'Edit draft').first().click()
+    const draft = field('Draft text')
+    const prefix = 'Local planning note.\n'
+    const passage = 'MUSEUM-154 starts at 2 pm on Saturday.'
+    const suffix = '\nLocal sign-off.'
+    const full = prefix + passage + suffix
+    await draft.fill(full)
+    await draft.evaluate(
+      (el, range) => el.setSelectionRange(...range),
+      [prefix.length, prefix.length + passage.length],
+    )
+    await button(page, 'Revise').click()
+    const prompt = 'Correct the start time from 2 pm to 3 pm. Keep the same format and reference.'
+    await field('Revision instructions').fill(prompt)
+    await button(page, 'Suggest changes').click()
+    const review = page.getByRole('dialog', { name: 'Revise draft' })
+    const error = review.getByRole('alert')
+    await button(review, 'Apply revision').or(error).first().waitFor({ timeout: 310000 })
+    if (await error.count()) throw Error(await error.innerText())
+    assert.deepEqual(calls.slice(2), [{ mode: 'rewrite', text: passage, prompt }])
+    assert.equal(await draft.inputValue(), full)
+    await button(review, 'Preview').click()
+    const proposed = await review.locator('pre').textContent()
+    assert.match(proposed, /MUSEUM-154/)
+    assert.match(proposed, /3(?::00)?\s*p\.?m/i)
+    assert.doesNotMatch(proposed, /2(?::00)?\s*p\.?m/i)
+    await button(review, 'Apply revision').click()
+    assert.equal(await draft.inputValue(), prefix + proposed + suffix)
+    await page.getByText('Saved in this chat', { exact: true }).waitFor()
+    await page.reload()
+    await button(page, 'Edit draft').first().click()
+    assert.equal(await draft.inputValue(), prefix + proposed + suffix)
+    await button(page, 'Draft history').click()
+    await button(page, 'Restore version').click()
+    assert.equal(await draft.inputValue(), full)
+    await page.getByText('Saved in this chat', { exact: true }).waitFor()
+    assert.equal(calls.length, 3)
+    assert.deepEqual(errors, [])
+    console.log('Revised only the selected sentence, reloaded it and restored the previous draft locally.')
+  }
 } finally {
   await relay.cleanup(browser)
 }

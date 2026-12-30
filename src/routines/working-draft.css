@@ -65,7 +65,7 @@
   color: var(--text);
   padding: 7px 9px;
 }
-.working-draft header button {
+.working-draft header button:first-of-type {
   margin-left: auto;
 }
 .working-draft button:hover,
@@ -74,9 +74,18 @@
   color: var(--ink);
 }
 .working-tools {
-  padding: 6px 10px;
+  padding: 6px 8px;
+  gap: 2px;
   background: var(--bg);
   flex-wrap: wrap;
+}
+.working-tools button {
+  padding-inline: 7px;
+  gap: 5px;
+}
+.working-tools .draft-revise {
+  color: var(--active);
+  font-weight: 620;
 }
 .working-draft textarea {
   flex: 1;

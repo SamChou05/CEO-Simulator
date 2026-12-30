@@ -410,7 +410,7 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           </div>
           {deleting && (
             <div className="relay-delete">
-              Delete this chat, its unsent message and all working drafts?
+              Delete this chat, its unsent message and all draft versions?
               <button className="btn" type="button" onClick={() => confirm(false)}>
                 Cancel
               </button>
@@ -438,13 +438,16 @@ export function RelayChat({ sidebar, selection, review, shortcuts, children }: P
           key={turn}
           turn={turn}
           text={saved?.text ?? chat.turns[turn].reply.text}
+          original={chat.turns[turn].reply.text}
+          versions={saved?.versions}
+          selection={selection}
           saved={!!saved}
           saving={!!current.saving}
           temporary={!!current.temporary}
           blocked={waiting || !!current.removing}
           readOnly={!!current.removing}
           remaining={4000 - chat.draft.length - (chat.draft ? 2 : 0)}
-          edit={(text) => book.editDocument(turn, text)}
+          edit={(text, reason) => book.editDocument(turn, text, reason)}
           close={closeDraft}
           quote={(excerpt) => {
             book.type((chat.draft ? chat.draft + '\n\n' : '') + excerpt)

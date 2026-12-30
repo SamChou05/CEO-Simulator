@@ -4,6 +4,7 @@ Build [workspaces for everyone](ROADMAP.md#next-release-priorities). Verify the 
 
 ## Personal workspaces
 
+- [x] **Review and restore desktop draft revisions.** The [live synthetic trial](scripts/live-relay-chat.mjs) with `--live --rewrite` changed a selected tour time, retained the reference and restored the previous draft after reload. [Scripted provider checks](test/draft-rewrite.test.mjs) verify a separate read-only turn. [Word comparisons](test/revision-diff.test.mjs) and [local storage](test/relay-chat-store.test.mjs) cover exact text and version limits. [Offline Chromium](test/draft-revisions-host.mjs) and [offscreen WebKit](test/macos-workflow.swift) verify explicit application and recovery.
 - [x] **Write and search on desktop.** [Desktop chat checks](test/desktop-chat-host.mjs) and [offscreen WebKit](test/macos-workflow.swift) exercise chat search and working drafts with scripted replies. [Local storage tests](test/relay-chat-store.test.mjs) cover earlier databases and concurrent edits. [Offline Chromium](test/relay-chat-host.mjs) checks excerpt sharing and pane size.
 - [ ] **Evaluate the Mac workflow.** Observe someone turning an answer into an edited deliverable, then finding and reopening it the next day. Check whether they know what a follow-up sends. Prioritize this before new mobile work.
 

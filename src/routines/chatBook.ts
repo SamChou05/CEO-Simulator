@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { deskRequest } from '../desks/data'
-import { deleteChat, listChats, writeChat, type Chat } from './chatStore'
+import { deleteChat, listChats, writeChat, type Chat, type DraftVersion } from './chatStore'
 
 // Keep requests and writes attached to their conversation while a different
 // thread or workspace is on screen. Only the selected ID goes in tab storage.
@@ -170,6 +170,8 @@ export function useChatBook() {
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
   }, [])
+  const thread = current
+  const snapshot = thread?.chat
   return {
     current,
     unavailable,
@@ -178,11 +180,28 @@ export function useChatBook() {
     remove,
     send,
     save,
-    editDocument: (turn: number, text: string) => {
-      if (!current || current.removing || !current.chat.turns[turn]) return
-      const documents = (current.chat.documents ?? []).filter((d) => d.turn !== turn)
-      documents.push({ turn, text })
-      update(current, { documents })
+    editDocument: (turn: number, text: string, reason?: DraftVersion['reason']) => {
+      if (!thread || current !== thread || thread.removing || !snapshot?.turns[turn]) return false
+      const old = snapshot.documents?.find((d) => d.turn === turn)
+      // A preview belongs to this exact document. A new chat response or a
+      // conflict fork may arrive in the meantime without changing that document.
+      if (
+        thread.chat.turns[turn] !== snapshot.turns[turn] ||
+        thread.chat.documents?.find((d) => d.turn === turn) !== old
+      )
+        return false
+      const documents = (thread.chat.documents ?? []).filter((d) => d.turn !== turn)
+      const next = { ...old, turn, text }
+      if (reason) {
+        const before = old?.text ?? snapshot.turns[turn].reply.text
+        if (before.length > 100000 || text.length > 100000) return false
+        const updated = Math.max(Date.now(), old?.versions?.[0]?.updated ?? 0)
+        const version = { text: before, updated, reason }
+        next.versions = [version, ...(old?.versions ?? [])].slice(0, 10)
+      }
+      documents.push(next)
+      update(thread, { documents })
+      return true
     },
     type: (draft: string) => {
       if (current && !current.job && !current.removing) update(current, { draft })

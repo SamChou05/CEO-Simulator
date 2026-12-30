@@ -1,0 +1,111 @@
+.draft-review {
+  width: min(580px, calc(100% - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 22px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--popup);
+}
+.draft-review::backdrop {
+  background: #14152552;
+}
+.draft-review[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.draft-review :is(header, footer, .revision-controls) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.draft-review header svg {
+  color: var(--active);
+}
+.draft-review header span {
+  margin-left: auto;
+}
+.draft-review :is(p, span) {
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.draft-review pre {
+  min-height: 60px;
+  max-height: 43dvh;
+  margin: 0;
+  padding: 16px 18px;
+  font: inherit;
+  line-height: 1.75;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--subtle);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+.draft-review ins {
+  color: light-dark(#08603a, #90efb9);
+  background: light-dark(#d9f5e6, #164534);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.draft-review del {
+  color: light-dark(#993837, #ffb8b6);
+  background: light-dark(#fde4e3, #572930);
+}
+.draft-review textarea {
+  font-size: 14px;
+  min-height: 70px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.draft-review .revision-controls button {
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--text);
+  border-radius: 7px;
+  background: var(--panel);
+  padding: 6px 10px;
+}
+.draft-review .revision-controls button:hover {
+  background: var(--hover);
+}
+.draft-review .revision-controls button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--active);
+}
+.draft-review p[role='alert'] {
+  color: light-dark(#a93832, #ffb8b6);
+}
+.draft-review footer {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.draft-review footer button:first-child {
+  margin-right: auto;
+}
+
+.draft-review header {
+  height: auto;
+  padding: 0;
+  border: 0;
+}
+.revision-comparison {
+  display: grid;
+  grid-template-rows: auto minmax(60px, auto) auto minmax(60px, auto);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-height: 190px;
+  max-height: 49dvh;
+}
+.revision-comparison span {
+  font-weight: 580;
+}
+.revision-comparison span:nth-child(3) {
+  margin-top: 6px;
+}
