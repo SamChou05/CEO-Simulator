@@ -299,8 +299,7 @@
 .linked-record .lk-edits {
   margin-top: 12px;
 }
-.lk-undo-details p,
-.lk-conflict p {
+.lk-undo-details p {
   margin-block: 8px;
 }
 .linked-record {
@@ -325,7 +324,7 @@
   cursor: pointer;
 }
 .linked-record pre,
-.lk-conflict p {
+.lk-version {
   margin-top: 10px;
   padding: 12px;
   font: inherit;
@@ -360,6 +359,54 @@
   min-width: 0;
   font-weight: 430;
   line-height: 1.5;
+}
+.lk-conflict {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+}
+.lk-conflict fieldset {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+.lk-conflict legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.lk-conflict .text-comparison {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: -10px;
+  gap: 12px;
+}
+.lk-conflict .text-comparison pre {
+  max-height: min(120px, 22dvh);
+}
+.lk-conflict .text-comparison :is(ins, del) {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--ink);
+  text-decoration: none;
+}
+.lk-conflict label {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.lk-conflict input[type='radio'] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.lk-conflict .lk-version {
+  margin-top: 5px;
+  padding: 7px 10px;
+}
+.lk-conflict div:has(> label input:checked) > .lk-version {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.lk-conflict small {
+  color: var(--secondary);
+  font-size: 12px;
 }
 .lk-relationships {
   margin: 12px 0;

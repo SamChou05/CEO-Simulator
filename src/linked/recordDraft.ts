@@ -135,8 +135,8 @@ export function recordDraft(project: string, item: string, initial: Edit | undef
     writing = undefined
   }
 
-  function edit(values: Fields, revision: number) {
-    pending = newEdit(project, item, revision, values)
+  function edit(values: Fields, revision: number, initial?: Fields) {
+    pending = newEdit(project, item, revision, values, initial)
     setPhase('saving')
     writing ??= flush()
   }

@@ -1,8 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import CitedPassage from './CitedPassage'
+import RecordConflict from './RecordConflict'
 import { recordDraft } from './recordDraft'
 import { FileText, Link2, X } from 'lucide-react'
-import { fieldKeys, fields, type Edit } from './edits'
+import { draftBase, fieldKeys, fields, type Edit } from './edits'
 import type { Change, Citation, Fields, Item, Project, View } from './model'
 import { recordLabels } from './recordLabels'
 
@@ -36,6 +37,7 @@ export default function RecordEditor({
   const box = useRef<HTMLDialogElement>(null)
   const draftWarning = useRef<HTMLParagraphElement>(null)
   const [base, setBase] = useState(draft?.base ?? item.revision)
+  const [initial, setInitial] = useState(() => draftBase(item, draft))
   const [values, setValues] = useState(draft?.values ?? fields(item))
   const [session] = useState(() => recordDraft(project.id, item.id, draft, update))
   const phase = useSyncExternalStore(session.subscribe, session.current)
@@ -84,12 +86,24 @@ export default function RecordEditor({
   useLayoutEffect(() => {
     if (unconfirmed) draftWarning.current?.scrollIntoView({ block: 'nearest' })
   }, [unconfirmed])
-  function edit(next: Fields, revision = base) {
+  function edit(next: Fields, revision = base, source = initial) {
     setValues(next)
     setBase(revision)
+    setInitial(source)
     fail('')
     confirm(false)
-    session.edit(next, revision)
+    session.edit(next, revision, source)
+  }
+  function resolve(next: Fields) {
+    if (phase === 'clean') {
+      setBase(item.revision)
+      setInitial(fields(item))
+      setValues(fields(item))
+    } else edit(next, item.revision, fields(item))
+    const first = fieldKeys.find((key) => next[key] !== item[key]) ?? 'title'
+    box.current
+      ?.querySelector<HTMLElement>('[data-record-field="' + first + '"] :is(input, textarea)')
+      ?.focus()
   }
   async function clear() {
     wait(true)
@@ -153,7 +167,7 @@ export default function RecordEditor({
         </div>
       )}
       {item.source && (
-        <details open>
+        <details open={!stale}>
           <summary>
             <FileText size={15} />
             {item.source.file} · Line {item.source.row}
@@ -162,17 +176,16 @@ export default function RecordEditor({
         </details>
       )}
       {stale && !removing && (
-        <div className="lk-conflict">
-          <strong>This record changed. Review the latest version before saving.</strong>
-          {changed.map((key) => (
-            <p key={key}>
-              <b>{label[key]}</b> {item[key] || 'Empty'}
-            </p>
-          ))}
-          <button className="btn" disabled={busy} onClick={() => edit(values, item.revision)}>
-            Keep my version for review
-          </button>
-        </div>
+        <RecordConflict
+          key={item.revision}
+          initial={initial}
+          latest={item}
+          values={values}
+          labels={label}
+          clean={phase === 'clean'}
+          disabled={busy || unconfirmed || phase === 'saving'}
+          update={resolve}
+        />
       )}
       <fieldset disabled={busy || removing}>
         {fieldKeys.map((key) => (
@@ -274,7 +287,18 @@ export default function RecordEditor({
               </button>
             )}
             {phase === 'saving' && <span role="status">Saving draft…</span>}
-            {saved && <span role="status">Draft on this device</span>}
+            {saved && !stale && <span role="status">Draft on this device</span>}
+            {stale && !unconfirmed && (
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() =>
+                  box.current?.querySelector<HTMLElement>('.lk-conflict :is(input, button)')?.focus()
+                }
+              >
+                Review newer changes
+              </button>
+            )}
             <button className="btn primary" disabled={!canSave} onClick={commit}>
               Save changes
             </button>

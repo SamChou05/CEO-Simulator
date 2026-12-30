@@ -1,7 +1,16 @@
 import { draftTransactions } from './draftTransactions'
 import type { Fields, Item } from './model'
 
-export type Edit = { key: string; item: string; base: number; at: number; values: Fields }
+export type Edit = {
+  key: string
+  item: string
+  base: number
+  at: number
+  values: Fields
+  // Keep the old value only for fields the author changed. Older drafts
+  // without this information require a choice for every difference.
+  originals?: Partial<Fields>
+}
 export const editPrefix = 'relay:linked-edit:v1:'
 const currentPrefix = 'relay:linked-edit:v2:'
 const transact = draftTransactions('edits')
@@ -102,7 +111,26 @@ export async function replaceEdit(previous?: Edit, next?: Edit) {
   })
 }
 
-export function newEdit(project: string, item: string, base: number, values: Fields): Edit {
+export function draftBase(item: Item, draft?: Edit): Fields | undefined {
+  if (!draft || draft.base === item.revision) return fields(item)
+  const original = draft.originals
+  if (!original || typeof original !== 'object' || Array.isArray(original)) return
+  const result = { ...draft.values }
+  for (const key of fieldKeys) {
+    if (!Object.hasOwn(original, key)) continue
+    const value = original[key]
+    if (typeof value !== 'string') return
+    result[key] = value
+  }
+  return result
+}
+
+export function newEdit(project: string, item: string, base: number, values: Fields, initial?: Fields): Edit {
   const key = currentPrefix + project + ':' + crypto.randomUUID()
-  return { key, item, base, values, at: Date.now() }
+  const edit: Edit = { key, item, base, values, at: Date.now() }
+  if (initial) {
+    edit.originals = {}
+    for (const key of fieldKeys) if (initial[key] !== values[key]) edit.originals[key] = initial[key]
+  }
+  return edit
 }

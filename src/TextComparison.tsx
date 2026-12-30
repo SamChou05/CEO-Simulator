@@ -21,9 +21,15 @@ function showOffset(box: HTMLPreElement, offset: number) {
   box.scrollTop = box.scrollHeight
 }
 
-type Props = { before: string; after: string; left?: string; right?: string }
+type Props = { before: string; after: string; left?: string; right?: string; showLabels?: boolean }
 
-export default function TextComparison({ before, after, left = 'Before', right = 'After' }: Props) {
+export default function TextComparison({
+  before,
+  after,
+  left = 'Before',
+  right = 'After',
+  showLabels = true,
+}: Props) {
   const changes = useMemo(() => revisionDiff(before, after), [before, after])
   const comparison = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -31,12 +37,25 @@ export default function TextComparison({ before, after, left = 'Before', right =
     // a large rewrite exhausts the word comparison budget.
     let offset = 0
     while (offset < before.length && before[offset] === after[offset]) offset++
-    for (const box of comparison.current!.querySelectorAll('pre')) showOffset(box, offset)
+    const root = comparison.current!
+    const align = () => {
+      for (const box of root.querySelectorAll('pre')) showOffset(box, offset)
+    }
+    if (root.getClientRects().length) return align()
+    // A parent dialog may still be closed during its children's layout
+    // effects. Measure once it opens, then leave the reader's scroll alone.
+    const observer = new ResizeObserver(() => {
+      if (!root.getClientRects().length) return
+      observer.disconnect()
+      align()
+    })
+    observer.observe(root)
+    return () => observer.disconnect()
   }, [before, after])
   return (
     <div className="text-comparison" ref={comparison}>
       <div>
-        {left}
+        {showLabels && left}
         <pre role="group" dir="auto" aria-label={left} tabIndex={0}>
           {before ? (
             changes.map(({ kind, text }, i) =>
@@ -48,7 +67,7 @@ export default function TextComparison({ before, after, left = 'Before', right =
         </pre>
       </div>
       <div>
-        {right}
+        {showLabels && right}
         <pre role="group" dir="auto" aria-label={right} tabIndex={0}>
           {after ? (
             changes.map(({ kind, text }, i) =>

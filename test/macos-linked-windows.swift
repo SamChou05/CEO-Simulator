@@ -246,6 +246,36 @@ private func exercise(_ phase: String, origin: URL, identifier: UUID) async thro
     try await reviewer.dates(originalLaunch, "confirmed undo restored the original release date", requests: 0)
     try await editor.dates(originalLaunch, "undo propagated to the other open window", requests: 0)
     try await editor.expectSameDraft("undo preserved the exact draft in the same open editor")
+
+    // Keep the reopened Notes draft while a second editor updates the same
+    // field and assigns an owner. Only Notes should need a choice.
+    let owner = details + " [data-record-field='owner'] input"
+    try await reviewer.click(workspace + " button", named: "Open " + update)
+    try await reviewer.fill(owner, "Samir")
+    try await reviewer.fill(details + " textarea", "Approved announcement.")
+    try await reviewer.click(details + " button", named: "Save changes")
+    try await editor.wait("only the overlapping notes need a choice", """
+      const root = document.querySelector(details + ' .lk-conflict');
+      const radios = root?.querySelectorAll('input[type=radio]');
+      return radios?.length === 2 && [...radios].every(r => !r.checked) &&
+        root.querySelector('legend')?.textContent === 'Notes' &&
+        root.querySelector('button')?.disabled && root.textContent.includes('Samir');
+      """, ["details": details])
+    try await editor.click(details + " .lk-conflict input[type=radio]")
+    try await editor.click(details + " button", named: "Update draft")
+    try await editor.expectSameDraft("the editor retained the local note after resolving the conflict")
+    try await editor.wait("the saved owner is part of the updated draft", """
+      return document.querySelector(owner)?.value === 'Samir';
+      """, ["owner": owner])
+    try await editor.click(details + " button", named: "Save changes")
+    try await editor.wait("the resolution was saved", """
+      return !document.querySelector(details) && window.releaseRequests === 0;
+      """, ["details": details])
+    try await editor.click(workspace + " button", named: "Open " + update)
+    try await editor.wait("the record contains both authors' changes", """
+      return document.querySelector(details + ' textarea')?.value === draft &&
+        document.querySelector(owner)?.value === 'Samir' && window.releaseRequests === 0;
+      """, ["details": details, "owner": owner, "draft": draft])
   }
 }
 
