@@ -320,3 +320,62 @@ test('keyboard export can retry a canceled or failed native save without leaving
   assert.deepEqual(requests, [])
   assert.deepEqual(errors, [])
 })
+
+test('failed file changes keep the previous preview and keyboard retry opens the right copy', async (t) => {
+  const { page, requests, errors } = await fixture(t)
+  await page.setViewportSize({ width: 840, height: 560 })
+  await composer(page).fill(unsent)
+  // Two directories can contain different drafts with identical names.
+  const file = (text) => ({
+    name: 'Launch plan – ' + '地域別の予定'.repeat(11) + '.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(text),
+  })
+  const first = original.repeat(80)
+  const replacement = edited.repeat(75)
+  const dialog = await openFile(page, file(first))
+  await assertFilePreview(dialog, first)
+  const preview = dialog.locator('pre')
+  await preview.evaluate((element) => (element.scrollTop = 540))
+  const change = button(dialog, 'Change file')
+  async function replace(text) {
+    const chooser = page.waitForEvent('filechooser')
+    await change.press('Enter')
+    await (await chooser).setFiles(file(text))
+  }
+
+  await replace([0xc3, 0x28])
+  await dialog.getByRole('alert').filter({ hasText: /UTF-8/ }).waitFor()
+  assert.equal(await preview.count(), 1)
+  await assertFilePreview(dialog, first)
+  assert.equal(await preview.evaluate((element) => element.scrollTop), 540)
+  assert.ok(await change.evaluate((element) => document.activeElement === element))
+  assert.ok(await button(dialog, 'Open previous copy').isVisible())
+  assert.ok(await dialog.evaluate((element) => element.scrollHeight <= element.clientHeight))
+
+  await replace(replacement)
+  await button(dialog, 'Open copy').waitFor()
+  await assertFilePreview(dialog, replacement)
+  assert.equal(await preview.evaluate((element) => element.scrollTop), 0)
+  assert.equal(await dialog.getByRole('alert').count(), 0)
+  await click(dialog, 'Open copy')
+  await savedDraft(page)
+  await page.reload()
+  assert.equal(await draftText(page).inputValue(), replacement)
+  await click(workingDraft(page), 'Save a copy')
+  const save = page.getByRole('dialog', { name: 'Save a copy' })
+  await assertFilePreview(save, replacement)
+  const [download] = await Promise.all([page.waitForEvent('download'), click(save, 'Save copy')])
+  assert.deepEqual(await readFile(await download.path()), Buffer.from(replacement))
+  await page.setViewportSize({ width: 1320, height: 900 })
+  await click(chats(page), /^An unsent question from the previous chat/)
+  assert.equal(await composer(page).inputValue(), unsent)
+
+  await openFile(page, file(first))
+  await assertFilePreview(dialog, first)
+  await replace([0xc3, 0x28])
+  await click(dialog, 'Open previous copy')
+  assert.equal(await draftText(page).inputValue(), first)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(errors, [])
+})

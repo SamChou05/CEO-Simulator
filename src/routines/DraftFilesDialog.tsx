@@ -72,16 +72,20 @@ export function OpenDraft({
   const [writing, write] = useState(false)
   const [title, name] = useState('')
   const picker = useRef<HTMLInputElement>(null)
+  const preview = useRef<HTMLPreElement>(null)
   const generation = useRef(0)
   const badTitle = invalidName.test(title)
   useLayoutEffect(() => {
     if (files.length) void read(files)
   }, [files])
+  useLayoutEffect(() => {
+    // A new file may share the previous name. Reset only on successful reads.
+    if (preview.current) preview.current.scrollTop = 0
+  }, [source])
   async function read(files: FileList | File[] | null) {
     if (!files?.length) return
     const ticket = ++generation.current
     const file = files[0]
-    set(undefined)
     fail('')
     wait(true)
     try {
@@ -154,7 +158,9 @@ export function OpenDraft({
                     Change file
                   </button>
                 </div>
-                <pre tabIndex={0}>{source.text || <span>Empty document</span>}</pre>
+                <pre ref={preview} tabIndex={0}>
+                  {source.text || <span>Empty document</span>}
+                </pre>
               </>
             ) : (
               <button className="file-drop" onClick={() => picker.current?.click()}>
@@ -164,7 +170,11 @@ export function OpenDraft({
               </button>
             )}
           </div>
-          {error && <p role="alert">{error}</p>}
+          {error && (
+            <p role="alert">
+              {error} {source && 'The preview still shows the previous file.'}
+            </p>
+          )}
           <p>
             Relay keeps a local copy in a new chat. The original file stays untouched. Nothing goes to Codex
             when you open it.
@@ -189,7 +199,7 @@ export function OpenDraft({
             disabled={!source || reading}
             onClick={() => source && start(source)}
           >
-            Open copy
+            {source && reading ? 'Reading…' : source && error ? 'Open previous copy' : 'Open copy'}
           </button>
         )}
       </footer>
