@@ -316,6 +316,8 @@ function ProjectConversation({ project, dirtyIds, accounts, latest, reveal, appr
           views: base.views,
         },
         signal,
+        'today',
+        base.id,
       )
       if (signal.aborted) return
       const proposal = readProposal(response?.result, items)

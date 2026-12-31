@@ -1,8 +1,8 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import { hasSpace } from './desk-spaces.mjs'
 
-// Only typed metadata crosses this boundary. In particular, don't serialize
-// provider packets, tool arguments, output, account IDs, errors or prompts.
+// The trace tables only accept typed metadata. The separate learning observer
+// requires explicit consent at dispatch and again when a result is available.
 const providers = new Set([
   'codex',
   'claude',
@@ -29,6 +29,7 @@ const operations = new Set([
   'correction',
   'rewrite',
   'automation',
+  'workflow',
 ])
 const terminal = new Set(['succeeded', 'failed', 'cancelled', 'interrupted', 'rejected'])
 const kinds = new Set([
@@ -127,8 +128,10 @@ export function traceService(db, { clock = Date.now } = {}) {
   function trim({ space, days }) {
     prune.run(space, clock() - days * day, space)
   }
+  let learning
   function sweep() {
     for (const row of db.prepare('SELECT * FROM trace_settings').all()) trim(row)
+    learning?.prune()
   }
   sweep()
   const add = db.prepare(
@@ -187,6 +190,7 @@ export function traceService(db, { clock = Date.now } = {}) {
       }),
     )
     trim(config)
+    const collect = track(() => learning?.begin(space, operation))
     return {
       id,
       event(kind, fields = {}) {
@@ -195,9 +199,14 @@ export function traceService(db, { clock = Date.now } = {}) {
             append(id, kind, fields, salt)
         })
       },
+      example(data) {
+        if (collect) track(() => collect(id, data))
+      },
       end(status, fields = {}) {
         track(() => {
-          if (terminal.has(status)) finish.run(clock(), status, number(fields.tokens) ?? null, id)
+          if (!terminal.has(status)) return
+          const ended = finish.run(clock(), status, number(fields.tokens) ?? null, id)
+          if (ended.changes === 1 && status === 'succeeded' && collect) collect(id, fields.example)
         })
       },
     }
@@ -257,6 +266,7 @@ export function traceService(db, { clock = Date.now } = {}) {
     )
       return { recorded: false }
     append(id, 'change.' + outcome, { count: accepted || undefined, revision, item: project }, config.salt)
+    track(() => learning?.reviewed(id, outcome))
     return { recorded: true }
   }
   function request(body) {
@@ -265,6 +275,8 @@ export function traceService(db, { clock = Date.now } = {}) {
     const keys = Object.keys(body).sort().join(',')
     if (action === 'inspect' && keys === 'action,space') return inspect(space)
     const config = settings.get(space)
+    // Increasing the retention window must not revive expired evidence.
+    if (config && action === 'settings') trim(config)
     // The original batch's revision survives focus changes and reloads.
     // Match it with the same project in this workspace only, never by time.
     if (action === 'undoPane' && keys === 'action,partial,project,revision,space') {
@@ -339,13 +351,26 @@ export function traceService(db, { clock = Date.now } = {}) {
       }
       const snapshot = inspect(space)
       db.exec('COMMIT')
+      track(() => learning?.prune())
       return snapshot
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
     }
   }
-  const api = { request, start, sweep }
+  const api = {
+    request,
+    start,
+    sweep,
+    attachLearning(observer) {
+      learning = observer
+    },
+    trimSpace(space) {
+      const row = settings.get(space)
+      if (row) trim(row)
+      return !!row?.enabled
+    },
+  }
   services.set(db, api)
   return api
 }

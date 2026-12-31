@@ -233,9 +233,22 @@ For opt-in live checks, `npm run trial:mcp:live` uses public Microsoft Learn and
 
 Open **Run traces** in the workspace menu and turn on **Record run traces**. Recording starts with new runs in that workspace, across provider switches. Coding has its own setting. Open a run to see its outcome, timing, available model and token information, and any steps Relay observed. A successful response can still have a rejected proposal or a later undo. Summary-only providers expose fewer details. Traces cover requests managed by Relay, excluding independent activity in a terminal or another app.
 
-The trace store keeps local SQLite metadata. It excludes prompt and answer text, command contents, tool arguments, raw tool results, credentials and account labels. Opaque references link related steps without storing original identifiers. Connected tool reads can be matched to selected pane sources. A trace never authorizes a new action. Recording does not enable memory, provider sharing or model training.
+Run traces alone keep local SQLite metadata. They exclude prompt and answer text, command contents, tool arguments, raw tool results, credentials and account labels. Opaque references link related steps without storing original identifiers. Connected tool reads can be matched to selected pane sources. A trace never authorizes a new action. Recording does not enable memory, provider sharing or model training.
 
 Choose 7, 30 or 90 days of retention. The default is 30 days, with a maximum of 100 recent runs per workspace and 128 steps per run. Turning off recording interrupts active traces and keeps earlier history until expiry. Use **Delete trace** or **Delete all traces** to forget it sooner. This controls the trace store separately from chats, work history and original records.
+
+## Learn from completed work
+
+Open **Run traces** in the workspace menu. Turn on **Record run traces**, then open **Workflow learning** and turn on **Save workflow examples**. Both settings start off. Each workspace, including Coding, has its own settings. Relay only considers new work.
+
+An example can include up to 600 characters each from the visible request and final reply, the observed steps and the outcome. Relay can capture completed chats, pane and linked plan work, applied revisions and eligible top-level Coding tasks. Proposed edits need an apply receipt. Restarting before review or reviewing offline can leave a gap. The collector skips some sensitive text and avoids collecting raw tool arguments and results. **Excerpts can still contain private information**, including details repeated in a reply. Inspect the examples before sharing.
+
+1. Open an example and choose **Add correction** to record what you would change, such as “Flag missing receipts first.”
+2. Reopen or refresh **Workflow learning** to see local matches. Relay compares request and result wording, recorded steps and corrections. Choose **Select group** or pick two to six distinct examples from one project yourself.
+3. Choose **Preview examples**, inspect **Exact data**, then choose whether to **Send to Codex** using the selected linked account. This sends the selected excerpts, outcomes, corrections and step labels for analysis. Local comparison requires no model call.
+4. Review the proposed inputs, steps, preferences and checks. **Save workflow** keeps a reference in this workspace. Saving does not run the workflow, schedule a job or train a model.
+
+Turn off example collection to pause capture and analysis. Turning off run traces also turns off example collection. Examples expire with their traces. Correcting or forgetting an example removes workflows that depend on it. **Forget all examples** leaves the original conversations and trace metadata intact. Local removal cannot recall information already sent to a provider.
 
 ## Use memory across workspaces
 

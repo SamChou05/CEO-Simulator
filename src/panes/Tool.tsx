@@ -23,6 +23,7 @@ import type { usePaneContents } from './usePaneContents'
 import './tools.css'
 
 type ToolProps = {
+  project?: string
   space: string
   tab: Tab
   content: Content
@@ -175,7 +176,16 @@ function hasRoom(messages: Message[], prompt: string) {
   return messages.length + (retrying(messages, prompt) ? 1 : 2) <= messageLimit
 }
 
-function PaneChat({ space, tab, content, change, accounts, chatStore, usePanes: openScope }: ToolProps) {
+function PaneChat({
+  project,
+  space,
+  tab,
+  content,
+  change,
+  accounts,
+  chatStore,
+  usePanes: openScope,
+}: ToolProps) {
   const id = useId()
   const selection = useDesignAccount(space, accounts)
   const memory = useMessageMemory(space, tab.id, content.text, selection.account)
@@ -250,6 +260,7 @@ function PaneChat({ space, tab, content, change, accounts, chatStore, usePanes: 
             remembered ? { ...body, memory: remembered } : body,
             signal,
             space,
+            project,
           )
           if (signal.aborted) return
           if (!messageText(result?.text, replyLimit)) throw new Error('Codex returned no readable answer.')

@@ -1,0 +1,119 @@
+.workflow-dialog .memory-header {
+  overflow-wrap: anywhere;
+}
+.workflow-dialog .memory-icon {
+  flex: none;
+}
+.workflow-dialog .memory-body,
+.workflow-dialog .memory-review,
+.workflow-list:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.workflow-dialog .memory-row {
+  margin-bottom: 6px;
+}
+.workflow-dialog .memory-row h2 {
+  margin-left: 0;
+}
+.workflow-dialog .memory-actions p {
+  margin-right: auto;
+}
+.workflow-group,
+.workflow-example {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 0;
+  line-height: 1.5;
+  border-bottom: 1px solid var(--line);
+}
+.workflow-group {
+  align-items: center;
+  justify-content: space-between;
+  background: var(--subtle);
+  border: none;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-top: 8px;
+}
+.workflow-example details {
+  flex: 1;
+  min-width: 0;
+}
+.workflow-example input {
+  margin: 2px 0;
+  accent-color: var(--primary);
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.workflow-dialog summary {
+  cursor: pointer;
+  display: list-item;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+}
+.workflow-dialog summary:hover {
+  color: var(--memory-active);
+}
+.workflow-saved {
+  margin: 10px 0;
+}
+.workflow-dialog dl,
+.workflow-details {
+  background: var(--subtle);
+  padding: 12px;
+  border-radius: 10px;
+  line-height: 1.5;
+  display: grid;
+  gap: 10px;
+  margin: 10px 0;
+}
+.workflow-dialog dt {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.workflow-dialog dd {
+  margin: -8px 0 0;
+  white-space: pre-wrap;
+}
+.workflow-selection {
+  position: sticky;
+  bottom: -20px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  margin-top: -17px;
+  padding: 12px 0;
+}
+.workflow-preview {
+  max-height: 34dvh;
+  overflow: auto;
+  padding-right: 6px;
+}
+.workflow-preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.workflow-dialog pre {
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 0;
+  max-height: 36dvh;
+  padding: 10px 12px;
+  overflow: auto;
+}
+.workflow-dialog select {
+  width: 100%;
+  min-width: 0;
+}
+.workflow-details :is(ol, ul) {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}

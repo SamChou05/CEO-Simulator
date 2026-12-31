@@ -22,7 +22,13 @@ export function rememberDesk(dest: Destination) {
   } catch {}
 }
 
-export async function deskRequest(url: string, body?: unknown, signal?: AbortSignal, workspace?: string) {
+export async function deskRequest(
+  url: string,
+  body?: unknown,
+  signal?: AbortSignal,
+  workspace?: string,
+  project?: string,
+) {
   const res = await fetch('/api/desks' + url, {
     signal,
     cache: 'no-store',
@@ -32,6 +38,7 @@ export async function deskRequest(url: string, body?: unknown, signal?: AbortSig
           headers: {
             'Content-Type': 'application/json',
             ...(workspace && { 'X-Relay-Workspace': workspace }),
+            ...(project && { 'X-Relay-Project': project }),
           },
           body: JSON.stringify(body),
         }

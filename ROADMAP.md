@@ -34,7 +34,11 @@ Track the [parallel implementation and acceptance checks](AGENT-MANAGEMENT.md#p0
 
 ### P0 provider-independent agent traces
 
-Keep [Run traces](README.md#inspect-agent-runs) independent of account and model choice. Verify each remaining live provider and review path in the [trace checklist](AGENT-MANAGEMENT.md#phase-1-agent-traces). Before workflow discovery, evaluate whether the recorded events distinguish different tasks that touch the same tools. Keep intent inference, generalization, model training and automatic action separate from recording.
+Keep [Run traces](README.md#inspect-agent-runs) independent of account and model choice. Verify each remaining live provider and review path in the [trace checklist](AGENT-MANAGEMENT.md#phase-1-agent-traces). Measure how often the recorded events distinguish different tasks that touch the same tools. Keep intent inference, generalization, model training and automatic action separate from recording.
+
+### P0 workflow learning from examples
+
+[Phase 2](AGENT-MANAGEMENT.md#phase-2-workflow-learning) adds a separate choice to keep excerpts and compare completed work locally. Measure false matches and missed repetitions on real projects. Verify live capture across providers and MCP, interrupted reviews, and draft usefulness on a new week of work before connecting saved workflows to approved execution.
 
 ### P0 memory across workspaces
 
@@ -289,6 +293,8 @@ When you return, the team map shows which agents are waiting on one decision.
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
 ## What has shipped
+
+**Review recurring work.** [Workflow learning](README.md#learn-from-completed-work) keeps optional excerpts separately from trace metadata. Relay [groups examples locally](test/workflow-discovery.test.mjs), accepts explicit corrections and shows the exact example data before a user chooses to send it to Codex. A [live comparison](test/workflow-induction-live.mjs) recovered a repeated preference from synthetic examples. Both [offline](test/workflow-learning-host.mjs) and [live Codex](scripts/live-workflows.mjs) trials in Chromium saved a workflow, restarted the server and removed the workflow when its examples were forgotten. Saved workflows are local references.
 
 **Inspect agent runs.** [Run traces](README.md#inspect-agent-runs) records opted-in workspace activity in local SQLite, including [provider handoffs](scripts/live-subagents.mjs), [MCP reads and source selection](scripts/live-mcp.mjs), [native coding steps](test/trace-coding.integration.mjs) and [pane reviews and undo](test/helpers/pane-walkthrough.mjs). The [inspector](test/trace-inspector-browser.test.mjs) distinguishes summary coverage and lets users manage retention or delete history. [Mac restart](test/macos-mcp.mjs) preserved the trace and unsent draft while requiring reconnect.
 

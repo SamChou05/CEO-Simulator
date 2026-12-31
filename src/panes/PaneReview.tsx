@@ -553,6 +553,7 @@ function Review({
         },
         controller.signal,
         space,
+        project.id,
       )
       if (controller.signal.aborted) return
       if (!verify(result, snapshot)) throw Error('The proposal did not match the selected panes. Ask again.')

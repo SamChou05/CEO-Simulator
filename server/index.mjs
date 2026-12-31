@@ -7,6 +7,7 @@ import { routineAssistant } from './routine-assistant.mjs'
 import { paneAssistant } from './pane-assistant.mjs'
 import { integrationService } from './integrations/service.mjs'
 import { traceService, startTrace } from './traces.mjs'
+import { workflowService } from './workflows.mjs'
 import { tracedAssistant } from './assistant-traces.mjs'
 import { memoryService } from './memory.mjs'
 import { memoryCapture } from './memory-capture.mjs'
@@ -133,11 +134,13 @@ async function api(req, res, path) {
   }
   const providers = path === '/api/provider-profiles'
   const claude = path === '/api/claude-profiles'
+  const workflowRoute = path === '/api/desks/workflows'
   const traceRoute = path === '/api/desks/traces'
   const memoryRoute = path === '/api/desks/memory'
   const integrationRoute = path === '/api/desks/integrations'
   const desks =
     integrationRoute ||
+    workflowRoute ||
     traceRoute ||
     memoryRoute ||
     path === '/api/desks' ||
@@ -158,17 +161,18 @@ async function api(req, res, path) {
     req.method === 'POST'
   ) {
     if (
-      (traceRoute || memoryRoute || integrationRoute) &&
+      (workflowRoute || traceRoute || memoryRoute || integrationRoute) &&
       (req.headers.origin !== 'http://' + req.headers.host ||
         req.headersDistinct.host.length !== 1 ||
         Object.keys(req.headers).some((name) => /^(?:forwarded$|x-forwarded-|tailscale-)/.test(name)))
     )
       return json(res, 403, {
-        error: traceRoute
-          ? 'Use Run traces in the local Relay workspace.'
-          : integrationRoute
-            ? 'Use Integrations in the local Relay workspace.'
-            : 'Use Memory in the local Relay workspace.',
+        error:
+          traceRoute || workflowRoute
+            ? 'Use Run traces in the local Relay workspace.'
+            : integrationRoute
+              ? 'Use Integrations in the local Relay workspace.'
+              : 'Use Memory in the local Relay workspace.',
       })
     if (req.headers['content-type']?.split(';')[0] !== 'application/json')
       return json(res, 415, { error: 'Expected JSON' })
@@ -178,6 +182,7 @@ async function api(req, res, path) {
       length += chunk.length
       if (integrationRoute && length > 32 * 1024)
         return json(res, 413, { error: 'Integration request too large.' })
+      if (workflowRoute && length > 4096) return json(res, 413, { error: 'Workflow request too large.' })
       if (traceRoute && length > 2048) return json(res, 413, { error: 'Trace request too large.' })
       if (memoryRoute && length > 32 * 1024) return json(res, 413, { error: 'Memory request too large.' })
       if ((claude || providers) && length > 1024)
@@ -194,6 +199,7 @@ async function api(req, res, path) {
       body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     } catch (error) {
       if (integrationRoute) return json(res, 400, { error: 'Check the integration request.' })
+      if (workflowRoute) return json(res, 400, { error: 'Check the workflow request.' })
       if (traceRoute) return json(res, 400, { error: 'Check the trace request.' })
       if (memoryRoute) return json(res, 400, { error: 'Check the memory request.' })
       throw error
@@ -209,6 +215,18 @@ async function api(req, res, path) {
         return json(res, error.status || 500, {
           error: error.status ? error.message : 'Integrations unavailable.',
         })
+      }
+    }
+    if (workflowRoute) {
+      const controller = new AbortController()
+      res.once('close', () => {
+        if (!res.writableEnded) controller.abort()
+      })
+      try {
+        return json(res, 200, { result: await workflows.request(body, controller.signal) })
+      } catch (error) {
+        if ([400, 409].includes(error.status)) return json(res, error.status, { error: error.message })
+        return json(res, 500, { error: 'Workflow learning is unavailable. Refresh and try again.' })
       }
     }
     if (traceRoute) {
@@ -326,6 +344,7 @@ async function api(req, res, path) {
             body,
             controller.signal,
             body?.space ?? req.headers['x-relay-workspace'],
+            req.headers['x-relay-project'],
           ),
         )
       } catch (error) {
@@ -346,6 +365,7 @@ async function api(req, res, path) {
           body,
           controller.signal,
           req.headers['x-relay-workspace'],
+          req.headers['x-relay-project'],
         ),
       )
     }
@@ -355,7 +375,15 @@ async function api(req, res, path) {
       return json(
         res,
         200,
-        await tracedAssistant(store.db, 'linked', askLinked, body, controller.signal, 'today'),
+        await tracedAssistant(
+          store.db,
+          'linked',
+          askLinked,
+          body,
+          controller.signal,
+          'today',
+          req.headers['x-relay-project'],
+        ),
       )
     }
     if (path === '/api/desks/assist') {
@@ -473,6 +501,7 @@ const traces = traceService(store.db)
 setInterval(() => {
   try {
     traces.sweep()
+    workflows.prune()
   } catch {
     console.warn('Could not prune run traces.')
   }
@@ -482,6 +511,7 @@ workspace = new Coordinator(store, codex, events.publish, {
   subagents: { gemini, claude: textAccounts, personal },
   terminalBusy: (cwd) => terminals.busy(cwd),
 })
+const workflows = workflowService(store.db, workspace)
 const subscriptions = providerConnections({
   db: store.db,
   workspace,

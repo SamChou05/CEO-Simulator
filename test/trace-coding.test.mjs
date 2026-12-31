@@ -6,17 +6,21 @@ import { CodexPool } from '../server/accounts/pool.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { ClaudeClient } from '../server/providers/claude/client.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
+import { workflowService } from '../server/workflows.mjs'
 import { traceService } from '../server/traces.mjs'
 import { claudeFixture } from './helpers/claude-cli.mjs'
 import { until } from './helpers/codex-loopback.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
 
 // Drive Relay's normal dispatch, Inbox and stop paths with scripted native packets.
-async function setup(t, { failStart = false, claude = false } = {}) {
+async function setup(t, { failStart = false, claude = false, learn = false } = {}) {
   const store = new Store(':memory:')
   t.after(() => store.close())
   const service = traceService(store.db)
   service.request({ space: 'coding', action: 'settings', enabled: true, days: 30, expected: 0 })
+  const workflows = workflowService(store.db, {})
+  if (learn) await workflows.request({ space: 'coding', action: 'settings', enabled: true, expected: 0 })
+  const learned = () => workflows.request({ space: 'coding', action: 'inspect' })
   const runs = () => service.request({ space: 'coding', action: 'inspect' }).runs
   const client = Object.assign(new EventEmitter(), {
     online: true,
@@ -53,7 +57,7 @@ async function setup(t, { failStart = false, claude = false } = {}) {
   relay.projects.push(p)
   const action = (type, data) => relay.action({ project: p.id, type, key: id(), ...data })
   const worker = await action('worker', profile)
-  const task = await action('task', { worker, title: 'PRIVATE_ASSIGNMENT' })
+  const task = await action('task', { worker, title: 'PRIVATE_ASSIGNMENT', ...(learn && { review: true }) })
   await flush()
   const [w] = p.workers
   const event = (method, data, request) =>
@@ -63,7 +67,7 @@ async function setup(t, { failStart = false, claude = false } = {}) {
       params: { threadId: w.codex, turnId: w.run.turn, ...data },
     })
   const finish = (status, items) => event('turn/completed', { turn: { id: w.run.turn, status, items } })
-  return { p, runs, client, action, event, finish, task }
+  return { p, runs, client, action, event, finish, task, learned }
 }
 
 test('native tools and approval outcomes are scoped, deduplicated and stripped of content', async (t) => {
@@ -205,4 +209,22 @@ test('steering is a decision within a run and does not retain its text', async (
     ['steer.accepted'],
   )
   assert.doesNotMatch(JSON.stringify(runs()), /PRIVATE/)
+})
+
+test('a reviewed assignment learns only its visible final answer after the committed Inbox decision', async (t) => {
+  const { p, action, event, finish, learned, runs } = await setup(t, { learn: true })
+  const item = { type: 'agentMessage', id: id(), phase: 'final_answer', text: 'Found two overdue handoffs.' }
+  event('item/completed', { item: { ...item, id: id(), phase: 'commentary', text: 'INTERNAL' } })
+  event('item/completed', { item })
+  finish('completed', [item])
+  assert.equal((await learned()).examples.length, 0)
+  assert.equal(p.issues[0].kind, 'review')
+  await action('resolve', { id: p.issues[0].id, answer: 'Accept result' })
+  const snapshot = await learned()
+  assert.equal(snapshot.examples.length, 1)
+  assert.equal(snapshot.examples[0].result, item.text)
+  assert.equal(snapshot.examples[0].request, 'PRIVATE_ASSIGNMENT')
+  assert.equal(snapshot.examples[0].outcome, 'applied')
+  assert.doesNotMatch(JSON.stringify(snapshot), /INTERNAL/)
+  assert.doesNotMatch(JSON.stringify(runs()), /PRIVATE|handoffs/)
 })

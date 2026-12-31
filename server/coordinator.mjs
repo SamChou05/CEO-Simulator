@@ -206,7 +206,13 @@ import { createWorktree } from './git.mjs'
 import { attemptOf, endAttempt, observe, recordAttempt, targetIssue, verifyHandoff } from './handoffs.mjs'
 import { input, toolResult } from './codex.mjs'
 import { queuePacket } from './codex-buffer.mjs'
-import { codingTrace, startCodingTrace, traceApproval, traceCodingItem } from './coding-trace.mjs'
+import {
+  collectCodingResult,
+  codingTrace,
+  startCodingTrace,
+  traceApproval,
+  traceCodingItem,
+} from './coding-trace.mjs'
 import { execFileSync } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
@@ -1658,7 +1664,10 @@ export class Coordinator {
       ) {
         t.status = 'waiting'
         t.peer = true
-      } else if (!waitForChildren(p, t)) this.complete(p, w, t, report || 'Turn completed.')
+      } else if (!waitForChildren(p, t)) {
+        this.complete(p, w, t, report || 'Turn completed.')
+        collectCodingResult(this, p, r, t, report)
+      }
       if (t.status === 'waiting') this.activity(p, w.id, 'task', waitActivity(p, t), t.id)
     } else {
       const m = p.messages.find((m) => m.id === r.delivery)

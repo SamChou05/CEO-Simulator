@@ -1,3 +1,4 @@
+import { reviewCodingResult } from './coding-trace.mjs'
 import { resumeDeliveryMatches, resumeMatches } from './accounts/routing.mjs'
 import { uniqueWorker } from './worker-location.mjs'
 import { workerAccount } from './worker-profiles.mjs'
@@ -269,6 +270,7 @@ export function resolveQueueIssue(c, live, w, issue, a, answer, verified) {
     // shared by the Inbox, review receipts and catch-up history.
     i.closed = i.kind === 'review' && a.revise ? 'Changes requested · ' + answer : answer
     if (dismissedSender) interruptForDismissal(p, dismissedSender, log)
+    if (i.kind === 'review') onCommit(() => reviewCodingResult(c, i, t))
     if (i.kind === 'review' && t.status === 'completed') {
       const replies = p.messages.filter((m) => m.resume === t.id)
       for (const e of replyEvents(p, replies)) log(e.worker, e.kind, e.text, e.ref, e.detail)

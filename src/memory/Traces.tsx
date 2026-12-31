@@ -6,6 +6,7 @@ import { protectWork } from '../protectWork'
 import { retention, verified, type Change, type Run, type Snapshot } from './traceModel'
 import './memory.css'
 import './traces.css'
+import WorkflowLearning from './WorkflowLearning'
 
 const stamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
 const labels: Record<string, string> = {
@@ -118,6 +119,8 @@ export default function Traces({ space, name, close }: Props) {
   const saving = busy && loading !== 'inspect'
   const [error, setError] = useState('')
   const [review, setReview] = useState<Change>()
+  const [learning, showLearning] = useState(false)
+  const learn = useRef<HTMLButtonElement>(null)
   const description = useId()
   const refresh = useRef<HTMLButtonElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
@@ -268,7 +271,7 @@ export default function Traces({ space, name, close }: Props) {
                     Record run traces
                     <small id={description}>
                       Save timing, provider, status and available steps for new runs in this workspace. Traces
-                      exclude prompts, outputs and credentials. Relay doesn’t use them for memory or training.
+                      exclude prompts, replies and credentials. Saving examples requires a separate choice.
                     </small>
                   </span>
                 </label>
@@ -288,9 +291,32 @@ export default function Traces({ space, name, close }: Props) {
                 </label>
                 <p>
                   Relay keeps up to 100 recent traces. Turning recording off keeps saved traces until they
-                  expire or you delete them.
+                  expire or you delete them. It also turns off workflow learning.
                 </p>
               </section>
+              <div className="memory-row">
+                <button
+                  className="btn"
+                  ref={learn}
+                  aria-haspopup="dialog"
+                  disabled={busy}
+                  onClick={() => showLearning(true)}
+                >
+                  Workflow learning
+                </button>
+                <p>Compare examples from completed runs.</p>
+              </div>
+              {learning && (
+                <WorkflowLearning
+                  space={space}
+                  name={name}
+                  close={() => {
+                    showLearning(false)
+                    trigger.current = learn.current
+                    void request({ action: 'inspect' })
+                  }}
+                />
+              )}
               <section aria-label="Recent traces">
                 <div className="memory-row">
                   <h2>Recent traces · {snapshot.runs.length}</h2>
@@ -343,7 +369,8 @@ export default function Traces({ space, name, close }: Props) {
                   {review.action === 'settings'
                     ? 'Older traces will be permanently deleted.'
                     : 'This permanently removes the selected traces.'}{' '}
-                  Your original work stays in place.
+                  Related workflow examples and saved workflows will also be deleted. Your original work stays
+                  in place.
                 </p>
                 <div className="memory-actions">
                   <button

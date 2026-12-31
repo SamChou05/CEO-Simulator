@@ -89,16 +89,20 @@ test('two approved pane edits produce a shareable procedure without carrying pri
   }
 
   await page.goto(url + '/#personal')
-  const traces = (change) =>
-    page.evaluate(async (action) => {
-      const r = await fetch('/api/desks/traces', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ space: 'today', ...action }),
-      })
-      return (await r.json()).result
-    }, change)
+  const traces = (change, endpoint = 'traces') =>
+    page.evaluate(
+      async ({ action, endpoint }) => {
+        const r = await fetch('/api/desks/' + endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ space: 'today', ...action }),
+        })
+        return (await r.json()).result
+      },
+      { action: change, endpoint },
+    )
   assert.equal((await traces({ action: 'settings', enabled: true, days: 7, expected: 0 })).enabled, true)
+  assert.equal((await traces({ action: 'settings', enabled: true, expected: 0 }, 'workflows')).enabled, true)
   await click('Open panes')
   await settings('Today', 'Learn from this workspace')
   await close('Today')
@@ -148,6 +152,20 @@ test('two approved pane edits produce a shareable procedure without carrying pri
     )
   }
   assert.doesNotMatch(JSON.stringify(observed), privateDetails)
+  const learning = await traces({ action: 'inspect' }, 'workflows')
+  assert.equal(learning.examples.length, 2)
+  assert.equal(learning.examples[0].project, learning.examples[1].project)
+  assert.ok(learning.examples[0].project)
+  assert.ok(
+    learning.examples.every(
+      (e) =>
+        e.outcome === 'applied' &&
+        e.request.includes('procurement') &&
+        e.result === 'Add three units to the order.',
+    ),
+  )
+  assert.equal(learning.groups.length, 0, 'duplicate outputs cannot prove a reusable skill')
+  assert.doesNotMatch(JSON.stringify(learning), /needs 42 badges|needs 17 kits/)
   assert.notEqual(sources[0].id, sources[1].id)
   const snapshot = await settings('Today')
   assert.doesNotMatch(JSON.stringify(snapshot), privateDetails)

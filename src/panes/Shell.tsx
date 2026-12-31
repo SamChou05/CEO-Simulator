@@ -505,6 +505,10 @@ export default function Shell({
     if (tab.kind === 'workspace') return <div data-workspace-slot="" />
     return (
       <Tool
+        project={
+          layout?.projects.find((p) => panes(p.root).some((pane) => pane.tabs.some((t) => t.id === tab.id)))
+            ?.id
+        }
         space={space}
         tab={tab}
         accounts={accounts}

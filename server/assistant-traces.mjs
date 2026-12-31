@@ -2,15 +2,17 @@ import { startTrace } from './traces.mjs'
 
 // A request rejected by the assistant's scope checks never becomes an AI
 // run. Start only at dispatch and finish after response validation.
-export async function tracedAssistant(db, operation, ask, body, signal, space) {
+export async function tracedAssistant(db, operation, ask, body, signal, space, project) {
   let trace
+  if (
+    space &&
+    ((body?.memory && body.memory.space !== space) ||
+      (body?.integrations && body.integrations.space !== space))
+  )
+    throw Error('The selected sources belong to another workspace.')
   function dispatched(model) {
-    if (
-      (body.memory && body.memory.space !== space) ||
-      (body.integrations && body.integrations.space !== space)
-    )
-      return
-    trace = startTrace(db, space, { provider: 'codex', operation, coverage: 'events', model })
+    if (!space) return
+    trace = startTrace(db, space, { provider: 'codex', operation, coverage: 'events', model, project })
     trace.event('request.sent')
     if (operation === 'panes') {
       for (const pane of body.panes) {
@@ -38,7 +40,15 @@ export async function tracedAssistant(db, operation, ask, body, signal, space) {
             ? 1
             : 0
     if (count) trace?.event('change.proposed', { count })
-    trace?.end('succeeded')
+    // The reply is the visible answer only. Never include the pane source
+    // array, tool receipts, draft base, attached files, history or memory.
+    const answer =
+      operation === 'desk'
+        ? result.body
+        : operation === 'panes' || operation === 'linked'
+          ? result.answer
+          : result.text
+    trace?.end('succeeded', { example: { request: body.prompt, result: answer } })
     return { result, ...(trace?.id && { traceId: trace.id }) }
   } catch (error) {
     trace?.end(signal?.aborted ? 'cancelled' : 'failed')

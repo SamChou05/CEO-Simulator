@@ -84,3 +84,42 @@ export function traceCodingItem(run, turn, item, completed) {
   )
     trace.event('change.applied', fields)
 }
+
+// Keep an in-process link to an outstanding review. Never persist the
+// observation handle in the project or mine earlier assignments on restart.
+const reviews = new WeakMap()
+export function collectCodingResult(c, p, run, t, report) {
+  const trace = codingTrace(run)
+  if (
+    !trace?.example ||
+    !report ||
+    run.planning ||
+    run.delivery ||
+    t.parent ||
+    t.handoff ||
+    t.claudeHandoff ||
+    t.ciRepair ||
+    t.trackedRepair ||
+    t.evidence?.kind === 'result' ||
+    t.claudePatch
+  )
+    return
+  if (t.status === 'completed') trace.example({ request: t.title, result: report })
+  else if (t.status === 'blocked') {
+    const issue = p.issues.find(
+      (i) => i.kind === 'review' && i.task === t.id && !i.closed && i.result === report,
+    )
+    if (!issue) return
+    if (!reviews.has(c)) reviews.set(c, new Map())
+    const pending = reviews.get(c)
+    if (pending.size >= 100) pending.delete(pending.keys().next().value)
+    pending.set(issue.id, trace)
+  }
+}
+export function reviewCodingResult(c, issue, task) {
+  const pending = reviews.get(c)
+  const trace = pending?.get(issue.id)
+  pending?.delete(issue.id)
+  if (trace && task.status === 'completed')
+    trace.example({ request: task.title, result: issue.result, approved: true })
+}
